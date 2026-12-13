@@ -74,7 +74,11 @@ use verdigris_protocol::{
     validate_chat_content, validate_name, weather_set_message, write_chunk_payload,
     write_command_suggestions, write_nbt, write_var_int,
 };
-use verdigris_protocol::{BlockPos, GAME_VERSION, WORLD_MAX_Y, WORLD_MIN_Y, is_air, is_fluid};
+use verdigris_protocol::{
+    BlockPos, ClickType, ContainerClick, GAME_VERSION, WORLD_MAX_Y, WORLD_MIN_Y,
+    container_set_content_payload, is_air, is_fluid, set_cursor_item_payload,
+    set_player_inventory_payload,
+};
 
 pub const DEFAULT_BIND: &str = "0.0.0.0:25565";
 pub const DEFAULT_MOTD: &str = "Verdigris";
@@ -991,6 +995,8 @@ async fn dispatch(
         | Serverbound::PlayChatAck(_)
         | Serverbound::PlayChatSessionUpdate
         | Serverbound::PlayCommandSuggestion { .. }
+        | Serverbound::ContainerClick(_)
+        | Serverbound::ContainerClose(_)
         | Serverbound::PlayIgnored { .. } => {
             Next::Terminate(REASON_LOGIN_UNEXPECTED_PACKET.to_owned())
         }
@@ -1478,6 +1484,21 @@ async fn enter_play(
         {
             return;
         }
+    }
+
+    let content_state = player.next_container_state_id();
+    let empties = [ItemStack::Empty; 46];
+    if write_packet(
+        stream,
+        framing,
+        *state,
+        play_cb::CONTAINER_SET_CONTENT,
+        &container_set_content_payload(0, content_state, &empties, ItemStack::Empty),
+    )
+    .await
+    .is_err()
+    {
+        return;
     }
 
     let mut view = PlayerView::new(spawn);
@@ -2894,6 +2915,269 @@ async fn emit_slot_updates(
     false
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ClickFrame {
+    Slot {
+        state_id: i32,
+        slot: i16,
+        stack: ItemStack,
+    },
+    Content {
+        state_id: i32,
+        stacks: Box<[ItemStack; 46]>,
+        cursor: ItemStack,
+    },
+    Cursor {
+        stack: ItemStack,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CloseFrame {
+    PlayerInventory {
+        index: i32,
+        stack: ItemStack,
+    },
+    Slot {
+        state_id: i32,
+        slot: i16,
+        stack: ItemStack,
+    },
+    Cursor {
+        stack: ItemStack,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    Click(ClickType),
+    Close,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Loss {
+    stack: ItemStack,
+    cause: Cause,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ClickResponse {
+    frames: Vec<ClickFrame>,
+    losses: Vec<Loss>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct CloseResponse {
+    frames: Vec<CloseFrame>,
+    losses: Vec<Loss>,
+}
+
+fn slot_stack(slot: player::ItemSlot) -> ItemStack {
+    ItemStack::Item {
+        item: slot.item,
+        count: slot.count,
+    }
+}
+
+fn click_response(player: &mut PlayerState, packet: &ContainerClick) -> ClickResponse {
+    if packet.container_id != 0 {
+        return ClickResponse::default();
+    }
+    if player.mode == GameMode::Spectator {
+        let state_id = player.next_container_state_id();
+        let stacks = Box::new(player.window_contents());
+        let cursor = player.cursor();
+        return ClickResponse {
+            frames: vec![ClickFrame::Content {
+                state_id,
+                stacks,
+                cursor,
+            }],
+            losses: Vec::new(),
+        };
+    }
+    if packet.slot >= 46 {
+        return ClickResponse::default();
+    }
+    let state_match = packet.state_id == player.container_state_id;
+    let outcome = player.container_click(packet.slot, packet.button, packet.mode);
+    let losses: Vec<Loss> = outcome
+        .dropped
+        .iter()
+        .map(|&stack| Loss {
+            stack: slot_stack(stack),
+            cause: Cause::Click(packet.mode),
+        })
+        .collect();
+    let frames = if !state_match {
+        let state_id = player.next_container_state_id();
+        vec![ClickFrame::Content {
+            state_id,
+            stacks: Box::new(player.window_contents()),
+            cursor: player.cursor(),
+        }]
+    } else {
+        plan_applied_click(player, packet, &outcome)
+    };
+    ClickResponse { frames, losses }
+}
+
+fn plan_applied_click(
+    player: &mut PlayerState,
+    packet: &ContainerClick,
+    outcome: &ClickOutcome,
+) -> Vec<ClickFrame> {
+    let mut frames = Vec::new();
+    for k in 0i16..46 {
+        let predicted = packet
+            .changed_slots
+            .iter()
+            .rev()
+            .find(|(slot, _)| *slot == k)
+            .map(|(_, hashed)| hashed);
+        let after = player.window_slot(k);
+        let mismatch = match predicted {
+            Some(hashed) => !hashed.matches(after),
+            None => outcome.changed.contains(&k),
+        };
+        if mismatch {
+            let state_id = player.next_container_state_id();
+            frames.push(ClickFrame::Slot {
+                state_id,
+                slot: k,
+                stack: after,
+            });
+        }
+    }
+    if !packet.carried.matches(player.cursor()) {
+        frames.push(ClickFrame::Cursor {
+            stack: player.cursor(),
+        });
+    }
+    frames
+}
+
+fn close_response(player: &mut PlayerState) -> CloseResponse {
+    let outcome = player.container_close();
+    let mut frames = Vec::new();
+    for &(index, stack) in &outcome.returned {
+        frames.push(CloseFrame::PlayerInventory {
+            index: index as i32,
+            stack: slot_stack(stack),
+        });
+    }
+    for k in 1i16..=4 {
+        if outcome.changed.contains(&k) {
+            let state_id = player.next_container_state_id();
+            frames.push(CloseFrame::Slot {
+                state_id,
+                slot: k,
+                stack: ItemStack::Empty,
+            });
+        }
+    }
+    if outcome.cursor_changed {
+        frames.push(CloseFrame::Cursor {
+            stack: ItemStack::Empty,
+        });
+    }
+    let losses = outcome
+        .dropped
+        .iter()
+        .map(|&stack| Loss {
+            stack: slot_stack(stack),
+            cause: Cause::Close,
+        })
+        .collect();
+    CloseResponse { frames, losses }
+}
+
+fn log_inventory_loss(name: &str, loss: &Loss) {
+    let (item, count) = match loss.stack {
+        ItemStack::Item { item, count } => (item, count),
+        ItemStack::Empty => (0, 0),
+    };
+    info!(
+        player = name,
+        item,
+        count,
+        cause = ?loss.cause,
+        "pile d'inventaire supprimée"
+    );
+}
+
+async fn emit_click_frames(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    frames: &[ClickFrame],
+) -> bool {
+    for frame in frames {
+        let (id, payload) = match frame {
+            ClickFrame::Slot {
+                state_id,
+                slot,
+                stack,
+            } => (
+                play_cb::CONTAINER_SET_SLOT,
+                container_set_slot_payload(0, *state_id, *slot, *stack),
+            ),
+            ClickFrame::Content {
+                state_id,
+                stacks,
+                cursor,
+            } => (
+                play_cb::CONTAINER_SET_CONTENT,
+                container_set_content_payload(0, *state_id, &stacks[..], *cursor),
+            ),
+            ClickFrame::Cursor { stack } => {
+                (play_cb::SET_CURSOR_ITEM, set_cursor_item_payload(*stack))
+            }
+        };
+        if write_packet(stream, framing, state, id, &payload)
+            .await
+            .is_err()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+async fn emit_close_frames(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    frames: &[CloseFrame],
+) -> bool {
+    for frame in frames {
+        let (id, payload) = match frame {
+            CloseFrame::PlayerInventory { index, stack } => (
+                play_cb::SET_PLAYER_INVENTORY,
+                set_player_inventory_payload(*index, *stack),
+            ),
+            CloseFrame::Slot {
+                state_id,
+                slot,
+                stack,
+            } => (
+                play_cb::CONTAINER_SET_SLOT,
+                container_set_slot_payload(0, *state_id, *slot, *stack),
+            ),
+            CloseFrame::Cursor { stack } => {
+                (play_cb::SET_CURSOR_ITEM, set_cursor_item_payload(*stack))
+            }
+        };
+        if write_packet(stream, framing, state, id, &payload)
+            .await
+            .is_err()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 async fn handle_teleport(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -3410,6 +3694,20 @@ async fn handle_play_packet(
             broadcast_swing(session);
             false
         }
+        Serverbound::ContainerClick(click) => {
+            let response = click_response(&mut session.player, &click);
+            for loss in &response.losses {
+                log_inventory_loss(&session.player.name, loss);
+            }
+            emit_click_frames(stream, framing, state, &response.frames).await
+        }
+        Serverbound::ContainerClose(_) => {
+            let response = close_response(&mut session.player);
+            for loss in &response.losses {
+                log_inventory_loss(&session.player.name, loss);
+            }
+            emit_close_frames(stream, framing, state, &response.frames).await
+        }
         Serverbound::PlayIgnored { id } => {
             trace_packet("paquet play ignoré", State::Play, id, 0);
             false
@@ -3877,5 +4175,518 @@ mod tests {
     #[test]
     fn valid_filter_is_preserved() {
         assert_eq!(build_env_filter(Some("debug")).to_string(), "debug");
+    }
+
+    mod inventory_sync {
+        use crate::player::{Inventory, ItemSlot, SPAWN};
+        use crate::{Cause, ClickFrame, CloseFrame, PlayerState, click_response, close_response};
+        use verdigris_protocol::{
+            ClickType, ContainerClick, GameMode, HashedStack, ItemStack, item_id_of_name,
+        };
+
+        fn id(name: &str) -> i32 {
+            item_id_of_name(name).unwrap()
+        }
+        fn dirt() -> i32 {
+            id("minecraft:dirt")
+        }
+        fn stone() -> i32 {
+            id("minecraft:stone")
+        }
+        fn helmet() -> i32 {
+            id("minecraft:diamond_helmet")
+        }
+        fn pumpkin() -> i32 {
+            id("minecraft:carved_pumpkin")
+        }
+
+        fn cell(item: i32, count: i32) -> Option<ItemSlot> {
+            Some(ItemSlot { item, count })
+        }
+        fn stack(item: i32, count: i32) -> ItemStack {
+            ItemStack::Item { item, count }
+        }
+        fn hashed(item: i32, count: i32) -> HashedStack {
+            HashedStack::Item {
+                item,
+                count,
+                added: Vec::new(),
+                removed: Vec::new(),
+            }
+        }
+        fn player(mode: GameMode) -> PlayerState {
+            PlayerState::with_inventory(mode, SPAWN, Inventory::new())
+        }
+        fn click(
+            state_id: i32,
+            slot: i16,
+            button: i8,
+            mode: ClickType,
+            changed: Vec<(i16, HashedStack)>,
+            carried: HashedStack,
+        ) -> ContainerClick {
+            ContainerClick {
+                container_id: 0,
+                state_id,
+                slot,
+                button,
+                mode,
+                changed_slots: changed,
+                carried,
+            }
+        }
+
+        #[test]
+        fn u2a_perfect_prediction_yields_no_frames() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(dirt(), 10);
+            let packet = click(
+                0,
+                9,
+                0,
+                ClickType::Pickup,
+                vec![(9, HashedStack::Empty)],
+                hashed(dirt(), 10),
+            );
+            let response = click_response(&mut player, &packet);
+            assert!(response.frames.is_empty());
+            assert!(response.losses.is_empty());
+        }
+
+        #[test]
+        fn u2b_missing_prediction_corrects_slot_and_cursor() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(dirt(), 10);
+            let packet = click(0, 9, 0, ClickType::Pickup, Vec::new(), HashedStack::Empty);
+            let response = click_response(&mut player, &packet);
+            assert_eq!(
+                response.frames,
+                vec![
+                    ClickFrame::Slot {
+                        state_id: 1,
+                        slot: 9,
+                        stack: ItemStack::Empty,
+                    },
+                    ClickFrame::Cursor {
+                        stack: stack(dirt(), 10),
+                    },
+                ]
+            );
+            assert_eq!(player.container_state_id, 1);
+        }
+
+        #[test]
+        fn u2c_client_lie_on_untouched_slot_is_corrected() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(dirt(), 10);
+            player.inventory.slots[10] = cell(stone(), 5);
+            let packet = click(
+                0,
+                9,
+                0,
+                ClickType::Pickup,
+                vec![(9, HashedStack::Empty), (10, hashed(stone(), 99))],
+                hashed(dirt(), 10),
+            );
+            let response = click_response(&mut player, &packet);
+            assert_eq!(
+                response.frames,
+                vec![ClickFrame::Slot {
+                    state_id: 1,
+                    slot: 10,
+                    stack: stack(stone(), 5),
+                }]
+            );
+        }
+
+        #[test]
+        fn u2d_duplicate_changed_slots_last_entry_wins() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(dirt(), 10);
+            let packet = click(
+                0,
+                9,
+                0,
+                ClickType::Pickup,
+                vec![(9, hashed(dirt(), 10)), (9, HashedStack::Empty)],
+                hashed(dirt(), 10),
+            );
+            let response = click_response(&mut player, &packet);
+            assert!(response.frames.is_empty());
+        }
+
+        #[test]
+        fn u2e_out_of_range_changed_slot_is_ignored() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(dirt(), 10);
+            let packet = click(
+                0,
+                9,
+                0,
+                ClickType::Pickup,
+                vec![(100, hashed(dirt(), 1)), (9, HashedStack::Empty)],
+                hashed(dirt(), 10),
+            );
+            let response = click_response(&mut player, &packet);
+            assert!(response.frames.is_empty());
+        }
+
+        #[test]
+        fn u2f_swap_corrects_both_slots() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(stone(), 5);
+            player.inventory.slots[0] = cell(dirt(), 10);
+            let packet = click(0, 9, 0, ClickType::Swap, Vec::new(), HashedStack::Empty);
+            let response = click_response(&mut player, &packet);
+            assert_eq!(
+                response.frames,
+                vec![
+                    ClickFrame::Slot {
+                        state_id: 1,
+                        slot: 9,
+                        stack: stack(dirt(), 10),
+                    },
+                    ClickFrame::Slot {
+                        state_id: 2,
+                        slot: 36,
+                        stack: stack(stone(), 5),
+                    },
+                ]
+            );
+        }
+
+        #[test]
+        fn u2g_quick_move_full_prediction_yields_no_frames() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(dirt(), 64);
+            let packet = click(
+                0,
+                9,
+                0,
+                ClickType::QuickMove,
+                vec![(9, HashedStack::Empty), (36, hashed(dirt(), 64))],
+                HashedStack::Empty,
+            );
+            let response = click_response(&mut player, &packet);
+            assert!(response.frames.is_empty());
+        }
+
+        #[test]
+        fn u2h_cursor_only_change_has_no_state() {
+            let mut player = player(GameMode::Creative);
+            player.inventory.slots[9] = cell(dirt(), 3);
+            let packet = click(0, 9, 0, ClickType::Clone, Vec::new(), HashedStack::Empty);
+            let response = click_response(&mut player, &packet);
+            assert_eq!(
+                response.frames,
+                vec![ClickFrame::Cursor {
+                    stack: stack(dirt(), 64),
+                }]
+            );
+            assert_eq!(player.container_state_id, 0);
+        }
+
+        #[test]
+        fn u3_counter_advances_once_per_corrected_slot() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(stone(), 5);
+            player.inventory.slots[0] = cell(dirt(), 10);
+            let packet = click(0, 9, 0, ClickType::Swap, Vec::new(), HashedStack::Empty);
+            let _ = click_response(&mut player, &packet);
+            assert_eq!(player.container_state_id, 2);
+        }
+
+        #[test]
+        fn u4a_state_mismatch_resyncs_with_single_content() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(dirt(), 10);
+            player.container_state_id = 5;
+            let packet = click(3, 9, 0, ClickType::Pickup, Vec::new(), HashedStack::Empty);
+            let response = click_response(&mut player, &packet);
+            assert_eq!(
+                response.frames,
+                vec![ClickFrame::Content {
+                    state_id: 6,
+                    stacks: Box::new([ItemStack::Empty; 46]),
+                    cursor: stack(dirt(), 10),
+                }]
+            );
+        }
+
+        #[test]
+        fn u4b_state_mismatch_content_wraps_to_zero() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(dirt(), 10);
+            player.container_state_id = 32767;
+            let packet = click(0, 9, 0, ClickType::Pickup, Vec::new(), HashedStack::Empty);
+            let response = click_response(&mut player, &packet);
+            match &response.frames[..] {
+                [ClickFrame::Content { state_id, .. }] => assert_eq!(*state_id, 0),
+                other => panic!("attendu un seul CONTENT, obtenu {other:?}"),
+            }
+        }
+
+        #[test]
+        fn u5a_wrong_container_id_is_inert() {
+            let mut player = player(GameMode::Survival);
+            player.inventory.slots[9] = cell(dirt(), 10);
+            player.container_state_id = 7;
+            let mut packet = click(7, 9, 0, ClickType::Pickup, Vec::new(), HashedStack::Empty);
+            packet.container_id = 5;
+            let response = click_response(&mut player, &packet);
+            assert!(response.frames.is_empty());
+            assert!(response.losses.is_empty());
+            assert_eq!(player.container_state_id, 7);
+            assert_eq!(player.inventory.slots[9], cell(dirt(), 10));
+        }
+
+        #[test]
+        fn u5b_slot_past_window_is_inert() {
+            for slot in [46i16, 127, i16::MAX] {
+                let mut player = player(GameMode::Survival);
+                player.menu.cursor = cell(dirt(), 5);
+                player.container_state_id = 3;
+                let packet = click(
+                    3,
+                    slot,
+                    0,
+                    ClickType::Pickup,
+                    Vec::new(),
+                    HashedStack::Empty,
+                );
+                let response = click_response(&mut player, &packet);
+                assert!(response.frames.is_empty(), "case {slot}");
+                assert_eq!(player.container_state_id, 3, "case {slot}");
+                assert_eq!(player.menu.cursor, cell(dirt(), 5), "case {slot}");
+            }
+        }
+
+        #[test]
+        fn u5c_negative_slot_reaches_the_engine() {
+            let mut player = player(GameMode::Survival);
+            player.menu.cursor = cell(dirt(), 5);
+            let packet = click(0, -5, 0, ClickType::Pickup, Vec::new(), HashedStack::Empty);
+            let response = click_response(&mut player, &packet);
+            assert_eq!(
+                response.frames,
+                vec![ClickFrame::Cursor {
+                    stack: stack(dirt(), 5),
+                }]
+            );
+        }
+
+        #[test]
+        fn u5d_spectator_resyncs_without_applying() {
+            let mut player = player(GameMode::Spectator);
+            player.inventory.slots[9] = cell(dirt(), 10);
+            player.menu.cursor = cell(stone(), 1);
+            let packet = click(0, 9, 0, ClickType::Pickup, Vec::new(), HashedStack::Empty);
+            let response = click_response(&mut player, &packet);
+            match &response.frames[..] {
+                [
+                    ClickFrame::Content {
+                        state_id,
+                        stacks,
+                        cursor,
+                    },
+                ] => {
+                    assert_eq!(*state_id, 1);
+                    assert_eq!(stacks[9], stack(dirt(), 10));
+                    assert_eq!(*cursor, stack(stone(), 1));
+                }
+                other => panic!("attendu un seul CONTENT, obtenu {other:?}"),
+            }
+            assert_eq!(player.inventory.slots[9], cell(dirt(), 10));
+            assert_eq!(player.menu.cursor, cell(stone(), 1));
+            assert_eq!(player.container_state_id, 1);
+        }
+
+        #[test]
+        fn u6a_throw_drops_in_both_modes() {
+            for mode in [GameMode::Survival, GameMode::Creative] {
+                let mut player = player(mode);
+                player.inventory.slots[9] = cell(dirt(), 10);
+                let packet = click(
+                    0,
+                    9,
+                    0,
+                    ClickType::Throw,
+                    vec![(9, hashed(dirt(), 9))],
+                    HashedStack::Empty,
+                );
+                let response = click_response(&mut player, &packet);
+                assert_eq!(
+                    response.losses,
+                    vec![crate::Loss {
+                        stack: stack(dirt(), 1),
+                        cause: Cause::Click(ClickType::Throw),
+                    }]
+                );
+                assert!(response.frames.is_empty(), "{mode:?}");
+            }
+        }
+
+        #[test]
+        fn u6b_drop_cursor_outside_is_a_loss() {
+            let mut player = player(GameMode::Survival);
+            player.menu.cursor = cell(dirt(), 5);
+            let packet = click(
+                0,
+                -999,
+                0,
+                ClickType::Pickup,
+                Vec::new(),
+                HashedStack::Empty,
+            );
+            let response = click_response(&mut player, &packet);
+            assert_eq!(
+                response.losses,
+                vec![crate::Loss {
+                    stack: stack(dirt(), 5),
+                    cause: Cause::Click(ClickType::Pickup),
+                }]
+            );
+            assert!(response.frames.is_empty());
+        }
+
+        #[test]
+        fn u6c_swap_overflow_drops_in_survival_only() {
+            let build = |mode| {
+                let mut player = player(mode);
+                player.inventory.slots[0] = cell(pumpkin(), 64);
+                for slot in player.inventory.slots.iter_mut().skip(1) {
+                    *slot = cell(stone(), 64);
+                }
+                player.menu.armor[0] = cell(helmet(), 1);
+                player
+            };
+
+            let mut survival = build(GameMode::Survival);
+            let packet = click(0, 5, 0, ClickType::Swap, Vec::new(), HashedStack::Empty);
+            let response = click_response(&mut survival, &packet);
+            assert_eq!(
+                response.losses,
+                vec![crate::Loss {
+                    stack: stack(helmet(), 1),
+                    cause: Cause::Click(ClickType::Swap),
+                }]
+            );
+
+            let mut creative = build(GameMode::Creative);
+            let packet = click(0, 5, 0, ClickType::Swap, Vec::new(), HashedStack::Empty);
+            let response = click_response(&mut creative, &packet);
+            assert!(response.losses.is_empty());
+        }
+
+        #[test]
+        fn u7a_close_returns_cursor_and_crafting() {
+            let mut player = player(GameMode::Survival);
+            player.menu.cursor = cell(dirt(), 5);
+            player.menu.crafting[0] = cell(stone(), 3);
+            player.menu.crafting[1] = cell(dirt(), 2);
+            let response = close_response(&mut player);
+            assert_eq!(
+                response.frames,
+                vec![
+                    CloseFrame::PlayerInventory {
+                        index: 0,
+                        stack: stack(dirt(), 5),
+                    },
+                    CloseFrame::PlayerInventory {
+                        index: 1,
+                        stack: stack(stone(), 3),
+                    },
+                    CloseFrame::PlayerInventory {
+                        index: 0,
+                        stack: stack(dirt(), 7),
+                    },
+                    CloseFrame::Slot {
+                        state_id: 1,
+                        slot: 1,
+                        stack: ItemStack::Empty,
+                    },
+                    CloseFrame::Slot {
+                        state_id: 2,
+                        slot: 2,
+                        stack: ItemStack::Empty,
+                    },
+                    CloseFrame::Cursor {
+                        stack: ItemStack::Empty,
+                    },
+                ]
+            );
+            assert!(response.losses.is_empty());
+        }
+
+        #[test]
+        fn u7b_close_drops_when_inventory_full() {
+            let mut player = player(GameMode::Survival);
+            for cellule in player.inventory.slots.iter_mut() {
+                *cellule = cell(stone(), 64);
+            }
+            player.menu.cursor = cell(dirt(), 5);
+            let response = close_response(&mut player);
+            assert_eq!(
+                response.frames,
+                vec![CloseFrame::Cursor {
+                    stack: ItemStack::Empty,
+                }]
+            );
+            assert_eq!(
+                response.losses,
+                vec![crate::Loss {
+                    stack: stack(dirt(), 5),
+                    cause: Cause::Close,
+                }]
+            );
+        }
+
+        #[test]
+        fn u7c_close_empty_window_is_inert() {
+            let mut player = player(GameMode::Survival);
+            let response = close_response(&mut player);
+            assert!(response.frames.is_empty());
+            assert!(response.losses.is_empty());
+        }
+
+        #[test]
+        fn u7d_close_crafting_without_cursor() {
+            let mut player = player(GameMode::Survival);
+            player.menu.crafting[0] = cell(dirt(), 3);
+            let response = close_response(&mut player);
+            assert_eq!(
+                response.frames,
+                vec![
+                    CloseFrame::PlayerInventory {
+                        index: 0,
+                        stack: stack(dirt(), 3),
+                    },
+                    CloseFrame::Slot {
+                        state_id: 1,
+                        slot: 1,
+                        stack: ItemStack::Empty,
+                    },
+                ]
+            );
+        }
+
+        #[test]
+        fn u7e_close_cursor_only() {
+            let mut player = player(GameMode::Survival);
+            player.menu.cursor = cell(dirt(), 5);
+            let response = close_response(&mut player);
+            assert_eq!(
+                response.frames,
+                vec![
+                    CloseFrame::PlayerInventory {
+                        index: 0,
+                        stack: stack(dirt(), 5),
+                    },
+                    CloseFrame::Cursor {
+                        stack: ItemStack::Empty,
+                    },
+                ]
+            );
+        }
     }
 }

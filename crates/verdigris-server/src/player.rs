@@ -460,7 +460,7 @@ impl PlayerState {
     }
 
     pub fn next_container_state_id(&mut self) -> i32 {
-        self.container_state_id += 1;
+        self.container_state_id = (self.container_state_id + 1) & 0x7FFF;
         self.container_state_id
     }
 
@@ -1752,6 +1752,15 @@ mod tests {
         assert_eq!(player.next_container_state_id(), 1);
         assert_eq!(player.next_container_state_id(), 2);
         assert_eq!(player.next_container_state_id(), 3);
+    }
+
+    #[test]
+    fn container_state_id_wraps_after_32767() {
+        let mut player = player(GameMode::Creative);
+        player.container_state_id = 32766;
+        assert_eq!(player.next_container_state_id(), 32767);
+        assert_eq!(player.next_container_state_id(), 0);
+        assert_eq!(player.next_container_state_id(), 1);
     }
 
     fn door_halves() -> (i32, i32, i32) {

@@ -184,9 +184,9 @@ protocole. Le générateur `flat` reste inchangé.
 ## Fenêtre d'inventaire et moteur de clic
 
 Le module `menu.rs` modélise la fenêtre 0 (inventaire du joueur) et un moteur de clic pur et
-déterministe. Aucun paquet ni gestionnaire réseau n'est touché : `container_click` et
-`container_close` sont des méthodes de `PlayerState` qui transforment l'état et renvoient ce qui a
-changé, charge à l'appelant d'émettre les paquets.
+déterministe. `container_click` et `container_close` sont des méthodes de `PlayerState` qui
+transforment l'état et renvoient ce qui a changé ; le raccordement réseau vit dans `lib.rs`
+(voir « Synchronisation de l'inventaire »), qui traduit ces sorties en paquets.
 
 ### Table des 46 cases
 
@@ -276,3 +276,56 @@ Le PickupAll est le double-clic : curseur plein, case du clic vide, il rassemble
 objet en deux passes selon le sens du bouton (`0..=45` au bouton gauche, à rebours sinon, tout autre
 bouton comptant comme un sens inverse). La première passe ignore les piles déjà pleines, la seconde les
 prend aussi, sans jamais dépasser la taille maximale. Le comportement est identique dans tous les modes.
+
+## Synchronisation de l'inventaire
+
+`lib.rs` raccorde les paquets 0x12 (Container Click) et 0x13 (Container Close) au moteur via les
+fonctions pures `click_response` et `close_response`, puis émet les trames résultantes.
+
+### Ordre des refus du clic (D5)
+
+`click_response` filtre avant toute mutation et avant d'appeler `container_click` :
+
+1. `container_id != 0` : réponse vide, aucun state tiré, inventaire et compteur intacts.
+2. Spectateur : un seul `container_set_content` de la fenêtre lu en lecture seule, un state tiré, le
+   moteur n'est pas appelé (l'inventaire ne bouge pas).
+3. `slot >= 46` : réponse vide, aucun state tiré.
+4. Sinon le clic est appliqué, y compris une case négative comme `-999` ou `-5`, que le moteur gère
+   lui-même. La concordance du state est mémorisée avant l'appel mais n'empêche jamais l'application.
+
+### Trames correctrices (D6)
+
+Aucune vue distante de l'inventaire n'est gardée : tout changement hors clic (give, pick, seau, pose,
+case créative) est déjà émis par son propre chemin ou prédit par le client, donc une correction ne
+part que là où la prédiction du client diverge de l'état serveur. Quand le state du clic ne concorde
+pas, un unique `container_set_content` post-clic resynchronise toute la fenêtre. Quand il concorde,
+seules les cases dont la pile prédite ne correspond pas à l'état obtenu reçoivent un `container_set_slot`,
+et le curseur un `set_cursor_item` si le curseur prédit diffère. Les cases hors `0..=45` annoncées par
+le client sont ignorées. La case 0 n'apparaît jamais tant qu'aucune recette ne la change (D11).
+
+### Identifiant de state (D3, D4)
+
+Chaque émission de fenêtre 0 tire `next_container_state_id`, un compteur par joueur masqué par
+`& 0x7FFF` : il repart donc à 0 après 32767. À la connexion (D4), un `container_set_content` de 46
+cases vides et d'un curseur vide part en state 1, juste après la météo et avant les chunks ; le
+premier `give` tire donc le state 2.
+
+### Fermeture (D8)
+
+`close_response` émet, dans l'ordre : `set_player_inventory` pour chaque dépôt rangé (curseur puis
+cases 1 à 4), un `container_set_slot` vide pour chaque case de `1..=4` vidée, puis `set_cursor_item`
+vide si le curseur a changé. Écart assumé avec vanilla : aucun `container_set_slot` redondant n'est
+envoyé pour les cases 9 à 45, déjà couvertes par les `set_player_inventory` ; la case 0 est exclue.
+
+### Pertes journalisées (US6)
+
+Toute pile de `dropped` (THROW, clic `-999`, débordement de SWAP en Survie, surplus à la fermeture)
+est journalisée par une ligne de niveau info nommant le joueur, l'objet, la quantité et la cause
+(type de clic ou fermeture). Rien d'autre : aucune entité objet au sol, aucun paquet objet, aucun
+message de chat. Cette règle sera retirée quand `VerdigrisEntiteObjet` fera tomber les objets.
+
+### Écarts assumés
+
+Comme pour le moteur (D11, D12, D14), la case 0 n'est jamais poussée, les métadonnées d'objet ne sont
+pas comparées, et la pose de blocs en Survie consomme l'objet sans émettre de `container_set_slot`
+(le client prédit déjà la décrémentation).

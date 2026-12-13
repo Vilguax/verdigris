@@ -432,6 +432,18 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
         "Game Event is followed by Set Time before chunks"
     );
 
+    let (content_id, content_body) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(
+        content_id, 0x12,
+        "Set Time is followed by the empty inventory Set Content"
+    );
+    let mut expected_content = vec![0x00, 0x01, 0x2e];
+    expected_content.extend_from_slice(&[0u8; 47]);
+    assert_eq!(
+        content_body, expected_content,
+        "Set Content: fenêtre 0, state 1, 46 cases vides et curseur vide"
+    );
+
     let (center_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(
         center_id, 0x60,
@@ -730,6 +742,11 @@ async fn consume_empty_world(client: &mut TcpStream, buf: &mut Vec<u8>) {
     assert_eq!(game_event_id, 0x27);
     let (set_time_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(set_time_id, 0x73, "set_time précède le centre de cache");
+    let (content_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(
+        content_id, 0x12,
+        "set_content d'inventaire avant le centre de cache"
+    );
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60);
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
@@ -1562,6 +1579,11 @@ async fn consume_world_only(client: &mut TcpStream, buf: &mut Vec<u8>) {
     assert_eq!(game_event_id, 0x27);
     let (set_time_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(set_time_id, 0x73, "set_time précède le centre de cache");
+    let (content_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(
+        content_id, 0x12,
+        "set_content d'inventaire avant le centre de cache"
+    );
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60);
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
@@ -1715,6 +1737,11 @@ async fn consume_world_capturing_entity_id(client: &mut TcpStream, buf: &mut Vec
     assert_eq!(game_event_id, 0x27);
     let (set_time_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(set_time_id, 0x73, "set_time précède le centre de cache");
+    let (content_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(
+        content_id, 0x12,
+        "set_content d'inventaire avant le centre de cache"
+    );
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60);
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
@@ -3296,6 +3323,11 @@ async fn consume_join_clear(client: &mut TcpStream, buf: &mut Vec<u8>) -> (i64, 
     assert_eq!(game_event_body[0], 13);
     let (set_time_id, set_time_body) = read_one_compressed_frame(client, buf).await;
     assert_eq!(set_time_id, 0x73, "set_time complet avant le premier chunk");
+    let (content_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(
+        content_id, 0x12,
+        "set_content d'inventaire avant le centre de cache"
+    );
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(
         center_id, 0x60,
@@ -3336,6 +3368,11 @@ async fn consume_join_rain(client: &mut TcpStream, buf: &mut Vec<u8>) {
     let (ge7_id, ge7_body) = read_one_compressed_frame(client, buf).await;
     assert_eq!(ge7_id, 0x27);
     assert_eq!(ge7_body, vec![0x07, 0x3f, 0x80, 0x00, 0x00]);
+    let (content_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(
+        content_id, 0x12,
+        "set_content d'inventaire après la météo, avant le centre de cache"
+    );
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60, "la météo précède le premier chunk");
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
@@ -4376,6 +4413,8 @@ async fn collect_world_chunks(
     assert_eq!(game_event_id, 0x27);
     let (set_time_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(set_time_id, 0x73);
+    let (content_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(content_id, 0x12);
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60);
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
@@ -4549,5 +4588,346 @@ async fn late_joiner_reads_live_state_over_tcp() {
         carol_chunks[&(1, 0)],
         bob_chunks[&(1, 0)],
         "un chunk non modifie reste identique entre les deux joueurs"
+    );
+}
+
+fn write_hashed(body: &mut Vec<u8>, stack: Option<(i32, i32)>) {
+    match stack {
+        None => body.push(0x00),
+        Some((item, count)) => {
+            body.push(0x01);
+            write_var_int(item, body);
+            write_var_int(count, body);
+            write_var_int(0, body);
+            write_var_int(0, body);
+        }
+    }
+}
+
+fn compressed_container_click_frame(
+    container_id: i32,
+    state_id: i32,
+    slot: i16,
+    button: i8,
+    mode: i32,
+    changed: &[(i16, Option<(i32, i32)>)],
+    carried: Option<(i32, i32)>,
+) -> Vec<u8> {
+    let mut body = Vec::new();
+    write_var_int(0x12, &mut body);
+    write_var_int(container_id, &mut body);
+    write_var_int(state_id, &mut body);
+    write_u16(slot as u16, &mut body);
+    body.push(button as u8);
+    write_var_int(mode, &mut body);
+    write_var_int(changed.len() as i32, &mut body);
+    for &(s, stack) in changed {
+        write_u16(s as u16, &mut body);
+        write_hashed(&mut body, stack);
+    }
+    write_hashed(&mut body, carried);
+    encode_compressed_frame(&body, CLIENT_THRESHOLD)
+}
+
+fn compressed_container_close_frame(container_id: i32) -> Vec<u8> {
+    let mut body = Vec::new();
+    write_var_int(0x13, &mut body);
+    write_var_int(container_id, &mut body);
+    encode_compressed_frame(&body, CLIENT_THRESHOLD)
+}
+
+fn compressed_malformed_container_click_frame() -> Vec<u8> {
+    let mut body = Vec::new();
+    write_var_int(0x12, &mut body);
+    write_var_int(0, &mut body);
+    write_var_int(0, &mut body);
+    write_u16(0, &mut body);
+    body.push(0x00);
+    write_var_int(0, &mut body);
+    write_var_int(200, &mut body);
+    encode_compressed_frame(&body, CLIENT_THRESHOLD)
+}
+
+type ItemSpec = Option<(i32, i32)>;
+type ContainerContent = (i32, i32, Vec<ItemSpec>, ItemSpec);
+
+fn read_item_stack_nc(cursor: &mut &[u8]) -> ItemSpec {
+    let (count, c) = read_var_int(cursor).unwrap().unwrap();
+    *cursor = &cursor[c..];
+    if count <= 0 {
+        return None;
+    }
+    let (item, c) = read_var_int(cursor).unwrap().unwrap();
+    *cursor = &cursor[c..];
+    let (_added, c) = read_var_int(cursor).unwrap().unwrap();
+    *cursor = &cursor[c..];
+    let (_removed, c) = read_var_int(cursor).unwrap().unwrap();
+    *cursor = &cursor[c..];
+    Some((item, count))
+}
+
+fn read_container_content(body: &[u8]) -> ContainerContent {
+    let mut cursor = body;
+    let (window, c) = read_var_int(cursor).unwrap().unwrap();
+    cursor = &cursor[c..];
+    let (state_id, c) = read_var_int(cursor).unwrap().unwrap();
+    cursor = &cursor[c..];
+    let (len, c) = read_var_int(cursor).unwrap().unwrap();
+    cursor = &cursor[c..];
+    let mut items = Vec::new();
+    for _ in 0..len {
+        items.push(read_item_stack_nc(&mut cursor));
+    }
+    let carried = read_item_stack_nc(&mut cursor);
+    (window, state_id, items, carried)
+}
+
+async fn read_join_inventory_content(
+    client: &mut TcpStream,
+    buf: &mut Vec<u8>,
+) -> (i32, Vec<ItemSpec>, ItemSpec) {
+    loop {
+        let (id, body) = read_one_compressed_frame(client, buf).await;
+        if id == 0x12 {
+            let (window, state_id, items, carried) = read_container_content(&body);
+            assert_eq!(window, 0, "set_content de connexion sur la fenêtre 0");
+            return (state_id, items, carried);
+        }
+    }
+}
+
+async fn consume_give_feedback(client: &mut TcpStream, buf: &mut Vec<u8>) {
+    let _ = read_skipping_until_id(client, buf, 0x7C).await;
+}
+
+#[tokio::test]
+async fn t1_join_inventory_content_is_fifty_empty_bytes() {
+    let addr = spawn_server().await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play(&mut client, &mut buf).await;
+
+    for want in [0x32, 0x41, 0x10, 0x22, 0x49, 0x27, 0x73] {
+        let (id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
+        assert_eq!(id, want, "séquence de connexion");
+    }
+
+    let (content_id, content_body) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(content_id, 0x12, "set_content d'inventaire après set_time");
+    let mut expected = vec![0x00, 0x01, 0x2e];
+    expected.extend_from_slice(&[0u8; 47]);
+    assert_eq!(
+        content_body, expected,
+        "fenêtre 0, state 1, 46 cases vides, curseur vide: 50 octets"
+    );
+
+    let (center_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(center_id, 0x60, "le centre de cache suit le set_content");
+}
+
+async fn survival_player_with_dirt(name: &str) -> (TcpStream, Vec<u8>, i32) {
+    let addr = spawn_server_with_permission(4).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play_named(&mut client, &mut buf, name).await;
+    consume_empty_world(&mut client, &mut buf).await;
+
+    client
+        .write_all(&compressed_command_frame("gamemode survival"))
+        .await
+        .unwrap();
+    let _ = read_skipping_until_id(&mut client, &mut buf, 0x7C).await;
+
+    let dirt = item_id_of_name("minecraft:dirt").unwrap();
+    client
+        .write_all(&compressed_command_frame(&format!(
+            "give {name} minecraft:dirt 10"
+        )))
+        .await
+        .unwrap();
+    let (slot, stack) = read_give_slot(&mut client, &mut buf).await;
+    assert_eq!(slot, 36, "la terre arrive en première case de la barre");
+    assert_eq!(stack, Some((dirt, 10)));
+    consume_give_feedback(&mut client, &mut buf).await;
+    (client, buf, dirt)
+}
+
+#[tokio::test]
+async fn t2_correct_prediction_yields_no_correction() {
+    let (mut client, mut buf, dirt) = survival_player_with_dirt("Alice").await;
+    client
+        .write_all(&compressed_container_click_frame(
+            0,
+            2,
+            36,
+            0,
+            0,
+            &[(36, None)],
+            Some((dirt, 10)),
+        ))
+        .await
+        .unwrap();
+    let quiet = try_read_compressed_frame(&mut client, &mut buf, Duration::from_millis(300)).await;
+    assert!(
+        quiet.is_none(),
+        "prédiction exacte: aucune trame correctrice"
+    );
+}
+
+#[tokio::test]
+async fn t3_misprediction_sends_slot_and_cursor_corrections() {
+    let (mut client, mut buf, dirt) = survival_player_with_dirt("Alice").await;
+    client
+        .write_all(&compressed_container_click_frame(0, 2, 36, 0, 0, &[], None))
+        .await
+        .unwrap();
+
+    let (slot_id, slot_body) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(slot_id, 0x14, "la case mal prédite est corrigée");
+    let (_state, slot, stack) = read_container_set_slot(&slot_body);
+    assert_eq!(slot, 36);
+    assert_eq!(stack, None, "la case 36 est désormais vide");
+
+    let (cursor_id, cursor_body) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(cursor_id, 0x62, "le curseur mal prédit est corrigé");
+    assert_eq!(read_item_stack_nc(&mut &cursor_body[..]), Some((dirt, 10)));
+}
+
+#[tokio::test]
+async fn t4_state_mismatch_resyncs_full_window() {
+    let (mut client, mut buf, dirt) = survival_player_with_dirt("Alice").await;
+    client
+        .write_all(&compressed_container_click_frame(
+            0,
+            99,
+            36,
+            0,
+            0,
+            &[],
+            None,
+        ))
+        .await
+        .unwrap();
+
+    let (id, body) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(id, 0x12, "state périmé: resynchronisation par set_content");
+    let (window, state_id, items, carried) = read_container_content(&body);
+    assert_eq!(window, 0);
+    assert_eq!(state_id, 3, "state tiré après join(1) et give(2)");
+    assert!(items.iter().all(Option::is_none), "fenêtre vidée");
+    assert_eq!(carried, Some((dirt, 10)), "la terre est passée au curseur");
+}
+
+#[tokio::test]
+async fn t5_foreign_container_is_silent() {
+    let addr = spawn_server().await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play(&mut client, &mut buf).await;
+    consume_empty_world(&mut client, &mut buf).await;
+
+    client
+        .write_all(&compressed_container_click_frame(5, 1, 36, 0, 0, &[], None))
+        .await
+        .unwrap();
+    let quiet = try_read_compressed_frame(&mut client, &mut buf, Duration::from_millis(300)).await;
+    assert!(quiet.is_none(), "fenêtre non nulle: aucune réponse");
+}
+
+#[tokio::test]
+async fn t6_slot_past_window_is_silent() {
+    let addr = spawn_server().await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play(&mut client, &mut buf).await;
+    consume_empty_world(&mut client, &mut buf).await;
+
+    client
+        .write_all(&compressed_container_click_frame(0, 1, 46, 0, 0, &[], None))
+        .await
+        .unwrap();
+    let quiet = try_read_compressed_frame(&mut client, &mut buf, Duration::from_millis(300)).await;
+    assert!(quiet.is_none(), "case hors fenêtre: aucune réponse");
+}
+
+#[tokio::test]
+async fn t7_creative_clone_fills_cursor() {
+    let addr = spawn_server_with_permission(4).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play_named(&mut client, &mut buf, "Alice").await;
+    consume_empty_world(&mut client, &mut buf).await;
+
+    let dirt = item_id_of_name("minecraft:dirt").unwrap();
+    client
+        .write_all(&compressed_command_frame("give Alice minecraft:dirt 3"))
+        .await
+        .unwrap();
+    let (slot, _) = read_give_slot(&mut client, &mut buf).await;
+    assert_eq!(slot, 36);
+    consume_give_feedback(&mut client, &mut buf).await;
+
+    client
+        .write_all(&compressed_container_click_frame(0, 2, 36, 0, 3, &[], None))
+        .await
+        .unwrap();
+    let (cursor_id, cursor_body) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(cursor_id, 0x62, "CLONE en créatif remplit le curseur");
+    assert_eq!(
+        read_item_stack_nc(&mut &cursor_body[..]),
+        Some((dirt, 64)),
+        "le curseur reçoit une pile pleine"
+    );
+}
+
+#[tokio::test]
+async fn t8_malformed_click_disconnects() {
+    let addr = spawn_server().await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play(&mut client, &mut buf).await;
+    consume_empty_world(&mut client, &mut buf).await;
+
+    client
+        .write_all(&compressed_malformed_container_click_frame())
+        .await
+        .unwrap();
+    expect_clean_eof(&mut client).await;
+}
+
+#[tokio::test]
+async fn t9_reconnection_resets_state_to_one() {
+    let addr = spawn_server().await;
+
+    let mut first = TcpStream::connect(addr).await.unwrap();
+    let mut buf_first = Vec::new();
+    drive_to_play_named(&mut first, &mut buf_first, "Alice").await;
+    let (state_first, _, _) = read_join_inventory_content(&mut first, &mut buf_first).await;
+    assert_eq!(state_first, 1, "première session: set_content en state 1");
+    drop(first);
+
+    let mut second = TcpStream::connect(addr).await.unwrap();
+    let mut buf_second = Vec::new();
+    drive_to_play_named(&mut second, &mut buf_second, "Bob").await;
+    let (state_second, _, _) = read_join_inventory_content(&mut second, &mut buf_second).await;
+    assert_eq!(state_second, 1, "chaque nouvelle session repart en state 1");
+}
+
+#[tokio::test]
+async fn t10_close_empty_window_is_silent() {
+    let addr = spawn_server().await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play(&mut client, &mut buf).await;
+    consume_empty_world(&mut client, &mut buf).await;
+
+    client
+        .write_all(&compressed_container_close_frame(0))
+        .await
+        .unwrap();
+    let quiet = try_read_compressed_frame(&mut client, &mut buf, Duration::from_millis(300)).await;
+    assert!(
+        quiet.is_none(),
+        "fermeture d'une fenêtre vide: aucune trame"
     );
 }

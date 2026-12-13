@@ -1,3 +1,4 @@
+use crate::container::{self, decode_container_click, decode_container_close};
 use crate::error::ProtocolError;
 use crate::play::{
     AcceptTeleportation, Chat, ChatCommandSigned, ChunkBatchReceived, ClientInformation, KeepAlive,
@@ -75,6 +76,8 @@ pub enum Serverbound {
     PlayChatAck(i32),
     PlayChatSessionUpdate,
     PlayCommandSuggestion { id: i32, text: String },
+    ContainerClick(container::ContainerClick),
+    ContainerClose(i32),
     PlayIgnored { id: i32 },
 }
 
@@ -248,6 +251,10 @@ fn decode_play(id: i32, body: &[u8]) -> Result<Serverbound, ProtocolError> {
             id: suggestion_id,
             text,
         })
+    } else if id == play_ids::serverbound::CONTAINER_CLICK {
+        Ok(Serverbound::ContainerClick(decode_container_click(body)?))
+    } else if id == play_ids::serverbound::CONTAINER_CLOSE {
+        Ok(Serverbound::ContainerClose(decode_container_close(body)?))
     } else {
         Ok(Serverbound::PlayIgnored { id })
     }
@@ -668,6 +675,60 @@ mod tests {
         assert_eq!(
             decode_serverbound(State::Play, &session).unwrap(),
             Serverbound::PlayChatSessionUpdate
+        );
+    }
+
+    #[test]
+    fn decode_play_container_click_dispatches() {
+        use crate::container::{ClickType, HashedStack};
+        let mut body = Vec::new();
+        write_var_int(0x12, &mut body);
+        write_var_int(0, &mut body);
+        write_var_int(5, &mut body);
+        write_u16(36, &mut body);
+        body.push(0x01);
+        write_var_int(0, &mut body);
+        write_var_int(1, &mut body);
+        write_u16(36, &mut body);
+        body.push(0x00);
+        body.push(0x00);
+        match decode_serverbound(State::Play, &body).unwrap() {
+            Serverbound::ContainerClick(click) => {
+                assert_eq!(click.container_id, 0);
+                assert_eq!(click.state_id, 5);
+                assert_eq!(click.slot, 36);
+                assert_eq!(click.button, 1);
+                assert_eq!(click.mode, ClickType::Pickup);
+                assert_eq!(click.changed_slots, vec![(36, HashedStack::Empty)]);
+                assert_eq!(click.carried, HashedStack::Empty);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decode_play_container_close_dispatches() {
+        assert_eq!(
+            decode_serverbound(State::Play, &[0x13, 0x00]).unwrap(),
+            Serverbound::ContainerClose(0)
+        );
+    }
+
+    #[test]
+    fn decode_play_container_click_bounds_error() {
+        let body = [0x12, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x81, 0x01];
+        assert_eq!(
+            decode_serverbound(State::Play, &body),
+            Err(ProtocolError::PrefixedArrayTooLong)
+        );
+    }
+
+    #[test]
+    fn decode_play_container_close_trailing_is_error() {
+        let body = [0x13, 0x00, 0x00];
+        assert_eq!(
+            decode_serverbound(State::Play, &body),
+            Err(ProtocolError::TrailingBytes)
         );
     }
 

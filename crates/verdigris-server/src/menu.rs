@@ -1,4 +1,4 @@
-use verdigris_protocol::{ClickType, EquipSlot, GameMode, equip_slot, max_stack_size};
+use verdigris_protocol::{ClickType, EquipSlot, GameMode, ItemStack, equip_slot, max_stack_size};
 
 use crate::player::{ItemSlot, PlayerState};
 
@@ -77,7 +77,30 @@ fn index_to_window(index: usize) -> i16 {
     }
 }
 
+fn stack_of(slot: Option<ItemSlot>) -> ItemStack {
+    match slot {
+        Some(ItemSlot { item, count }) => ItemStack::Item { item, count },
+        None => ItemStack::Empty,
+    }
+}
+
 impl PlayerState {
+    pub(crate) fn window_slot(&self, index: i16) -> ItemStack {
+        stack_of(self.window_get(index))
+    }
+
+    pub(crate) fn cursor(&self) -> ItemStack {
+        stack_of(self.menu.cursor)
+    }
+
+    pub(crate) fn window_contents(&self) -> [ItemStack; 46] {
+        let mut out = [ItemStack::Empty; 46];
+        for (index, cell) in out.iter_mut().enumerate() {
+            *cell = self.window_slot(index as i16);
+        }
+        out
+    }
+
     fn window_get(&self, slot: i16) -> Option<ItemSlot> {
         match slot {
             1..=4 => self.menu.crafting[(slot - 1) as usize],

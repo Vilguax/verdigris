@@ -2,13 +2,12 @@
 
 ## Codecs d'inventaire
 
-- Les décodeurs `decode_container_click` et `decode_container_close` ne sont PAS
-  raccordés à l'énumération `Serverbound` ni à `decode_play` : les paquets 0x12
-  (Container Click) et 0x13 (Container Close) restent classés `PlayIgnored`. Le
-  raccordement effectif (routage vers une logique de conteneur) est reporté à la
-  tâche serveur, qui ajoutera les variantes et appellera ces décodeurs. C'est
-  volontaire pour ne pas élargir le périmètre du crate protocole ni casser le
-  `match` exhaustif de `verdigris-server`.
+- Les paquets 0x12 (Container Click) et 0x13 (Container Close) sont décodés par
+  `decode_play` vers les variantes `Serverbound::ContainerClick` et
+  `Serverbound::ContainerClose`, hors du repli `PlayIgnored`. Un corps malformé
+  propage l'erreur de `decode_container_click`/`decode_container_close`
+  (`PrefixedArrayTooLong`, `PrefixedArrayLengthNegative`, octets en trop) au lieu
+  de retomber sur `PlayIgnored`.
 - Bornes de sécurité avant toute lecture d'entrée : `MAX_CHANGED_SLOTS = 128`
   pour la liste de cases modifiées d'un clic, `MAX_HASHED_COMPONENTS = 256` pour
   chacune des listes de composants ajoutés/retirés d'une `HashedStack`. Une
