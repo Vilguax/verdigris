@@ -1678,8 +1678,8 @@ mod tests {
     fn give_emission_triee_menu_slots() {
         let mut inventory = Inventory::new();
         inventory.slots[0] = item_slot(GIVE_ITEM, 63);
-        for index in 1..HOTBAR_SLOTS {
-            inventory.slots[index] = item_slot(GIVE_ITEM + 1, 64);
+        for slot in inventory.slots.iter_mut().take(HOTBAR_SLOTS).skip(1) {
+            *slot = item_slot(GIVE_ITEM + 1, 64);
         }
         inventory.slots[9] = item_slot(GIVE_ITEM, 60);
         inventory.selected = 0;
