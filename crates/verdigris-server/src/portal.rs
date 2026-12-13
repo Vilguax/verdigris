@@ -31,7 +31,12 @@ pub fn is_valid_ring(world: &World, origin: BlockPos) -> bool {
         })
 }
 
-pub fn try_complete(world: &World, q: BlockPos, out: &mut Vec<(BlockPos, i32)>) {
+pub fn try_complete(
+    world: &World,
+    q: BlockPos,
+    out: &mut Vec<(BlockPos, i32)>,
+    changed: &mut Vec<BlockPos>,
+) {
     let mut origins = [ORIGIN_ZERO; RING_SIZE];
     let mut valid = 0usize;
     for slot in RING_TEMPLATE.iter() {
@@ -52,7 +57,11 @@ pub fn try_complete(world: &World, q: BlockPos, out: &mut Vec<(BlockPos, i32)>) 
             if out[start..].iter().any(|&(pos, _)| pos == cell) {
                 continue;
             }
+            let before = world.state_at(cell.x, cell.y, cell.z);
             world.set_state(cell.x, cell.y, cell.z, portal as u16);
+            if world.state_at(cell.x, cell.y, cell.z) != before {
+                changed.push(cell);
+            }
             out.push((cell, portal));
         }
     }
@@ -103,7 +112,9 @@ mod tests {
 
     fn complete_from(world: &World, q: BlockPos) -> Vec<(BlockPos, i32)> {
         let mut out = Vec::new();
-        try_complete(world, q, &mut out);
+        let mut changed = Vec::new();
+        try_complete(world, q, &mut out, &mut changed);
+        assert_eq!(out.len(), changed.len());
         out
     }
 

@@ -72,7 +72,7 @@ use verdigris_protocol::{
     validate_chat_content, validate_name, weather_set_message, write_chunk_payload,
     write_command_suggestions, write_nbt, write_var_int,
 };
-use verdigris_protocol::{GAME_VERSION, WORLD_MAX_Y, WORLD_MIN_Y, is_air, is_fluid};
+use verdigris_protocol::{BlockPos, GAME_VERSION, WORLD_MAX_Y, WORLD_MIN_Y, is_air, is_fluid};
 
 pub const DEFAULT_BIND: &str = "0.0.0.0:25565";
 pub const DEFAULT_MOTD: &str = "Verdigris";
@@ -1479,7 +1479,7 @@ async fn enter_play(
     }
 
     let mut view = PlayerView::new(spawn);
-    if update_chunks(stream, framing, *state, &mut view, world).await {
+    if update_chunks(stream, framing, *state, &mut view, world, None).await {
         return;
     }
 
@@ -1597,6 +1597,7 @@ async fn update_chunks(
     state: State,
     view: &mut PlayerView,
     world: &Arc<World>,
+    registry: Option<(&PlayerRegistry, u128)>,
 ) -> bool {
     let center = (chunk_coord(view.x), chunk_coord(view.z));
     view.center = center;
@@ -1615,6 +1616,10 @@ async fn update_chunks(
     }
 
     let forget = chunks_to_forget(center, &view.sent);
+    let load = chunks_to_load(center, &view.sent);
+    if let Some((reg, uuid)) = registry {
+        reg.sync_sent_chunks(uuid, &forget, &load);
+    }
     for &(x, z) in &forget {
         if write_packet(
             stream,
@@ -1631,7 +1636,6 @@ async fn update_chunks(
         view.sent.remove(&(x, z));
     }
 
-    let load = chunks_to_load(center, &view.sent);
     if write_packet(
         stream,
         framing,
@@ -2095,13 +2099,15 @@ async fn apply_teleport(
     }
     session.awaiting_teleport = Some((id, (x, y, z)));
     if session.view.chunk_changed() {
-        let closed = update_chunks(stream, framing, state, &mut session.view, session.world).await;
-        if !closed {
-            session
-                .registry
-                .update_sent_chunks(session.uuid, &session.view.sent);
-        }
-        return closed;
+        return update_chunks(
+            stream,
+            framing,
+            state,
+            &mut session.view,
+            session.world,
+            Some((&*session.registry, session.uuid)),
+        )
+        .await;
     }
     false
 }
@@ -3300,7 +3306,16 @@ async fn handle_play_packet(
         }
         Serverbound::PlayPlayerAction(action) => {
             let result = session.player.handle_player_action(session.world, action);
-            emit_interaction(stream, framing, state, result).await
+            emit_interaction(
+                stream,
+                framing,
+                state,
+                session.world,
+                &session.registry,
+                session.uuid,
+                result,
+            )
+            .await
         }
         Serverbound::PlayUseItemOn(use_item_on) => {
             let hand = use_item_on.hand;
@@ -3308,7 +3323,16 @@ async fn handle_play_packet(
                 .player
                 .handle_use_item_on(session.world, use_item_on);
             let placed = matches!(result, player::ActionResult::Respond { .. });
-            let closed = emit_interaction(stream, framing, state, result).await;
+            let closed = emit_interaction(
+                stream,
+                framing,
+                state,
+                session.world,
+                &session.registry,
+                session.uuid,
+                result,
+            )
+            .await;
             if !closed && hand == 0 && placed {
                 broadcast_swing(session);
             }
@@ -3316,7 +3340,17 @@ async fn handle_play_packet(
         }
         Serverbound::PlayUseItem(use_item) => {
             let result = session.player.handle_use_item(session.world, use_item);
-            emit_use_item(stream, framing, state, &mut session.player, result).await
+            emit_use_item(
+                stream,
+                framing,
+                state,
+                session.world,
+                &session.registry,
+                session.uuid,
+                &mut session.player,
+                result,
+            )
+            .await
         }
         Serverbound::PlaySetCarriedItem(set) => {
             session.player.inventory.set_carried(set.slot);
@@ -3389,6 +3423,9 @@ async fn emit_interaction(
     stream: &mut TcpStream,
     framing: &Framing,
     state: State,
+    world: &World,
+    registry: &PlayerRegistry,
+    actor: u128,
     result: player::ActionResult,
 ) -> bool {
     match result {
@@ -3397,7 +3434,11 @@ async fn emit_interaction(
             true
         }
         player::ActionResult::Ignored => false,
-        player::ActionResult::Respond { updates, ack } => {
+        player::ActionResult::Respond {
+            updates,
+            changed,
+            ack,
+        } => {
             for (pos, block_state) in updates {
                 if write_packet(
                     stream,
@@ -3412,6 +3453,7 @@ async fn emit_interaction(
                     return true;
                 }
             }
+            diffuse_block_changes(registry, world, actor, &changed);
             write_packet(
                 stream,
                 framing,
@@ -3423,6 +3465,21 @@ async fn emit_interaction(
             .is_err()
         }
     }
+}
+
+fn diffuse_block_changes(
+    registry: &PlayerRegistry,
+    world: &World,
+    actor: u128,
+    changed: &[BlockPos],
+) {
+    registry.diffuse_block_changes(actor, changed, |pos| {
+        let block_state = world.state_at(pos.x, pos.y, pos.z) as i32;
+        frame_arc(
+            play_cb::BLOCK_UPDATE,
+            &block_update_payload(pos, block_state),
+        )
+    });
 }
 
 async fn emit_pick(
@@ -3463,10 +3520,14 @@ async fn emit_pick(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn emit_use_item(
     stream: &mut TcpStream,
     framing: &Framing,
     state: State,
+    world: &World,
+    registry: &PlayerRegistry,
+    actor: u128,
     player_state: &mut PlayerState,
     result: player::UseItemResult,
 ) -> bool {
@@ -3505,6 +3566,7 @@ async fn emit_use_item(
                     return true;
                 }
             }
+            diffuse_block_changes(registry, world, actor, &response.changed);
             write_packet(
                 stream,
                 framing,
@@ -3531,13 +3593,15 @@ async fn follow_player(
     if !session.view.chunk_changed() {
         return false;
     }
-    let closed = update_chunks(stream, framing, state, &mut session.view, session.world).await;
-    if !closed {
-        session
-            .registry
-            .update_sent_chunks(session.uuid, &session.view.sent);
-    }
-    closed
+    update_chunks(
+        stream,
+        framing,
+        state,
+        &mut session.view,
+        session.world,
+        Some((&*session.registry, session.uuid)),
+    )
+    .await
 }
 
 async fn write_packet(
