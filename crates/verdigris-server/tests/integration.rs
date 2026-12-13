@@ -4931,3 +4931,280 @@ async fn t10_close_empty_window_is_silent() {
         "fermeture d'une fenêtre vide: aucune trame"
     );
 }
+
+fn shortcut_pos() -> BlockPos {
+    BlockPos { x: 0, y: 0, z: 0 }
+}
+
+async fn expect_silence(client: &mut TcpStream, buf: &mut Vec<u8>, label: &str) {
+    let quiet = try_read_compressed_frame(client, buf, Duration::from_millis(200)).await;
+    assert!(quiet.is_none(), "{label}");
+}
+
+async fn read_set_slot(
+    client: &mut TcpStream,
+    buf: &mut Vec<u8>,
+) -> (i32, i16, Option<(i32, i32)>) {
+    let (id, body) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(id, 0x14, "container_set_slot attendu");
+    read_container_set_slot(&body)
+}
+
+#[tokio::test]
+async fn t11_keyboard_drops_are_silent_and_empty_the_selection() {
+    let (mut client, mut buf, _dirt) = survival_player_with_dirt("Alice").await;
+
+    client
+        .write_all(&compressed_player_action_frame(5, shortcut_pos(), 1, 0))
+        .await
+        .unwrap();
+    expect_silence(&mut client, &mut buf, "Q muet").await;
+
+    client
+        .write_all(&compressed_player_action_frame(4, shortcut_pos(), 1, 0))
+        .await
+        .unwrap();
+    expect_silence(&mut client, &mut buf, "Ctrl+Q muet").await;
+
+    client
+        .write_all(&compressed_container_click_frame(
+            0,
+            99,
+            36,
+            0,
+            0,
+            &[],
+            None,
+        ))
+        .await
+        .unwrap();
+    let (id, body) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(id, 0x12, "resynchronisation par set_content");
+    let (window, state_id, items, carried) = read_container_content(&body);
+    assert_eq!(window, 0);
+    assert_eq!(state_id, 3, "state tiré après join(1) et give(2)");
+    assert!(
+        items.iter().all(Option::is_none),
+        "inventaire vidé par les jets"
+    );
+    assert_eq!(carried, None);
+}
+
+#[tokio::test]
+async fn t12_offhand_swap_orders_and_states() {
+    let addr = spawn_server().await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play(&mut client, &mut buf).await;
+    consume_empty_world(&mut client, &mut buf).await;
+
+    let dirt = item_id_of_name("minecraft:dirt").unwrap();
+    let stone = item_id_of_name("minecraft:stone").unwrap();
+
+    client
+        .write_all(&compressed_set_creative_mode_slot_frame(36, dirt, 10))
+        .await
+        .unwrap();
+    client
+        .write_all(&compressed_player_action_frame(7, shortcut_pos(), 1, 0))
+        .await
+        .unwrap();
+    assert_eq!(read_set_slot(&mut client, &mut buf).await, (2, 36, None));
+    assert_eq!(
+        read_set_slot(&mut client, &mut buf).await,
+        (3, 45, Some((dirt, 10)))
+    );
+
+    client
+        .write_all(&compressed_container_click_frame(0, 3, 10, 0, 0, &[], None))
+        .await
+        .unwrap();
+    expect_silence(&mut client, &mut buf, "clic bien prédit muet").await;
+
+    client
+        .write_all(&compressed_set_creative_mode_slot_frame(36, dirt, 10))
+        .await
+        .unwrap();
+    client
+        .write_all(&compressed_player_action_frame(7, shortcut_pos(), 1, 0))
+        .await
+        .unwrap();
+    expect_silence(&mut client, &mut buf, "contenus identiques: aucun échange").await;
+
+    client
+        .write_all(&compressed_set_creative_mode_slot_frame(36, stone, 5))
+        .await
+        .unwrap();
+    client
+        .write_all(&compressed_player_action_frame(7, shortcut_pos(), 0, -1))
+        .await
+        .unwrap();
+    assert_eq!(
+        read_set_slot(&mut client, &mut buf).await,
+        (4, 36, Some((dirt, 10)))
+    );
+    assert_eq!(
+        read_set_slot(&mut client, &mut buf).await,
+        (5, 45, Some((stone, 5)))
+    );
+    expect_silence(
+        &mut client,
+        &mut buf,
+        "séquence négative: connexion ouverte",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn t13_neighbour_actions_and_spectator_are_silent() {
+    let addr = spawn_server_with_permission(4).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play_named(&mut client, &mut buf, "Alice").await;
+    consume_empty_world(&mut client, &mut buf).await;
+
+    for action in [6, 8] {
+        client
+            .write_all(&compressed_player_action_frame(
+                action,
+                shortcut_pos(),
+                1,
+                0,
+            ))
+            .await
+            .unwrap();
+    }
+    expect_silence(&mut client, &mut buf, "actions voisines muettes").await;
+
+    client
+        .write_all(&compressed_command_frame("gamemode spectator"))
+        .await
+        .unwrap();
+    let _ = read_skipping_until_id(&mut client, &mut buf, 0x7C).await;
+    for action in [4, 5, 7] {
+        client
+            .write_all(&compressed_player_action_frame(
+                action,
+                shortcut_pos(),
+                1,
+                0,
+            ))
+            .await
+            .unwrap();
+    }
+    expect_silence(&mut client, &mut buf, "spectateur: raccourcis muets").await;
+
+    client
+        .write_all(&compressed_command_frame("gamemode survival"))
+        .await
+        .unwrap();
+    let _ = read_skipping_until_id(&mut client, &mut buf, 0x7C).await;
+    client
+        .write_all(&compressed_container_click_frame(0, 1, 10, 0, 0, &[], None))
+        .await
+        .unwrap();
+    expect_silence(
+        &mut client,
+        &mut buf,
+        "retour survie: clic bien prédit muet",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn t14_creative_slot_writes_and_rejections() {
+    let addr = spawn_server_with_permission(4).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play_named(&mut client, &mut buf, "Alice").await;
+    consume_empty_world(&mut client, &mut buf).await;
+
+    let stone = item_id_of_name("minecraft:stone").unwrap();
+    let helmet = item_id_of_name("minecraft:diamond_helmet").unwrap();
+    let pearl = item_id_of_name("minecraft:ender_pearl").unwrap();
+
+    for frame in [
+        compressed_set_creative_mode_slot_frame(1, stone, 1),
+        compressed_set_creative_mode_slot_frame(5, helmet, 1),
+        compressed_set_creative_mode_slot_frame(37, pearl, 16),
+        compressed_set_creative_mode_slot_frame(45, stone, 64),
+        compressed_set_creative_mode_slot_frame(0, stone, 1),
+        compressed_set_creative_mode_slot_frame(46, stone, 1),
+        compressed_set_creative_mode_slot_frame(37, pearl, 17),
+        compressed_set_creative_mode_slot_frame(-1, stone, 64),
+    ] {
+        client.write_all(&frame).await.unwrap();
+    }
+    client
+        .write_all(&compressed_container_click_frame(0, 1, 20, 0, 0, &[], None))
+        .await
+        .unwrap();
+    expect_silence(
+        &mut client,
+        &mut buf,
+        "cases créatives et clic prédit muets",
+    )
+    .await;
+
+    client
+        .write_all(&compressed_container_click_frame(
+            0,
+            99,
+            20,
+            0,
+            0,
+            &[],
+            None,
+        ))
+        .await
+        .unwrap();
+    let (id, body) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(id, 0x12);
+    let (window, state_id, items, carried) = read_container_content(&body);
+    assert_eq!(window, 0);
+    assert_eq!(state_id, 2);
+    assert_eq!(items[1], Some((stone, 1)));
+    assert_eq!(items[5], Some((helmet, 1)));
+    assert_eq!(items[37], Some((pearl, 16)), "pile invalide 17 ignorée");
+    assert_eq!(items[45], Some((stone, 64)));
+    assert_eq!(
+        items.iter().filter(|cell| cell.is_some()).count(),
+        4,
+        "seules les quatre cases valides sont écrites"
+    );
+    assert_eq!(carried, None);
+
+    client
+        .write_all(&compressed_command_frame("gamemode survival"))
+        .await
+        .unwrap();
+    let _ = read_skipping_until_id(&mut client, &mut buf, 0x7C).await;
+    client
+        .write_all(&compressed_set_creative_mode_slot_frame(9, stone, 1))
+        .await
+        .unwrap();
+    expect_silence(&mut client, &mut buf, "hors créatif: case créative muette").await;
+
+    client
+        .write_all(&compressed_container_click_frame(
+            0,
+            99,
+            20,
+            0,
+            0,
+            &[],
+            None,
+        ))
+        .await
+        .unwrap();
+    let (id, body) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(id, 0x12);
+    let (_window, state_id, items, carried) = read_container_content(&body);
+    assert_eq!(state_id, 3);
+    assert_eq!(items[1], Some((stone, 1)));
+    assert_eq!(items[5], Some((helmet, 1)));
+    assert_eq!(items[37], Some((pearl, 16)));
+    assert_eq!(items[45], Some((stone, 64)));
+    assert_eq!(items.iter().filter(|cell| cell.is_some()).count(), 4);
+    assert_eq!(carried, None);
+}

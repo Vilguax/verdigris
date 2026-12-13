@@ -84,6 +84,13 @@ fn stack_of(slot: Option<ItemSlot>) -> ItemStack {
     }
 }
 
+fn slot_of(stack: ItemStack) -> Option<ItemSlot> {
+    match stack {
+        ItemStack::Empty => None,
+        ItemStack::Item { item, count } => Some(ItemSlot { item, count }),
+    }
+}
+
 impl PlayerState {
     pub(crate) fn window_slot(&self, index: i16) -> ItemStack {
         stack_of(self.window_get(index))
@@ -121,6 +128,42 @@ impl PlayerState {
             45 => self.menu.offhand = val,
             _ => {}
         }
+    }
+
+    pub(crate) fn set_window_slot(&mut self, case: i16, stack: ItemStack) {
+        self.window_set(case, slot_of(stack));
+    }
+
+    pub(crate) fn take_from_main(&mut self, all: bool) -> ItemStack {
+        let selected = self.inventory.selected;
+        let Some(current) = self.inventory.slots[selected] else {
+            return ItemStack::Empty;
+        };
+        if all {
+            self.inventory.slots[selected] = None;
+            ItemStack::Item {
+                item: current.item,
+                count: current.count,
+            }
+        } else {
+            let left = current.count - 1;
+            self.inventory.slots[selected] = (left > 0).then_some(ItemSlot {
+                item: current.item,
+                count: left,
+            });
+            ItemStack::Item {
+                item: current.item,
+                count: 1,
+            }
+        }
+    }
+
+    pub(crate) fn swap_main_offhand(&mut self) -> (ItemStack, ItemStack) {
+        let selected = self.inventory.selected;
+        let before_main = stack_of(self.inventory.slots[selected]);
+        let before_offhand = stack_of(self.menu.offhand);
+        std::mem::swap(&mut self.inventory.slots[selected], &mut self.menu.offhand);
+        (before_main, before_offhand)
     }
 
     fn inv_get(&self, index: usize) -> Option<ItemSlot> {

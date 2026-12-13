@@ -317,15 +317,45 @@ cases 1 à 4), un `container_set_slot` vide pour chaque case de `1..=4` vidée, 
 vide si le curseur a changé. Écart assumé avec vanilla : aucun `container_set_slot` redondant n'est
 envoyé pour les cases 9 à 45, déjà couvertes par les `set_player_inventory` ; la case 0 est exclue.
 
+### Raccourcis clavier et case créative (D2 à D5, D9)
+
+Le paquet 0x29 (Player Action) porte aussi trois raccourcis d'inventaire, interceptés avant
+`handle_player_action` sans lire position, face ni séquence (une séquence négative ne déconnecte donc
+pas sur ces actions) :
+
+1. Action 4 (Ctrl+Q) jette toute la pile sélectionnée, action 5 (Q) en jette une unité. La case
+   sélectionnée est vidée d'autant, aucune trame ne part : le client prédit déjà le retrait, seule la
+   perte est journalisée. Case vide ou mode spectateur : rien.
+2. Action 7 échange la case sélectionnée (`36 + case active`) et la main secondaire (case 45). Si les
+   deux contenus sont égaux (deux vides ou deux piles identiques), rien ne part et le compteur ne
+   bouge pas. Sinon l'échange produit deux `container_set_slot` ordonnés, case sélectionnée puis case
+   45, chacun à un state consécutif tiré de `next_container_state_id`. Jamais de perte.
+
+Le paquet 0x39 (Set Creative Mode Slot) passe par la même logique que les raccourcis. Hors créatif il
+est ignoré. En créatif une pile est valide si elle est vide ou si sa quantité tient dans la taille
+maximale de l'objet (objet inconnu : taille 0, donc refusée ; une quantité nulle ou négative arrive
+déjà comme pile vide au décodage). Une case `1..=45` valide est écrite sans contrôle de type ni de
+taille (9 à 44 par la réserve, 1 à 8 et 45 par la fenêtre), sans trame ni state. Une case négative
+avec une pile valide non vide jette cette pile (perte journalisée), l'inventaire restant intact. La
+case 0, les cases `>= 46` et les piles invalides ne font rien.
+
+Ces trois chemins sont muets côté client parce qu'il les prédit lui-même (D9). Un clic correctement
+prédit au state courant qui suit un raccourci ne produit donc aucune trame et ne touche ni le curseur
+ni un glisser en cours ; l'échange de main secondaire est déjà corrigé par ses deux
+`container_set_slot`.
+
 ### Pertes journalisées (US6)
 
-Toute pile de `dropped` (THROW, clic `-999`, débordement de SWAP en Survie, surplus à la fermeture)
-est journalisée par une ligne de niveau info nommant le joueur, l'objet, la quantité et la cause
-(type de clic ou fermeture). Rien d'autre : aucune entité objet au sol, aucun paquet objet, aucun
-message de chat. Cette règle sera retirée quand `VerdigrisEntiteObjet` fera tomber les objets.
+Toute pile de `dropped` (THROW, clic `-999`, débordement de SWAP en Survie, surplus à la fermeture),
+tout jet clavier Q et Ctrl+Q, et tout jet d'une case créative négative sont journalisés par une ligne
+de niveau info nommant le joueur, l'objet, la quantité et la cause. Rien d'autre : aucune entité objet
+au sol, aucun paquet objet, aucun message de chat. Cette règle sera retirée quand
+`VerdigrisEntiteObjet` fera tomber les objets.
 
 ### Écarts assumés
 
 Comme pour le moteur (D11, D12, D14), la case 0 n'est jamais poussée, les métadonnées d'objet ne sont
 pas comparées, et la pose de blocs en Survie consomme l'objet sans émettre de `container_set_slot`
-(le client prédit déjà la décrémentation).
+(le client prédit déjà la décrémentation). Les raccourcis de jet n'animent pas le bras, ne limitent
+pas le débit, et une case créative portant un objet inconnu est ignorée là où vanilla coupe la
+connexion.

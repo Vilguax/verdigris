@@ -2915,6 +2915,29 @@ async fn emit_slot_updates(
     false
 }
 
+async fn emit_slot_writes(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    writes: &[SlotWrite],
+) -> bool {
+    for write in writes {
+        if write_packet(
+            stream,
+            framing,
+            state,
+            play_cb::CONTAINER_SET_SLOT,
+            &container_set_slot_payload(0, write.state, write.case, write.stack),
+        )
+        .await
+        .is_err()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ClickFrame {
     Slot {
@@ -2952,12 +2975,92 @@ enum CloseFrame {
 enum Cause {
     Click(ClickType),
     Close,
+    KeyboardDrop,
+    CreativeDrop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Loss {
     stack: ItemStack,
     cause: Cause,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SlotWrite {
+    state: i32,
+    case: i16,
+    stack: ItemStack,
+}
+
+impl PlayerState {
+    fn drop_selected(&mut self, all: bool) -> Vec<Loss> {
+        if self.mode == GameMode::Spectator {
+            return Vec::new();
+        }
+        match self.take_from_main(all) {
+            ItemStack::Empty => Vec::new(),
+            stack => vec![Loss {
+                stack,
+                cause: Cause::KeyboardDrop,
+            }],
+        }
+    }
+
+    fn swap_offhand(&mut self) -> Vec<SlotWrite> {
+        if self.mode == GameMode::Spectator {
+            return Vec::new();
+        }
+        let case_main = 36 + self.inventory.selected as i16;
+        if self.window_slot(case_main) == self.window_slot(45) {
+            return Vec::new();
+        }
+        self.swap_main_offhand();
+        let state_main = self.next_container_state_id();
+        let main = SlotWrite {
+            state: state_main,
+            case: case_main,
+            stack: self.window_slot(case_main),
+        };
+        let state_offhand = self.next_container_state_id();
+        let offhand = SlotWrite {
+            state: state_offhand,
+            case: 45,
+            stack: self.window_slot(45),
+        };
+        vec![main, offhand]
+    }
+
+    fn apply_creative_slot(&mut self, case: i16, stack: ItemStack) -> Vec<Loss> {
+        if self.mode != GameMode::Creative {
+            return Vec::new();
+        }
+        let valid = match stack {
+            ItemStack::Empty => true,
+            ItemStack::Item { item, count } => count <= max_stack_size(item) as i32,
+        };
+        if !valid {
+            return Vec::new();
+        }
+        if (1..=45).contains(&case) {
+            if (9..=44).contains(&case) {
+                self.inventory
+                    .set_creative_slot(GameMode::Creative, case, stack);
+            } else {
+                self.set_window_slot(case, stack);
+            }
+            return Vec::new();
+        }
+        if case < 0 {
+            return match stack {
+                ItemStack::Empty => Vec::new(),
+                stack => vec![Loss {
+                    stack,
+                    cause: Cause::CreativeDrop,
+                }],
+            };
+        }
+        Vec::new()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -3590,19 +3693,32 @@ async fn handle_play_packet(
             }
             false
         }
-        Serverbound::PlayPlayerAction(action) => {
-            let result = session.player.handle_player_action(session.world, action);
-            emit_interaction(
-                stream,
-                framing,
-                state,
-                session.world,
-                &session.registry,
-                session.uuid,
-                result,
-            )
-            .await
-        }
+        Serverbound::PlayPlayerAction(action) => match action.action {
+            4 | 5 => {
+                let losses = session.player.drop_selected(action.action == 4);
+                for loss in &losses {
+                    log_inventory_loss(&session.player.name, loss);
+                }
+                false
+            }
+            7 => {
+                let writes = session.player.swap_offhand();
+                emit_slot_writes(stream, framing, state, &writes).await
+            }
+            _ => {
+                let result = session.player.handle_player_action(session.world, action);
+                emit_interaction(
+                    stream,
+                    framing,
+                    state,
+                    session.world,
+                    &session.registry,
+                    session.uuid,
+                    result,
+                )
+                .await
+            }
+        },
         Serverbound::PlayUseItemOn(use_item_on) => {
             let hand = use_item_on.hand;
             let result = session
@@ -3644,11 +3760,10 @@ async fn handle_play_packet(
             false
         }
         Serverbound::PlaySetCreativeModeSlot(set) => {
-            let mode = session.player.mode;
-            session
-                .player
-                .inventory
-                .set_creative_slot(mode, set.slot, set.stack);
+            let losses = session.player.apply_creative_slot(set.slot, set.stack);
+            for loss in &losses {
+                log_inventory_loss(&session.player.name, loss);
+            }
             debug!(slot = set.slot, "case créative mise à jour");
             false
         }
@@ -4179,7 +4294,10 @@ mod tests {
 
     mod inventory_sync {
         use crate::player::{Inventory, ItemSlot, SPAWN};
-        use crate::{Cause, ClickFrame, CloseFrame, PlayerState, click_response, close_response};
+        use crate::{
+            Cause, ClickFrame, CloseFrame, Loss, PlayerState, SlotWrite, click_response,
+            close_response,
+        };
         use verdigris_protocol::{
             ClickType, ContainerClick, GameMode, HashedStack, ItemStack, item_id_of_name,
         };
@@ -4234,6 +4352,270 @@ mod tests {
                 changed_slots: changed,
                 carried,
             }
+        }
+
+        fn pearl() -> i32 {
+            id("minecraft:ender_pearl")
+        }
+
+        #[test]
+        fn u1_keyboard_drop_removes_and_reports() {
+            let mut p = player(GameMode::Survival);
+            p.inventory.slots[0] = cell(dirt(), 64);
+            assert_eq!(
+                p.drop_selected(false),
+                vec![Loss {
+                    stack: stack(dirt(), 1),
+                    cause: Cause::KeyboardDrop,
+                }]
+            );
+            assert_eq!(p.inventory.slots[0], cell(dirt(), 63));
+            assert_eq!(
+                p.drop_selected(true),
+                vec![Loss {
+                    stack: stack(dirt(), 63),
+                    cause: Cause::KeyboardDrop,
+                }]
+            );
+            assert_eq!(p.inventory.slots[0], None);
+            p.inventory.slots[0] = cell(dirt(), 1);
+            assert_eq!(
+                p.drop_selected(false),
+                vec![Loss {
+                    stack: stack(dirt(), 1),
+                    cause: Cause::KeyboardDrop,
+                }]
+            );
+            assert_eq!(p.inventory.slots[0], None);
+            assert!(p.drop_selected(false).is_empty());
+            assert!(p.drop_selected(true).is_empty());
+            assert_eq!(p.container_state_id, 0);
+
+            let mut third = player(GameMode::Survival);
+            third.inventory.selected = 3;
+            third.inventory.slots[3] = cell(stone(), 5);
+            assert_eq!(
+                third.drop_selected(true),
+                vec![Loss {
+                    stack: stack(stone(), 5),
+                    cause: Cause::KeyboardDrop,
+                }]
+            );
+            assert_eq!(third.inventory.slots[3], None);
+        }
+
+        #[test]
+        fn u2_modes_mirror_survival_except_spectator() {
+            for mode in [GameMode::Creative, GameMode::Adventure] {
+                let mut p = player(mode);
+                p.inventory.slots[0] = cell(dirt(), 2);
+                assert_eq!(
+                    p.drop_selected(false),
+                    vec![Loss {
+                        stack: stack(dirt(), 1),
+                        cause: Cause::KeyboardDrop,
+                    }]
+                );
+                assert_eq!(p.inventory.slots[0], cell(dirt(), 1));
+
+                let mut q = player(mode);
+                q.inventory.slots[0] = cell(dirt(), 3);
+                assert_eq!(q.swap_offhand().len(), 2);
+                assert_eq!(q.menu.offhand, cell(dirt(), 3));
+                assert_eq!(q.inventory.slots[0], None);
+            }
+
+            let mut spec = player(GameMode::Spectator);
+            spec.inventory.slots[0] = cell(dirt(), 5);
+            spec.menu.offhand = cell(stone(), 1);
+            assert!(spec.drop_selected(false).is_empty());
+            assert!(spec.drop_selected(true).is_empty());
+            assert!(spec.swap_offhand().is_empty());
+            assert_eq!(spec.inventory.slots[0], cell(dirt(), 5));
+            assert_eq!(spec.menu.offhand, cell(stone(), 1));
+            assert_eq!(spec.container_state_id, 0);
+        }
+
+        #[test]
+        fn u3_swap_offhand_cases() {
+            let mut a = player(GameMode::Survival);
+            assert!(a.swap_offhand().is_empty());
+            assert_eq!(a.container_state_id, 0);
+
+            let mut b = player(GameMode::Survival);
+            b.inventory.selected = 2;
+            b.menu.offhand = cell(pearl(), 16);
+            b.container_state_id = 45;
+            assert_eq!(
+                b.swap_offhand(),
+                vec![
+                    SlotWrite {
+                        state: 46,
+                        case: 38,
+                        stack: stack(pearl(), 16),
+                    },
+                    SlotWrite {
+                        state: 47,
+                        case: 45,
+                        stack: ItemStack::Empty,
+                    },
+                ]
+            );
+            assert_eq!(b.inventory.slots[2], cell(pearl(), 16));
+            assert_eq!(b.menu.offhand, None);
+
+            let mut c = player(GameMode::Survival);
+            c.inventory.slots[0] = cell(dirt(), 10);
+            assert_eq!(
+                c.swap_offhand(),
+                vec![
+                    SlotWrite {
+                        state: 1,
+                        case: 36,
+                        stack: ItemStack::Empty,
+                    },
+                    SlotWrite {
+                        state: 2,
+                        case: 45,
+                        stack: stack(dirt(), 10),
+                    },
+                ]
+            );
+
+            let mut d = player(GameMode::Survival);
+            d.inventory.slots[0] = cell(dirt(), 10);
+            d.menu.offhand = cell(stone(), 3);
+            assert_eq!(
+                d.swap_offhand(),
+                vec![
+                    SlotWrite {
+                        state: 1,
+                        case: 36,
+                        stack: stack(stone(), 3),
+                    },
+                    SlotWrite {
+                        state: 2,
+                        case: 45,
+                        stack: stack(dirt(), 10),
+                    },
+                ]
+            );
+            assert_eq!(d.inventory.slots[0], cell(stone(), 3));
+            assert_eq!(d.menu.offhand, cell(dirt(), 10));
+
+            let mut e = player(GameMode::Survival);
+            e.inventory.slots[0] = cell(dirt(), 10);
+            e.menu.offhand = cell(dirt(), 10);
+            assert!(e.swap_offhand().is_empty());
+            assert_eq!(e.container_state_id, 0);
+
+            let mut f = player(GameMode::Survival);
+            f.inventory.slots[0] = cell(dirt(), 10);
+            f.menu.offhand = cell(dirt(), 5);
+            assert_eq!(f.swap_offhand().len(), 2);
+            assert_eq!(f.inventory.slots[0], cell(dirt(), 5));
+            assert_eq!(f.menu.offhand, cell(dirt(), 10));
+
+            let mut g = player(GameMode::Survival);
+            g.inventory.slots[0] = cell(dirt(), 1);
+            g.container_state_id = 32767;
+            let writes = g.swap_offhand();
+            assert_eq!(writes[0].state, 0);
+            assert_eq!(writes[1].state, 1);
+
+            let mut cur = player(GameMode::Survival);
+            cur.inventory.slots[0] = cell(dirt(), 1);
+            cur.menu.cursor = cell(stone(), 7);
+            let _ = cur.swap_offhand();
+            assert_eq!(cur.menu.cursor, cell(stone(), 7));
+        }
+
+        #[test]
+        fn u4_well_predicted_click_is_silent_after_shortcuts() {
+            let mut p = player(GameMode::Survival);
+            p.inventory.slots[0] = cell(dirt(), 10);
+            let _ = p.drop_selected(false);
+            let packet = click(
+                0,
+                36,
+                0,
+                ClickType::Pickup,
+                vec![(36, HashedStack::Empty)],
+                hashed(dirt(), 9),
+            );
+            assert!(click_response(&mut p, &packet).frames.is_empty());
+
+            let mut q = player(GameMode::Survival);
+            q.inventory.slots[0] = cell(dirt(), 5);
+            let _ = q.swap_offhand();
+            let current = q.container_state_id;
+            let packet = click(
+                current,
+                45,
+                0,
+                ClickType::Pickup,
+                vec![(45, HashedStack::Empty)],
+                hashed(dirt(), 5),
+            );
+            assert!(click_response(&mut q, &packet).frames.is_empty());
+        }
+
+        #[test]
+        fn u5_creative_slot_writes_accepted_cases() {
+            let mut p = player(GameMode::Creative);
+            for case in [1i16, 5, 8, 9, 44, 45, 36] {
+                assert!(
+                    p.apply_creative_slot(case, stack(dirt(), 1)).is_empty(),
+                    "case {case}"
+                );
+                assert_eq!(p.window_slot(case), stack(dirt(), 1), "case {case}");
+            }
+            assert!(p.apply_creative_slot(9, ItemStack::Empty).is_empty());
+            assert_eq!(p.window_slot(9), ItemStack::Empty);
+            assert_eq!(p.container_state_id, 0);
+        }
+
+        #[test]
+        fn u6_creative_slot_rejections() {
+            for mode in [GameMode::Survival, GameMode::Adventure, GameMode::Spectator] {
+                let mut p = player(mode);
+                assert!(p.apply_creative_slot(9, stack(dirt(), 1)).is_empty());
+                assert!(p.apply_creative_slot(-1, stack(dirt(), 1)).is_empty());
+                assert_eq!(p.window_slot(9), ItemStack::Empty);
+            }
+            let mut c = player(GameMode::Creative);
+            for case in [0i16, 46, 100] {
+                assert!(c.apply_creative_slot(case, stack(dirt(), 1)).is_empty());
+            }
+            for s in 0i16..46 {
+                assert_eq!(c.window_slot(s), ItemStack::Empty, "case {s}");
+            }
+            assert_eq!(c.container_state_id, 0);
+        }
+
+        #[test]
+        fn u7_creative_negative_case_drops_valid_stack() {
+            let mut p = player(GameMode::Creative);
+            assert_eq!(
+                p.apply_creative_slot(-1, stack(dirt(), 64)),
+                vec![Loss {
+                    stack: stack(dirt(), 64),
+                    cause: Cause::CreativeDrop,
+                }]
+            );
+            assert_eq!(
+                p.apply_creative_slot(-999, stack(dirt(), 1)),
+                vec![Loss {
+                    stack: stack(dirt(), 1),
+                    cause: Cause::CreativeDrop,
+                }]
+            );
+            assert!(p.apply_creative_slot(-1, ItemStack::Empty).is_empty());
+            assert!(p.apply_creative_slot(-1, stack(pearl(), 17)).is_empty());
+            for s in 0i16..46 {
+                assert_eq!(p.window_slot(s), ItemStack::Empty, "case {s}");
+            }
+            assert_eq!(p.container_state_id, 0);
         }
 
         #[test]
