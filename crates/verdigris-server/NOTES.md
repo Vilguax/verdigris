@@ -234,9 +234,9 @@ du sort de ces piles (entité objet au sol absente, comme pour `give`).
 
 ### Modes de jeu
 
-Seuls le débordement de SWAP et le CLONE lisent le mode. Aventure et Spectateur sont traités comme
-Survie. CLONE n'agit qu'en Créatif, curseur vide, et remplit le curseur d'une pile pleine sans
-toucher la case. QuickCraft et PickupAll sont inertes : sortie vide, curseur inchangé.
+Le débordement de SWAP, le CLONE et le glisser à la molette lisent le mode. Aventure et Spectateur
+sont traités comme Survie. CLONE n'agit qu'en Créatif, curseur vide, et remplit le curseur d'une pile
+pleine sans toucher la case. Le glisser à la molette n'agit lui aussi qu'en Créatif.
 
 ### Écart avec `give` et égalité d'objets
 
@@ -244,3 +244,35 @@ toucher la case. QuickCraft et PickupAll sont inertes : sortie vide, curseur inc
 surplus via `dropped` plutôt que de le perdre, mais les deux partagent le même stockage et les mêmes
 tailles de pile issues de `blocks.json`. Faute de composants d'objet, deux piles sont du même objet
 si leur identifiant d'objet est égal ; les métadonnées ne sont pas comparées.
+
+### Glisser et double-clic
+
+Le QuickCraft est le glisser : le client envoie une suite de clics dont le bouton encode deux champs.
+`header = button & 3` donne l'étape (0 début, 1 ajout de case, 2 fin) et `type = (button >> 2) & 3`
+le mode de répartition (0 réparti, 1 une unité par case, 2 remplissage complet). Les codes client sont
+donc 0, 1, 2 pour le bouton gauche, 4, 5, 6 pour le droit, 8, 9, 10 pour la molette.
+
+L'état du glisser vit dans un champ privé de `MenuSlots` : actif ou non, type en cours, liste ordonnée
+sans doublon des cases retenues. Il naît au repos, n'est jamais exposé ni persisté et n'est pas touché
+à la fermeture de la fenêtre. Déroulé :
+
+- Début (header 0) : valide seulement si aucun glisser n'est en cours. Le type 2 n'est accepté qu'en
+  Créatif ; le type 3 ne l'est jamais. La case du clic est ignorée. Un type refusé remet au repos.
+- Ajout (header 1) : la case rejoint l'ensemble si elle est dans `0..=45`, vide ou du même objet que le
+  curseur, compatible avec l'emplacement, pas déjà présente, et que le curseur peut encore alimenter
+  une case de plus (toujours vrai au type 2). Une case hors fenêtre est ignorée sans interrompre le
+  glisser ; là où vanilla lèverait une exception, le moteur la laisse simplement de côté. Les bits de
+  type du clic d'ajout ne sont pas relus.
+- Fin (header 2) : répartition puis retour au repos dans tous les cas. Aucune case retenue ne fait
+  rien ; une seule case délègue au clic simple selon le type (le type 2 n'y fait donc rien) ; deux cases
+  ou plus reçoivent chacune la part du type (`curseur / n`, `1`, ou la capacité pleine), bornée par la
+  capacité de l'emplacement, le curseur restant figé pendant la boucle avant de recevoir le reste. Une
+  case devenue incompatible au recontrôle est sautée mais compte toujours dans `n`.
+
+Tout autre clic reçu pendant qu'un glisser est actif l'annule et n'a aucun autre effet ; le clic
+suivant agit normalement.
+
+Le PickupAll est le double-clic : curseur plein, case du clic vide, il rassemble les piles du même
+objet en deux passes selon le sens du bouton (`0..=45` au bouton gauche, à rebours sinon, tout autre
+bouton comptant comme un sens inverse). La première passe ignore les piles déjà pleines, la seconde les
+prend aussi, sans jamais dépasser la taille maximale. Le comportement est identique dans tous les modes.

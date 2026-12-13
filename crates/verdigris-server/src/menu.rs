@@ -5,11 +5,19 @@ use crate::player::{ItemSlot, PlayerState};
 pub type DroppedStack = ItemSlot;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Drag {
+    active: bool,
+    kind: i8,
+    slots: Vec<i16>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MenuSlots {
     pub crafting: [Option<ItemSlot>; 4],
     pub armor: [Option<ItemSlot>; 4],
     pub offhand: Option<ItemSlot>,
     pub cursor: Option<ItemSlot>,
+    drag: Drag,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,6 +216,14 @@ impl PlayerState {
     }
 
     pub fn container_click(&mut self, slot: i16, button: i8, mode: ClickType) -> ClickOutcome {
+        if self.menu.drag.active && mode != ClickType::QuickCraft {
+            self.menu.drag = Drag::default();
+            return ClickOutcome {
+                changed: Vec::new(),
+                cursor_changed: false,
+                dropped: Vec::new(),
+            };
+        }
         let before = self.menu_snapshot();
         let mut dropped = Vec::new();
         match mode {
@@ -216,7 +232,8 @@ impl PlayerState {
             ClickType::Swap => self.menu_swap(slot, button, &mut dropped),
             ClickType::Clone => self.menu_clone(slot),
             ClickType::Throw => self.menu_throw(slot, button, &mut dropped),
-            ClickType::QuickCraft | ClickType::PickupAll => {}
+            ClickType::QuickCraft => self.menu_quick_craft(slot, button, &mut dropped),
+            ClickType::PickupAll => self.menu_pickup_all(slot, button),
         }
         self.menu_normalize();
         let (changed, cursor_changed) = self.menu_diff(&before);
@@ -575,6 +592,148 @@ impl PlayerState {
                 self.window_set(slot, None);
             }
         }
+    }
+
+    fn menu_quick_craft(&mut self, slot: i16, button: i8, dropped: &mut Vec<DroppedStack>) {
+        let header = button & 3;
+        let kind = (button >> 2) & 3;
+        let active = self.menu.drag.active;
+        let valid = (!active && header == 0) || (active && (header == 1 || header == 2));
+        if !valid {
+            self.menu.drag = Drag::default();
+            return;
+        }
+        let Some(cursor) = self.menu.cursor else {
+            self.menu.drag = Drag::default();
+            return;
+        };
+        match header {
+            0 => {
+                let type_valid =
+                    kind == 0 || kind == 1 || (kind == 2 && self.mode == GameMode::Creative);
+                if type_valid {
+                    self.menu.drag.active = true;
+                    self.menu.drag.kind = kind;
+                    self.menu.drag.slots = Vec::new();
+                } else {
+                    self.menu.drag = Drag::default();
+                }
+            }
+            1 => {
+                if (0..=45).contains(&slot) {
+                    let cell_ok = match self.window_get(slot) {
+                        None => true,
+                        Some(c) => same_item(c, cursor),
+                    };
+                    let drag_kind = self.menu.drag.kind;
+                    let count_ok =
+                        drag_kind == 2 || cursor.count > self.menu.drag.slots.len() as i32;
+                    if cell_ok
+                        && slot_accepts(slot, cursor.item)
+                        && count_ok
+                        && !self.menu.drag.slots.contains(&slot)
+                    {
+                        self.menu.drag.slots.push(slot);
+                    }
+                }
+            }
+            _ => {
+                let kind = self.menu.drag.kind;
+                let slots = std::mem::take(&mut self.menu.drag.slots);
+                self.menu.drag = Drag::default();
+                match slots.len() {
+                    0 => {}
+                    1 => self.menu_pickup(slots[0], kind, dropped),
+                    n => {
+                        let item = cursor.item;
+                        let part = match kind {
+                            1 => 1,
+                            2 => max_stack_size(item) as i32,
+                            _ => cursor.count / n as i32,
+                        };
+                        let mut reste = cursor.count;
+                        for &k in &slots {
+                            let existant = match self.window_get(k) {
+                                None => 0,
+                                Some(c) if same_item(c, cursor) => c.count,
+                                Some(_) => continue,
+                            };
+                            if !slot_accepts(k, item) {
+                                continue;
+                            }
+                            if !(kind == 2 || cursor.count >= n as i32) {
+                                continue;
+                            }
+                            let nouveau = (part + existant).min(slot_cap(k, item));
+                            if nouveau <= existant {
+                                continue;
+                            }
+                            self.window_set(
+                                k,
+                                Some(ItemSlot {
+                                    item,
+                                    count: nouveau,
+                                }),
+                            );
+                            reste -= nouveau - existant;
+                        }
+                        self.menu.cursor = Some(ItemSlot { item, count: reste });
+                    }
+                }
+            }
+        }
+    }
+
+    fn menu_pickup_all(&mut self, slot: i16, button: i8) {
+        if !(0..=45).contains(&slot) {
+            return;
+        }
+        let Some(cursor) = self.menu.cursor else {
+            return;
+        };
+        if self.window_get(slot).is_some() {
+            return;
+        }
+        let item = cursor.item;
+        let max = max_stack_size(item) as i32;
+        let order: Vec<i16> = if button == 0 {
+            (0i16..=45).collect()
+        } else {
+            (0i16..=45).rev().collect()
+        };
+        let mut count = cursor.count;
+        for pass in 0..2 {
+            for &k in &order {
+                if count >= max {
+                    break;
+                }
+                if k == 0 {
+                    continue;
+                }
+                let Some(cell) = self.window_get(k) else {
+                    continue;
+                };
+                if cell.item != item {
+                    continue;
+                }
+                if pass == 0 && cell.count >= max {
+                    continue;
+                }
+                let prise = cell.count.min(max - count);
+                if prise <= 0 {
+                    continue;
+                }
+                count += prise;
+                self.window_set(
+                    k,
+                    Some(ItemSlot {
+                        item,
+                        count: cell.count - prise,
+                    }),
+                );
+            }
+        }
+        self.menu.cursor = Some(ItemSlot { item, count });
     }
 }
 
@@ -989,17 +1148,287 @@ mod tests {
     }
 
     #[test]
-    fn t9_quick_craft_and_pickup_all_are_inert() {
-        for mode in [ClickType::QuickCraft, ClickType::PickupAll] {
-            let mut player = new_player(GameMode::Survival);
-            set_window(&mut player, 9, item(dirt(), 10));
-            player.menu.cursor = item(stone(), 1);
-            let out = player.container_click(9, 0, mode);
-            assert!(out.changed.is_empty());
-            assert!(!out.cursor_changed);
-            assert!(out.dropped.is_empty());
-            assert_eq!(player.window_get(9), item(dirt(), 10));
-            assert_eq!(player.menu.cursor, item(stone(), 1));
+    fn tq1_left_drag_splits_evenly_leaves_remainder() {
+        let mut player = new_player(GameMode::Survival);
+        player.menu.cursor = item(dirt(), 10);
+        player.container_click(-999, 0, ClickType::QuickCraft);
+        player.container_click(9, 1, ClickType::QuickCraft);
+        player.container_click(10, 1, ClickType::QuickCraft);
+        player.container_click(11, 1, ClickType::QuickCraft);
+        let out = player.container_click(-999, 2, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), item(dirt(), 3));
+        assert_eq!(player.window_get(10), item(dirt(), 3));
+        assert_eq!(player.window_get(11), item(dirt(), 3));
+        assert_eq!(player.menu.cursor, item(dirt(), 1));
+        assert_eq!(out.changed, vec![9, 10, 11]);
+        assert!(out.cursor_changed);
+        assert!(out.dropped.is_empty());
+        assert!(!player.menu.drag.active);
+    }
+
+    #[test]
+    fn tq1_left_drag_respects_slot_capacity() {
+        let mut player = new_player(GameMode::Survival);
+        set_window(&mut player, 9, item(dirt(), 63));
+        player.menu.cursor = item(dirt(), 10);
+        player.container_click(-999, 0, ClickType::QuickCraft);
+        player.container_click(9, 1, ClickType::QuickCraft);
+        player.container_click(10, 1, ClickType::QuickCraft);
+        player.container_click(-999, 2, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), item(dirt(), 64));
+        assert_eq!(player.window_get(10), item(dirt(), 5));
+        assert_eq!(player.menu.cursor, item(dirt(), 4));
+    }
+
+    #[test]
+    fn tq2_right_drag_places_one_each() {
+        let mut player = new_player(GameMode::Survival);
+        player.menu.cursor = item(dirt(), 10);
+        player.container_click(-999, 4, ClickType::QuickCraft);
+        player.container_click(9, 5, ClickType::QuickCraft);
+        player.container_click(10, 5, ClickType::QuickCraft);
+        player.container_click(-999, 6, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), item(dirt(), 1));
+        assert_eq!(player.window_get(10), item(dirt(), 1));
+        assert_eq!(player.menu.cursor, item(dirt(), 8));
+    }
+
+    #[test]
+    fn tq3_single_slot_release_delegates_to_pickup() {
+        let mut player = new_player(GameMode::Survival);
+        player.menu.cursor = item(dirt(), 5);
+        player.container_click(-999, 0, ClickType::QuickCraft);
+        player.container_click(9, 1, ClickType::QuickCraft);
+        player.container_click(-999, 2, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), item(dirt(), 5));
+        assert_eq!(player.menu.cursor, None);
+    }
+
+    #[test]
+    fn tq3_single_slot_middle_release_does_nothing() {
+        let mut player = new_player(GameMode::Creative);
+        player.menu.cursor = item(dirt(), 5);
+        player.container_click(-999, 8, ClickType::QuickCraft);
+        player.container_click(9, 9, ClickType::QuickCraft);
+        player.container_click(-999, 10, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), None);
+        assert_eq!(player.menu.cursor, item(dirt(), 5));
+    }
+
+    #[test]
+    fn tq4_middle_drag_fills_to_cap_only_in_creative() {
+        let mut player = new_player(GameMode::Creative);
+        player.menu.cursor = item(dirt(), 5);
+        player.container_click(-999, 8, ClickType::QuickCraft);
+        player.container_click(9, 9, ClickType::QuickCraft);
+        player.container_click(10, 9, ClickType::QuickCraft);
+        player.container_click(-999, 10, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), item(dirt(), 64));
+        assert_eq!(player.window_get(10), item(dirt(), 64));
+        assert_eq!(player.menu.cursor, None);
+    }
+
+    #[test]
+    fn tq5_middle_drag_rejected_in_survival() {
+        let mut player = new_player(GameMode::Survival);
+        player.menu.cursor = item(dirt(), 5);
+        player.container_click(-999, 8, ClickType::QuickCraft);
+        assert!(!player.menu.drag.active);
+        player.container_click(9, 9, ClickType::QuickCraft);
+        let out = player.container_click(-999, 10, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), None);
+        assert_eq!(player.menu.cursor, item(dirt(), 5));
+        assert!(out.changed.is_empty());
+        assert!(!out.cursor_changed);
+    }
+
+    #[test]
+    fn tq6_guard_cancels_drag_and_eats_click() {
+        let mut player = new_player(GameMode::Survival);
+        set_window(&mut player, 20, item(stone(), 5));
+        player.menu.cursor = item(dirt(), 10);
+        player.container_click(-999, 0, ClickType::QuickCraft);
+        player.container_click(9, 1, ClickType::QuickCraft);
+        assert!(player.menu.drag.active);
+        let out = player.container_click(20, 0, ClickType::Pickup);
+        assert!(out.changed.is_empty());
+        assert!(!out.cursor_changed);
+        assert!(out.dropped.is_empty());
+        assert!(!player.menu.drag.active);
+        assert_eq!(player.window_get(20), item(stone(), 5));
+        assert_eq!(player.menu.cursor, item(dirt(), 10));
+        let out = player.container_click(20, 0, ClickType::Pickup);
+        assert_eq!(player.window_get(20), item(dirt(), 10));
+        assert_eq!(player.menu.cursor, item(stone(), 5));
+        assert_eq!(out.changed, vec![20]);
+    }
+
+    #[test]
+    fn tq7_empty_cursor_resets_drag() {
+        let mut player = new_player(GameMode::Survival);
+        let out = player.container_click(-999, 0, ClickType::QuickCraft);
+        assert!(!player.menu.drag.active);
+        assert!(out.changed.is_empty());
+        assert!(!out.cursor_changed);
+    }
+
+    #[test]
+    fn tq7_out_of_window_slot_ignored_drag_stays_active() {
+        let mut player = new_player(GameMode::Survival);
+        player.menu.cursor = item(dirt(), 10);
+        player.container_click(-999, 0, ClickType::QuickCraft);
+        player.container_click(46, 1, ClickType::QuickCraft);
+        assert!(player.menu.drag.active);
+        player.container_click(9, 1, ClickType::QuickCraft);
+        player.container_click(10, 1, ClickType::QuickCraft);
+        player.container_click(-999, 2, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), item(dirt(), 5));
+        assert_eq!(player.window_get(10), item(dirt(), 5));
+        assert_eq!(player.menu.cursor, None);
+    }
+
+    #[test]
+    fn tq7_type_bits_ignored_on_add() {
+        let mut player = new_player(GameMode::Survival);
+        player.menu.cursor = item(dirt(), 10);
+        player.container_click(-999, 0, ClickType::QuickCraft);
+        player.container_click(9, 5, ClickType::QuickCraft);
+        player.container_click(10, 9, ClickType::QuickCraft);
+        player.container_click(-999, 2, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), item(dirt(), 5));
+        assert_eq!(player.window_get(10), item(dirt(), 5));
+        assert_eq!(player.menu.cursor, None);
+    }
+
+    #[test]
+    fn tq8_different_item_at_release_skipped_but_counts() {
+        let mut player = new_player(GameMode::Survival);
+        player.menu.cursor = item(dirt(), 9);
+        player.container_click(-999, 0, ClickType::QuickCraft);
+        player.container_click(9, 1, ClickType::QuickCraft);
+        player.container_click(10, 1, ClickType::QuickCraft);
+        player.container_click(11, 1, ClickType::QuickCraft);
+        set_window(&mut player, 10, item(stone(), 1));
+        player.container_click(-999, 2, ClickType::QuickCraft);
+        assert_eq!(player.window_get(9), item(dirt(), 3));
+        assert_eq!(player.window_get(10), item(stone(), 1));
+        assert_eq!(player.window_get(11), item(dirt(), 3));
+        assert_eq!(player.menu.cursor, item(dirt(), 3));
+    }
+
+    #[test]
+    fn tp1_pickup_all_forward_two_passes() {
+        let mut player = new_player(GameMode::Survival);
+        set_window(&mut player, 9, item(dirt(), 20));
+        set_window(&mut player, 10, item(dirt(), 30));
+        set_window(&mut player, 11, item(dirt(), 64));
+        player.menu.cursor = item(dirt(), 1);
+        let out = player.container_click(12, 0, ClickType::PickupAll);
+        assert_eq!(player.menu.cursor, item(dirt(), 64));
+        assert_eq!(player.window_get(9), None);
+        assert_eq!(player.window_get(10), None);
+        assert_eq!(player.window_get(11), item(dirt(), 51));
+        assert!(out.dropped.is_empty());
+    }
+
+    #[test]
+    fn tp2_pickup_all_direction_follows_button() {
+        let mut forward = new_player(GameMode::Survival);
+        set_window(&mut forward, 9, item(dirt(), 40));
+        set_window(&mut forward, 44, item(dirt(), 40));
+        forward.menu.cursor = item(dirt(), 1);
+        forward.container_click(10, 0, ClickType::PickupAll);
+        assert_eq!(forward.menu.cursor, item(dirt(), 64));
+        assert_eq!(forward.window_get(9), None);
+        assert_eq!(forward.window_get(44), item(dirt(), 17));
+
+        let mut backward = new_player(GameMode::Survival);
+        set_window(&mut backward, 9, item(dirt(), 40));
+        set_window(&mut backward, 44, item(dirt(), 40));
+        backward.menu.cursor = item(dirt(), 1);
+        backward.container_click(10, -1, ClickType::PickupAll);
+        assert_eq!(backward.menu.cursor, item(dirt(), 64));
+        assert_eq!(backward.window_get(44), None);
+        assert_eq!(backward.window_get(9), item(dirt(), 17));
+    }
+
+    #[test]
+    fn tp3_pickup_all_requires_empty_clicked_cell_and_cursor() {
+        let mut occupied = new_player(GameMode::Survival);
+        set_window(&mut occupied, 9, item(dirt(), 10));
+        set_window(&mut occupied, 12, item(dirt(), 5));
+        occupied.menu.cursor = item(dirt(), 1);
+        let out = occupied.container_click(12, 0, ClickType::PickupAll);
+        assert!(out.changed.is_empty());
+        assert!(!out.cursor_changed);
+        assert_eq!(occupied.window_get(9), item(dirt(), 10));
+
+        let mut no_cursor = new_player(GameMode::Survival);
+        set_window(&mut no_cursor, 9, item(dirt(), 10));
+        let out = no_cursor.container_click(12, 0, ClickType::PickupAll);
+        assert!(out.changed.is_empty());
+        assert_eq!(no_cursor.window_get(9), item(dirt(), 10));
+    }
+
+    #[test]
+    fn tq9_drag_and_pickup_all_sweep_holds_invariants() {
+        let mut slots = vec![i16::MIN, -999, -1, i16::MAX];
+        slots.extend(0i16..=46);
+        let modes = [ClickType::QuickCraft, ClickType::PickupAll];
+        for &slot in &slots {
+            for button in i8::MIN..=i8::MAX {
+                for &mode in &modes {
+                    for game in [GameMode::Survival, GameMode::Creative] {
+                        let before = fixture(game);
+                        let base = totals(&before, &[]);
+                        let mut snapshot = [None; 46];
+                        for (s, cell) in snapshot.iter_mut().enumerate() {
+                            *cell = before.window_get(s as i16);
+                        }
+                        let before_cursor = before.menu.cursor;
+
+                        let mut player = fixture(game);
+                        let out = player.container_click(slot, button, mode);
+
+                        assert_eq!(player.window_get(0), None);
+                        for s in 0i16..46 {
+                            if let Some(cell) = player.window_get(s) {
+                                assert!(cell.count >= 1, "case {s} count<=0");
+                                assert!(
+                                    cell.count <= max_stack_size(cell.item) as i32,
+                                    "case {s} au-dela de la pile"
+                                );
+                                if (5..=8).contains(&s) {
+                                    assert!(cell.count <= 1, "armure {s} > 1");
+                                    assert!(slot_accepts(s, cell.item), "armure {s} mauvais type");
+                                }
+                            }
+                        }
+                        assert!(out.dropped.is_empty(), "dropped non vide");
+
+                        let mut expected = Vec::new();
+                        for s in 0i16..46 {
+                            if player.window_get(s) != snapshot[s as usize] {
+                                expected.push(s);
+                            }
+                        }
+                        assert_eq!(out.changed, expected, "changed exact");
+                        assert_eq!(
+                            out.cursor_changed,
+                            player.menu.cursor != before_cursor,
+                            "cursor_changed exact"
+                        );
+
+                        let distributes = mode == ClickType::QuickCraft
+                            && game == GameMode::Creative
+                            && ((button >> 2) & 3) == 2;
+                        if !distributes {
+                            let after = totals(&player, &out.dropped);
+                            assert_eq!(after, base, "conservation slot={slot} mode={mode:?}");
+                        }
+                    }
+                }
+            }
         }
     }
 
