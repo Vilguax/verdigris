@@ -302,8 +302,8 @@ mod tests {
         column.sections[0].biomes[biome_index_local()] = 11;
         column.sections[2].states[block_index(15, 15, 15)] = 50;
         column.sections[2].biomes[10] = 3;
-        for cell in 0..300 {
-            column.sections[5].states[cell] = (cell as u16) + 1;
+        for (cell, state) in column.sections[5].states.iter_mut().take(300).enumerate() {
+            *state = (cell as u16) + 1;
         }
         column.sections[23].states[42] = 35722;
         column
