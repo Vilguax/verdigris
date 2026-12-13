@@ -352,6 +352,7 @@ pub enum ActionResult {
     Ignored,
     Respond {
         updates: Vec<(BlockPos, i32)>,
+        changed: Vec<BlockPos>,
         ack: i32,
     },
 }
@@ -360,6 +361,7 @@ pub enum ActionResult {
 pub struct UseItemResponse {
     pub updates: Vec<(BlockPos, i32)>,
     pub slots: Vec<SlotUpdate>,
+    pub changed: Vec<BlockPos>,
     pub ack: i32,
 }
 
@@ -377,8 +379,19 @@ fn ack_only(ack: i32) -> UseItemResult {
     UseItemResult::Respond(UseItemResponse {
         updates: Vec::new(),
         slots: Vec::new(),
+        changed: Vec::new(),
         ack,
     })
+}
+
+fn write_tracked(world: &World, pos: BlockPos, state: u16, changed: &mut Vec<BlockPos>) -> i32 {
+    let before = world.state_at(pos.x, pos.y, pos.z);
+    world.set_state(pos.x, pos.y, pos.z, state);
+    let after = world.state_at(pos.x, pos.y, pos.z);
+    if after != before {
+        changed.push(pos);
+    }
+    after as i32
 }
 
 fn empty_bucket_stops(state: i32) -> bool {
@@ -492,15 +505,16 @@ impl PlayerState {
         };
 
         let mut updates = Vec::new();
+        let mut changed = Vec::new();
         if break_action == Some(action.action) {
             let in_reach = self.within_reach(action.pos);
             let state = world.state_at(action.pos.x, action.pos.y, action.pos.z);
             let breakable = in_reach && (self.mode == GameMode::Creative || !is_bedrock(state));
             let mut twin = None;
             if breakable {
-                world.set_state(action.pos.x, action.pos.y, action.pos.z, AIR_STATE);
+                write_tracked(world, action.pos, AIR_STATE, &mut changed);
                 if let Some(twin_pos) = twin_to_break(world, action.pos, state) {
-                    world.set_state(twin_pos.x, twin_pos.y, twin_pos.z, AIR_STATE);
+                    write_tracked(world, twin_pos, AIR_STATE, &mut changed);
                     twin = Some(twin_pos);
                 }
             }
@@ -514,6 +528,7 @@ impl PlayerState {
 
         ActionResult::Respond {
             updates,
+            changed,
             ack: action.sequence,
         }
     }
@@ -548,10 +563,10 @@ impl PlayerState {
         )?;
 
         let mut updates = Vec::with_capacity(outcome.changes().len());
+        let mut changed = Vec::new();
         for &(delta, new_state) in outcome.changes() {
             let pos = p.offset(delta.x, delta.y, delta.z);
-            world.set_state(pos.x, pos.y, pos.z, new_state as u16);
-            let written = world.state_at(pos.x, pos.y, pos.z) as i32;
+            let written = write_tracked(world, pos, new_state as u16, &mut changed);
             updates.push((pos, written));
         }
         if outcome.consume_eye() && self.mode == GameMode::Survival {
@@ -563,11 +578,12 @@ impl PlayerState {
             && pos == p
             && is_filled_frame(new_state)
         {
-            portal::try_complete(world, p, &mut updates);
+            portal::try_complete(world, p, &mut updates, &mut changed);
         }
 
         Some(ActionResult::Respond {
             updates,
+            changed,
             ack: packet.sequence,
         })
     }
@@ -602,6 +618,7 @@ impl PlayerState {
             Placement::Nothing
         };
 
+        let mut changed = Vec::new();
         let resync = match placement {
             Placement::Place {
                 write,
@@ -613,7 +630,7 @@ impl PlayerState {
                 state,
                 resync,
             } => {
-                world.set_state(write.x, write.y, write.z, state as u16);
+                write_tracked(world, write, state as u16, &mut changed);
                 if self.mode == GameMode::Survival {
                     self.inventory.consume_one(self.inventory.selected);
                 }
@@ -621,7 +638,7 @@ impl PlayerState {
             }
             Placement::PlacePair { writes, resync } => {
                 for (pos, state) in writes {
-                    world.set_state(pos.x, pos.y, pos.z, state as u16);
+                    write_tracked(world, pos, state as u16, &mut changed);
                 }
                 if self.mode == GameMode::Survival {
                     self.inventory.consume_one(self.inventory.selected);
@@ -645,6 +662,7 @@ impl PlayerState {
 
         ActionResult::Respond {
             updates,
+            changed,
             ack: packet.sequence,
         }
     }
@@ -755,12 +773,13 @@ impl PlayerState {
         } else {
             return ack_only(ack);
         };
-        world.set_state(hit.pos.x, hit.pos.y, hit.pos.z, new_state as u16);
-        let written = world.state_at(hit.pos.x, hit.pos.y, hit.pos.z) as i32;
+        let mut touched = Vec::new();
+        let written = write_tracked(world, hit.pos, new_state as u16, &mut touched);
         let changed = self.inventory.fill_bucket(self.mode, filled);
         UseItemResult::Respond(UseItemResponse {
             updates: vec![(hit.pos, written)],
             slots: self.slot_updates(changed),
+            changed: touched,
             ack,
         })
     }
@@ -811,12 +830,13 @@ impl PlayerState {
         };
 
         let (pos, new_state) = target;
-        world.set_state(pos.x, pos.y, pos.z, new_state as u16);
-        let written = world.state_at(pos.x, pos.y, pos.z) as i32;
+        let mut touched = Vec::new();
+        let written = write_tracked(world, pos, new_state as u16, &mut touched);
         let changed = self.inventory.empty_bucket(self.mode, bids.empty);
         UseItemResult::Respond(UseItemResponse {
             updates: vec![(pos, written)],
             slots: self.slot_updates(changed),
+            changed: touched,
             ack,
         })
     }
@@ -938,8 +958,121 @@ mod tests {
 
     fn respond(result: ActionResult) -> (Vec<(BlockPos, i32)>, i32) {
         match result {
-            ActionResult::Respond { updates, ack } => (updates, ack),
+            ActionResult::Respond { updates, ack, .. } => (updates, ack),
             other => panic!("attendu Respond, obtenu {other:?}"),
+        }
+    }
+
+    fn changed_of(result: ActionResult) -> Vec<BlockPos> {
+        match result {
+            ActionResult::Respond { changed, .. } => changed,
+            other => panic!("attendu Respond, obtenu {other:?}"),
+        }
+    }
+
+    #[test]
+    fn changed_lists_only_effective_simple_placement() {
+        let world = World::flat().unwrap();
+        let mut player = player(GameMode::Creative);
+        let ground = BlockPos { x: 0, y: -61, z: 0 };
+        let changed = changed_of(player.handle_use_item_on(&world, use_item(ground, 1, 1)));
+        assert_eq!(changed, vec![BlockPos { x: 0, y: -60, z: 0 }]);
+    }
+
+    #[test]
+    fn changed_empty_when_placement_refused() {
+        let world = World::flat().unwrap();
+        let mut player = player(GameMode::Creative);
+        let out_of_reach = BlockPos {
+            x: 40,
+            y: -61,
+            z: 0,
+        };
+        let result = player.handle_use_item_on(&world, use_item(out_of_reach, 1, 1));
+        let (updates, _) = respond(result.clone());
+        assert_eq!(changed_of(result).len(), 0);
+        assert_eq!(
+            updates.len(),
+            2,
+            "le resync renvoie deux positions a l'acteur"
+        );
+    }
+
+    #[test]
+    fn changed_lists_both_door_halves_on_placement() {
+        let world = World::flat().unwrap();
+        let door_item = block_item_of_state(default_state_of_name("minecraft:oak_door").unwrap())
+            .expect("objet porte");
+        let mut inventory = Inventory::new();
+        inventory.slots[0] = Some(ItemSlot {
+            item: door_item,
+            count: 2,
+        });
+        let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, inventory);
+        let ground = BlockPos { x: 0, y: -61, z: 0 };
+        let changed = changed_of(player.handle_use_item_on(&world, use_item(ground, 1, 1)));
+        assert_eq!(changed.len(), 2, "pose de porte: les deux moities");
+    }
+
+    #[test]
+    fn changed_empty_when_break_out_of_reach() {
+        let world = World::flat().unwrap();
+        let mut player = player(GameMode::Creative);
+        let pos = BlockPos {
+            x: 40,
+            y: -61,
+            z: 0,
+        };
+        let changed = changed_of(player.handle_player_action(&world, action(0, pos, 1)));
+        assert_eq!(changed.len(), 0);
+    }
+
+    #[test]
+    fn changed_breaks_door_from_above_as_upper_then_lower() {
+        let world = World::flat().unwrap();
+        let (_, lower, upper) = door_halves();
+        world.set_state(0, -60, 0, lower as u16);
+        world.set_state(0, -59, 0, upper as u16);
+        let mut player = player(GameMode::Creative);
+        let lower_pos = BlockPos { x: 0, y: -60, z: 0 };
+        let upper_pos = BlockPos { x: 0, y: -59, z: 0 };
+        let changed = changed_of(player.handle_player_action(&world, action(0, upper_pos, 1)));
+        assert_eq!(changed, vec![upper_pos, lower_pos]);
+    }
+
+    #[test]
+    fn changed_lists_frame_then_nine_interior_on_portal_completion() {
+        use crate::portal::{interior_cells, ring_at};
+        use verdigris_protocol::RING_TEMPLATE;
+
+        let world = World::flat().unwrap();
+        let frame_block = block_id_of_name("minecraft:end_portal_frame").unwrap();
+        let eye = item_id_of_name("minecraft:ender_eye").unwrap();
+        let origin = BlockPos { x: 0, y: -60, z: 1 };
+        let ring = ring_at(origin);
+        let clicked = ring[0];
+
+        for (slot, p) in RING_TEMPLATE.iter().zip(ring) {
+            let eye_prop = if p == clicked { "false" } else { "true" };
+            let props = [("eye", eye_prop), ("facing", slot.facing)];
+            let state = state_with(frame_block, &props).unwrap();
+            world.set_state(p.x, p.y, p.z, state as u16);
+        }
+        for cell in interior_cells(origin) {
+            world.set_state(cell.x, cell.y, cell.z, 0);
+        }
+
+        let mut inventory = Inventory::new();
+        inventory.slots[0] = Some(ItemSlot {
+            item: eye,
+            count: 1,
+        });
+        let mut player = PlayerState::with_inventory(GameMode::Creative, SPAWN, inventory);
+        let changed = changed_of(player.handle_use_item_on(&world, use_item(clicked, 1, 1)));
+        assert_eq!(changed.len(), 10, "cadre complete puis neuf cellules");
+        assert_eq!(changed[0], clicked, "le cadre est diffuse en premier");
+        for cell in interior_cells(origin) {
+            assert!(changed[1..].contains(&cell), "cellule {cell:?} diffusee");
         }
     }
 

@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc::UnboundedSender;
 use verdigris_protocol::{
-    EntityDataValue, EntitySnapshot, HumanoidArm, ItemStack, ListedPlayer, Pose, TrackedState,
-    chunk_coord, frame_entity_pass, set_entity_data_payload,
+    BlockPos, EntityDataValue, EntitySnapshot, HumanoidArm, ItemStack, ListedPlayer, Pose,
+    TrackedState, chunk_coord, frame_entity_pass, set_entity_data_payload,
 };
 
 use crate::time::move_to_marker;
@@ -644,6 +644,42 @@ impl PlayerRegistry {
         }
     }
 
+    pub fn sync_sent_chunks(&self, uuid: u128, forget: &[(i32, i32)], load: &[(i32, i32)]) {
+        let mut slots = self.slots.lock().unwrap();
+        if let Some(slot) = slots.get_mut(&uuid) {
+            for coord in forget {
+                slot.sent_chunks.remove(coord);
+            }
+            for coord in load {
+                slot.sent_chunks.insert(*coord);
+            }
+        }
+    }
+
+    pub fn diffuse_block_changes<F>(&self, actor: u128, changed: &[BlockPos], mut make_frame: F)
+    where
+        F: FnMut(BlockPos) -> Option<Arc<[u8]>>,
+    {
+        if changed.is_empty() {
+            return;
+        }
+        let slots = self.slots.lock().unwrap();
+        for &pos in changed {
+            let chunk = (pos.x.div_euclid(16), pos.z.div_euclid(16));
+            let Some(frame) = make_frame(pos) else {
+                continue;
+            };
+            for (&uuid, slot) in slots.iter() {
+                if uuid == actor {
+                    continue;
+                }
+                if slot.sent_chunks.contains(&chunk) {
+                    let _ = slot.sender.send(Outbound::Frame(Arc::clone(&frame)));
+                }
+            }
+        }
+    }
+
     pub fn orientation(&self, uuid: u128) -> Option<(f32, f32, bool)> {
         let slots = self.slots.lock().unwrap();
         slots
@@ -1002,6 +1038,43 @@ mod tests {
             }
         }
         set
+    }
+
+    #[test]
+    fn diffuse_targets_others_holding_the_chunk_only() {
+        let reg = registry();
+        let (tx_a, mut rx_a) = unbounded_channel();
+        let (tx_b, mut rx_b) = unbounded_channel();
+        let (tx_c, mut rx_c) = unbounded_channel();
+        let (tx_d, mut rx_d) = unbounded_channel();
+        reg.register(1, 10, (0.5, -60.0, 0.5), "Alice".to_owned(), 1, 0, tx_a);
+        reg.register(2, 11, (0.5, -60.0, 0.5), "Bob".to_owned(), 1, 0, tx_b);
+        reg.register(3, 12, (0.5, -60.0, 0.5), "Carol".to_owned(), 1, 0, tx_c);
+        reg.register(4, 13, (0.5, -60.0, 0.5), "Ghost".to_owned(), 3, 0, tx_d);
+        reg.update_sent_chunks(1, &full_square((0, 0)));
+        reg.update_sent_chunks(2, &full_square((0, 0)));
+        reg.update_sent_chunks(4, &full_square((0, 0)));
+
+        let pos = BlockPos { x: 1, y: -60, z: 1 };
+        let frame: Arc<[u8]> = Arc::from([0xAA_u8].as_slice());
+        let mut built = 0;
+        reg.diffuse_block_changes(1, &[pos], |p| {
+            assert_eq!(p, pos);
+            built += 1;
+            Some(Arc::clone(&frame))
+        });
+
+        assert_eq!(built, 1, "une seule trame construite et clonee");
+        assert!(
+            rx_a.try_recv().is_err(),
+            "l'acteur n'est jamais destinataire"
+        );
+        assert!(rx_b.try_recv().is_ok(), "Bob possede le chunk");
+        assert!(
+            rx_c.try_recv().is_err(),
+            "Carol sans le chunk ne recoit rien"
+        );
+        assert!(rx_d.try_recv().is_ok(), "le spectateur possede le chunk");
     }
 
     #[test]

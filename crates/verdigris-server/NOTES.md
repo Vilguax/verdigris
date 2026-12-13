@@ -141,3 +141,42 @@ protocole. Le générateur `flat` reste inchangé.
   décorer hors du verrou global les chunks dont les 3x3 ne se recouvrent pas.
 - Les quatre tests coûteux de `decoration.rs` sont `#[ignore]` en debug et ne tournent ni dans
   la porte ni en CI : `cargo test --release -p verdigris-server decoration -- --include-ignored`.
+
+## Diffusion des changements de bloc
+
+- Destinataires : tous les autres joueurs enregistrés dont `Slot.sent_chunks` contient le chunk
+  du bloc modifié, spectateurs compris, sans limite de distance. Le joueur qui agit n'est jamais
+  destinataire : son flux reste identique octet pour octet (`BLOCK_UPDATE` issus de `updates` puis
+  `BLOCK_CHANGED_ACK`). Les sept tests TCP de pose/casse/porte/portail valident cette invariance.
+- Seule une modification effective diffuse. `player.rs` n'inscrit dans `changed` que les positions
+  dont `set_state` a produit un état différent (relecture avant/après), dans l'ordre d'écriture :
+  casse et sa moitié jumelle, pose simple, fusion, paire porte/lit/plante, bascules d'interaction,
+  cadre de portail puis les neuf cellules intérieures, cible de seau. Casse d'air, casse refusée,
+  pose refusée, écriture hors monde et resync inchangé ne diffusent pas.
+- Cohérence : `PlayerRegistry::diffuse_block_changes` tient le `Mutex` du registre (verrou `L`)
+  pour tout l'appel. Pour chaque position il relit l'état du monde sous ce verrou (le `Mutex` de
+  colonne du monde est alors imbriqué, ordre `L` puis colonne), construit une seule trame
+  `BLOCK_UPDATE` compressée au seuil de jeu, puis la clone vers la file de chaque destinataire.
+  Les files sont FIFO par joueur : pour deux modifications concurrentes d'une même position, chaque
+  destinataire reçoit les états dans l'ordre des écritures et finit sur l'état final.
+- Atomicité chunk / diffusion (D7) : `Slot.sent_chunks` n'est plus l'ensemble planifié mais
+  l'ensemble des chunks dont la trame a réellement été déposée. `update_chunks` appelle
+  `sync_sent_chunks` sous `L` avant d'émettre la moindre trame, inscrivant les chunks chargés et
+  retirant les chunks oubliés, puis construit et envoie chaque trame de chunk en lisant l'état
+  courant. Un chunk est donc présent dans `sent_chunks` avant sa trame. Conséquences : une diffusion
+  qui lit `sent_chunks` avant l'inscription voit le chunk absent, saute le joueur, mais sa trame de
+  chunk, construite après, porte l'état à jour ; une diffusion qui lit après l'inscription dépose son
+  `BLOCK_UPDATE` dans la file du joueur, drainée après la trame de chunk déjà écrite sur le flux.
+  Aucun `BLOCK_UPDATE` n'arrive donc avant la trame du chunk, et le joueur finit sur l'état courant.
+  La trame de chunk reste écrite directement sur le flux du joueur (un `Mutex` synchrone ne peut pas
+  être tenu à travers un `await`) ; l'ordre observable est garanti par l'exécution de `update_chunks`
+  jusqu'au bout avant tout drainage de file. L'oubli d'un chunk retire son entrée sous `L` ; une
+  diffusion résiduelle vers un chunk absent du client est sans effet.
+- Le chargement initial d'un joueur précède son enregistrement : aucune diffusion ne le vise encore.
+  Ses chunks initiaux sont semés dans `sent_chunks` juste après `register`.
+- Écart vanilla assumé : vanilla envoie aussi la diffusion au joueur initiateur (qui l'ignore), pas
+  Verdigris.
+- Hors tâche : sons et particules (décision 29). Vanilla accompagne ces changements de `level_event`
+  2001 (casse), de `block_destruction` (progression de minage, 64/32 blocs sauf l'acteur) et de sons
+  de pose, de porte et de seau. Aucun encodeur correspondant n'existe dans verdigris-protocol (D9) :
+  rien n'est émis pour l'instant.

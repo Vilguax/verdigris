@@ -4344,3 +4344,210 @@ async fn give_command_distributes_items_over_tcp() {
         assert_ne!(id, 0x14, "aucun paquet d'inventaire envoyé en cas d'échec");
     }
 }
+
+async fn next_diffused_block_update(client: &mut TcpStream, buf: &mut Vec<u8>) -> (BlockPos, i32) {
+    let body = read_skipping_until_id(client, buf, 0x08).await;
+    read_block_update(&body)
+}
+
+async fn assert_no_diffused_block_update(client: &mut TcpStream, buf: &mut Vec<u8>) {
+    while let Some((id, _)) =
+        try_read_compressed_frame(client, buf, Duration::from_millis(300)).await
+    {
+        assert_ne!(id, 0x08, "diffusion de bloc inattendue");
+    }
+}
+
+async fn collect_world_chunks(
+    client: &mut TcpStream,
+    buf: &mut Vec<u8>,
+) -> std::collections::HashMap<(i32, i32), Vec<u8>> {
+    let (login_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(login_id, 0x32);
+    let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(abilities_id, 0x41);
+    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(commands_id, 0x10);
+    let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(entity_event_id, 0x22);
+    let (position_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(position_id, 0x49);
+    let (game_event_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(game_event_id, 0x27);
+    let (set_time_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(set_time_id, 0x73);
+    let (center_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(center_id, 0x60);
+    let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(batch_start_id, 0x0C);
+    let mut map = std::collections::HashMap::new();
+    for _ in 0..289 {
+        let (chunk_id, body) = read_one_compressed_frame(client, buf).await;
+        assert_eq!(
+            chunk_id, 0x2E,
+            "aucune diffusion avant les chunks du tardif"
+        );
+        map.insert(chunk_coords(&body), body);
+    }
+    let (batch_finished_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(batch_finished_id, 0x0B);
+    map
+}
+
+#[tokio::test]
+async fn block_change_diffuses_only_effective_writes_over_tcp() {
+    let (_addr, mut alice, mut buf_a, mut bob, _buf_b) = two_players_in_play().await;
+    let dirt = item_id_of_name("minecraft:dirt").unwrap();
+
+    let slot = compressed_set_creative_mode_slot_frame(36, dirt, 1);
+    bob.write_all(&slot).await.unwrap();
+    let carry = compressed_set_carried_item_frame(0);
+    bob.write_all(&carry).await.unwrap();
+
+    let ground = BlockPos { x: 0, y: -61, z: 0 };
+    let placed = BlockPos { x: 0, y: -60, z: 0 };
+
+    let place = compressed_use_item_on_frame(ground, 1, 1);
+    bob.write_all(&place).await.unwrap();
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, placed, "Alice recoit la seule ecriture effective");
+    assert_eq!(state, 10, "le dirt diffuse porte l'etat relu");
+    assert_no_diffused_block_update(&mut alice, &mut buf_a).await;
+
+    let dig = compressed_player_action_frame(0, placed, 1, 2);
+    bob.write_all(&dig).await.unwrap();
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, placed);
+    assert_eq!(state, 0, "la casse diffuse l'air");
+
+    let air = BlockPos { x: 0, y: -55, z: 0 };
+    let dig_air = compressed_player_action_frame(0, air, 1, 3);
+    bob.write_all(&dig_air).await.unwrap();
+    assert_no_diffused_block_update(&mut alice, &mut buf_a).await;
+
+    let water_bucket = item_id_of_name("minecraft:water_bucket").unwrap();
+    let water = default_state_of_name("minecraft:water").unwrap();
+    let bucket = compressed_set_creative_mode_slot_frame(36, water_bucket, 1);
+    bob.write_all(&bucket).await.unwrap();
+    let carry = compressed_set_carried_item_frame(0);
+    bob.write_all(&carry).await.unwrap();
+    let pour = compressed_use_item_frame(0, 4, 0.0, 90.0);
+    bob.write_all(&pour).await.unwrap();
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, placed, "le seau diffuse la source posee");
+    assert_eq!(state, water);
+}
+
+#[tokio::test]
+async fn door_lifecycle_diffuses_both_halves_in_order_over_tcp() {
+    let (_addr, mut alice, mut buf_a, mut bob, _buf_b) = two_players_in_play().await;
+    let door_item =
+        block_item_of_state(default_state_of_name("minecraft:oak_door").unwrap()).unwrap();
+
+    let slot = compressed_set_creative_mode_slot_frame(36, door_item, 1);
+    bob.write_all(&slot).await.unwrap();
+    let carry = compressed_set_carried_item_frame(0);
+    bob.write_all(&carry).await.unwrap();
+
+    let ground = BlockPos { x: 0, y: -61, z: 0 };
+    let lower = BlockPos { x: 0, y: -60, z: 0 };
+    let upper = BlockPos { x: 0, y: -59, z: 0 };
+
+    let place = compressed_use_item_on_frame(ground, 1, 1);
+    bob.write_all(&place).await.unwrap();
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, lower, "pose: moitie basse d'abord");
+    assert_eq!(property_of(state, "half"), Some("lower"));
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, upper, "pose: moitie haute ensuite");
+    assert_eq!(property_of(state, "half"), Some("upper"));
+
+    let open = compressed_use_item_on_frame(lower, 1, 2);
+    bob.write_all(&open).await.unwrap();
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, lower);
+    assert_eq!(property_of(state, "open"), Some("true"));
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, upper);
+    assert_eq!(property_of(state, "open"), Some("true"));
+
+    let break_top = compressed_player_action_frame(0, upper, 1, 3);
+    bob.write_all(&break_top).await.unwrap();
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, upper, "casse par le haut: moitie haute d'abord");
+    assert_eq!(state, 0);
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, lower, "casse par le haut: moitie basse ensuite");
+    assert_eq!(state, 0);
+}
+
+#[tokio::test]
+async fn refused_actions_do_not_diffuse_over_tcp() {
+    let (_addr, mut alice, mut buf_a, mut bob, _buf_b) = two_players_in_play().await;
+
+    let grass = BlockPos { x: 0, y: -61, z: 0 };
+    let noop = compressed_use_item_on_frame(grass, 1, 1);
+    bob.write_all(&noop).await.unwrap();
+    assert_no_diffused_block_update(&mut alice, &mut buf_a).await;
+
+    let far = BlockPos {
+        x: 40,
+        y: -61,
+        z: 0,
+    };
+    let dig_far = compressed_player_action_frame(0, far, 1, 2);
+    bob.write_all(&dig_far).await.unwrap();
+    assert_no_diffused_block_update(&mut alice, &mut buf_a).await;
+
+    let dig = compressed_player_action_frame(0, grass, 1, 3);
+    bob.write_all(&dig).await.unwrap();
+    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
+    assert_eq!(pos, grass, "la casse effective est diffusee");
+    assert_eq!(state, 0);
+}
+
+#[tokio::test]
+async fn late_joiner_reads_live_state_over_tcp() {
+    let addr = spawn_server().await;
+
+    let mut bob = TcpStream::connect(addr).await.unwrap();
+    let mut buf_b = Vec::new();
+    drive_to_play_named(&mut bob, &mut buf_b, "Bob").await;
+    let bob_chunks = collect_world_chunks(&mut bob, &mut buf_b).await;
+    expect_player_info_and_tab(&mut bob, &mut buf_b).await;
+
+    let mut alice = TcpStream::connect(addr).await.unwrap();
+    let mut buf_a = Vec::new();
+    drive_to_play_named(&mut alice, &mut buf_a, "Alice").await;
+    consume_empty_world(&mut alice, &mut buf_a).await;
+
+    let dirt = item_id_of_name("minecraft:dirt").unwrap();
+    let slot = compressed_set_creative_mode_slot_frame(36, dirt, 1);
+    alice.write_all(&slot).await.unwrap();
+    let carry = compressed_set_carried_item_frame(0);
+    alice.write_all(&carry).await.unwrap();
+
+    let ground = BlockPos { x: 0, y: -61, z: 0 };
+    let placed = BlockPos { x: 0, y: -60, z: 0 };
+    let place = compressed_use_item_on_frame(ground, 1, 1);
+    alice.write_all(&place).await.unwrap();
+    let (pos, state) = next_diffused_block_update(&mut bob, &mut buf_b).await;
+    assert_eq!(pos, placed);
+    assert_eq!(state, 10, "Bob voit la pose d'Alice");
+
+    let mut carol = TcpStream::connect(addr).await.unwrap();
+    let mut buf_c = Vec::new();
+    drive_to_play_named(&mut carol, &mut buf_c, "Carol").await;
+    let carol_chunks = collect_world_chunks(&mut carol, &mut buf_c).await;
+
+    assert_ne!(
+        carol_chunks[&(0, 0)],
+        bob_chunks[&(0, 0)],
+        "le chunk modifie reflete l'etat courant pour le tardif"
+    );
+    assert_eq!(
+        carol_chunks[&(1, 0)],
+        bob_chunks[&(1, 0)],
+        "un chunk non modifie reste identique entre les deux joueurs"
+    );
+}
