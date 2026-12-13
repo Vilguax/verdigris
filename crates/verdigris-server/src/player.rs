@@ -8,6 +8,7 @@ use verdigris_protocol::{
 };
 
 use crate::interaction::resolve_interaction;
+use crate::menu::MenuSlots;
 use crate::placement::{
     PlaceContext, Placement, SmallPositions, offset, resolve_placement, twin_to_break,
 };
@@ -421,6 +422,7 @@ pub struct PlayerState {
     pub view_distance: i8,
     pub permission_level: u8,
     pub inventory: Inventory,
+    pub menu: MenuSlots,
     pub container_state_id: i32,
 }
 
@@ -444,6 +446,7 @@ impl PlayerState {
             view_distance: 0,
             permission_level: DEFAULT_PERMISSION_LEVEL,
             inventory: Inventory::new(),
+            menu: MenuSlots::default(),
             container_state_id: 0,
         }
     }
@@ -856,6 +859,7 @@ impl PlayerState {
             view_distance: 0,
             permission_level: DEFAULT_PERMISSION_LEVEL,
             inventory,
+            menu: MenuSlots::default(),
             container_state_id: 0,
         }
     }

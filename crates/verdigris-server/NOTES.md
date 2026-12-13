@@ -180,3 +180,67 @@ protocole. Le générateur `flat` reste inchangé.
   2001 (casse), de `block_destruction` (progression de minage, 64/32 blocs sauf l'acteur) et de sons
   de pose, de porte et de seau. Aucun encodeur correspondant n'existe dans verdigris-protocol (D9) :
   rien n'est émis pour l'instant.
+
+## Fenêtre d'inventaire et moteur de clic
+
+Le module `menu.rs` modélise la fenêtre 0 (inventaire du joueur) et un moteur de clic pur et
+déterministe. Aucun paquet ni gestionnaire réseau n'est touché : `container_click` et
+`container_close` sont des méthodes de `PlayerState` qui transforment l'état et renvoient ce qui a
+changé, charge à l'appelant d'émettre les paquets.
+
+### Table des 46 cases
+
+| cases | contenu | stockage |
+|---|---|---|
+| 0 | résultat de fabrication | aucun, toujours vide, non inscriptible |
+| 1 à 4 | grille 2x2 | `menu.crafting[case-1]` |
+| 5 à 8 | tête, torse, jambes, pieds | `menu.armor[case-5]` |
+| 9 à 35 | réserve | `inventory.slots[case]` |
+| 36 à 44 | barre | `inventory.slots[case-36]` |
+| 45 | main secondaire | `menu.offhand` |
+
+Le curseur vit dans `menu.cursor`. Les 9 cases neuves (1 à 8 et 45) et le curseur naissent vides.
+La barre et la réserve restent dans `Inventory.slots`, partagé avec `give`, la pose de blocs et la
+consommation d'objets : `window_get`/`window_set` lisent et écrivent le même tableau, sans toucher
+aux signatures ni au comportement de ces chemins existants.
+
+### Sorties
+
+- `ClickOutcome` porte `changed` (cases modifiées, triées croissant sans doublon), `cursor_changed`
+  et `dropped` (piles à jeter au sol).
+- `CloseOutcome` ajoute `returned` : les dépôts rangés dans l'inventaire, chacun `(index, pile)`
+  avec un index d'`Inventory` (0 à 35 pour barre et réserve, 40 pour la main secondaire).
+- Une pile ou un curseur à `count <= 0` est normalisé en vide avant de mesurer `changed`.
+
+### Correspondance d'index
+
+Un index d'`Inventory` devient une case de fenêtre pour le SWAP et les dépôts : `0..=8` vers la
+barre `36..=44`, `9..=35` inchangé, `40` vers la main secondaire `45`.
+
+### Marque de lancer déportée
+
+Le moteur ne fait pas tomber d'objet lui-même : il remplit `dropped`. L'appelant décidera plus tard
+du sort de ces piles (entité objet au sol absente, comme pour `give`).
+
+### Cas qui produisent une pile à jeter
+
+- Clic hors fenêtre `-999` : bouton gauche jette le curseur entier, bouton droit une unité.
+- THROW (Q, Ctrl+Q) depuis une case pleine, curseur vide : une unité ou la pile entière.
+- Débordement de SWAP : quand la cible ne peut pas tout accueillir, l'ancien contenu de la cible
+  passe par le rangement d'inventaire et le reste non logé est jeté, en Survie, Aventure et
+  Spectateur. En Créatif ce reste disparaît sans trace.
+- Fermeture : le curseur puis les cases 1 à 4 sont rangés dans l'inventaire ; ce qui ne tient nulle
+  part est jeté, tous modes confondus.
+
+### Modes de jeu
+
+Seuls le débordement de SWAP et le CLONE lisent le mode. Aventure et Spectateur sont traités comme
+Survie. CLONE n'agit qu'en Créatif, curseur vide, et remplit le curseur d'une pile pleine sans
+toucher la case. QuickCraft et PickupAll sont inertes : sortie vide, curseur inchangé.
+
+### Écart avec `give` et égalité d'objets
+
+`give` range dans `Inventory.slots` et perd silencieusement le surplus ; le moteur de clic jette le
+surplus via `dropped` plutôt que de le perdre, mais les deux partagent le même stockage et les mêmes
+tailles de pile issues de `blocks.json`. Faute de composants d'objet, deux piles sont du même objet
+si leur identifiant d'objet est égal ; les métadonnées ne sont pas comparées.

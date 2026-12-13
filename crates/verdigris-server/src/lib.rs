@@ -3,6 +3,7 @@ mod generator;
 mod give;
 mod interaction;
 mod level;
+mod menu;
 mod placement;
 mod player;
 mod portal;
@@ -24,6 +25,7 @@ pub use generator::{
     read_generator_kind, read_seed,
 };
 pub use level::{LEVEL_FILE, LevelConfig, LevelError, ensure as ensure_level, level_path};
+pub use menu::{ClickOutcome, CloseOutcome};
 pub use player::{GAMEMODE_ENV, PlayerState, read_gamemode, resolve_gamemode};
 pub use registry::PlayerRegistry;
 use registry::{
