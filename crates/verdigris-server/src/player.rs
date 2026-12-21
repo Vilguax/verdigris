@@ -354,6 +354,7 @@ pub enum ActionResult {
     Respond {
         updates: Vec<(BlockPos, i32)>,
         changed: Vec<BlockPos>,
+        lost: Vec<ItemStack>,
         ack: i32,
     },
 }
@@ -385,13 +386,20 @@ fn ack_only(ack: i32) -> UseItemResult {
     })
 }
 
-fn write_tracked(world: &World, pos: BlockPos, state: u16, changed: &mut Vec<BlockPos>) -> i32 {
+fn write_tracked(
+    world: &World,
+    pos: BlockPos,
+    state: u16,
+    changed: &mut Vec<BlockPos>,
+    lost: &mut Vec<ItemStack>,
+) -> i32 {
     let before = world.state_at(pos.x, pos.y, pos.z);
-    world.set_state(pos.x, pos.y, pos.z, state);
+    let removed = world.set_state(pos.x, pos.y, pos.z, state);
     let after = world.state_at(pos.x, pos.y, pos.z);
     if after != before {
         changed.push(pos);
     }
+    lost.extend(removed);
     after as i32
 }
 
@@ -509,15 +517,16 @@ impl PlayerState {
 
         let mut updates = Vec::new();
         let mut changed = Vec::new();
+        let mut lost = Vec::new();
         if break_action == Some(action.action) {
             let in_reach = self.within_reach(action.pos);
             let state = world.state_at(action.pos.x, action.pos.y, action.pos.z);
             let breakable = in_reach && (self.mode == GameMode::Creative || !is_bedrock(state));
             let mut twin = None;
             if breakable {
-                write_tracked(world, action.pos, AIR_STATE, &mut changed);
+                write_tracked(world, action.pos, AIR_STATE, &mut changed, &mut lost);
                 if let Some(twin_pos) = twin_to_break(world, action.pos, state) {
-                    write_tracked(world, twin_pos, AIR_STATE, &mut changed);
+                    write_tracked(world, twin_pos, AIR_STATE, &mut changed, &mut lost);
                     twin = Some(twin_pos);
                 }
             }
@@ -532,6 +541,7 @@ impl PlayerState {
         ActionResult::Respond {
             updates,
             changed,
+            lost,
             ack: action.sequence,
         }
     }
@@ -567,9 +577,10 @@ impl PlayerState {
 
         let mut updates = Vec::with_capacity(outcome.changes().len());
         let mut changed = Vec::new();
+        let mut lost = Vec::new();
         for &(delta, new_state) in outcome.changes() {
             let pos = p.offset(delta.x, delta.y, delta.z);
-            let written = write_tracked(world, pos, new_state as u16, &mut changed);
+            let written = write_tracked(world, pos, new_state as u16, &mut changed, &mut lost);
             updates.push((pos, written));
         }
         if outcome.consume_eye() && self.mode == GameMode::Survival {
@@ -581,12 +592,13 @@ impl PlayerState {
             && pos == p
             && is_filled_frame(new_state)
         {
-            portal::try_complete(world, p, &mut updates, &mut changed);
+            portal::try_complete(world, p, &mut updates, &mut changed, &mut lost);
         }
 
         Some(ActionResult::Respond {
             updates,
             changed,
+            lost,
             ack: packet.sequence,
         })
     }
@@ -622,6 +634,7 @@ impl PlayerState {
         };
 
         let mut changed = Vec::new();
+        let mut lost = Vec::new();
         let resync = match placement {
             Placement::Place {
                 write,
@@ -633,7 +646,7 @@ impl PlayerState {
                 state,
                 resync,
             } => {
-                write_tracked(world, write, state as u16, &mut changed);
+                write_tracked(world, write, state as u16, &mut changed, &mut lost);
                 if self.mode == GameMode::Survival {
                     self.inventory.consume_one(self.inventory.selected);
                 }
@@ -641,7 +654,7 @@ impl PlayerState {
             }
             Placement::PlacePair { writes, resync } => {
                 for (pos, state) in writes {
-                    write_tracked(world, pos, state as u16, &mut changed);
+                    write_tracked(world, pos, state as u16, &mut changed, &mut lost);
                 }
                 if self.mode == GameMode::Survival {
                     self.inventory.consume_one(self.inventory.selected);
@@ -666,6 +679,7 @@ impl PlayerState {
         ActionResult::Respond {
             updates,
             changed,
+            lost,
             ack: packet.sequence,
         }
     }
@@ -777,7 +791,13 @@ impl PlayerState {
             return ack_only(ack);
         };
         let mut touched = Vec::new();
-        let written = write_tracked(world, hit.pos, new_state as u16, &mut touched);
+        let written = write_tracked(
+            world,
+            hit.pos,
+            new_state as u16,
+            &mut touched,
+            &mut Vec::new(),
+        );
         let changed = self.inventory.fill_bucket(self.mode, filled);
         UseItemResult::Respond(UseItemResponse {
             updates: vec![(hit.pos, written)],
@@ -834,7 +854,7 @@ impl PlayerState {
 
         let (pos, new_state) = target;
         let mut touched = Vec::new();
-        let written = write_tracked(world, pos, new_state as u16, &mut touched);
+        let written = write_tracked(world, pos, new_state as u16, &mut touched, &mut Vec::new());
         let changed = self.inventory.empty_bucket(self.mode, bids.empty);
         UseItemResult::Respond(UseItemResponse {
             updates: vec![(pos, written)],
@@ -2489,6 +2509,249 @@ mod tests {
             response.updates,
             vec![(BlockPos { x: 5, y: -59, z: 0 }, 0)],
             "créatif 5.0: cible à 5.0 atteinte"
+        );
+    }
+
+    use verdigris_protocol::BlockEntity;
+
+    fn world_be_kind(world: &World, pos: BlockPos) -> Option<i32> {
+        let column = world.chunk(pos.x.div_euclid(16), pos.z.div_euclid(16));
+        let column = column.lock().unwrap();
+        column
+            .block_entity(
+                pos.x.rem_euclid(16) as u8,
+                pos.y,
+                pos.z.rem_euclid(16) as u8,
+            )
+            .map(BlockEntity::kind)
+    }
+
+    fn lost_of(result: ActionResult) -> Vec<ItemStack> {
+        match result {
+            ActionResult::Respond { lost, .. } => lost,
+            other => panic!("attendu Respond, obtenu {other:?}"),
+        }
+    }
+
+    fn chest_item() -> i32 {
+        block_item_of_state(default_state_of_name("minecraft:chest").unwrap()).unwrap()
+    }
+
+    fn filled_chest_world() -> (World, ItemStack, ItemStack) {
+        let world = World::flat().unwrap();
+        let chest = default_state_of_name("minecraft:chest").unwrap() as u16;
+        world.set_state(0, -60, 0, chest);
+        let s64 = ItemStack::Item {
+            count: 64,
+            item: item_id_of_name("minecraft:stone").unwrap(),
+        };
+        let e1 = ItemStack::Item {
+            count: 1,
+            item: item_id_of_name("minecraft:ender_eye").unwrap(),
+        };
+        world.set_block_entity_slot(0, -60, 0, 26, e1);
+        world.set_block_entity_slot(0, -60, 0, 0, s64);
+        (world, s64, e1)
+    }
+
+    #[test]
+    fn u11_placing_containers_creates_block_entities() {
+        let ground = BlockPos { x: 0, y: -61, z: 0 };
+        let placed = BlockPos { x: 0, y: -60, z: 0 };
+
+        let world = World::flat().unwrap();
+        let mut inventory = Inventory::new();
+        inventory.slots[0] = Some(ItemSlot {
+            item: chest_item(),
+            count: 64,
+        });
+        let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, inventory);
+        let changed = changed_of(player.handle_use_item_on(&world, use_item(ground, 1, 1)));
+        assert_eq!(changed, vec![placed]);
+        assert_eq!(world_be_kind(&world, placed), Some(1));
+
+        let world = World::flat().unwrap();
+        let table_state = default_state_of_name("minecraft:crafting_table").unwrap();
+        let table = block_item_of_state(table_state).unwrap();
+        let mut inventory = Inventory::new();
+        inventory.slots[0] = Some(ItemSlot {
+            item: table,
+            count: 1,
+        });
+        let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, inventory);
+        player.handle_use_item_on(&world, use_item(ground, 1, 1));
+        assert_eq!(world_be_kind(&world, placed), None);
+
+        let world = World::flat().unwrap();
+        world.set_state(placed.x, placed.y, placed.z, water_source_state() as u16);
+        let mut inventory = Inventory::new();
+        inventory.slots[0] = Some(ItemSlot {
+            item: chest_item(),
+            count: 64,
+        });
+        let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, inventory);
+        let lost = lost_of(player.handle_use_item_on(&world, use_item(ground, 1, 1)));
+        assert!(lost.is_empty());
+        let state = world.state_at(placed.x, placed.y, placed.z) as i32;
+        assert_eq!(property_of(state, "waterlogged"), Some("true"));
+        assert_eq!(world_be_kind(&world, placed), Some(1));
+    }
+
+    #[test]
+    fn placed_containers_have_expected_state_and_type() {
+        let ground = BlockPos { x: 2, y: -61, z: 0 };
+        let placed = BlockPos { x: 2, y: -60, z: 0 };
+        for (name, state, kind) in [
+            ("minecraft:chest", 5544, 1),
+            ("minecraft:trapped_chest", 12975, 2),
+            ("minecraft:barrel", 24100, 26),
+        ] {
+            let world = World::flat().unwrap();
+            let mut player = holding(GameMode::Survival, item_id_of_name(name).unwrap(), 1);
+            match player.handle_use_item_on(&world, use_item(ground, 1, 1)) {
+                ActionResult::Respond { updates, lost, .. } => {
+                    assert_eq!(updates, vec![(ground, 9), (placed, state)], "{name}");
+                    assert!(lost.is_empty());
+                }
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(world_be_kind(&world, placed), Some(kind), "{name}");
+            assert!(player.inventory.slots[0].is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn u12_breaking_container_reports_losses() {
+        let pos = BlockPos { x: 0, y: -60, z: 0 };
+
+        let (world, _, _) = filled_chest_world();
+        let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, Inventory::new());
+        let result = player.handle_player_action(&world, action(0, pos, 1));
+        match result {
+            ActionResult::Respond { updates, lost, .. } => {
+                assert!(updates.is_empty());
+                assert!(lost.is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(world_be_kind(&world, pos), Some(1));
+
+        let result = player.handle_player_action(&world, action(3, pos, 2));
+        let (updates, ack) = match result.clone() {
+            ActionResult::Respond { updates, ack, .. } => (updates, ack),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(updates, vec![(pos, 0)]);
+        assert_eq!(ack, 2);
+        let (_, s64, e1) = filled_chest_world();
+        assert_eq!(lost_of(result), vec![s64, e1]);
+        assert!(world.block_entity_slots(pos.x, pos.y, pos.z).is_none());
+
+        let (world, s64, e1) = filled_chest_world();
+        let mut player = PlayerState::with_inventory(GameMode::Creative, SPAWN, Inventory::new());
+        assert_eq!(
+            lost_of(player.handle_player_action(&world, action(0, pos, 1))),
+            vec![s64, e1]
+        );
+
+        let (world, _, _) = filled_chest_world();
+        let mut player = PlayerState::with_inventory(GameMode::Spectator, SPAWN, Inventory::new());
+        assert!(lost_of(player.handle_player_action(&world, action(3, pos, 1))).is_empty());
+        assert_eq!(world_be_kind(&world, pos), Some(1));
+
+        let (world, _, _) = filled_chest_world();
+        let far = BlockPos {
+            x: 40,
+            y: -60,
+            z: 0,
+        };
+        let chest = default_state_of_name("minecraft:chest").unwrap() as u16;
+        world.set_state(far.x, far.y, far.z, chest);
+        let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, Inventory::new());
+        assert!(lost_of(player.handle_player_action(&world, action(3, far, 1))).is_empty());
+        assert_eq!(world_be_kind(&world, far), Some(1));
+    }
+
+    #[test]
+    fn u13_bucket_waterlog_cycle_keeps_container_content() {
+        let world = World::flat().unwrap();
+        let chest = with_property(
+            default_state_of_name("minecraft:chest").unwrap(),
+            "waterlogged",
+            "false",
+        )
+        .unwrap() as u16;
+        world.set_state(0, -60, 0, chest);
+        let s64 = ItemStack::Item {
+            count: 64,
+            item: item_id_of_name("minecraft:stone").unwrap(),
+        };
+        world.set_block_entity_slot(0, -60, 0, 0, s64);
+
+        let mut player = holding(GameMode::Creative, water_bucket(), 1);
+        let response = use_respond(player.handle_use_item(&world, ui(1, 0.0, DOWN)));
+        assert_eq!(
+            property_of(response.updates[0].1, "waterlogged"),
+            Some("true")
+        );
+        assert_eq!(world.block_entity_slots(0, -60, 0).unwrap()[0], s64);
+
+        let mut player = holding(GameMode::Survival, bucket(), 1);
+        let response = use_respond(player.handle_use_item(&world, ui(2, 0.0, DOWN)));
+        assert_eq!(
+            property_of(response.updates[0].1, "waterlogged"),
+            Some("false")
+        );
+        assert_eq!(world.block_entity_slots(0, -60, 0).unwrap()[0], s64);
+    }
+
+    #[test]
+    fn u14_portal_completion_destroys_interior_container() {
+        use crate::portal::{interior_cells, ring_at};
+        use verdigris_protocol::RING_TEMPLATE;
+
+        let world = World::flat().unwrap();
+        let frame_block = block_id_of_name("minecraft:end_portal_frame").unwrap();
+        let eye = item_id_of_name("minecraft:ender_eye").unwrap();
+        let origin = BlockPos { x: 0, y: -60, z: 1 };
+        let ring = ring_at(origin);
+        let clicked = ring[0];
+
+        for (slot, p) in RING_TEMPLATE.iter().zip(ring) {
+            let eye_prop = if p == clicked { "false" } else { "true" };
+            let props = [("eye", eye_prop), ("facing", slot.facing)];
+            let state = state_with(frame_block, &props).unwrap();
+            world.set_state(p.x, p.y, p.z, state as u16);
+        }
+        let cells = interior_cells(origin);
+        for cell in cells {
+            world.set_state(cell.x, cell.y, cell.z, 0);
+        }
+        let target = cells[0];
+        world.set_state(
+            target.x,
+            target.y,
+            target.z,
+            default_state_of_name("minecraft:chest").unwrap() as u16,
+        );
+        let s64 = ItemStack::Item {
+            count: 64,
+            item: item_id_of_name("minecraft:stone").unwrap(),
+        };
+        world.set_block_entity_slot(target.x, target.y, target.z, 0, s64);
+
+        let mut inventory = Inventory::new();
+        inventory.slots[0] = Some(ItemSlot {
+            item: eye,
+            count: 1,
+        });
+        let mut player = PlayerState::with_inventory(GameMode::Creative, SPAWN, inventory);
+        let lost = lost_of(player.handle_use_item_on(&world, use_item(clicked, 1, 1)));
+        assert_eq!(lost, vec![s64]);
+        assert!(
+            world
+                .block_entity_slots(target.x, target.y, target.z)
+                .is_none()
         );
     }
 }

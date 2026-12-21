@@ -284,4 +284,85 @@ mod tests {
         assert_eq!(restarted.state_at(0, -60, 0), 10);
         assert_eq!(restarted.state_at(32, -60, 32), 0);
     }
+
+    fn chest_column() -> ChunkColumn {
+        use verdigris_protocol::{BlockEntity, ItemStack, block_index, block_states_of_name};
+        let chest = block_states_of_name("minecraft:chest").unwrap().start as u16;
+        let stone = verdigris_protocol::item_id_of_name("minecraft:stone").unwrap();
+        let mut column = ChunkColumn::empty(4);
+        column.sections[0].states[block_index(0, 0, 0)] = chest;
+        let mut entity = BlockEntity::empty(1);
+        entity.set_slot(
+            0,
+            ItemStack::Item {
+                count: 64,
+                item: stone,
+            },
+        );
+        column.insert_block_entity(0, -64, 0, entity);
+        column
+    }
+
+    #[test]
+    fn u15_container_contents_persist_across_restart() {
+        use verdigris_protocol::{BlockEntity, ItemStack, block_states_of_name};
+
+        let store = ChunkStore::new(temp_base("container-rt"));
+        let column = chest_column();
+        store.save_chunk(0, 0, &column).unwrap();
+        match store.load_chunk(0, 0) {
+            LoadOutcome::Loaded(loaded) => assert_eq!(loaded, column),
+            _ => panic!("rechargement attendu"),
+        }
+
+        let store = Arc::new(ChunkStore::new(temp_base("container-world")));
+        let world = flat_world(&store);
+        let chest = block_states_of_name("minecraft:chest").unwrap().start as u16;
+        let stone = verdigris_protocol::item_id_of_name("minecraft:stone").unwrap();
+        world.set_state(0, -60, 0, chest);
+        world.set_block_entity_slot(
+            0,
+            -60,
+            0,
+            0,
+            ItemStack::Item {
+                count: 64,
+                item: stone,
+            },
+        );
+        assert_eq!(crate::flush_dirty(&world, &store), 1);
+        assert_eq!(world.dirty_len(), 0);
+
+        let reopened = Arc::new(ChunkStore::new(store.base()));
+        let restarted = flat_world(&reopened);
+        assert_eq!(restarted.state_at(0, -60, 0), chest);
+        assert_eq!(
+            restarted.block_entity_slots(0, -60, 0).unwrap()[0],
+            ItemStack::Item {
+                count: 64,
+                item: stone
+            }
+        );
+
+        restarted.set_block_entity_slot(
+            0,
+            -60,
+            0,
+            1,
+            ItemStack::Item {
+                count: 1,
+                item: stone,
+            },
+        );
+        assert_eq!(crate::flush_dirty(&restarted, &reopened), 1);
+
+        let store = ChunkStore::new(temp_base("container-bad"));
+        let mut bad = ChunkColumn::empty(4);
+        bad.insert_block_entity(0, -64, 0, BlockEntity::empty(1));
+        store.save_chunk(5, 5, &bad).unwrap();
+        let path = store.chunk_path(5, 5);
+        assert!(matches!(store.load_chunk(5, 5), LoadOutcome::Rejected));
+        assert!(!path.exists());
+        assert!(rejected_path(&path).exists());
+    }
 }

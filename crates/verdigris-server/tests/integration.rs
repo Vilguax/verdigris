@@ -6,7 +6,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Duration, sleep, timeout};
 
 use verdigris_protocol::{
-    BlockPos, MAX_STRING_LEN, MAX_USERNAME_LEN, WORLD_MIN_Y, block_item_of_state,
+    BlockPos, ItemStack, MAX_STRING_LEN, MAX_USERNAME_LEN, WORLD_MIN_Y, block_item_of_state,
     decode_compressed_frame, decode_frame, default_state_of_name, encode_compressed_frame,
     encode_frame, item_id_of_name, offline_uuid, property_of, read_f64, read_i64, read_string,
     read_var_int, read_var_long, system_chat_payload, write_f32, write_f64, write_i64,
@@ -5207,4 +5207,228 @@ async fn t14_creative_slot_writes_and_rejections() {
     assert_eq!(items[45], Some((stone, 64)));
     assert_eq!(items.iter().filter(|cell| cell.is_some()).count(), 4);
     assert_eq!(carried, None);
+}
+
+fn block_entity_list(body: &[u8]) -> &[u8] {
+    let mut cursor = &body[8..];
+    let (heightmaps, c) = read_var_int(cursor).unwrap().unwrap();
+    cursor = &cursor[c..];
+    for _ in 0..heightmaps {
+        let (_type, c) = read_var_int(cursor).unwrap().unwrap();
+        cursor = &cursor[c..];
+        let (longs, c) = read_var_int(cursor).unwrap().unwrap();
+        cursor = &cursor[c + longs as usize * 8..];
+    }
+    let (data_len, c) = read_var_int(cursor).unwrap().unwrap();
+    cursor = &cursor[c + data_len as usize..];
+    let count = cursor[0] as usize;
+    &cursor[..1 + count * 5]
+}
+
+async fn next_frame_except_keep_alive(stream: &mut TcpStream, buf: &mut Vec<u8>) -> (i32, Vec<u8>) {
+    loop {
+        let (id, body) = read_one_compressed_frame(stream, buf).await;
+        if id != 0x2D {
+            return (id, body);
+        }
+    }
+}
+
+async fn start_stored_server(
+    store: &Arc<ChunkStore>,
+) -> (
+    SocketAddr,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server_store = Arc::clone(store);
+    let handle = tokio::spawn(async move {
+        let _ = run_with_store(
+            listener,
+            KeepAliveConfig::default(),
+            server_store,
+            async move {
+                let _ = stopped.await;
+            },
+        )
+        .await;
+    });
+    (addr, stop, handle)
+}
+
+fn loaded_origin_chunk(store: &ChunkStore) -> verdigris_protocol::ChunkColumn {
+    match store.load_chunk(0, 0) {
+        LoadOutcome::Loaded(column) => column,
+        LoadOutcome::Absent => panic!("chunk absent"),
+        LoadOutcome::Rejected => panic!("chunk rejeté"),
+    }
+}
+
+#[tokio::test]
+async fn containers_reach_late_joiners_until_broken_in_survival_over_tcp() {
+    let addr = spawn_server_with_permission(4).await;
+    let mut alice = TcpStream::connect(addr).await.unwrap();
+    let mut buf_a = Vec::new();
+    drive_to_play_named(&mut alice, &mut buf_a, "Alice").await;
+    consume_empty_world(&mut alice, &mut buf_a).await;
+    let mut bob = TcpStream::connect(addr).await.unwrap();
+    let mut buf_b = Vec::new();
+    drive_to_play_named(&mut bob, &mut buf_b, "Bob").await;
+    consume_empty_world(&mut bob, &mut buf_b).await;
+
+    for command in [
+        "gamemode survival",
+        "give Alice minecraft:chest 1",
+        "give Alice minecraft:barrel 1",
+        "give Alice minecraft:crafting_table 1",
+    ] {
+        alice
+            .write_all(&compressed_command_frame(command))
+            .await
+            .unwrap();
+        read_skipping_until_id(&mut alice, &mut buf_a, 0x7C).await;
+    }
+
+    for (slot, x, placed_state) in [(0, 2, 5544), (1, 3, 24100), (2, 4, 6866)] {
+        let ground = BlockPos { x, y: -61, z: 0 };
+        let placed = BlockPos { x, y: -60, z: 0 };
+        alice
+            .write_all(&compressed_set_carried_item_frame(slot))
+            .await
+            .unwrap();
+        alice
+            .write_all(&compressed_use_item_on_frame(ground, 1, slot as i32 + 1))
+            .await
+            .unwrap();
+        assert_eq!(
+            next_diffused_block_update(&mut alice, &mut buf_a).await,
+            (ground, 9)
+        );
+        assert_eq!(
+            next_diffused_block_update(&mut alice, &mut buf_a).await,
+            (placed, placed_state)
+        );
+        read_skipping_until_id(&mut alice, &mut buf_a, 0x04).await;
+        assert_eq!(
+            next_diffused_block_update(&mut bob, &mut buf_b).await,
+            (placed, placed_state)
+        );
+    }
+
+    let mut carol = TcpStream::connect(addr).await.unwrap();
+    let mut buf_c = Vec::new();
+    drive_to_play_named(&mut carol, &mut buf_c, "Carol").await;
+    let chunks = collect_world_chunks(&mut carol, &mut buf_c).await;
+    assert_eq!(
+        block_entity_list(&chunks[&(0, 0)]),
+        [
+            0x02, 0x20, 0xff, 0xc4, 0x01, 0x00, 0x30, 0xff, 0xc4, 0x1a, 0x00
+        ]
+    );
+    assert_eq!(block_entity_list(&chunks[&(1, 0)]), [0x00]);
+    assert_eq!(block_entity_list(&chunks[&(-1, 0)]), [0x00]);
+
+    let chest = BlockPos { x: 2, y: -60, z: 0 };
+    for (action, sequence) in [(0, 4), (3, 5)] {
+        alice
+            .write_all(&compressed_player_action_frame(action, chest, 1, sequence))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        next_diffused_block_update(&mut alice, &mut buf_a).await,
+        (chest, 0)
+    );
+    read_skipping_until_id(&mut alice, &mut buf_a, 0x04).await;
+    assert_eq!(
+        next_diffused_block_update(&mut bob, &mut buf_b).await,
+        (chest, 0)
+    );
+
+    let mut dave = TcpStream::connect(addr).await.unwrap();
+    let mut buf_d = Vec::new();
+    drive_to_play_named(&mut dave, &mut buf_d, "Dave").await;
+    let chunks = collect_world_chunks(&mut dave, &mut buf_d).await;
+    assert_eq!(
+        block_entity_list(&chunks[&(0, 0)]),
+        [0x01, 0x30, 0xff, 0xc4, 0x1a, 0x00]
+    );
+}
+
+#[tokio::test]
+async fn filled_container_survives_restart_and_breaks_silently_over_tcp() {
+    let base = unique_world_dir();
+    let store = Arc::new(ChunkStore::new(&base));
+    let chest_item = item_id_of_name("minecraft:chest").unwrap();
+    let ground = BlockPos { x: 2, y: -61, z: 0 };
+    let chest = BlockPos { x: 2, y: -60, z: 0 };
+    let rel = (-60 - WORLD_MIN_Y) as usize;
+
+    let (addr, stop, handle) = start_stored_server(&store).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play(&mut client, &mut buf).await;
+    consume_empty_world(&mut client, &mut buf).await;
+    for frame in [
+        compressed_set_creative_mode_slot_frame(36, chest_item, 1),
+        compressed_set_carried_item_frame(0),
+        compressed_use_item_on_frame(ground, 1, 1),
+    ] {
+        client.write_all(&frame).await.unwrap();
+    }
+    read_skipping_until_id(&mut client, &mut buf, 0x04).await;
+    stop.send(()).unwrap();
+    handle.await.unwrap();
+
+    let mut column = loaded_origin_chunk(&store);
+    assert_eq!(column.state_at(2, rel, 0), 5544);
+    assert_eq!(column.block_entities().count(), 1);
+    let entity = column.block_entity(2, -60, 0).unwrap();
+    assert_eq!(entity.kind(), 1);
+    assert_eq!(entity.non_empty_slots().count(), 0);
+    let stone = ItemStack::Item { count: 64, item: 1 };
+    let sword = ItemStack::Item {
+        count: 1,
+        item: item_id_of_name("minecraft:diamond_sword").unwrap(),
+    };
+    assert!(column.set_block_entity_slot(2, -60, 0, 0, stone));
+    assert!(column.set_block_entity_slot(2, -60, 0, 26, sword));
+    store.save_chunk(0, 0, &column).unwrap();
+    assert_eq!(loaded_origin_chunk(&store), column);
+
+    let (addr, stop, handle) = start_stored_server(&store).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    drive_to_play(&mut client, &mut buf).await;
+    let chunks = collect_world_chunks(&mut client, &mut buf).await;
+    expect_player_info_and_tab(&mut client, &mut buf).await;
+    assert_eq!(
+        block_entity_list(&chunks[&(0, 0)]),
+        [0x01, 0x20, 0xff, 0xc4, 0x01, 0x00]
+    );
+    client
+        .write_all(&compressed_player_action_frame(0, chest, 1, 1))
+        .await
+        .unwrap();
+    let (id, body) = next_frame_except_keep_alive(&mut client, &mut buf).await;
+    assert_eq!(id, 0x08);
+    assert_eq!(read_block_update(&body), (chest, 0));
+    let (id, _) = next_frame_except_keep_alive(&mut client, &mut buf).await;
+    assert_eq!(id, 0x04);
+    while let Some((id, _)) =
+        try_read_compressed_frame(&mut client, &mut buf, Duration::from_millis(200)).await
+    {
+        assert_eq!(id, 0x2D, "seul un keep-alive peut suivre la casse");
+    }
+    stop.send(()).unwrap();
+    handle.await.unwrap();
+
+    let column = loaded_origin_chunk(&store);
+    assert_eq!(column.state_at(2, rel, 0), 0);
+    assert_eq!(column.block_entities().count(), 0);
+
+    let _ = std::fs::remove_dir_all(&base);
 }

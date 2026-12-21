@@ -1,3 +1,4 @@
+pub mod blockentity;
 pub mod blocks;
 pub mod bucket_tables;
 pub mod chunk;
@@ -47,11 +48,14 @@ pub enum State {
     Play,
 }
 
+pub use blockentity::{
+    BlockEntity, CONTAINER_SLOTS, container_block_entity_type, is_container_block_entity_type,
+};
 pub use blocks::{
     Block, BlocksData, EquipSlot, ItemProps, ItemState, Property, block_has_property,
-    block_id_of_name, block_item_of_state, blocks_data, default_state_of_name, equip_slot, is_air,
-    is_fluid, item_id_of_name, item_places_block, item_to_placed_state, max_stack_size,
-    property_of, state_to_block, state_with, with_property,
+    block_id_of_name, block_item_of_state, block_of_state, block_states_of_name, blocks_data,
+    default_state_of_name, equip_slot, is_air, is_fluid, item_id_of_name, item_places_block,
+    item_to_placed_state, max_stack_size, property_of, state_to_block, state_with, with_property,
 };
 pub use bucket_tables::{
     BucketIds, bucket_ids, is_liquid_block, is_source_fluid, is_waterloggable, lava_source_state,

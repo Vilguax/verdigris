@@ -54,6 +54,29 @@
   id renvoient `None` pour une entrée, un id ou un registre inconnu, sans jamais
   paniquer à l'appel.
 
+## Fichier de chunk (block entities, D6/D9/D10)
+
+- Le format disque passe en version 2. Après les 24 sections, le corps porte la
+  liste des block entities de conteneur : `VarInt` du nombre, puis par entrée un
+  octet `(x & 15) << 4 | (z & 15)`, le `y` absolu en `i16` gros-boutiste, le type
+  en `VarInt`, un `VarInt` du nombre de cases non vides, puis chaque case non vide
+  en ordre croissant sous la forme case `u8`, objet `VarInt`, quantité `VarInt`.
+  Les cases vides sont omises. L'ordre des entrées suit la clé locale x, z, puis y.
+- `decode_chunk` lit toujours les versions 1 et 2. Une version 1 rend une colonne
+  sans aucune block entity, même si un état conteneur est présent : c'est le monde
+  qui recrée la block entity en mémoire au chargement (D6). Toute autre version
+  rend `WrongFormatVersion { found }`.
+- Validation stricte d'un corps v2 : nombre négatif, type hors du registre des
+  conteneurs, `y` hors `-64..=319`, état de la cellule incompatible avec le type
+  annoncé (couvre aussi une cellule d'air), position en double, nombre de cases
+  hors `0..=27`, case hors borne ou en double, quantité hors `1..=99`, objet nul
+  ou de taille de pile nulle, ou octets restants après la liste donnent tous
+  `Corrupt` ; un corps coupé donne `Truncated` ou `Corrupt`. Un état conteneur
+  sans entrée n'est pas une erreur, la réparation au chargement s'en charge.
+- Pas de migration sur disque : un fichier v1 propre est lu tel quel et n'est
+  jamais réécrit par la seule lecture. Il ne repasse en v2 que lorsqu'une écriture
+  d'état ou de contenu resalit le chunk, puis via `flush_dirty`.
+
 ## Titre de l'écran (`open_screen_payload`)
 
 - Le titre est encodé via `text::write_nbt`, sans réimplémentation du NBT. Un

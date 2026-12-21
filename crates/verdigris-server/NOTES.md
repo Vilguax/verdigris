@@ -348,7 +348,7 @@ ni un glisser en cours ; l'échange de main secondaire est déjà corrigé par s
 
 Toute pile de `dropped` (THROW, clic `-999`, débordement de SWAP en Survie, surplus à la fermeture),
 tout jet clavier Q et Ctrl+Q, et tout jet d'une case créative négative sont journalisés par une ligne
-de niveau info nommant le joueur, l'objet, la quantité et la cause. Rien d'autre : aucune entité objet
+de niveau info nommant le joueur, l'objet, la quantité et la cause. Le contenu d'un conteneur détruit suit la même règle. Rien d'autre : aucune entité objet
 au sol, aucun paquet objet, aucun message de chat. Cette règle sera retirée quand
 `VerdigrisEntiteObjet` fera tomber les objets.
 
@@ -359,3 +359,23 @@ pas comparées, et la pose de blocs en Survie consomme l'objet sans émettre de 
 (le client prédit déjà la décrémentation). Les raccourcis de jet n'animent pas le bras, ne limitent
 pas le débit, et une case créative portant un objet inconnu est ignorée là où vanilla coupe la
 connexion.
+
+## Conteneurs (D5, D11, D12)
+
+Les coffres, coffres piégés et tonneaux portent une block entity de 27 cases. `write_tracked` capte le
+vecteur de piles rendu par `World::set_state` : un changement d'état du même bloc garde la block entity
+et son contenu, la disparition du bloc la retire en rendant ses piles non vides par case croissante.
+`ActionResult::Respond` transporte ce vecteur `lost` ; la casse (`handle_player_action`) et la complétion
+de portail (`portal::try_complete`) le remplissent, la pose et les seaux le laissent vide (D12).
+
+### Pertes journalisées
+
+`emit_interaction` journalise chaque pile de `lost` par `log_inventory_loss` avec la cause
+`Cause::ConteneurDetruit`, pour la casse comme pour la pose d'œil complétant un portail. Aucune entité
+objet, aucun paquet supplémentaire : le `block_update` déjà diffusé suffit (D11/D13). Une destruction
+refusée (hors portée, spectateur, action ignorée) ne modifie rien et ne journalise rien.
+
+### Piles acceptées
+
+`BlockEntity::set_slot` refuse, sans rien changer, une pile que la relecture du fichier rejetterait
+(objet inconnu, quantité supérieure à 99) : un seul emplacement invalide ferait rejeter tout le chunk.

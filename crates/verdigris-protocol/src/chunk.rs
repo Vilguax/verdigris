@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use crate::blockentity::BlockEntity;
 use crate::blocks::{is_air, is_fluid, state_to_block};
 use crate::light::{compute_chunk_light, write_light};
 use crate::network::network_data;
-use crate::primitives::{write_i32, write_i64, write_u16};
+use crate::play::ItemStack;
+use crate::primitives::{write_i16, write_i32, write_i64, write_u16};
 use crate::varint::write_var_int;
 
 pub const SECTION_COUNT: usize = 24;
@@ -211,17 +214,22 @@ impl Section {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkColumn {
     pub sections: Vec<Section>,
+    pub(crate) block_entities: BTreeMap<(u8, u8, i32), BlockEntity>,
 }
 
 impl ChunkColumn {
     pub fn empty(biome: u16) -> Self {
         ChunkColumn {
             sections: (0..SECTION_COUNT).map(|_| Section::air(biome)).collect(),
+            block_entities: BTreeMap::new(),
         }
     }
 
     pub fn from_sections(sections: Vec<Section>) -> Self {
-        ChunkColumn { sections }
+        ChunkColumn {
+            sections,
+            block_entities: BTreeMap::new(),
+        }
     }
 
     pub fn state_at(&self, x: usize, y: usize, z: usize) -> u16 {
@@ -233,6 +241,38 @@ impl ChunkColumn {
         self.sections
             .iter()
             .all(|section| section.states.iter().all(|&state| state == 0))
+    }
+
+    pub fn block_entities(&self) -> impl Iterator<Item = (u8, u8, i32, &BlockEntity)> + '_ {
+        self.block_entities
+            .iter()
+            .map(|(&(x, z, y), entity)| (x, z, y, entity))
+    }
+
+    pub fn block_entity(&self, x: u8, y: i32, z: u8) -> Option<&BlockEntity> {
+        self.block_entities.get(&(x, z, y))
+    }
+
+    pub fn insert_block_entity(&mut self, x: u8, y: i32, z: u8, entity: BlockEntity) {
+        self.block_entities.insert((x, z, y), entity);
+    }
+
+    pub fn remove_block_entity(&mut self, x: u8, y: i32, z: u8) -> Option<BlockEntity> {
+        self.block_entities.remove(&(x, z, y))
+    }
+
+    pub fn set_block_entity_slot(
+        &mut self,
+        x: u8,
+        y: i32,
+        z: u8,
+        slot: usize,
+        stack: ItemStack,
+    ) -> bool {
+        match self.block_entities.get_mut(&(x, z, y)) {
+            Some(entity) => entity.set_slot(slot, stack),
+            None => false,
+        }
     }
 }
 
@@ -388,7 +428,14 @@ pub fn write_chunk_payload(x: i32, z: i32, column: &ChunkColumn, out: &mut Vec<u
     write_var_int(data.len() as i32, out);
     out.extend_from_slice(&data);
 
-    write_var_int(0, out);
+    let entries: Vec<(u8, u8, i32, &BlockEntity)> = column.block_entities().collect();
+    write_var_int(entries.len() as i32, out);
+    for (x, z, y, entity) in entries {
+        out.push((x & 15) << 4 | (z & 15));
+        write_i16(y as i16, out);
+        write_var_int(entity.kind(), out);
+        out.push(0x00);
+    }
 
     let light = compute_chunk_light(column);
     write_light(&light, out);
@@ -680,5 +727,82 @@ mod tests {
         assert_eq!(biome_index(1, 0, 0), 1);
         assert_eq!(biome_index(0, 0, 1), 4);
         assert_eq!(biome_index(0, 1, 0), 16);
+    }
+
+    fn block_entity_list(buffer: &[u8]) -> Vec<(u8, i16, i32)> {
+        let mut cursor = &buffer[8..];
+        let (heightmaps, c) = read_var_int(cursor).unwrap().unwrap();
+        cursor = &cursor[c..];
+        for _ in 0..heightmaps {
+            let (_type, c) = read_var_int(cursor).unwrap().unwrap();
+            cursor = &cursor[c..];
+            let (longs, c) = read_var_int(cursor).unwrap().unwrap();
+            cursor = &cursor[c..];
+            cursor = &cursor[longs as usize * 8..];
+        }
+        let (data_len, c) = read_var_int(cursor).unwrap().unwrap();
+        cursor = &cursor[c..];
+        cursor = &cursor[data_len as usize..];
+        let (count, c) = read_var_int(cursor).unwrap().unwrap();
+        cursor = &cursor[c..];
+        let mut out = Vec::new();
+        for _ in 0..count {
+            let xz = cursor[0];
+            let y = i16::from_be_bytes([cursor[1], cursor[2]]);
+            cursor = &cursor[3..];
+            let (ty, c) = read_var_int(cursor).unwrap().unwrap();
+            cursor = &cursor[c..];
+            assert_eq!(cursor[0], 0x00, "octet de contenu NBT attendu nul");
+            cursor = &cursor[1..];
+            out.push((xz, y, ty));
+        }
+        out
+    }
+
+    #[test]
+    fn u6_payload_block_entity_list_is_local_and_ordered() {
+        let mut column = ChunkColumn::empty(41);
+        column.insert_block_entity(2, -60, 0, BlockEntity::empty(1));
+        let mut buffer = Vec::new();
+        write_chunk_payload(0, 0, &column, &mut buffer);
+        assert_eq!(block_entity_list(&buffer), vec![(0x20, -60, 1)]);
+
+        let mut far = ChunkColumn::empty(41);
+        far.insert_block_entity(15, -60, 0, BlockEntity::empty(1));
+        let mut far_buffer = Vec::new();
+        write_chunk_payload(-1, 0, &far, &mut far_buffer);
+        assert_eq!(block_entity_list(&far_buffer), vec![(0xF0, -60, 1)]);
+
+        let mut six = ChunkColumn::empty(41);
+        six.insert_block_entity(0, -60, 0, BlockEntity::empty(1));
+        six.insert_block_entity(0, -59, 0, BlockEntity::empty(1));
+        six.insert_block_entity(0, -60, 1, BlockEntity::empty(2));
+        six.insert_block_entity(1, -60, 0, BlockEntity::empty(26));
+        six.insert_block_entity(1, -60, 2, BlockEntity::empty(1));
+        six.insert_block_entity(2, -60, 0, BlockEntity::empty(1));
+        let mut buffer = Vec::new();
+        write_chunk_payload(0, 0, &six, &mut buffer);
+        let list = block_entity_list(&buffer);
+        assert_eq!(
+            list,
+            vec![
+                (0x00, -60, 1),
+                (0x00, -59, 1),
+                (0x01, -60, 2),
+                (0x10, -60, 26),
+                (0x12, -60, 1),
+                (0x20, -60, 1),
+            ]
+        );
+
+        six.set_block_entity_slot(0, -60, 0, 3, ItemStack::Item { count: 5, item: 1 });
+        let mut after_content = Vec::new();
+        write_chunk_payload(0, 0, &six, &mut after_content);
+        assert_eq!(block_entity_list(&after_content), list);
+
+        six.remove_block_entity(1, -60, 2);
+        let mut after_remove = Vec::new();
+        write_chunk_payload(0, 0, &six, &mut after_remove);
+        assert_eq!(block_entity_list(&after_remove).len(), 5);
     }
 }

@@ -114,6 +114,7 @@ mod tests {
                     biomes: [41; 64],
                 })
                 .collect(),
+            block_entities: std::collections::BTreeMap::new(),
         }
     }
 

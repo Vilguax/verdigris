@@ -1,6 +1,6 @@
 use verdigris_protocol::{
-    BlockPos, INTERIOR_OFFSETS, INTERIOR_SIZE, RING_SIZE, RING_TEMPLATE, World, end_portal_state,
-    is_frame_facing,
+    BlockPos, INTERIOR_OFFSETS, INTERIOR_SIZE, ItemStack, RING_SIZE, RING_TEMPLATE, World,
+    end_portal_state, is_frame_facing,
 };
 
 const ORIGIN_ZERO: BlockPos = BlockPos { x: 0, y: 0, z: 0 };
@@ -36,6 +36,7 @@ pub fn try_complete(
     q: BlockPos,
     out: &mut Vec<(BlockPos, i32)>,
     changed: &mut Vec<BlockPos>,
+    lost: &mut Vec<ItemStack>,
 ) {
     let mut origins = [ORIGIN_ZERO; RING_SIZE];
     let mut valid = 0usize;
@@ -58,10 +59,11 @@ pub fn try_complete(
                 continue;
             }
             let before = world.state_at(cell.x, cell.y, cell.z);
-            world.set_state(cell.x, cell.y, cell.z, portal as u16);
+            let removed = world.set_state(cell.x, cell.y, cell.z, portal as u16);
             if world.state_at(cell.x, cell.y, cell.z) != before {
                 changed.push(cell);
             }
+            lost.extend(removed);
             out.push((cell, portal));
         }
     }
@@ -113,8 +115,10 @@ mod tests {
     fn complete_from(world: &World, q: BlockPos) -> Vec<(BlockPos, i32)> {
         let mut out = Vec::new();
         let mut changed = Vec::new();
-        try_complete(world, q, &mut out, &mut changed);
+        let mut lost = Vec::new();
+        try_complete(world, q, &mut out, &mut changed, &mut lost);
         assert_eq!(out.len(), changed.len());
+        assert!(lost.is_empty());
         out
     }
 

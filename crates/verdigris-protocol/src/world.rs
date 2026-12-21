@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-use crate::blocks::default_state_of_name;
+use crate::blockentity::{BlockEntity, CONTAINER_SLOTS, container_block_entity_type};
+use crate::blocks::{block_of_state, default_state_of_name};
 use crate::chunk::{ChunkColumn, MIN_Y, WORLD_HEIGHT, block_index};
-use crate::play::{PlayError, plains_biome_id};
+use crate::play::{ItemStack, PlayError, plains_biome_id};
 
 pub const BEDROCK: &str = "minecraft:bedrock";
 pub const DIRT: &str = "minecraft:dirt";
@@ -172,12 +173,15 @@ impl World {
     }
 
     fn load_or_generate(&self, chunk_x: i32, chunk_z: i32) -> ChunkColumn {
-        if let Some(loader) = &self.loader
+        let mut column = if let Some(loader) = &self.loader
             && let Some(column) = loader.load(chunk_x, chunk_z)
         {
-            return column;
-        }
-        self.generator.generate(chunk_x, chunk_z)
+            column
+        } else {
+            self.generator.generate(chunk_x, chunk_z)
+        };
+        reconcile_block_entities(&mut column);
+        column
     }
 
     pub fn state_at(&self, x: i32, y: i32, z: i32) -> u16 {
@@ -193,24 +197,82 @@ impl World {
         )
     }
 
-    pub fn set_state(&self, x: i32, y: i32, z: i32, state: u16) {
+    pub fn set_state(&self, x: i32, y: i32, z: i32, state: u16) -> Vec<ItemStack> {
         if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&y) {
-            return;
+            return Vec::new();
         }
         let chunk_x = x.div_euclid(16);
         let chunk_z = z.div_euclid(16);
         let column = self.chunk(chunk_x, chunk_z);
-        {
+        let lx = x.rem_euclid(16) as u8;
+        let lz = z.rem_euclid(16) as u8;
+        let removed = {
             let mut column = column.lock().unwrap();
             let rel = (y - WORLD_MIN_Y) as usize;
-            let index = block_index(
-                x.rem_euclid(16) as usize,
-                rel % 16,
-                z.rem_euclid(16) as usize,
-            );
+            let index = block_index(lx as usize, rel % 16, lz as usize);
+            let old = column.sections[rel / 16].states[index];
             column.sections[rel / 16].states[index] = state;
-        }
+            if block_of_state(old as i32) == block_of_state(state as i32) {
+                Vec::new()
+            } else {
+                let mut removed = Vec::new();
+                if let Some(entity) = column.remove_block_entity(lx, y, lz) {
+                    removed.extend(entity.non_empty_slots().map(|(_, stack)| stack));
+                }
+                if let Some(ty) = container_block_entity_type(state as i32) {
+                    column.insert_block_entity(lx, y, lz, BlockEntity::empty(ty));
+                }
+                removed
+            }
+        };
         self.mark_dirty(chunk_x, chunk_z);
+        removed
+    }
+
+    pub fn block_entity_slots(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<[ItemStack; CONTAINER_SLOTS]> {
+        if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&y) {
+            return None;
+        }
+        let column = self.chunk(x.div_euclid(16), z.div_euclid(16));
+        let column = column.lock().unwrap();
+        column
+            .block_entity(x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8)
+            .map(BlockEntity::slots)
+    }
+
+    pub fn set_block_entity_slot(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        slot: usize,
+        stack: ItemStack,
+    ) -> bool {
+        if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&y) {
+            return false;
+        }
+        let chunk_x = x.div_euclid(16);
+        let chunk_z = z.div_euclid(16);
+        let column = self.chunk(chunk_x, chunk_z);
+        let ok = {
+            let mut column = column.lock().unwrap();
+            column.set_block_entity_slot(
+                x.rem_euclid(16) as u8,
+                y,
+                z.rem_euclid(16) as u8,
+                slot,
+                stack,
+            )
+        };
+        if ok {
+            self.mark_dirty(chunk_x, chunk_z);
+        }
+        ok
     }
 
     pub fn mark_dirty(&self, chunk_x: i32, chunk_z: i32) {
@@ -253,6 +315,30 @@ impl World {
 
     pub fn dirty_len(&self) -> usize {
         self.inner.lock().unwrap().dirty.len()
+    }
+}
+
+fn reconcile_block_entities(column: &mut ChunkColumn) {
+    let ChunkColumn {
+        sections,
+        block_entities,
+    } = column;
+    let mut containers = HashMap::new();
+    for (section_index, section) in sections.iter().enumerate() {
+        for (index, &state) in section.states.iter().enumerate() {
+            if let Some(ty) = container_block_entity_type(state as i32) {
+                let x = (index % 16) as u8;
+                let z = (index / 16 % 16) as u8;
+                let y = (section_index * 16 + index / 256) as i32 + MIN_Y;
+                containers.insert((x, z, y), ty);
+            }
+        }
+    }
+    block_entities.retain(|position, entity| containers.get(position) == Some(&entity.kind()));
+    for (position, ty) in containers {
+        block_entities
+            .entry(position)
+            .or_insert_with(|| BlockEntity::empty(ty));
     }
 }
 
@@ -573,5 +659,203 @@ mod tests {
 
         assert!(world.is_chunk_loaded(0, 0));
         assert_eq!(world.loaded_len(), 1);
+    }
+
+    use crate::blocks::{block_states_of_name, item_id_of_name};
+
+    fn first_state(name: &str) -> u16 {
+        block_states_of_name(name).unwrap().start as u16
+    }
+
+    fn item(count: i32, item: i32) -> ItemStack {
+        ItemStack::Item { count, item }
+    }
+
+    fn be_kind(world: &World, x: i32, y: i32, z: i32) -> Option<i32> {
+        let column = world.chunk(x.div_euclid(16), z.div_euclid(16));
+        let column = column.lock().unwrap();
+        column
+            .block_entity(x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8)
+            .map(BlockEntity::kind)
+    }
+
+    #[test]
+    fn u1_container_block_entity_lifecycle() {
+        let world = World::flat().unwrap();
+        let chest = first_state("minecraft:chest");
+        let trapped = first_state("minecraft:trapped_chest");
+        let barrel = first_state("minecraft:barrel");
+
+        assert!(world.set_state(0, -60, 0, chest).is_empty());
+        assert_eq!(be_kind(&world, 0, -60, 0), Some(1));
+
+        world.set_state(1, -60, 0, trapped);
+        assert_eq!(be_kind(&world, 1, -60, 0), Some(2));
+
+        world.set_state(2, -60, 0, barrel);
+        assert_eq!(be_kind(&world, 2, -60, 0), Some(26));
+
+        world.set_state(3, -60, 0, 1);
+        assert_eq!(be_kind(&world, 3, -60, 0), None);
+
+        assert!(world.set_state(0, -60, 0, 0).is_empty());
+        assert_eq!(be_kind(&world, 0, -60, 0), None);
+
+        assert!(world.set_state(0, 320, 0, chest).is_empty());
+    }
+
+    #[test]
+    fn u2_same_block_keeps_block_entity_and_content() {
+        let world = World::flat().unwrap();
+        let states = block_states_of_name("minecraft:chest").unwrap();
+        let s0 = states.start as u16;
+        let s1 = (states.start + 1) as u16;
+        world.set_state(0, -60, 0, s0);
+        assert!(world.set_block_entity_slot(0, -60, 0, 5, item(10, 1)));
+        assert!(world.set_state(0, -60, 0, s1).is_empty());
+        let slots = world.block_entity_slots(0, -60, 0).unwrap();
+        assert_eq!(slots[5], item(10, 1));
+        assert_eq!(be_kind(&world, 0, -60, 0), Some(1));
+    }
+
+    #[test]
+    fn u3_removal_returns_contents_in_ascending_order() {
+        let world = World::flat().unwrap();
+        let chest = first_state("minecraft:chest");
+        let trapped = first_state("minecraft:trapped_chest");
+        world.set_state(0, -60, 0, chest);
+        let s64 = item(64, 1);
+        let e1 = item(1, item_id_of_name("minecraft:ender_eye").unwrap());
+        world.set_block_entity_slot(0, -60, 0, 26, e1);
+        world.set_block_entity_slot(0, -60, 0, 0, s64);
+        let lost = world.set_state(0, -60, 0, trapped);
+        assert_eq!(lost, vec![s64, e1]);
+        assert_eq!(be_kind(&world, 0, -60, 0), Some(2));
+        let slots = world.block_entity_slots(0, -60, 0).unwrap();
+        assert!(slots.iter().all(|stack| *stack == ItemStack::Empty));
+    }
+
+    #[test]
+    fn u4_content_read_write_and_dirty_tracking() {
+        let world = World::flat().unwrap();
+        assert!(!world.set_block_entity_slot(0, -60, 0, 0, item(1, 1)));
+        assert_eq!(world.dirty_len(), 0);
+
+        world.set_state(0, -60, 0, first_state("minecraft:chest"));
+        world.take_dirty();
+        assert_eq!(world.dirty_len(), 0);
+
+        assert!(world.set_block_entity_slot(0, -60, 0, 0, item(64, 1)));
+        assert_eq!(world.dirty_len(), 1);
+        assert_eq!(world.block_entity_slots(0, -60, 0).unwrap()[0], item(64, 1));
+
+        assert!(!world.set_block_entity_slot(0, -60, 0, 27, item(1, 1)));
+        assert!(world.set_block_entity_slot(0, -60, 0, 0, ItemStack::Item { count: 0, item: 1 }));
+        assert_eq!(
+            world.block_entity_slots(0, -60, 0).unwrap()[0],
+            ItemStack::Empty
+        );
+
+        world.set_block_entity_slot(0, -60, 0, 1, item(5, 1));
+        let dirty = world.take_dirty();
+        assert_eq!(dirty.len(), 1);
+        let (_, _, column) = &dirty[0];
+        assert_eq!(column.block_entity(0, -60, 0).unwrap().slot(1), item(5, 1));
+    }
+
+    struct ContainerGen {
+        chest: u16,
+        barrel: u16,
+    }
+
+    impl ChunkGenerator for ContainerGen {
+        fn generate(&self, _chunk_x: i32, _chunk_z: i32) -> ChunkColumn {
+            let mut column = ChunkColumn::empty(0);
+            column.sections[0].states[block_index(0, 0, 0)] = self.chest;
+            column.sections[2].states[block_index(1, 3, 2)] = self.barrel;
+            column
+        }
+    }
+
+    struct ChestLoader {
+        chest: u16,
+    }
+
+    impl ChunkLoader for ChestLoader {
+        fn load(&self, _chunk_x: i32, _chunk_z: i32) -> Option<ChunkColumn> {
+            let mut column = ChunkColumn::empty(0);
+            column.sections[0].states[block_index(0, 0, 0)] = self.chest;
+            Some(column)
+        }
+    }
+
+    #[test]
+    fn u5_reconcile_creates_block_entities_without_dirtying() {
+        let chest = first_state("minecraft:chest");
+        let barrel = first_state("minecraft:barrel");
+        let world = World::new(Box::new(ContainerGen { chest, barrel }));
+        {
+            let shared = world.chunk(0, 0);
+            let column = shared.lock().unwrap();
+            assert_eq!(column.block_entities().count(), 2);
+            assert_eq!(
+                column.block_entity(0, MIN_Y, 0).map(BlockEntity::kind),
+                Some(1)
+            );
+            assert_eq!(
+                column
+                    .block_entity(1, 2 * 16 + 3 + MIN_Y, 2)
+                    .map(BlockEntity::kind),
+                Some(26)
+            );
+        }
+        assert_eq!(world.dirty_len(), 0);
+
+        let world = World::with_loader(
+            Box::new(FlatGenerator::new().unwrap()),
+            Box::new(ChestLoader { chest }),
+        );
+        let shared = world.chunk(0, 0);
+        let column = shared.lock().unwrap();
+        assert_eq!(
+            column.block_entity(0, MIN_Y, 0).map(BlockEntity::kind),
+            Some(1)
+        );
+        assert_eq!(world.dirty_len(), 0);
+    }
+
+    struct StaleLoader {
+        chest: u16,
+    }
+
+    impl ChunkLoader for StaleLoader {
+        fn load(&self, _chunk_x: i32, _chunk_z: i32) -> Option<ChunkColumn> {
+            let mut column = ChunkColumn::empty(0);
+            column.sections[0].states[block_index(3, 4, 5)] = self.chest;
+            column.sections[0].states[block_index(6, 4, 5)] = self.chest;
+            let mut kept = BlockEntity::empty(1);
+            kept.set_slot(7, item(12, 1));
+            column.insert_block_entity(3, -60, 5, kept);
+            column.insert_block_entity(6, -60, 5, BlockEntity::empty(26));
+            column.insert_block_entity(9, -60, 5, BlockEntity::empty(1));
+            Some(column)
+        }
+    }
+
+    #[test]
+    fn reconcile_keeps_content_and_repairs_mismatches() {
+        let world = World::with_loader(
+            Box::new(FlatGenerator::new().unwrap()),
+            Box::new(StaleLoader {
+                chest: first_state("minecraft:chest"),
+            }),
+        );
+        assert_eq!(
+            world.block_entity_slots(-13, -60, 5).unwrap()[7],
+            item(12, 1)
+        );
+        assert_eq!(be_kind(&world, -10, -60, 5), Some(1));
+        assert_eq!(be_kind(&world, -7, -60, 5), None);
+        assert_eq!(world.dirty_len(), 0);
     }
 }

@@ -2977,6 +2977,7 @@ enum Cause {
     Close,
     KeyboardDrop,
     CreativeDrop,
+    ContainerDestroyed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3707,6 +3708,7 @@ async fn handle_play_packet(
             }
             _ => {
                 let result = session.player.handle_player_action(session.world, action);
+                log_destroyed_containers(&session.player.name, &result);
                 emit_interaction(
                     stream,
                     framing,
@@ -3725,6 +3727,7 @@ async fn handle_play_packet(
                 .player
                 .handle_use_item_on(session.world, use_item_on);
             let placed = matches!(result, player::ActionResult::Respond { .. });
+            log_destroyed_containers(&session.player.name, &result);
             let closed = emit_interaction(
                 stream,
                 framing,
@@ -3834,6 +3837,20 @@ async fn handle_play_packet(
     }
 }
 
+fn log_destroyed_containers(name: &str, result: &player::ActionResult) {
+    if let player::ActionResult::Respond { lost, .. } = result {
+        for &stack in lost {
+            log_inventory_loss(
+                name,
+                &Loss {
+                    stack,
+                    cause: Cause::ContainerDestroyed,
+                },
+            );
+        }
+    }
+}
+
 async fn emit_interaction(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -3853,6 +3870,7 @@ async fn emit_interaction(
             updates,
             changed,
             ack,
+            ..
         } => {
             for (pos, block_state) in updates {
                 if write_packet(

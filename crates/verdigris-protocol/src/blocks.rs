@@ -207,6 +207,18 @@ pub fn state_to_block(state: i32) -> &'static Block {
     &blocks[position - 1]
 }
 
+pub fn block_of_state(state: i32) -> i32 {
+    state_to_block(state).id
+}
+
+pub fn block_states_of_name(name: &str) -> Option<std::ops::Range<i32>> {
+    let handle = blocks();
+    handle.by_name.get(name).map(|&index| {
+        let block = &handle.data.blocks[index];
+        block.first_state..block.first_state + block.state_count
+    })
+}
+
 pub fn property_of(state: i32, name: &str) -> Option<&'static str> {
     let (index, offset) = locate(state)?;
     let handle = blocks();
