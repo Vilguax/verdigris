@@ -5432,3 +5432,91 @@ async fn filled_container_survives_restart_and_breaks_silently_over_tcp() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+async fn next_slot_change(client: &mut TcpStream, buf: &mut Vec<u8>) -> (i32, i16, ItemSpec) {
+    let body = read_skipping_until_id(client, buf, 0x14).await;
+    let mut cursor = body.as_slice();
+    let (window, c) = read_var_int(cursor).unwrap().unwrap();
+    cursor = &cursor[c..];
+    let (_state, c) = read_var_int(cursor).unwrap().unwrap();
+    cursor = &cursor[c..];
+    let slot = i16::from_be_bytes([cursor[0], cursor[1]]);
+    cursor = &cursor[2..];
+    (window, slot, read_item_stack_nc(&mut cursor))
+}
+
+#[tokio::test]
+async fn shared_chest_syncs_viewers_and_closes_when_broken_over_tcp() {
+    let (_addr, mut alice, mut buf_a, mut bob, mut buf_b) = two_players_in_play().await;
+    let chest_item = item_id_of_name("minecraft:chest").unwrap();
+    let chest = BlockPos { x: 2, y: -60, z: 0 };
+    for frame in [
+        compressed_set_creative_mode_slot_frame(36, chest_item, 1),
+        compressed_set_creative_mode_slot_frame(37, 1, 64),
+        compressed_set_carried_item_frame(0),
+        compressed_use_item_on_frame(BlockPos { x: 2, y: -61, z: 0 }, 1, 1),
+    ] {
+        alice.write_all(&frame).await.unwrap();
+    }
+    read_skipping_until_id(&mut alice, &mut buf_a, 0x04).await;
+    next_diffused_block_update(&mut bob, &mut buf_b).await;
+
+    for (client, buf, sequence) in [(&mut alice, &mut buf_a, 2), (&mut bob, &mut buf_b, 1)] {
+        client
+            .write_all(&compressed_use_item_on_frame(chest, 1, sequence))
+            .await
+            .unwrap();
+        let screen = read_skipping_until_id(client, buf, 0x3C).await;
+        assert_eq!(screen[..2], [1, 2], "fenêtre 1, generic_9x3");
+        assert!(contains_subslice(&screen, b"container.chest"));
+        let (id, body) = read_one_compressed_frame(client, buf).await;
+        assert_eq!(id, 0x12, "le contenu suit l'écran");
+        let (window, state_id, items, carried) = read_container_content(&body);
+        assert_eq!((window, state_id, items.len()), (1, 1, 63));
+        assert_eq!(carried, None);
+        read_skipping_until_id(client, buf, 0x04).await;
+    }
+
+    alice
+        .write_all(&compressed_container_click_frame(
+            1,
+            1,
+            55,
+            0,
+            1,
+            &[(0, Some((1, 64))), (55, None)],
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        next_slot_change(&mut bob, &mut buf_b).await,
+        (1, 0, Some((1, 64)))
+    );
+
+    bob.write_all(&compressed_container_click_frame(
+        1,
+        2,
+        0,
+        0,
+        1,
+        &[(0, None), (62, Some((1, 64)))],
+        None,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        next_slot_change(&mut alice, &mut buf_a).await,
+        (1, 0, None),
+        "Alice ne reçoit que le retrait de Bob"
+    );
+
+    alice
+        .write_all(&compressed_player_action_frame(0, chest, 1, 3))
+        .await
+        .unwrap();
+    for (client, buf) in [(&mut alice, &mut buf_a), (&mut bob, &mut buf_b)] {
+        let body = read_skipping_until_id(client, buf, 0x11).await;
+        assert_eq!(body, [1], "la fenêtre du coffre cassé se ferme");
+    }
+}

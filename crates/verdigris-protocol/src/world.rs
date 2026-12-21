@@ -275,6 +275,39 @@ impl World {
         ok
     }
 
+    pub fn with_container<R>(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        edit: impl FnOnce(&mut [ItemStack; CONTAINER_SLOTS]) -> R,
+    ) -> Option<R> {
+        if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&y) {
+            return None;
+        }
+        let chunk_x = x.div_euclid(16);
+        let chunk_z = z.div_euclid(16);
+        let (lx, lz) = (x.rem_euclid(16) as u8, z.rem_euclid(16) as u8);
+        let column = self.chunk(chunk_x, chunk_z);
+        let (result, changed) = {
+            let mut column = column.lock().unwrap();
+            let before = column.block_entity(lx, y, lz)?.slots();
+            let mut slots = before;
+            let result = edit(&mut slots);
+            let mut changed = false;
+            for (index, (&old, &new)) in before.iter().zip(&slots).enumerate() {
+                if old != new {
+                    changed |= column.set_block_entity_slot(lx, y, lz, index, new);
+                }
+            }
+            (result, changed)
+        };
+        if changed {
+            self.mark_dirty(chunk_x, chunk_z);
+        }
+        Some(result)
+    }
+
     pub fn mark_dirty(&self, chunk_x: i32, chunk_z: i32) {
         self.inner.lock().unwrap().dirty.insert((chunk_x, chunk_z));
     }
@@ -857,5 +890,25 @@ mod tests {
         assert_eq!(be_kind(&world, -10, -60, 5), Some(1));
         assert_eq!(be_kind(&world, -7, -60, 5), None);
         assert_eq!(world.dirty_len(), 0);
+    }
+
+    #[test]
+    fn with_container_edits_atomically_and_marks_only_real_changes() {
+        let world = World::flat().unwrap();
+        assert_eq!(world.with_container(0, -60, 0, |_| ()), None);
+        assert_eq!(world.with_container(0, 400, 0, |_| ()), None);
+        world.set_state(-1, -60, -1, first_state("minecraft:barrel"));
+        world.take_dirty();
+        assert_eq!(
+            world.with_container(-1, -60, -1, |slots| slots[3]),
+            Some(ItemStack::Empty)
+        );
+        assert_eq!(world.dirty_len(), 0);
+        world.with_container(-1, -60, -1, |slots| slots[3] = item(7, 1));
+        assert_eq!(
+            world.block_entity_slots(-1, -60, -1).unwrap()[3],
+            item(7, 1)
+        );
+        assert_eq!(world.dirty_len(), 1);
     }
 }

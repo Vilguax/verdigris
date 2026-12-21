@@ -1,3 +1,4 @@
+mod container_menu;
 mod decoration;
 mod generator;
 mod give;
@@ -1871,6 +1872,9 @@ async fn run_play(
                 {
                     return;
                 }
+                if sync_menu(stream, framing, *state, &mut session).await {
+                    return;
+                }
                 if flush_suggestion(stream, framing, *state, &session, &mut suggest).await {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
@@ -3726,7 +3730,15 @@ async fn handle_play_packet(
             let result = session
                 .player
                 .handle_use_item_on(session.world, use_item_on);
-            let placed = matches!(result, player::ActionResult::Respond { .. });
+            let placed = matches!(
+                result,
+                player::ActionResult::Respond { .. } | player::ActionResult::OpenMenu { .. }
+            );
+            if let player::ActionResult::OpenMenu { pos, .. } = result
+                && open_block_menu(stream, framing, state, session, pos).await
+            {
+                return true;
+            }
             log_destroyed_containers(&session.player.name, &result);
             let closed = emit_interaction(
                 stream,
@@ -3812,6 +3824,13 @@ async fn handle_play_packet(
             broadcast_swing(session);
             false
         }
+        Serverbound::ContainerClick(click) if session.player.menu.open.is_some() => {
+            let response = container_menu::click(&mut session.player, session.world, &click);
+            for loss in &response.losses {
+                log_inventory_loss(&session.player.name, loss);
+            }
+            emit_menu_frames(stream, framing, state, &response.frames).await
+        }
         Serverbound::ContainerClick(click) => {
             let response = click_response(&mut session.player, &click);
             for loss in &response.losses {
@@ -3820,11 +3839,7 @@ async fn handle_play_packet(
             emit_click_frames(stream, framing, state, &response.frames).await
         }
         Serverbound::ContainerClose(_) => {
-            let response = close_response(&mut session.player);
-            for loss in &response.losses {
-                log_inventory_loss(&session.player.name, loss);
-            }
-            emit_close_frames(stream, framing, state, &response.frames).await
+            close_menu(stream, framing, state, &mut session.player).await
         }
         Serverbound::PlayIgnored { id } => {
             trace_packet("paquet play ignoré", State::Play, id, 0);
@@ -3833,6 +3848,81 @@ async fn handle_play_packet(
         other => {
             debug!(packet = ?other, "paquet play inattendu ignoré");
             false
+        }
+    }
+}
+
+async fn emit_menu_frames(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    frames: &[container_menu::MenuFrame],
+) -> bool {
+    for frame in frames {
+        let (id, payload) = frame.encode();
+        if write_packet(stream, framing, state, id, &payload)
+            .await
+            .is_err()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+async fn close_menu(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    player: &mut PlayerState,
+) -> bool {
+    let response = close_response(player);
+    for loss in &response.losses {
+        log_inventory_loss(&player.name, loss);
+    }
+    emit_close_frames(stream, framing, state, &response.frames).await
+}
+
+async fn force_close_menu(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    player: &mut PlayerState,
+    window_id: i32,
+) -> bool {
+    let frame = container_menu::MenuFrame::Close { window_id };
+    emit_menu_frames(stream, framing, state, &[frame]).await
+        || close_menu(stream, framing, state, player).await
+}
+
+async fn open_block_menu(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    session: &mut Session<'_>,
+    pos: BlockPos,
+) -> bool {
+    if let Some(window_id) = session.player.menu.open.as_ref().map(|open| open.window_id)
+        && force_close_menu(stream, framing, state, &mut session.player, window_id).await
+    {
+        return true;
+    }
+    let frames = container_menu::open(&mut session.player, session.world, pos);
+    emit_menu_frames(stream, framing, state, &frames).await
+}
+
+async fn sync_menu(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    session: &mut Session<'_>,
+) -> bool {
+    match container_menu::sync(&mut session.player, session.world) {
+        container_menu::MenuSync::Current(frames) => {
+            emit_menu_frames(stream, framing, state, &frames).await
+        }
+        container_menu::MenuSync::Invalid(window_id) => {
+            force_close_menu(stream, framing, state, &mut session.player, window_id).await
         }
     }
 }
@@ -3866,6 +3956,15 @@ async fn emit_interaction(
             true
         }
         player::ActionResult::Ignored => false,
+        player::ActionResult::OpenMenu { ack, .. } => write_packet(
+            stream,
+            framing,
+            state,
+            play_cb::BLOCK_CHANGED_ACK,
+            &block_changed_ack_payload(ack),
+        )
+        .await
+        .is_err(),
         player::ActionResult::Respond {
             updates,
             changed,

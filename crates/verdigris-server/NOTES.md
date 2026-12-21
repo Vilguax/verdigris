@@ -379,3 +379,23 @@ refusée (hors portée, spectateur, action ignorée) ne modifie rien et ne journ
 
 `BlockEntity::set_slot` refuse, sans rien changer, une pile que la relecture du fichier rejetterait
 (objet inconnu, quantité supérieure à 99) : un seul emplacement invalide ferait rejeter tout le chunk.
+
+## Menus de blocs
+
+Un clic droit sur un coffre, un coffre piégé, un tonneau ou un établi ouvre son écran (`container_menu.rs`),
+sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder, jamais modifier.
+
+- Le moteur de clic de `menu.rs` est commun à toutes les fenêtres : `Place::of(kind, slot)` traduit un
+  numéro de case en emplacement réel. La fenêtre 0 garde ses propres accès (`window_slot`), utilisés par
+  les raccourcis et la case créative même quand un autre écran est ouvert.
+- Le contenu d'un conteneur vit dans le monde. Un clic passe par `World::with_container` : lecture,
+  clic et écriture sous le verrou de la colonne, donc deux joueurs ne peuvent pas prendre la même pile.
+- `known` retient ce que le client croit voir dans le conteneur. Toutes les 50 ms, `sync` envoie les
+  seules cases qui diffèrent, ce qui propage les gestes des autres joueurs.
+- `sync` ferme l'écran quand le bloc a changé ou quand l'œil est à plus de 4 blocs au-delà de la portée.
+  Entre-temps, les clics sont ignorés.
+- Chaque fenêtre a son compteur de state ; les identifiants de fenêtre tournent de 1 à 100.
+- À la fermeture, le curseur et la grille de l'établi reviennent à l'inventaire, le surplus est journalisé.
+
+Écarts assumés : aucun résultat d'établi (pas encore de recettes), un coffre s'ouvre même sous un bloc
+plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont émis.

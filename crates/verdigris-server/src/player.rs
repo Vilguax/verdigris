@@ -7,6 +7,7 @@ use verdigris_protocol::{
     state_in_replaceable, state_to_block, water_source_state, with_property,
 };
 
+use crate::container_menu;
 use crate::interaction::resolve_interaction;
 use crate::menu::MenuSlots;
 use crate::placement::{
@@ -357,6 +358,10 @@ pub enum ActionResult {
         lost: Vec<ItemStack>,
         ack: i32,
     },
+    OpenMenu {
+        pos: BlockPos,
+        ack: i32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -552,15 +557,25 @@ impl PlayerState {
         packet: &UseItemOn,
         p: BlockPos,
     ) -> Option<ActionResult> {
-        if packet.hand != 0 || self.mode == GameMode::Spectator || !self.within_reach(p) {
+        if packet.hand != 0 || !self.within_reach(p) {
             return None;
         }
         let held = self.inventory.selected_item().map(|slot| slot.item);
-        if self.sneaking && held.is_some() {
+        let spectator = self.mode == GameMode::Spectator;
+        if !spectator && self.sneaking && (held.is_some() || self.menu.offhand.is_some()) {
             return None;
         }
 
         let state_p = world.state_at(p.x, p.y, p.z) as i32;
+        if container_menu::menu_of_state(state_p).is_some() {
+            return Some(ActionResult::OpenMenu {
+                pos: p,
+                ack: packet.sequence,
+            });
+        }
+        if spectator {
+            return None;
+        }
         let other_half = match property_of(state_p, "half") {
             Some("lower") => Some(world.state_at(p.x, p.y + 1, p.z) as i32),
             Some("upper") => Some(world.state_at(p.x, p.y - 1, p.z) as i32),
