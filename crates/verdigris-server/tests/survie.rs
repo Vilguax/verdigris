@@ -287,10 +287,11 @@ impl Client {
         self.wait_for(SYSTEM_CHAT).await;
     }
 
-    async fn walk_east(&mut self, from: f64, meters: u32) {
+    async fn pace(&mut self, meters: u32) {
         for step in 1..=meters {
-            self.move_to([from + f64::from(step), -60.0, 0.5], true)
-                .await;
+            let phase = step % 16;
+            let east = f64::from(phase.min(16 - phase));
+            self.move_to([0.5 + east, -60.0, 0.5], true).await;
         }
     }
 
@@ -595,12 +596,12 @@ async fn sprinter_vide_la_saturation_puis_la_faim() {
     let addr = start_server().await;
     let mut alice = Client::join(addr, "Alice").await;
     alice.sprint().await;
-    alice.walk_east(0.5, 210).await;
+    alice.pace(210).await;
     assert_eq!(
         alice.wait_for(cb::SET_HEALTH).await.body,
         hex("41a00000 14 00000000")
     );
-    alice.walk_east(210.5, 35).await;
+    alice.pace(35).await;
     assert_eq!(
         alice.wait_for(cb::SET_HEALTH).await.body,
         hex("41a00000 13 00000000")
@@ -613,7 +614,7 @@ async fn createur_sprinte_sans_fatigue() {
     let mut alice = Client::join(addr, "Alice").await;
     alice.game_mode("creative").await;
     alice.sprint().await;
-    alice.walk_east(0.5, 300).await;
+    alice.pace(300).await;
     alice.command("list").await;
     alice.wait_for(SYSTEM_CHAT).await;
     let frames = alice.collect_for(Duration::from_millis(500)).await;
@@ -1309,7 +1310,7 @@ async fn pain_mange_en_trente_deux_ticks_sous_les_yeux_d_un_voisin() {
     let mut alice = Client::join(addr, "Alice").await;
     let mut bob = Client::join(addr, "Bob").await;
     alice.sprint().await;
-    alice.walk_east(0.5, 245).await;
+    alice.pace(245).await;
     alice.teleport(SPAWN).await;
     alice.give("bread 2").await;
     let frames = alice.collect_for(Duration::from_millis(400)).await;
