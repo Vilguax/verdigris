@@ -547,15 +547,34 @@ mod tests {
         assert_eq!(world.state_at(0, 320, 0), 0);
     }
 
-    struct Slow {
-        calls: Arc<AtomicUsize>,
+    struct Meeting {
+        expected: usize,
+        arrived: Mutex<usize>,
+        full: Condvar,
+        missed: AtomicUsize,
     }
 
-    impl ChunkGenerator for Slow {
+    impl ChunkGenerator for Meeting {
         fn generate(&self, _chunk_x: i32, _chunk_z: i32) -> ChunkColumn {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            let mut arrived = self.arrived.lock().unwrap();
+            *arrived += 1;
+            self.full.notify_all();
+            let (_arrived, waited) = self
+                .full
+                .wait_timeout_while(arrived, std::time::Duration::from_secs(20), |count| {
+                    *count < self.expected
+                })
+                .unwrap();
+            if waited.timed_out() {
+                self.missed.fetch_add(1, Ordering::SeqCst);
+            }
             ChunkColumn::empty(0)
+        }
+    }
+
+    impl ChunkGenerator for Arc<Meeting> {
+        fn generate(&self, chunk_x: i32, chunk_z: i32) -> ChunkColumn {
+            self.as_ref().generate(chunk_x, chunk_z)
         }
     }
 
@@ -639,12 +658,14 @@ mod tests {
 
     #[test]
     fn distinct_chunks_generate_in_parallel() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let world = Arc::new(World::new(Box::new(Slow {
-            calls: Arc::clone(&calls),
-        })));
+        let meeting = Arc::new(Meeting {
+            expected: 8,
+            arrived: Mutex::new(0),
+            full: Condvar::new(),
+            missed: AtomicUsize::new(0),
+        });
+        let world = Arc::new(World::new(Box::new(Arc::clone(&meeting))));
 
-        let start = std::time::Instant::now();
         let mut handles = Vec::new();
         for i in 0..8 {
             let world = Arc::clone(&world);
@@ -655,13 +676,13 @@ mod tests {
         for handle in handles {
             handle.join().unwrap();
         }
-        let elapsed = start.elapsed();
 
-        assert_eq!(calls.load(Ordering::SeqCst), 8);
+        assert_eq!(*meeting.arrived.lock().unwrap(), 8);
         assert_eq!(world.loaded_len(), 8);
-        assert!(
-            elapsed < std::time::Duration::from_millis(8 * 50),
-            "génération hors verrou: {elapsed:?}"
+        assert_eq!(
+            meeting.missed.load(Ordering::SeqCst),
+            0,
+            "les huit générations doivent être en cours en même temps"
         );
     }
 
