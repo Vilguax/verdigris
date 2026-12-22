@@ -41,7 +41,7 @@ Le niveau par défaut est `info`. `debug` liste chaque paquet reçu et émis.
 
 ## Configuration
 
-**La liste blanche est active par défaut** : sans la clé `white-list=false` dans `server.properties`, seuls les joueurs de `whitelist.json` et les opérateurs sont attendus. Sur un serveur neuf, `VERDIGRIS_OPS=MonPseudo` désigne le premier opérateur. **Le mode de jeu par défaut est la survie** (`gamemode=creative` pour le créatif).
+**La liste blanche est active par défaut** : sans la clé `white-list=false` dans `server.properties`, seuls les joueurs de `whitelist.json` et les opérateurs entrent. Sur un serveur neuf, `VERDIGRIS_OPS=MonPseudo` désigne le premier opérateur. **Le mode de jeu par défaut est la survie** (`gamemode=creative` pour le créatif).
 
 Au premier démarrage, le serveur crée `server.properties` dans le répertoire courant, au format vanilla. Aux démarrages suivants il ajoute les clés manquantes et laisse le reste intact : clés inconnues, ordre et commentaires. Une valeur illisible donne un avertissement et la valeur par défaut. Le journal de démarrage liste chaque valeur effective et sa source (environnement, fichier ou défaut) ; le mot de passe RCON y est masqué.
 
@@ -64,6 +64,8 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 Les variables d'environnement `VERDIGRIS_GAMEMODE`, `VERDIGRIS_WORLD`, `VERDIGRIS_SEED` et `VERDIGRIS_GENERATOR` priment sur `gamemode`, `level-name`, `level-seed` et `level-type`. `VERDIGRIS_OPS` (pseudos séparés par des virgules) et `VERDIGRIS_DEFAULT_PERMISSION` (niveau des autres joueurs, `0` par défaut) n'ont pas d'équivalent dans le fichier.
 
 Les opérateurs durables sont dans `ops.json`, au format vanilla : un joueur prend le `level` de son entrée (0 à 4), sinon `op-permission-level` s'il est dans `VERDIGRIS_OPS`, sinon le niveau par défaut. Une modification à la main est prise en compte au redémarrage. `usercache.json` retient un mois les pseudos déjà venus et leur UUID.
+
+Avant d'entrer, un joueur passe les contrôles de vanilla dans le même ordre : `banned-players.json`, liste blanche (`whitelist.json`, opérateurs exemptés), `banned-ips.json`, puis `max-players` (exempté si son entrée d'opérateur porte `bypassesPlayerLimit`). Un pseudo déjà connecté est remplacé par la nouvelle connexion, qui reprend sa position. Le serveur ne vérifiant pas encore les comptes, ces listes protègent un pseudo, pas une identité.
 
 ## Génération du monde
 

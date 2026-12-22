@@ -4,7 +4,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
 use tracing::{info, warn};
 use verdigris_protocol::GameMode;
 
@@ -499,20 +498,11 @@ impl ServerConfig {
     }
 }
 
-fn entry_count(path: &Path) -> usize {
-    fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|value| value.as_array().map(Vec::len))
-        .unwrap_or(0)
-}
-
-pub(crate) fn announce_whitelist(config: &ServerConfig, ops: usize) {
+pub(crate) fn announce_whitelist(config: &ServerConfig, entries: usize, ops: usize) {
     if !config.white_list {
         info!("liste blanche inactive");
         return;
     }
-    let entries = entry_count(&config.root.join(WHITELIST_FILE));
     info!(entrees = entries, "liste blanche active");
     let known_op = std::env::var(OPS_ENV).is_ok_and(|raw| !raw.trim().is_empty()) || ops > 0;
     if entries == 0 && !known_op {

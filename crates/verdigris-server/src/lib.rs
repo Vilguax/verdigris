@@ -13,6 +13,7 @@ mod item_physics;
 mod item_slot;
 mod level;
 mod listfile;
+mod login_control;
 mod loot;
 mod menu;
 mod mining;
@@ -37,7 +38,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use access::{AccessLists, USERCACHE_FILE};
+pub use access::{AccessLists, BANNED_IPS_FILE, BANNED_PLAYERS_FILE, USERCACHE_FILE};
 pub use generator::{
     DEFAULT_SEED, GENERATOR_ENV, GENERATOR_FLAT, GENERATOR_NOISE, GenMetrics, GeneratorKind,
     GeneratorSetup, NoiseGenerator, SEED_ENV, parse_generator_kind, parse_seed,
@@ -54,8 +55,8 @@ pub use playerdata::{
 };
 pub use registry::PlayerRegistry;
 use registry::{
-    ControlMsg, EntitySpawn, GamemodeDecision, ObserverActions, Outbound, OutboundSender,
-    PlayerHandle, allocate_entity_id,
+    ControlMsg, Departure, EntitySpawn, GamemodeDecision, ObserverActions, Outbound,
+    OutboundSender, PlayerHandle, allocate_entity_id,
 };
 pub use server_config::{OPS_FILE, PROPERTIES_FILE, Secret, ServerConfig, WHITELIST_FILE};
 pub use storage::{
@@ -491,43 +492,48 @@ fn broadcast_latency(registry: &Arc<PlayerRegistry>) {
 struct PlayGuard {
     registry: Arc<PlayerRegistry>,
     uuid: u128,
-    name: String,
+    entity_id: i32,
 }
 
 impl Drop for PlayGuard {
     fn drop(&mut self) {
-        let departure = self.registry.depart(self.uuid);
-        if !departure.observers.is_empty()
-            && let Some(frame) = frame_arc(
-                play_cb::REMOVE_ENTITIES,
-                &remove_entities_payload(&[departure.entity_id]),
-            )
-        {
-            push_frame(&departure.observers, &frame);
+        if let Some(departure) = self.registry.depart_entity(self.uuid, self.entity_id) {
+            announce_departure(&self.registry, self.uuid, &departure);
         }
-        if let Some(pos) = departure.digging
-            && let Some(frame) = digging::erased_frame(departure.entity_id, pos)
-        {
-            push_frame(&departure.observers, &frame);
-        }
-        if departure.remaining.is_empty() {
-            return;
-        }
-        let remove_frame = frame_arc(
-            play_cb::PLAYER_INFO_REMOVE,
-            &player_info_remove_payload(&[self.uuid]),
-        );
-        let (header, footer) = self.registry.tab_strings();
-        let tab_frame = frame_arc(play_cb::TAB_LIST, &tab_list_payload(&header, &footer));
-        if let Some(frame) = &remove_frame {
-            push_frame(&departure.remaining, frame);
-        }
-        if let Some(frame) = &tab_frame {
-            push_frame(&departure.remaining, frame);
-        }
-        if let Some(frame) = system_chat_frame(&player_left_message(&self.name)) {
-            push_frame(&departure.remaining, &frame);
-        }
+    }
+}
+
+fn announce_departure(registry: &PlayerRegistry, uuid: u128, departure: &Departure) {
+    if !departure.observers.is_empty()
+        && let Some(frame) = frame_arc(
+            play_cb::REMOVE_ENTITIES,
+            &remove_entities_payload(&[departure.entity_id]),
+        )
+    {
+        push_frame(&departure.observers, &frame);
+    }
+    if let Some(pos) = departure.digging
+        && let Some(frame) = digging::erased_frame(departure.entity_id, pos)
+    {
+        push_frame(&departure.observers, &frame);
+    }
+    if departure.remaining.is_empty() {
+        return;
+    }
+    let remove_frame = frame_arc(
+        play_cb::PLAYER_INFO_REMOVE,
+        &player_info_remove_payload(&[uuid]),
+    );
+    let (header, footer) = registry.tab_strings();
+    let tab_frame = frame_arc(play_cb::TAB_LIST, &tab_list_payload(&header, &footer));
+    if let Some(frame) = &remove_frame {
+        push_frame(&departure.remaining, frame);
+    }
+    if let Some(frame) = &tab_frame {
+        push_frame(&departure.remaining, frame);
+    }
+    if let Some(frame) = system_chat_frame(&player_left_message(&departure.name)) {
+        push_frame(&departure.remaining, &frame);
     }
 }
 
@@ -617,8 +623,8 @@ where
     let store = Arc::new(ChunkStore::new(config.world_dir.clone()));
     let (kind, seed) = (config.generator, config.seed);
     compression::configure(config.network_compression_threshold);
-    let access = AccessLists::load(&config.root);
-    server_config::announce_whitelist(&config, access.op_count());
+    let access = AccessLists::load(&config.root).with_white_list(config.white_list);
+    server_config::announce_whitelist(&config, access.listed_count(), access.op_count());
 
     let requested = LevelConfig {
         generator: kind.as_str().to_owned(),
@@ -1090,7 +1096,18 @@ async fn begin_login(
         return Next::Terminate(REASON_LOGIN_INVALID_NAME.to_owned());
     }
     let uuid = offline_uuid(name);
+    let Ok(peer) = stream.peer_addr() else {
+        return Next::Terminate(REASON_CONNECTION_LOST.to_owned());
+    };
+    let seat = match login_control::admit(registry, uuid, name, peer.ip()).await {
+        Ok(seat) => seat,
+        Err(reason) => {
+            warn!(player = name, adresse = %peer.ip(), cause = ?reason.content, "entrée refusée");
+            return Next::Refuse(reason);
+        }
+    };
     let mut joining = PlayerState::with_mode(name, registry.default_gamemode());
+    joining.seat = Some(seat);
     if let Err(err) = persistence::open(registry.player_store(), uuid, &mut joining).await {
         error!(player = name, erreur = %err, "fichier joueur inaccessible, entrée refusée");
         return refuse(Component::translate(DISCONNECT_INVALID_PLAYER_DATA));
@@ -1620,22 +1637,38 @@ async fn enter_play(
     }
 
     let (tx, rx) = unbounded_channel::<Outbound>();
-    let snapshot = registry.register(
-        uuid,
-        entity_id,
-        (spawn[0], spawn[1], spawn[2]),
-        player.name.clone(),
-        player.mode.game_type(),
-        0,
-        tx,
-    );
+    let seat = player.seat.take();
+    let register = || {
+        registry.register(
+            uuid,
+            entity_id,
+            (spawn[0], spawn[1], spawn[2]),
+            player.name.clone(),
+            player.mode.game_type(),
+            0,
+            tx,
+        )
+    };
+    let snapshot = match seat {
+        None => register(),
+        Some(seat) => match seat.settle(register) {
+            Some(snapshot) => snapshot,
+            None => {
+                let mut payload = Vec::new();
+                write_nbt(&mut payload, &login_control::duplicate_login());
+                let packet = Some((packet_ids::play::DISCONNECT, payload));
+                close_with(stream, framing, *state, packet).await;
+                return;
+            }
+        },
+    };
     registry.update_sent_chunks(uuid, &view.sent);
     registry.set_appearance(uuid, player.skin, arm_of(player.main_hand_left));
     registry.set_orientation(uuid, player.yaw, player.pitch, false);
     let _guard = PlayGuard {
         registry: Arc::clone(registry),
         uuid,
-        name: player.name.clone(),
+        entity_id,
     };
 
     let own = ListedPlayer {
@@ -2251,7 +2284,8 @@ async fn apply_outbound(
             false
         }
         Outbound::Control(ControlMsg::Save { done }) => {
-            let _ = done.send(persistence::persist(&mut session.player).await);
+            let current = session.registry.owns(session.uuid, session.entity_id);
+            let _ = done.send(!current || persistence::persist(&mut session.player).await);
             false
         }
         Outbound::Control(ControlMsg::Disconnect { .. }) => true,

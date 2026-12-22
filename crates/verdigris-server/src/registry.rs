@@ -11,6 +11,7 @@ use verdigris_protocol::{
 
 use crate::access::AccessLists;
 use crate::item_entity::ItemEntities;
+use crate::login_control::Seats;
 use crate::playerdata::PlayerStore;
 use crate::time::move_to_marker;
 use crate::weather::Weather;
@@ -246,6 +247,7 @@ pub struct TickOutput {
 pub struct Departure {
     pub entity_id: i32,
     pub digging: Option<BlockPos>,
+    pub name: String,
     pub observers: Vec<OutboundSender>,
     pub remaining: Vec<OutboundSender>,
 }
@@ -326,6 +328,7 @@ pub struct Watcher<'a> {
 
 pub struct PlayerRegistry {
     pub(crate) items: ItemEntities,
+    pub(crate) seats: Seats,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -369,6 +372,7 @@ impl PlayerRegistry {
     ) -> Self {
         PlayerRegistry {
             items: ItemEntities::new(),
+            seats: Seats::default(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,
@@ -429,11 +433,31 @@ impl PlayerRegistry {
             .is_some_and(|slot| slot.entity_id == entity_id)
     }
 
+    pub(crate) fn access(&self) -> Option<&Arc<AccessLists>> {
+        self.access.as_ref()
+    }
+
+    pub(crate) fn uuids(&self) -> Vec<u128> {
+        self.slots.lock().unwrap().keys().copied().collect()
+    }
+
+    pub(crate) fn session_of(&self, uuid: u128) -> Option<(i32, OutboundSender)> {
+        self.slots
+            .lock()
+            .unwrap()
+            .get(&uuid)
+            .map(|slot| (slot.entity_id, slot.sender.clone()))
+    }
+
     pub async fn wait_empty(&self) {
+        self.wait_until(|| self.count() == 0).await;
+    }
+
+    pub(crate) async fn wait_until(&self, reached: impl Fn() -> bool) {
         let mut departed = std::pin::pin!(self.departed.notified());
         loop {
             departed.as_mut().enable();
-            if self.count() == 0 {
+            if reached() {
                 return;
             }
             departed.as_mut().await;
@@ -445,12 +469,14 @@ impl PlayerRegistry {
         self.default_gamemode
     }
 
-    pub fn permission_for(&self, name: &str) -> u8 {
-        if self
-            .ops
+    pub(crate) fn is_named_op(&self, name: &str) -> bool {
+        self.ops
             .iter()
             .any(|entry| entry.eq_ignore_ascii_case(name))
-        {
+    }
+
+    pub fn permission_for(&self, name: &str) -> u8 {
+        if self.is_named_op(name) {
             self.op_level
         } else {
             self.default_permission
@@ -624,13 +650,23 @@ impl PlayerRegistry {
         }
     }
 
-    pub fn depart(&self, uuid: u128) -> Departure {
+    pub fn depart_entity(&self, uuid: u128, entity_id: i32) -> Option<Departure> {
         let mut slots = self.slots.lock().unwrap();
-        let (entity_id, digging, observer_ids) = match slots.get(&uuid) {
-            Some(slot) => (slot.entity_id, slot.digging, slot.observers.clone()),
-            None => (0, None, HashSet::new()),
+        slots
+            .get(&uuid)
+            .is_some_and(|slot| slot.entity_id == entity_id)
+            .then(|| self.remove_slot(&mut slots, uuid))
+    }
+
+    pub fn depart(&self, uuid: u128) -> Departure {
+        self.remove_slot(&mut self.slots.lock().unwrap(), uuid)
+    }
+
+    fn remove_slot(&self, slots: &mut HashMap<u128, Slot>, uuid: u128) -> Departure {
+        let (entity_id, digging, name, observer_ids) = match slots.remove(&uuid) {
+            Some(slot) => (slot.entity_id, slot.digging, slot.name, slot.observers),
+            None => (0, None, String::new(), HashSet::new()),
         };
-        slots.remove(&uuid);
         let observers = slots
             .values()
             .filter(|slot| observer_ids.contains(&slot.entity_id))
@@ -644,6 +680,7 @@ impl PlayerRegistry {
         Departure {
             entity_id,
             digging,
+            name,
             observers,
             remaining,
         }

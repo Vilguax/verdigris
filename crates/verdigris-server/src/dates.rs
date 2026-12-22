@@ -65,22 +65,43 @@ impl Date {
     }
 }
 
-impl std::fmt::Display for Date {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Date {
+    fn local(&self) -> (String, String) {
         let local = self.epoch + i64::from(self.offset_minutes) * 60;
         let (year, month, date) = civil_from_days(local.div_euclid(DAY));
         let seconds = local.rem_euclid(DAY);
+        (
+            format!("{year:04}-{month:02}-{date:02}"),
+            format!(
+                "{:02}:{:02}:{:02}",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            ),
+        )
+    }
+
+    fn offset(&self) -> (char, i32, i32) {
         let sign = if self.offset_minutes < 0 { '-' } else { '+' };
         let offset = self.offset_minutes.abs();
-        write!(
-            f,
-            "{year:04}-{month:02}-{date:02} {:02}:{:02}:{:02} {sign}{:02}{:02}",
-            seconds / 3600,
-            seconds / 60 % 60,
-            seconds % 60,
-            offset / 60,
-            offset % 60
-        )
+        (sign, offset / 60, offset % 60)
+    }
+
+    pub(crate) fn sentence(&self) -> String {
+        let (day, time) = self.local();
+        let zone = match self.offset() {
+            (_, 0, 0) => String::new(),
+            (sign, hours, minutes) => format!("{sign}{hours:02}:{minutes:02}"),
+        };
+        format!("{day} at {time} GMT{zone}")
+    }
+}
+
+impl std::fmt::Display for Date {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (day, time) = self.local();
+        let (sign, hours, minutes) = self.offset();
+        write!(f, "{day} {time} {sign}{hours:02}{minutes:02}")
     }
 }
 

@@ -1,16 +1,25 @@
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 use tracing::{error, info};
-use verdigris_protocol::MAX_PERMISSION_LEVEL;
+use verdigris_protocol::{Arg, Component, MAX_PERMISSION_LEVEL};
 
 use crate::dates::Date;
 use crate::listfile::{Layout, ListEntry, ListFile, read_text, read_uuid, uuid_value};
-use crate::server_config::OPS_FILE;
+use crate::server_config::{OPS_FILE, WHITELIST_FILE};
 
 pub const USERCACHE_FILE: &str = "usercache.json";
+pub const BANNED_PLAYERS_FILE: &str = "banned-players.json";
+pub const BANNED_IPS_FILE: &str = "banned-ips.json";
+const FOREVER: &str = "forever";
+const UNKNOWN_SOURCE: &str = "(Unknown)";
+const DISCONNECT_NOT_WHITELISTED: &str = "multiplayer.disconnect.not_whitelisted";
+const DISCONNECT_BANNED: &str = "multiplayer.disconnect.banned";
+const DISCONNECT_BANNED_IP: &str = "multiplayer.disconnect.banned_ip";
+const DEFAULT_REASON: &str = "multiplayer.disconnect.banned.reason.default";
 const MAX_CACHED_USERS: usize = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +41,126 @@ impl Profile {
             ("uuid", uuid_value(self.uuid)),
             ("name", Value::from(self.name.as_str())),
         ]
+    }
+}
+
+impl ListEntry for Profile {
+    fn read(object: &Map<String, Value>, _now: Date) -> Option<Self> {
+        read_profile(object)
+    }
+
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        Profile::fields(self)
+    }
+
+    fn same_key(&self, other: &Self) -> bool {
+        self.uuid == other.uuid
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BanDetails {
+    pub(crate) created: Date,
+    pub(crate) source: String,
+    pub(crate) expires: Option<Date>,
+    pub(crate) reason: Option<String>,
+}
+
+impl BanDetails {
+    fn read(object: &Map<String, Value>, now: Date) -> Self {
+        let date = |name| object.get(name)?.as_str().and_then(Date::parse);
+        BanDetails {
+            created: date("created").unwrap_or(now),
+            source: read_text(object, "source").unwrap_or_else(|| UNKNOWN_SOURCE.to_owned()),
+            expires: date("expires"),
+            reason: read_text(object, "reason"),
+        }
+    }
+
+    fn fields(&self, fields: &mut Vec<(&'static str, Value)>) {
+        let expires = self
+            .expires
+            .map_or_else(|| FOREVER.to_owned(), |date| date.to_string());
+        fields.push(("created", Value::from(self.created.to_string())));
+        fields.push(("source", Value::from(self.source.as_str())));
+        fields.push(("expires", Value::from(expires)));
+        if let Some(reason) = &self.reason {
+            fields.push(("reason", Value::from(reason.as_str())));
+        }
+    }
+
+    fn refusal(&self, key: &str) -> Component {
+        let reason = match &self.reason {
+            Some(reason) => Arg::Str(reason.clone()),
+            None => Arg::Comp(Box::new(Component::translate(DEFAULT_REASON))),
+        };
+        let mut refusal = Component::translate(format!("{key}.reason")).with(reason);
+        if let Some(expires) = &self.expires {
+            refusal.extra.push(
+                Component::translate(format!("{key}.expiration"))
+                    .with(Arg::Str(expires.sentence())),
+            );
+        }
+        refusal
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ban {
+    pub(crate) profile: Profile,
+    pub(crate) details: BanDetails,
+}
+
+impl ListEntry for Ban {
+    fn read(object: &Map<String, Value>, now: Date) -> Option<Self> {
+        Some(Ban {
+            profile: read_profile(object)?,
+            details: BanDetails::read(object, now),
+        })
+    }
+
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        let mut fields = self.profile.fields();
+        self.details.fields(&mut fields);
+        fields
+    }
+
+    fn same_key(&self, other: &Self) -> bool {
+        self.profile.uuid == other.profile.uuid
+    }
+
+    fn expires(&self) -> Option<Date> {
+        self.details.expires
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IpBan {
+    pub(crate) ip: IpAddr,
+    pub(crate) details: BanDetails,
+}
+
+impl ListEntry for IpBan {
+    fn read(object: &Map<String, Value>, now: Date) -> Option<Self> {
+        let ip: IpAddr = object.get("ip")?.as_str()?.trim().parse().ok()?;
+        Some(IpBan {
+            ip: ip.to_canonical(),
+            details: BanDetails::read(object, now),
+        })
+    }
+
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        let mut fields = vec![("ip", Value::from(self.ip.to_string()))];
+        self.details.fields(&mut fields);
+        fields
+    }
+
+    fn same_key(&self, other: &Self) -> bool {
+        self.ip == other.ip
+    }
+
+    fn expires(&self) -> Option<Date> {
+        self.details.expires
     }
 }
 
@@ -105,6 +234,9 @@ impl ListEntry for CachedUser {
 
 struct Lists {
     ops: ListFile<OpEntry>,
+    listed: ListFile<Profile>,
+    bans: ListFile<Ban>,
+    ip_bans: ListFile<IpBan>,
     users: ListFile<CachedUser>,
 }
 
@@ -112,20 +244,56 @@ pub struct AccessLists {
     writer: Mutex<()>,
     lists: Mutex<Lists>,
     users_queued: AtomicBool,
+    white_list: AtomicBool,
 }
 
 impl AccessLists {
     pub fn load(root: &Path) -> Self {
         let lists = Lists {
             ops: ListFile::load(root.join(OPS_FILE), Layout::Pretty),
+            listed: ListFile::load(root.join(WHITELIST_FILE), Layout::Pretty),
+            bans: ListFile::load(root.join(BANNED_PLAYERS_FILE), Layout::Pretty),
+            ip_bans: ListFile::load(root.join(BANNED_IPS_FILE), Layout::Pretty),
             users: ListFile::load(root.join(USERCACHE_FILE), Layout::Compact),
         };
-        info!(operateurs = lists.ops.live().count(), "listes d'accès lues");
+        info!(
+            operateurs = lists.ops.live().count(),
+            liste_blanche = lists.listed.live().count(),
+            bannis = lists.bans.live().count(),
+            adresses_bannies = lists.ip_bans.live().count(),
+            "listes d'accès lues"
+        );
         AccessLists {
             writer: Mutex::new(()),
             lists: Mutex::new(lists),
             users_queued: AtomicBool::new(false),
+            white_list: AtomicBool::new(true),
         }
+    }
+
+    pub fn with_white_list(self, active: bool) -> Self {
+        self.white_list.store(active, Ordering::Relaxed);
+        self
+    }
+
+    pub(crate) fn listed_count(&self) -> usize {
+        self.lists.lock().unwrap().listed.live().count()
+    }
+
+    pub(crate) fn refusal(&self, uuid: u128, op: bool, address: IpAddr) -> Option<Component> {
+        let lists = self.lists.lock().unwrap();
+        if let Some(ban) = lists.bans.find(|ban| ban.profile.uuid == uuid) {
+            return Some(ban.details.refusal(DISCONNECT_BANNED));
+        }
+        let listed = || lists.listed.find(|profile| profile.uuid == uuid).is_some();
+        if self.white_list.load(Ordering::Relaxed) && !op && !listed() {
+            return Some(Component::translate(DISCONNECT_NOT_WHITELISTED));
+        }
+        let address = address.to_canonical();
+        lists
+            .ip_bans
+            .find(|ban| ban.ip == address)
+            .map(|ban| ban.details.refusal(DISCONNECT_BANNED_IP))
     }
 
     pub(crate) fn op(&self, uuid: u128) -> Option<OpEntry> {

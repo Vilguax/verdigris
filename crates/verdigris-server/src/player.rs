@@ -11,6 +11,7 @@ use crate::container_menu;
 use crate::digging::Digging;
 use crate::interaction::resolve_interaction;
 use crate::item_slot::{slot_of, stack_of};
+use crate::login_control::Seat;
 use crate::menu::MenuSlots;
 use crate::persistence::PlayerSave;
 use crate::placement::{PlaceContext, Placement, SmallPositions, offset, resolve_placement};
@@ -428,6 +429,7 @@ pub struct PlayerState {
     pub container_state_id: i32,
     pub digging: Digging,
     pub(crate) save: Option<PlayerSave>,
+    pub(crate) seat: Option<Seat>,
 }
 
 impl PlayerState {
@@ -450,6 +452,7 @@ impl PlayerState {
             container_state_id: 0,
             digging: Digging::default(),
             save: None,
+            seat: None,
         }
     }
 
@@ -923,6 +926,7 @@ impl PlayerState {
             container_state_id: 0,
             digging: Digging::default(),
             save: None,
+            seat: None,
         }
     }
 }

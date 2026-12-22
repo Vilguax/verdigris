@@ -56,6 +56,22 @@
 - Le niveau courant d'une session suit `ControlMsg::SetPermission`, envoyé par
   `broadcast_permission_change` avec l'arbre et l'`entity_event`.
 
+## Contrôles à l'entrée (`login_control.rs`)
+
+- `admit` passe après la validation du nom et avant la compression et la lecture du fichier
+  joueur : un refus compressé s'affiche comme une erreur de protocole. Ordre : ban, liste
+  blanche, ban d'adresse, serveur plein. Sans `with_access` (serveurs des tests), seul le
+  remplacement du doublon s'applique.
+- `Seats` compte les logins en cours avec les joueurs. La place est prise sous verrou, rendue
+  par `Drop`, échangée contre la case du registre par `Seat::settle`. Ordre des verrous :
+  places, puis registre.
+- Doublon : l'ancien reçoit `duplicate_login`, le nouveau attend que sa case se libère, donc
+  que son fichier soit écrit (2 s au plus, sinon la session est retirée d'office). Deux
+  logins en cours : le dernier gagne. `PlayGuard` et `ControlMsg::Save` vérifient
+  l'`entity_id` : une session remplacée ne touche plus à la case ni au fichier.
+- Écarts : l'adresse bannie est comparée entière (vanilla coupe au premier `:` et ne bannit
+  pas une IPv6) ; un joueur qui se remplace lui-même n'est pas compté sur un serveur plein.
+
 ## Commande /give
 
 - Le surplus d'un don qui ne tient pas dans les 36 cases tombe au sol devant le joueur.
