@@ -1,5 +1,5 @@
 use verdigris_protocol::collision::{Aabb, FluidKind, collision_boxes, is_full_collision};
-use verdigris_protocol::{World, is_air, state_to_block};
+use verdigris_protocol::{World, is_air, property_of, state_to_block};
 
 use crate::fall::{FallPlace, breaks_fall, slows_body};
 use crate::item_physics::{cell, fluid_depth, fluid_height};
@@ -97,6 +97,9 @@ pub struct Surroundings {
     pub climbing: Option<FallPlace>,
     pub slowed: bool,
     pub stifled: bool,
+    pub lava: bool,
+    pub flames: f32,
+    pub embers: f32,
 }
 
 fn collides(body: &Aabb, state: &impl Fn([i32; 3]) -> i32) -> bool {
@@ -178,12 +181,49 @@ pub fn survey(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> Surroundings
     if !stance.is_reachable() {
         return Surroundings::default();
     }
-    Surroundings {
+    let bounds = stance.bounds();
+    let mut around = Surroundings {
         water: immersion(stance, state),
         climbing: FallPlace::climbable(state(stance.feet.map(cell))),
-        slowed: touched(&stance.bounds()).any(|at| slows_body(state(at))),
         stifled: stifles(stance.eye(), state),
+        lava: fluid_depth(&bounds, FluidKind::Lava, state) > 0.0,
+        ..Surroundings::default()
+    };
+    for at in touched(&bounds) {
+        let found = state(at);
+        if is_air(found) {
+            continue;
+        }
+        around.slowed |= slows_body(found);
+        around.flames = around.flames.max(flames(found));
+        around.embers = around.embers.max(embers(found));
     }
+    around
+}
+
+fn flames(state: i32) -> f32 {
+    match state_to_block(state).name.as_str() {
+        "minecraft:fire" => 1.0,
+        "minecraft:soul_fire" => 2.0,
+        _ => 0.0,
+    }
+}
+
+fn embers(state: i32) -> f32 {
+    let heat = match state_to_block(state).name.as_str() {
+        "minecraft:campfire" => 1.0,
+        "minecraft:soul_campfire" => 2.0,
+        _ => return 0.0,
+    };
+    if property_of(state, "lit") == Some("true") {
+        heat
+    } else {
+        0.0
+    }
+}
+
+pub fn is_hot_floor(state: i32) -> bool {
+    state_to_block(state).name == "minecraft:magma_block"
 }
 
 fn touched(bounds: &Aabb) -> impl Iterator<Item = [i32; 3]> + use<> {
@@ -428,6 +468,32 @@ mod tests {
         assert!(around([0, 1, 0], "minecraft:cobweb").slowed);
         assert!(!around([1, 1, 0], "minecraft:cobweb").slowed);
         assert!(!around([0, 2, 0], "minecraft:cobweb").slowed);
+    }
+
+    #[test]
+    fn chaleur_autour_du_joueur() {
+        let around = |state| survey(&at(0.5, 0.0, 0.5), &only([0, 0, 0], state));
+        let heat = |state| {
+            let found = around(state);
+            (found.lava, found.flames, found.embers)
+        };
+        assert_eq!(heat(block("minecraft:lava")), (true, 0.0, 0.0));
+        assert_eq!(heat(block("minecraft:fire")), (false, 1.0, 0.0));
+        assert_eq!(heat(block("minecraft:soul_fire")), (false, 2.0, 0.0));
+        let campfire =
+            |name: &str, lit| state_with(state_to_block(block(name)).id, &[("lit", lit)]).unwrap();
+        let plain = "minecraft:campfire";
+        assert_eq!(heat(campfire(plain, "true")), (false, 0.0, 1.0));
+        assert_eq!(heat(campfire(plain, "false")), (false, 0.0, 0.0));
+        let soul = "minecraft:soul_campfire";
+        assert_eq!(heat(campfire(soul, "true")), (false, 0.0, 2.0));
+        assert!(is_hot_floor(block("minecraft:magma_block")));
+        assert!(!is_hot_floor(0));
+        let beside = survey(
+            &at(0.5, 0.0, 0.5),
+            &only([1, 0, 0], block("minecraft:lava")),
+        );
+        assert_eq!(beside, Surroundings::default());
     }
 
     #[test]

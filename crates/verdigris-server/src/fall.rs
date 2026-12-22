@@ -142,6 +142,10 @@ impl Fall {
         self.distance = 0.0;
     }
 
+    pub fn halve(&mut self) {
+        self.distance /= 2.0;
+    }
+
     pub fn rest(&mut self) {
         self.climbed = None;
         self.stop();

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
+use verdigris_protocol::survival::SHARED_FLAG_ON_FIRE;
 use verdigris_protocol::{
     BlockPos, Component, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack,
     ListedPlayer, Pose, TrackedState, chunk_coord, frame_entity_pass, set_entity_data_payload,
@@ -108,6 +109,7 @@ const SPRINT_FLAG: u8 = 0x08;
 pub struct PublicVitals {
     pub health: f32,
     pub air: i32,
+    pub burning: bool,
 }
 
 impl PublicVitals {
@@ -115,6 +117,7 @@ impl PublicVitals {
         PublicVitals {
             health: MAX_HEALTH,
             air: MAX_AIR,
+            burning: false,
         }
     }
 }
@@ -161,6 +164,10 @@ impl PlayerMeta {
 
     fn replace_vitals(&mut self, next: PublicVitals) -> Vec<(u8, EntityDataValue)> {
         let mut changed = Vec::new();
+        if next.burning != self.vitals.burning {
+            self.flags ^= SHARED_FLAG_ON_FIRE;
+            changed.push((META_FLAGS, EntityDataValue::Byte(self.flags as i8)));
+        }
         if next.air != self.vitals.air {
             changed.push((META_AIR, EntityDataValue::VarInt(next.air)));
         }

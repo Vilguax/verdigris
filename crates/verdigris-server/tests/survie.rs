@@ -1168,3 +1168,106 @@ async fn echelle_et_eau_arretent_la_chute() {
         assert_eq!(of(&frames, cb::DAMAGE_EVENT).len(), expected, "{x}");
     }
 }
+
+fn fire_flags(frames: &[Frame], entity_id: i32) -> Vec<bool> {
+    let prefix = owned_by(entity_id, "00 00");
+    of(frames, SET_ENTITY_DATA)
+        .iter()
+        .filter_map(|body| body.strip_prefix(&prefix[..]))
+        .map(|rest| rest[0] & 1 != 0)
+        .collect()
+}
+
+fn blows(frames: &[Frame], entity_id: i32) -> Vec<u8> {
+    let header = var_int(entity_id).len();
+    of(frames, cb::DAMAGE_EVENT)
+        .iter()
+        .map(|body| body[header])
+        .collect()
+}
+
+#[tokio::test]
+async fn lave_feu_sur_soi_puis_extinction() {
+    let addr = start_server_on(&[([4, -60, 0], "lava"), ([8, -60, 0], "water")]).await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut bob = Client::join(addr, "Bob").await;
+    bob.collect_for(Duration::from_millis(300)).await;
+    alice.teleport([4.5, -60.0, 0.5]).await;
+    let first = alice.wait_for(cb::DAMAGE_EVENT).await;
+    assert_eq!(first.body, alice.own("18 00 00 00"));
+    assert_eq!(sound_ids(&[alice.wait_for(cb::SOUND).await]), [700]);
+    let gauges = alice.wait_for(cb::SET_HEALTH).await;
+    assert_eq!(gauges.body, hex("41800000 14 40a00000"));
+    let mut frames = alice.collect_for(Duration::from_millis(700)).await;
+    assert_eq!(blows(&frames, alice.entity_id), [0x18]);
+    assert_eq!(fire_flags(&frames, alice.entity_id), [true]);
+
+    alice.teleport([12.5, -60.0, 0.5]).await;
+    frames = alice.collect_for(Duration::from_millis(1600)).await;
+    let burns = blows(&frames, alice.entity_id);
+    assert!((1..=2).contains(&burns.len()) && burns.iter().all(|&kind| kind == 0x1F));
+
+    alice.teleport([8.5, -60.0, 0.5]).await;
+    frames = alice.collect_for(Duration::from_millis(1500)).await;
+    assert!(blows(&frames, alice.entity_id).is_empty(), "eteinte");
+    assert_eq!(sound_ids(&frames), [705]);
+    assert_eq!(fire_flags(&frames, alice.entity_id), [false]);
+
+    let seen = bob.collect_for(Duration::ZERO).await;
+    assert_eq!(fire_flags(&seen, alice.entity_id), [true, false]);
+    let heard = sound_ids(&seen);
+    assert_eq!(heard.iter().filter(|&&id| id == 700).count(), 2);
+    assert_eq!(heard.last(), Some(&705));
+    assert!(heard.contains(&1320), "{heard:?}");
+}
+
+#[tokio::test]
+async fn mort_dans_la_lave_eteint_le_feu() {
+    let addr = start_server_on(&[([4, -60, 0], "lava")]).await;
+    let mut alice = Client::join(addr, "Alice").await;
+    alice.game_mode("creative").await;
+    alice.teleport([4.5, -60.0, 0.5]).await;
+    let frames = alice.collect_for(Duration::from_millis(400)).await;
+    assert!(of(&frames, cb::DAMAGE_EVENT).is_empty(), "createur");
+    assert!(fire_flags(&frames, alice.entity_id).is_empty());
+    alice.game_mode("survival").await;
+    let mut frames = Vec::new();
+    while frames
+        .last()
+        .is_none_or(|frame: &Frame| frame.id != cb::PLAYER_COMBAT_KILL)
+    {
+        frames.push(alice.next().await);
+    }
+    let screen = &frames.last().unwrap().body;
+    assert!(mentions(screen, "death.attack.lava"));
+    frames.extend(alice.collect_for(Duration::from_millis(500)).await);
+    assert_eq!(fire_flags(&frames, alice.entity_id), [true, false]);
+}
+
+#[tokio::test]
+async fn feu_braises_et_magma() {
+    let addr = start_server_on(&[
+        ([4, -60, 0], "fire"),
+        ([6, -60, 0], "soul_campfire"),
+        ([8, -61, 0], "magma_block"),
+    ])
+    .await;
+    let mut alice = Client::join(addr, "Alice").await;
+    for (x, kind) in [(6.5, 0x03), (8.5, 0x14)] {
+        alice.teleport([x, -60.0, 0.5]).await;
+        alice.move_to([x, -60.0, 0.5], true).await;
+        let blow = alice.wait_for(cb::DAMAGE_EVENT).await;
+        assert_eq!(blows(&[blow], alice.entity_id), [kind]);
+        let gauges = alice.wait_for(cb::SET_HEALTH).await;
+        if x == 6.5 {
+            assert_eq!(healths(&[gauges]), [18.0], "feu de camp des ames");
+        }
+        alice.teleport(SPAWN).await;
+        alice.collect_for(Duration::from_millis(700)).await;
+    }
+    alice.teleport([4.5, -60.0, 0.5]).await;
+    let frames = alice.collect_for(Duration::from_millis(1300)).await;
+    let kinds = blows(&frames, alice.entity_id);
+    assert_eq!(kinds[..3], [0x15, 0x15, 0x1F]);
+    assert_eq!(fire_flags(&frames, alice.entity_id), [true]);
+}

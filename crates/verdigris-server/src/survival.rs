@@ -269,13 +269,39 @@ fn rules(session: &Session<'_>) -> Rules {
     }
 }
 
+fn random_unit(rng: &mut u64) -> f32 {
+    (next_rand(rng) >> 40) as f32 / (1u32 << 24) as f32
+}
+
 fn play_sound(session: &mut Session<'_>, noise: Noise, listeners: &[OutboundSender]) {
     if listeners.is_empty() {
         return;
     }
-    let Some(event_id) = static_registry_id(SOUND_EVENT_REGISTRY, noise.event) else {
-        return;
+    if let Some(sound) = sound_of(session, noise)
+        && let Some(frame) = frame_arc(packet_ids::clientbound::SOUND, &sound)
+    {
+        push_frame(listeners, &frame);
+    }
+}
+
+async fn play_sound_to_all(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    noise: Noise,
+) -> bool {
+    let Some(sound) = sound_of(session, noise) else {
+        return false;
     };
+    let id = packet_ids::clientbound::SOUND;
+    if let Some(frame) = frame_arc(id, &sound) {
+        push_frame(&neighbours(session), &frame);
+    }
+    send(stream, framing, id, &sound).await
+}
+
+fn sound_of(session: &mut Session<'_>, noise: Noise) -> Option<Vec<u8>> {
+    let event_id = static_registry_id(SOUND_EVENT_REGISTRY, noise.event)?;
     let (x, y, z) = session.player.pos;
     let sound = SoundAt {
         event_id,
@@ -285,9 +311,7 @@ fn play_sound(session: &mut Session<'_>, noise: Noise, listeners: &[OutboundSend
         pitch: noise.pitch,
         seed: next_rand(&mut session.rng) as i64,
     };
-    if let Some(frame) = frame_arc(packet_ids::clientbound::SOUND, &sound_payload(&sound)) {
-        push_frame(listeners, &frame);
-    }
+    Some(sound_payload(&sound))
 }
 
 fn neighbours(session: &Session<'_>) -> Vec<OutboundSender> {
@@ -362,17 +386,28 @@ async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'
         }
     }
     let stance = stance(session);
-    let around = {
+    let sneaking = session.player.sneaking;
+    let careless = on_ground_flag(session.view.flags) && !sneaking && stance.is_reachable();
+    let (around, hot_floor) = {
         let states = surroundings::loaded_states(session.world);
-        let around = surroundings::survey(&stance, &states);
-        session.survival.posture = stance.settle(session.player.sneaking, &states);
-        around
+        session.survival.posture = stance.settle(sneaking, &states);
+        let below = careless.then(|| surroundings::ground(&stance, &states));
+        (
+            surroundings::survey(&stance, &states),
+            below.is_some_and(surroundings::is_hot_floor),
+        )
     };
     settle(&mut session.survival.fall, &around, session.player.flying);
     let env = Env {
         y: stance.feet[1],
         submerged: around.water == Immersion::Submerged,
         stifled: around.stifled && session.player.mode != GameMode::Spectator,
+        wet: around.water != Immersion::Dry,
+        lava: around.lava,
+        flames: around.flames,
+        embers: around.embers,
+        hot_floor,
+        flare: random_unit(&mut session.rng) < 0.5,
     };
     let rules = rules(session);
     let mut events = Vec::new();
@@ -381,6 +416,24 @@ async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'
         let closed = match event {
             Event::Struck { source, blow } => {
                 show_blow(stream, framing, session, &source, blow).await
+            }
+            Event::Sizzle => {
+                let pitch = 2.0 + random_unit(&mut session.rng) * 0.4;
+                let noise = Noise {
+                    volume: 0.4,
+                    pitch,
+                    ..Noise::of_player("minecraft:entity.generic.burn")
+                };
+                play_sound_to_all(stream, framing, session, noise).await
+            }
+            Event::Extinguished => {
+                let spread = random_unit(&mut session.rng) - random_unit(&mut session.rng);
+                let noise = Noise {
+                    volume: 0.7,
+                    pitch: 1.6 + spread * 0.4,
+                    ..Noise::of_player("minecraft:entity.generic.extinguish_fire")
+                };
+                play_sound_to_all(stream, framing, session, noise).await
             }
             Event::Bubbles => {
                 let id = packet_ids::clientbound::ENTITY_EVENT;
@@ -402,6 +455,9 @@ fn settle(fall: &mut Fall, around: &Surroundings, flying: bool) {
     }
     if around.water != Immersion::Dry || around.slowed || flying {
         fall.stop();
+    }
+    if around.lava {
+        fall.halve();
     }
 }
 
@@ -507,6 +563,7 @@ pub(crate) async fn publish_data(
     let public = PublicVitals {
         health: session.survival.vitals.health(),
         air: session.survival.vitals.air(),
+        burning: session.survival.vitals.is_burning(),
     };
     if session.survival.public == public {
         return false;
@@ -584,6 +641,8 @@ mod tests {
         for around in [water, web, ladder] {
             assert_eq!(after(around, false), 0.0);
         }
+        let lava = Surroundings { lava: true, ..dry };
+        assert_eq!(after(lava, false), 4.0);
     }
 
     #[test]

@@ -702,3 +702,9 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   étouffent aussi. Liste mesurée sur le serveur officiel (glace, slime et barrière
   étouffent, contrairement à ce que laissait croire le drapeau d'occlusion).
 - Noyade : air de 300 à -19, un point par tick, 2 PV quand il atteindrait -20.
+- Feu : un compteur au repos à -20. Dans les flammes il monte d'un tick par tick, passe
+  à 160 en atteignant 0, puis avance de 1 ou 2 au hasard ; la lave le porte à 300. Brûler
+  coûte 1 PV quand il est multiple de 20. L'eau l'éteint, la pluie non. Un feu de camp et
+  le magma blessent sans enflammer.
+- Le bit « en feu » partage l'octet de l'accroupi et du sprint : il passe par
+  `PublicVitals`, jamais par les drapeaux du registre.

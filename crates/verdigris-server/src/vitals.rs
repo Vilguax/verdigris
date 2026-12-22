@@ -32,6 +32,12 @@ pub const AIR_RECOVERY: i32 = 4;
 pub const DROWNING_DAMAGE: f32 = 2.0;
 pub const SUFFOCATION_DAMAGE: f32 = 1.0;
 pub const WATER_COST_PER_METER: f32 = 0.01;
+pub const FIRE_REST: i32 = -20;
+pub const LAVA_FIRE_TICKS: i32 = 300;
+pub const CONTACT_FIRE_TICKS: i32 = 160;
+pub const LAVA_DAMAGE: f32 = 4.0;
+pub const ON_FIRE_DAMAGE: f32 = 1.0;
+pub const HOT_FLOOR_DAMAGE: f32 = 1.0;
 pub const VANISH_TICKS: u32 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +106,12 @@ pub struct Env {
     pub y: f64,
     pub submerged: bool,
     pub stifled: bool,
+    pub wet: bool,
+    pub lava: bool,
+    pub flames: f32,
+    pub embers: f32,
+    pub hot_floor: bool,
+    pub flare: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -142,6 +154,8 @@ impl Movement {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
     Struck { source: DamageSource, blow: Blow },
+    Sizzle,
+    Extinguished,
     Bubbles,
     Vanished,
 }
@@ -162,6 +176,7 @@ pub struct Vitals {
     exhaustion: f32,
     food_timer: i32,
     air: i32,
+    fire: i32,
     age: u32,
     hurt_cooldown: i32,
     last_hurt: f32,
@@ -180,6 +195,7 @@ impl Vitals {
             exhaustion: 0.0,
             food_timer: 0,
             air: MAX_AIR,
+            fire: FIRE_REST,
             age: 0,
             hurt_cooldown: 0,
             last_hurt: 0.0,
@@ -195,6 +211,10 @@ impl Vitals {
 
     pub fn air(&self) -> i32 {
         self.air
+    }
+
+    pub fn is_burning(&self) -> bool {
+        self.fire > 0
     }
 
     pub fn is_dead(&self) -> bool {
@@ -251,6 +271,9 @@ impl Vitals {
         self.absorption -= absorbed;
         let lost = amount - absorbed;
         self.health = (self.health - lost).clamp(0.0, MAX_HEALTH);
+        if self.is_dead() {
+            self.fire = FIRE_REST;
+        }
         lost > 0.0
     }
 
@@ -296,6 +319,7 @@ impl Vitals {
         }
         self.loading = (self.loading - 1).max(0);
         self.hurt_cooldown = (self.hurt_cooldown - 1).max(0);
+        self.burn(env, rules, events);
         if env.y < VOID_Y {
             self.strike(damage::OUT_OF_WORLD, VOID_DAMAGE, rules, events);
         }
@@ -314,6 +338,49 @@ impl Vitals {
             self.recover_in_peace();
         }
         self.digest(rules, events);
+    }
+
+    fn burn(&mut self, env: &Env, rules: Rules, events: &mut Vec<Event>) {
+        if rules.invulnerable() {
+            self.fire = FIRE_REST;
+            return;
+        }
+        if self.is_burning() {
+            if self.fire % 20 == 0 && !env.lava {
+                self.strike(damage::ON_FIRE, ON_FIRE_DAMAGE, rules, events);
+            }
+            self.fire -= 1;
+        }
+        if env.lava {
+            self.fire = self.fire.max(LAVA_FIRE_TICKS);
+            if self.strike(damage::LAVA, LAVA_DAMAGE, rules, events) {
+                events.push(Event::Sizzle);
+            }
+        }
+        if env.flames > 0.0 {
+            self.catch_fire(env.flare);
+            self.strike(damage::IN_FIRE, env.flames, rules, events);
+        }
+        if env.embers > 0.0 {
+            self.strike(damage::CAMPFIRE, env.embers, rules, events);
+        }
+        if env.hot_floor {
+            self.strike(damage::HOT_FLOOR, HOT_FLOOR_DAMAGE, rules, events);
+        }
+        if env.wet && self.is_burning() {
+            events.push(Event::Extinguished);
+            self.fire = 0;
+        }
+        if self.is_dead() || !self.is_burning() && env.flames <= 0.0 {
+            self.fire = FIRE_REST;
+        }
+    }
+
+    fn catch_fire(&mut self, flare: bool) {
+        self.fire += 1 + i32::from(flare && self.fire >= 0);
+        if self.fire >= 0 {
+            self.fire = self.fire.max(CONTACT_FIRE_TICKS);
+        }
     }
 
     fn breathe(&mut self, submerged: bool, rules: Rules, events: &mut Vec<Event>) {
@@ -387,11 +454,13 @@ impl Vitals {
         }
     }
 
-    fn strike(&mut self, kind: i32, amount: f32, rules: Rules, events: &mut Vec<Event>) {
+    fn strike(&mut self, kind: i32, amount: f32, rules: Rules, events: &mut Vec<Event>) -> bool {
         let source = DamageSource::environment(kind);
-        if let Some(blow) = self.hurt(&source, amount, rules) {
-            events.push(Event::Struck { source, blow });
-        }
+        let Some(blow) = self.hurt(&source, amount, rules) else {
+            return false;
+        };
+        events.push(Event::Struck { source, blow });
+        true
     }
 
     pub fn take_gauges(&mut self) -> Option<Gauges> {
@@ -412,7 +481,8 @@ impl Vitals {
 mod tests {
     use super::*;
     use verdigris_protocol::damage::{
-        DROWN, FALL, GENERIC_KILL, IN_WALL, LAVA, OUT_OF_WORLD, STARVE,
+        CAMPFIRE, DROWN, FALL, GENERIC_KILL, HOT_FLOOR, IN_FIRE, IN_WALL, LAVA, ON_FIRE,
+        OUT_OF_WORLD, STARVE,
     };
 
     fn rules(mode: GameMode) -> Rules {
@@ -914,6 +984,124 @@ mod tests {
         }
         assert_eq!(blows, [1, 11]);
         assert!(vitals.is_dead());
+    }
+
+    fn trace(vitals: &mut Vitals, env: Env, ticks: usize) -> Vec<(usize, i32)> {
+        let mut blows = Vec::new();
+        for tick in 1..=ticks {
+            let mut events = Vec::new();
+            vitals.tick(&env, survival(), &mut events);
+            blows.extend(events.iter().filter_map(|event| match event {
+                Event::Struck { source, .. } => Some((tick, source.kind)),
+                _ => None,
+            }));
+        }
+        blows
+    }
+
+    #[test]
+    fn lave_puis_feu_sur_soi_puis_eau() {
+        let mut vitals = hungry(10);
+        let lava = Env {
+            lava: true,
+            ..Env::default()
+        };
+        let mut events = Vec::new();
+        vitals.tick(&lava, survival(), &mut events);
+        assert!(matches!(
+            events[..],
+            [Event::Struck { source, .. }, Event::Sizzle] if source.kind == LAVA
+        ));
+        assert!(vitals.is_burning());
+        assert_eq!(trace(&mut vitals, lava, 20), [(10, LAVA), (20, LAVA)]);
+        assert_eq!((vitals.health(), vitals.fire), (8.0, 300));
+        assert_eq!(
+            trace(&mut vitals, Env::default(), 41),
+            [(21, ON_FIRE), (41, ON_FIRE)]
+        );
+        let water = Env {
+            wet: true,
+            ..Env::default()
+        };
+        let mut events = Vec::new();
+        vitals.tick(&water, survival(), &mut events);
+        assert_eq!(events, [Event::Extinguished]);
+        assert_eq!((vitals.is_burning(), vitals.fire), (false, FIRE_REST));
+        assert!(trace(&mut vitals, Env::default(), 100).is_empty());
+    }
+
+    #[test]
+    fn feu_au_contact_enflamme_au_bout_de_vingt_ticks() {
+        let mut vitals = hungry(10);
+        let flames = Env {
+            flames: 1.0,
+            flare: true,
+            ..Env::default()
+        };
+        assert_eq!(
+            trace(&mut vitals, flames, 19),
+            [(1, IN_FIRE), (11, IN_FIRE)]
+        );
+        assert!(!vitals.is_burning());
+        trace(&mut vitals, flames, 1);
+        assert_eq!(vitals.fire, CONTACT_FIRE_TICKS);
+        assert_eq!(
+            trace(&mut vitals, flames, 11),
+            [(1, ON_FIRE), (11, IN_FIRE)]
+        );
+        assert_eq!(vitals.fire, CONTACT_FIRE_TICKS + 11);
+        let blows = trace(&mut vitals, Env::default(), 200);
+        assert_eq!(blows.len(), 8);
+        assert!(blows.iter().all(|&(_, kind)| kind == ON_FIRE));
+        assert!(!vitals.is_burning());
+    }
+
+    #[test]
+    fn feu_quitte_trop_tot_n_allume_pas() {
+        let mut vitals = hungry(10);
+        let flames = Env {
+            flames: 2.0,
+            ..Env::default()
+        };
+        for _ in 0..5 {
+            trace(&mut vitals, flames, 15);
+            trace(&mut vitals, Env::default(), 1);
+            assert_eq!(vitals.fire, FIRE_REST);
+        }
+    }
+
+    #[test]
+    fn braises_et_sol_brulant_sans_flammes() {
+        let embers = Env {
+            embers: 2.0,
+            ..Env::default()
+        };
+        let floor = Env {
+            hot_floor: true,
+            ..Env::default()
+        };
+        for (env, kind, health) in [(embers, CAMPFIRE, 14.0), (floor, HOT_FLOOR, 17.0)] {
+            let mut vitals = hungry(10);
+            let blows = trace(&mut vitals, env, 25);
+            assert_eq!(blows, [(1, kind), (11, kind), (21, kind)]);
+            assert_eq!(vitals.health(), health);
+            assert!(!vitals.is_burning());
+        }
+    }
+
+    #[test]
+    fn createur_et_mort_ne_brulent_pas() {
+        let lava = Env {
+            lava: true,
+            flames: 1.0,
+            ..Env::default()
+        };
+        let mut vitals = hungry(10);
+        let mut events = Vec::new();
+        vitals.tick(&lava, rules(GameMode::Creative), &mut events);
+        assert!(events.is_empty() && !vitals.is_burning());
+        trace(&mut vitals, lava, 45);
+        assert!(vitals.is_dead() && !vitals.is_burning());
     }
 
     #[test]
