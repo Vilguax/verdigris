@@ -75,6 +75,11 @@
   annoncée au-delà de 2048 octets est refusée dès son en-tête.
 - Le délai de login (30 s, `ServerConfig::login_budget`) part de l'acceptation du socket et couvre
   tout jusqu'à `login_acknowledged` : `slow_login`. Il ne redémarre pas à chaque lecture.
+- `gate.rs` compte par adresse les connexions qui n'ont pas encore de joueur en jeu, réseau /64 en
+  IPv6 : 32 au plus (`verdigris-pending-per-address`, `0` pour aucune limite). Les suivantes sont
+  fermées dès l'acceptation, sans paquet ni tâche, avec un seul avertissement par saturation. La place
+  se libère à l'entrée en jeu ou à la fermeture : un joueur présent n'en tient aucune. Vanilla n'a pas
+  de limite. Derrière un proxy tous les joueurs partagent une adresse, d'où le réglage.
 - Le déchiffrement RSA sort des tâches réseau, 32 à la fois au plus, avec l'appel au serveur de
   sessions.
 - Coût (2026-12-22, release, machine partagée) : 84 Mo/s par flux. Une vue complète de 289 chunks

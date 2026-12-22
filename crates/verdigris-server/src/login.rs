@@ -15,6 +15,7 @@ use verdigris_protocol::{
 };
 
 use crate::accounts::{Accounts, Doubt};
+use crate::gate::{Gate, PENDING_PER_ADDRESS};
 use crate::player::PlayerState;
 use crate::playerdata::{PlayerStore, dashed_uuid};
 use crate::server_config::ServerConfig;
@@ -69,6 +70,7 @@ impl LoginMode {
 }
 
 pub(crate) struct LoginPolicy {
+    pub(crate) gate: Gate,
     mode: LoginMode,
     budget: Duration,
     checks: Arc<Semaphore>,
@@ -76,13 +78,14 @@ pub(crate) struct LoginPolicy {
 
 impl Default for LoginPolicy {
     fn default() -> Self {
-        LoginPolicy::new(LoginMode::Plain, LOGIN_BUDGET)
+        LoginPolicy::new(LoginMode::Plain, LOGIN_BUDGET, PENDING_PER_ADDRESS)
     }
 }
 
 impl LoginPolicy {
-    fn new(mode: LoginMode, budget: Duration) -> Self {
+    fn new(mode: LoginMode, budget: Duration, pending: usize) -> Self {
         LoginPolicy {
+            gate: Gate::new(pending),
             mode,
             budget,
             checks: Arc::new(Semaphore::new(PARALLEL_CHECKS)),
@@ -98,7 +101,11 @@ impl LoginPolicy {
             LoginMode::Plain
         };
         info!("{}", mode.description());
-        Ok(LoginPolicy::new(mode, config.login_budget))
+        Ok(LoginPolicy::new(
+            mode,
+            config.login_budget,
+            config.pending_per_address,
+        ))
     }
 
     pub(crate) fn deadline(&self) -> Instant {

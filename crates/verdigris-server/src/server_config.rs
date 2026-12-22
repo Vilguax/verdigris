@@ -13,6 +13,7 @@ use crate::chunk_view::{
     view_within_bounds,
 };
 use crate::difficulty::{DIFFICULTY_ENV, Difficulty};
+use crate::gate::PENDING_PER_ADDRESS;
 use crate::generator::{
     DEFAULT_SEED, GENERATOR_ENV, GeneratorKind, SEED_ENV, parse_generator_kind, parse_seed,
 };
@@ -35,7 +36,7 @@ const LEVEL_TYPE_FLAT: &str = "minecraft:flat";
 const ALL_INTERFACES: &str = "0.0.0.0";
 const MAX_OP_LEVEL: i32 = 4;
 
-const DEFAULTS: [(&str, &str); 25] = [
+const DEFAULTS: [(&str, &str); 26] = [
     ("broadcast-rcon-to-ops", "true"),
     ("difficulty", "normal"),
     ("enable-rcon", "false"),
@@ -59,6 +60,7 @@ const DEFAULTS: [(&str, &str); 25] = [
     ("session-server-url", ""),
     ("simulation-distance", "10"),
     ("verdigris-encrypt-offline", "false"),
+    ("verdigris-pending-per-address", "32"),
     ("view-distance", "10"),
     (KEY_WHITE_LIST, "true"),
 ];
@@ -145,6 +147,7 @@ pub struct ServerConfig {
     pub profile_server_url: String,
     pub encrypt_offline: bool,
     pub login_budget: Duration,
+    pub pending_per_address: usize,
     pub view_distance: i32,
     pub simulation_distance: i32,
 }
@@ -428,6 +431,11 @@ fn resolve(root: &Path, text: Option<&str>, env: Environment<'_>) -> Result<Reso
         profile_server_url: resolver.url("profile-server-url", PROFILE_SERVER_URL),
         encrypt_offline: resolver.switch("verdigris-encrypt-offline"),
         login_budget: LOGIN_BUDGET,
+        pending_per_address: resolver.parsed(
+            "verdigris-pending-per-address",
+            |raw| raw.trim().parse::<usize>().ok(),
+            PENDING_PER_ADDRESS,
+        ),
         view_distance: resolver.parsed(
             "view-distance",
             |raw| raw.trim().parse::<i32>().ok().map(view_within_bounds),

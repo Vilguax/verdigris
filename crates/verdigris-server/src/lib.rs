@@ -33,6 +33,7 @@ mod fall;
 mod feud;
 mod fighter;
 mod furnaces;
+mod gate;
 mod generator;
 mod give;
 mod guard;
@@ -101,6 +102,7 @@ use chunk_view::follow_player;
 pub use dice::{Dice, Luck};
 pub use difficulty::{Difficulty, DifficultyState};
 pub use enchants::{Enchant, Enchants};
+use gate::Place;
 pub use generator::{
     DEFAULT_SEED, GENERATOR_ENV, GENERATOR_FLAT, GENERATOR_NOISE, GenMetrics, GeneratorKind,
     GeneratorSetup, NoiseGenerator, SEED_ENV, parse_generator_kind, parse_seed,
@@ -890,6 +892,9 @@ where
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok((stream, peer)) => {
+                    let Some(place) = players.login.gate.enter(peer.ip()) else {
+                        continue;
+                    };
                     if let Err(error) = stream.set_nodelay(true) {
                         warn!(%peer, %error, "TCP_NODELAY non applique");
                     }
@@ -900,7 +905,7 @@ where
                     let stream = TcpStream::new(stream);
                     tokio::spawn(
                         async move {
-                            handle_connection(stream, keep_alive, world, players).await;
+                            handle_connection(stream, place, keep_alive, world, players).await;
                         }
                         .instrument(span),
                     );
@@ -971,13 +976,14 @@ fn log_gen_metrics(metrics: Option<&GenMetrics>) {
 
 async fn handle_connection(
     stream: TcpStream,
+    place: Place,
     keep_alive: KeepAliveConfig,
     world: Arc<World>,
     players: Arc<PlayerRegistry>,
 ) {
     let started = Instant::now();
     info!("connexion acceptée");
-    serve_connection(stream, keep_alive, world, players).await;
+    serve_connection(stream, place, keep_alive, world, players).await;
     info!(
         elapsed_ms = started.elapsed().as_millis() as u64,
         "fin de connexion"
@@ -986,6 +992,7 @@ async fn handle_connection(
 
 async fn serve_connection(
     mut stream: TcpStream,
+    place: Place,
     keep_alive: KeepAliveConfig,
     world: Arc<World>,
     players: Arc<PlayerRegistry>,
@@ -1040,6 +1047,7 @@ async fn serve_connection(
                         return;
                     };
                     let handoff = PlayHandoff {
+                        place,
                         keep_alive,
                         world: &world,
                         player,
@@ -1361,6 +1369,7 @@ async fn read_config_packet(
 }
 
 struct PlayHandoff<'a> {
+    place: Place,
     keep_alive: KeepAliveConfig,
     world: &'a Arc<World>,
     player: PlayerState,
@@ -1622,6 +1631,7 @@ async fn enter_play(
     handoff: PlayHandoff<'_>,
 ) {
     let PlayHandoff {
+        place,
         keep_alive,
         world,
         mut player,
@@ -1640,6 +1650,7 @@ async fn enter_play(
     let entity_id = allocate_entity_id();
     player.entity_id = entity_id;
     info!(player = %player.name, entity_id, mode = %player.mode, "entrée en jeu du joueur");
+    drop(place);
 
     let distances = registry.distances();
     let login = match SpawnInfo::overworld(player.mode.game_type()) {

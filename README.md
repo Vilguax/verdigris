@@ -64,6 +64,7 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 | `enable-rcon`, `rcon.port`, `rcon.password`, `broadcast-rcon-to-ops` | `false`, `25575`, vide, `true` | Administration à distance |
 | `online-mode` | `true` | Connexion chiffrée et compte de chaque joueur vérifié |
 | `verdigris-encrypt-offline` | `false` | Chiffre aussi les connexions hors ligne, sans rien vérifier |
+| `verdigris-pending-per-address` | `32` | Connexions en attente d'entrer en jeu acceptées par adresse (réseau /64 en IPv6) ; les suivantes sont fermées. `0` enlève la limite, utile derrière un proxy très fréquenté |
 | `prevent-proxy-connections` | `false` | Fait aussi vérifier l'adresse du joueur |
 | `session-server-url`, `profile-server-url` | services officiels | Serveurs qui vérifient les comptes et donnent l'UUID d'un nom |
 | `enforce-secure-profile` | `true` | Lue et journalisée, sans effet pour l'instant : le chat n'est pas signé |

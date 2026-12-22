@@ -678,6 +678,32 @@ async fn an_oversized_login_frame_is_refused_before_its_body() {
 }
 
 #[tokio::test]
+async fn waiting_connections_are_counted_by_address_and_players_are_not() {
+    let properties = format!("{HIDDEN}verdigris-pending-per-address=1\n");
+    let server = Server::start("attente", &properties).await;
+    let alice = Client::enter(server.addr, "Alice").await;
+    let idle = TcpStream::connect(server.addr).await.unwrap();
+    let mut refused = TcpStream::connect(server.addr).await.unwrap();
+    let read = timeout(PROMPT, refused.read(&mut [0; 16])).await.unwrap();
+    assert!(matches!(read, Ok(0) | Err(_)));
+    drop(idle);
+    let freed = async {
+        loop {
+            let mut retry = TcpStream::connect(server.addr).await.unwrap();
+            if timeout(Duration::from_millis(200), retry.read(&mut [0; 16]))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+    };
+    timeout(STEP, freed).await.unwrap();
+    drop(alice);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn login_time_is_bounded_even_when_the_client_drips() {
     let budget = Duration::from_secs(2);
     let server = Server::start_with("lent", HIDDEN, KeepAliveConfig::default(), Some(budget)).await;
