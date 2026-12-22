@@ -36,6 +36,7 @@ const MENU_FRAMES: [i32; 5] = [
 
 const PICKUP: i32 = 0;
 const QUICK_MOVE: i32 = 1;
+const QUICK_CRAFT: i32 = 5;
 
 struct Server {
     addr: SocketAddr,
@@ -251,11 +252,15 @@ impl Client {
     }
 
     async fn click(&mut self, window: i32, state: i32, slot: i16, mode: i32) {
+        self.press(window, state, slot, 0, mode).await;
+    }
+
+    async fn press(&mut self, window: i32, state: i32, slot: i16, button: u8, mode: i32) {
         let mut body = Vec::new();
         write_var_int(window, &mut body);
         write_var_int(state, &mut body);
         write_u16(slot as u16, &mut body);
-        body.push(0);
+        body.push(button);
         write_var_int(mode, &mut body);
         body.extend([0, 0]);
         self.send(serverbound::CONTAINER_CLICK, &body).await;
@@ -480,6 +485,23 @@ async fn crafting_in_the_inventory_matches_the_capture() {
     alice.command("give Alice minecraft:stone 1").await;
     alice.settle().await;
     alice.replay("inventaire", 0).await;
+    alice.close_window(0).await;
+    let emptied = |state, slot| {
+        (
+            clientbound::CONTAINER_SET_SLOT,
+            container_set_slot_payload(0, state, slot, ItemStack::Empty),
+        )
+    };
+    assert_eq!(
+        alice.settle().await,
+        [
+            inventory_frame(9, "minecraft:oak_planks", 7),
+            inventory_frame(9, "minecraft:oak_planks", 8),
+            emptied(43, 0),
+            emptied(44, 1),
+            emptied(45, 3),
+        ]
+    );
 
     let mut bob = Client::join(server.addr, "Bob").await;
     bob.command("gamemode survival").await;
@@ -487,6 +509,14 @@ async fn crafting_in_the_inventory_matches_the_capture() {
     bob.command("give Bob minecraft:stone 1").await;
     bob.settle().await;
     bob.replay("prediction", 0).await;
+    let button = ItemStack::new(id("minecraft:oak_button"), 1);
+    loop {
+        let body = alice.until(clientbound::SET_ENTITY_DATA).await;
+        let (entity, _) = read_var_int(&body).unwrap().unwrap();
+        if body == item_entity_data_payload(entity, &button) {
+            break;
+        }
+    }
     server.discard().await;
 }
 
@@ -520,11 +550,46 @@ async fn crafting_at_the_table_matches_the_capture() {
     alice.settle().await;
     alice.replay("miel", -1).await;
 
+    alice.click(1, 0x146, 37, PICKUP).await;
+    alice.click(1, 0x147, 5, PICKUP).await;
+    alice.settle().await;
     alice.close_window(1).await;
     assert_eq!(
         alice.settle().await,
-        [inventory_frame(1, "minecraft:honey_bottle", 1)]
+        [inventory_frame(0, "minecraft:glass_bottle", 2)]
     );
+    server.discard().await;
+}
+
+#[tokio::test]
+async fn mass_crafting_at_the_table_matches_the_capture() {
+    let server = Server::start("masse").await;
+    let mut alice = Client::join(server.addr, "Alice").await;
+    let table = BlockPos { x: 2, y: -60, z: 0 };
+    let table_item = ItemStack::new(id("minecraft:crafting_table"), 1);
+    alice.creative_slot(37, &table_item).await;
+    alice.hold(1).await;
+    alice.use_item_on(table.offset(0, -1, 0)).await;
+    alice.creative_slot(37, &ItemStack::Empty).await;
+    let planks = ItemStack::new(id("minecraft:oak_planks"), 64);
+    alice.creative_slot(36, &planks).await;
+    alice.command("gamemode survival").await;
+    alice.use_item_on(table).await;
+    alice.until(clientbound::OPEN_SCREEN).await;
+    alice.click(1, 1, 37, PICKUP).await;
+    for (slot, button) in [(-999, 0), (2, 1), (5, 1), (-999, 2)] {
+        alice.press(1, 2, slot, button, QUICK_CRAFT).await;
+    }
+    let frames = alice.settle().await;
+    let half = ItemStack::new(id("minecraft:oak_planks"), 32);
+    assert_eq!(
+        frames.last(),
+        Some(&(
+            clientbound::CONTAINER_SET_SLOT,
+            container_set_slot_payload(1, 6, 5, half)
+        ))
+    );
+    alice.replay("masse", 6 - 14).await;
     server.discard().await;
 }
 

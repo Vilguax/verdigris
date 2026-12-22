@@ -65,6 +65,50 @@ impl PlayerState {
         self.consume_grid(dropped);
     }
 
+    pub(crate) fn quick_move_result(&mut self, dropped: &mut Vec<DroppedStack>) {
+        let range: Vec<i16> = match self.menu_kind() {
+            MenuKind::Inventory => (9..=44).rev().collect(),
+            _ => (10..=45).rev().collect(),
+        };
+        let first = self.menu_get(RESULT_SLOT);
+        while let Some(result) = self.repeated_result(first.as_ref()) {
+            let left = self.store_in(&result, &range);
+            if left == result.count {
+                return;
+            }
+            self.consume_grid(dropped);
+            if left > 0 {
+                dropped.push(result.with_count(left));
+            }
+        }
+    }
+
+    pub(crate) fn swap_result(&mut self, target: usize, dropped: &mut Vec<DroppedStack>) {
+        if self.inv_get(target).is_some() {
+            return;
+        }
+        if let Some(result) = self.menu_get(RESULT_SLOT) {
+            self.inv_set(target, Some(result));
+            self.consume_grid(dropped);
+        }
+    }
+
+    pub(crate) fn throw_result(&mut self, button: i8, dropped: &mut Vec<DroppedStack>) {
+        let first = self.menu_get(RESULT_SLOT);
+        while let Some(result) = self.repeated_result(first.as_ref()) {
+            self.consume_grid(dropped);
+            dropped.push(result);
+            if button != 1 {
+                return;
+            }
+        }
+    }
+
+    fn repeated_result(&self, first: Option<&ItemSlot>) -> Option<ItemSlot> {
+        self.menu_get(RESULT_SLOT)
+            .filter(|result| first.is_some_and(|first| first.same_kind(result)))
+    }
+
     fn consume_grid(&mut self, dropped: &mut Vec<DroppedStack>) {
         let kind = self.menu_kind();
         let Some((side, input)) = self.crafting_input(kind) else {
@@ -307,16 +351,91 @@ mod tests {
     }
 
     #[test]
-    fn the_result_refuses_everything_but_a_plain_click() {
-        for mode in [ClickType::QuickMove, ClickType::Swap, ClickType::Throw] {
-            for button in [0, 1, 40] {
-                let mut player = in_inventory(&[("oak_log", 2)]);
-                let before = player.window_contents();
-                let out = player.container_click(0, button, mode);
-                assert_eq!(out, ClickOutcome::default());
-                assert_eq!(player.window_contents(), before);
-            }
+    fn shift_click_crafts_until_the_grid_is_empty() {
+        let mut player = at_table(&[("oak_planks", 32), ("", 0), ("", 0), ("oak_planks", 32)]);
+        let out = player.container_click(0, 0, ClickType::QuickMove);
+        assert_eq!(player.menu_get(45), pile("stick", 64));
+        assert_eq!(player.menu_get(44), pile("stick", 64));
+        assert_eq!(grid(&player, 9), [const { None }; 9]);
+        assert_eq!(out.results.len(), 64);
+        assert_eq!(out.changed, [1, 4, 44, 45]);
+        assert!(out.dropped.is_empty());
+
+        let mut player = in_inventory(&[("oak_log", 3)]);
+        player.menu_set(9, pile("oak_planks", 60));
+        player.container_click(0, 0, ClickType::QuickMove);
+        assert_eq!(player.menu_get(9), pile("oak_planks", 64));
+        assert_eq!(player.menu_get(44), pile("oak_planks", 8));
+    }
+
+    #[test]
+    fn shift_click_stops_when_the_recipe_changes() {
+        let mut player = in_inventory(&[("oak_planks", 2), ("oak_planks", 1)]);
+        assert_eq!(player.menu_get(0), pile("oak_pressure_plate", 1));
+        player.container_click(0, 0, ClickType::QuickMove);
+        assert_eq!(player.menu_get(44), pile("oak_pressure_plate", 1));
+        assert_eq!(player.menu_get(43), None);
+        assert_eq!(player.menu_get(0), pile("oak_button", 1));
+        assert_eq!(player.menu_get(1), pile("oak_planks", 1));
+    }
+
+    #[test]
+    fn a_nearly_full_inventory_drops_the_surplus_then_stops() {
+        let mut player = in_inventory(&[("oak_log", 5)]);
+        for slot in 9..45 {
+            player.menu_set(slot, pile("stone", 64));
         }
+        player.menu_set(20, pile("oak_planks", 62));
+        let out = player.container_click(0, 0, ClickType::QuickMove);
+        assert_eq!(out.dropped, [ItemSlot::new(id("oak_planks"), 2)]);
+        assert_eq!(player.menu_get(20), pile("oak_planks", 64));
+        assert_eq!(player.menu_get(1), pile("oak_log", 4));
+        assert_eq!(player.menu_get(0), pile("oak_planks", 4));
+        let out = player.container_click(0, 0, ClickType::QuickMove);
+        assert_eq!(out, ClickOutcome::default());
+    }
+
+    #[test]
+    fn swap_moves_the_whole_result_to_an_empty_place_only() {
+        for (button, slot) in [(5, 41), (40, 45)] {
+            let mut player = in_inventory(&[("oak_log", 2)]);
+            let out = player.container_click(0, button, ClickType::Swap);
+            assert_eq!(player.menu_get(slot), pile("oak_planks", 4));
+            assert_eq!(player.menu_get(1), pile("oak_log", 1));
+            assert_eq!(out.results.len(), 1);
+            let out = player.container_click(0, button, ClickType::Swap);
+            assert_eq!(out, ClickOutcome::default());
+            assert_eq!(player.menu_get(1), pile("oak_log", 1));
+        }
+    }
+
+    #[test]
+    fn throw_drops_one_craft_or_all_of_them() {
+        let planks = ItemSlot::new(id("oak_planks"), 4);
+        let mut player = in_inventory(&[("oak_log", 3)]);
+        let out = player.container_click(0, 0, ClickType::Throw);
+        assert_eq!(out.dropped, std::slice::from_ref(&planks));
+        assert_eq!(player.menu_get(1), pile("oak_log", 2));
+        let out = player.container_click(0, 1, ClickType::Throw);
+        assert_eq!(out.dropped, [planks.clone(), planks]);
+        assert_eq!(player.menu_get(1), None);
+        let out = player.container_click(0, 1, ClickType::Throw);
+        assert_eq!(out, ClickOutcome::default());
+    }
+
+    #[test]
+    fn components_follow_a_shift_clicked_result() {
+        let mut player = in_inventory(&[]);
+        player.menu_set(1, named("shulker_box", 1));
+        player.menu_set(4, pile("black_dye", 3));
+        player.container_click(0, 0, ClickType::QuickMove);
+        assert_eq!(player.menu_get(44), named("black_shulker_box", 1));
+        assert_eq!(player.menu_get(1), None);
+        assert_eq!(player.menu_get(4), pile("black_dye", 2));
+    }
+
+    #[test]
+    fn the_result_refuses_every_deposit() {
         let mut player = in_inventory(&[]);
         player.menu.cursor = pile("stone", 4);
         assert_eq!(pick(&mut player, 0, 0), ClickOutcome::default());

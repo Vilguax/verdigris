@@ -410,6 +410,10 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   fraction de seconde : c'est le comportement vanilla.
 - La prise est tout ou rien, bouton gauche ou droit. Elle retire une unité par case, ligne par ligne, puis
   pose le reste (seau, flacon) : dans la case si elle est vide, sinon dans l'inventaire, sinon au sol.
+- Shift-clic : le résultat est rangé à rebours (44 vers 9, ou 45 vers 10 à l'établi), puis on fabrique, et
+  on recommence tant que le même résultat revient. Ce qui ne rentre pas au dernier tour tombe au sol, et
+  un inventaire plein arrête tout sans rien consommer. Un shift-clic peut donc émettre 64 trames de case 0.
+- Touche 1 à 9 ou F sur le résultat : seulement vers une place vide. Q jette une fabrication, Ctrl+Q toutes.
 - Une case créative écrite dans la grille met aussi le résultat à jour, par une trame de case 0.
 - `CraftResult.recipe` retient l'identifiant de la recette montrée, pour le futur livre de recettes.
 - `tests/composants.rs` rejoue des séquences capturées sur un serveur officiel

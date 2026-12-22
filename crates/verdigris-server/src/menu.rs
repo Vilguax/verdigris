@@ -292,7 +292,7 @@ impl PlayerState {
         (before_main, before_offhand)
     }
 
-    fn inv_get(&self, index: usize) -> Option<ItemSlot> {
+    pub(crate) fn inv_get(&self, index: usize) -> Option<ItemSlot> {
         if index == 40 {
             self.menu.offhand.clone()
         } else {
@@ -300,7 +300,7 @@ impl PlayerState {
         }
     }
 
-    fn inv_set(&mut self, index: usize, val: Option<ItemSlot>) {
+    pub(crate) fn inv_set(&mut self, index: usize, val: Option<ItemSlot>) {
         if index == 40 {
             self.menu.offhand = val;
         } else {
@@ -549,6 +549,7 @@ impl PlayerState {
             return;
         }
         if self.is_result(slot) {
+            self.quick_move_result(dropped);
             return;
         }
         let Some(source) = self.menu_get(slot) else {
@@ -617,58 +618,65 @@ impl PlayerState {
         let Some(source) = self.menu_get(src) else {
             return false;
         };
+        let remaining = self.store_in(&source, range);
+        if remaining == source.count {
+            return false;
+        }
+        if remaining > 0 {
+            self.menu_set_silently(src, Some(source.with_count(remaining)));
+        } else {
+            self.menu_set(src, None);
+        }
+        true
+    }
+
+    pub(crate) fn store_in(&mut self, source: &ItemSlot, range: &[i16]) -> i32 {
         let mut remaining = source.count;
-        let mut moved = false;
         if source.is_stackable() {
             for &target in range {
                 if remaining <= 0 {
                     break;
                 }
                 if let Some(dst) = self.menu_get(target)
-                    && dst.same_kind(&source)
-                    && self.menu_place(target).accepts(&source)
+                    && dst.same_kind(source)
+                    && self.menu_place(target).accepts(source)
                 {
-                    let add = (self.menu_place(target).cap(&source) - dst.count).min(remaining);
+                    let add = (self.menu_place(target).cap(source) - dst.count).min(remaining);
                     if add > 0 {
                         let total = source.with_count(dst.count + add);
                         self.menu_set_silently(target, Some(total));
                         remaining -= add;
-                        moved = true;
                     }
                 }
             }
         }
         if remaining > 0 {
             for &target in range {
-                if self.menu_get(target).is_none() && self.menu_place(target).accepts(&source) {
-                    let add = remaining.min(self.menu_place(target).cap(&source));
+                if self.menu_get(target).is_none() && self.menu_place(target).accepts(source) {
+                    let add = remaining.min(self.menu_place(target).cap(source));
                     if add > 0 {
                         self.menu_set(target, Some(source.with_count(add)));
                         remaining -= add;
-                        moved = true;
                     }
                     break;
                 }
             }
         }
-        if moved {
-            if remaining > 0 {
-                self.menu_set_silently(src, Some(source.with_count(remaining)));
-            } else {
-                self.menu_set(src, None);
-            }
-        }
-        moved
+        remaining
     }
 
     fn menu_swap(&mut self, slot: i16, button: i8, dropped: &mut Vec<DroppedStack>) {
         if !((0..=8).contains(&button) || button == 40) {
             return;
         }
-        if !self.menu_has(slot) || self.is_result(slot) {
+        if !self.menu_has(slot) {
             return;
         }
         let source = button as usize;
+        if self.is_result(slot) {
+            self.swap_result(source, dropped);
+            return;
+        }
         let s_cell = self.inv_get(source);
         let k_cell = self.menu_get(slot);
         match (s_cell, k_cell) {
@@ -724,7 +732,11 @@ impl PlayerState {
         if self.menu.cursor.is_some() {
             return;
         }
-        if !self.menu_has(slot) || self.is_result(slot) {
+        if !self.menu_has(slot) {
+            return;
+        }
+        if self.is_result(slot) {
+            self.throw_result(button, dropped);
             return;
         }
         if let Some(cell) = self.menu_get(slot) {
