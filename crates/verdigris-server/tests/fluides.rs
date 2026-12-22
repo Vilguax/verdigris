@@ -15,7 +15,7 @@ use tokio::time::{Duration, Instant, timeout_at};
 
 use verdigris_protocol::collision::FluidKind;
 use verdigris_protocol::level_packets::{
-    ADD_TRANSIENT_BLOCK_ID, LEVEL_EVENT_ID, SECTION_BLOCKS_UPDATE_ID,
+    ADD_TRANSIENT_BLOCK_ID, EXPLODE_ID, LEVEL_EVENT_ID, SECTION_BLOCKS_UPDATE_ID,
 };
 use verdigris_protocol::physics_tables::FluidState;
 use verdigris_protocol::play::packet_ids::clientbound as play;
@@ -41,6 +41,8 @@ const MOVE_ENTITY_POS_ROT: i32 = 0x37;
 const ITEM_ENTITY_TYPE: u8 = 72;
 const FALLING_BLOCK_TYPE: u8 = 52;
 const FALLING_ANVIL: u8 = 11;
+const EXPLOSION_DAMAGE: u8 = 35;
+const TNT_TYPE: [u8; 2] = [0x88, 0x01];
 const FIZZ: i32 = 1501;
 const EXTINGUISHED: i32 = 1009;
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -152,6 +154,13 @@ struct Sight {
     settled: Vec<(Cell, u16)>,
     blows: Vec<u8>,
     health: Vec<f32>,
+    tnt: Vec<i32>,
+    shocks: Vec<Shock>,
+}
+
+struct Shock {
+    center: [f64; 3],
+    push: Option<[f64; 3]>,
 }
 
 fn cell_of(packed: u64) -> Cell {
@@ -215,6 +224,9 @@ impl Sight {
                     let pos = position(&body[header + 17..]);
                     self.items.insert(id, Item { pos, gone: false });
                 }
+                if body[header + 16..].starts_with(&TNT_TYPE) {
+                    self.tnt.push(id);
+                }
                 if body[header + 16] == FALLING_BLOCK_TYPE {
                     let (state, _) = read_var_int(&body[header + 45..]).unwrap().unwrap();
                     self.falling.insert(id, state as u16);
@@ -224,6 +236,10 @@ impl Sight {
                 let (state, _) = read_var_int(&body[8..]).unwrap().unwrap();
                 self.settled.push((cell_of(long(body)), state as u16));
             }
+            EXPLODE_ID => self.shocks.push(Shock {
+                center: position(body),
+                push: (body[32] == 1).then(|| position(&body[33..])),
+            }),
             survival::DAMAGE_EVENT => self.blows.push(body[entity().1]),
             survival::SET_HEALTH => {
                 self.health
@@ -644,4 +660,58 @@ async fn une_enclume_blesse_le_joueur_qu_elle_ecrase() {
         .await;
     assert!(alice.sight.health.iter().all(|&health| health == 20.0));
     realm.close().await;
+}
+
+#[tokio::test]
+async fn une_tnt_allumee_au_briquet_creuse_blesse_et_repousse() {
+    const CHARGE: Cell = (4, -60, 0);
+    const CHEST: Cell = (4, -60, 1);
+    const HOP_REACH: f64 = 0.2035;
+    let blocks = [(CHARGE, state("tnt")), (CHEST, state("chest"))];
+    let store = prepared(&blocks);
+    let realm = Realm::open(&store, GameMode::Survival).await;
+    let mut alice = Client::join(realm.addr, "Alice").await;
+    let mut bob = Client::join(realm.addr, "Bob").await;
+    alice.command("gamemode creative").await;
+    alice.wait_for(play::PLAYER_ABILITIES).await;
+    bob.command("tp -1.5 -60 0.5").await;
+    bob.wait_for(play::PLAYER_POSITION).await;
+    alice.give("minecraft:flint_and_steel").await;
+    alice.use_item_on(CHARGE, 1, 1).await;
+    let hiss = static_registry_id(SOUND_EVENT_REGISTRY, "minecraft:entity.tnt.primed").unwrap();
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("mèche", |sight| {
+                sight.sounds.contains(&hiss) && !sight.tnt.is_empty()
+            })
+            .await;
+        assert_eq!(client.sight.last(CHARGE), Some(AIR_STATE));
+        client
+            .see("explosion", |sight| !sight.shocks.is_empty())
+            .await;
+        client
+            .see("cratère", |sight| {
+                sight.last((4, -61, 0)) == Some(AIR_STATE) && sight.last(CHEST) == Some(AIR_STATE)
+            })
+            .await;
+        assert_eq!(client.sight.removed.first(), client.sight.tnt.first());
+        let shock = &client.sight.shocks[0];
+        let [x, y, z] = shock.center;
+        assert!((x - 4.5).hypot(z - 0.5) < HOP_REACH, "{:?}", shock.center);
+        assert!((y + 59.93875).abs() < 1e-6, "{:?}", shock.center);
+    }
+    let push = bob.sight.shocks[0].push.expect("Bob est repoussé");
+    assert!(push[0] < 0.0 && push[1] > 0.0, "{push:?}");
+    bob.see("blessure", |sight| {
+        sight.health.last().is_some_and(|&health| health < 20.0)
+    })
+    .await;
+    assert_eq!(bob.sight.blows, [EXPLOSION_DAMAGE]);
+    let health = bob.sight.health.last().copied().unwrap();
+    assert!((8.0..14.0).contains(&health), "{health}");
+    assert!(alice.sight.health.iter().all(|&health| health == 20.0));
+    realm.close().await;
+    let after = DiskLoader::new(store).load(0, 0).unwrap();
+    assert_eq!(after.state_at(4, 3, 0), AIR_STATE);
+    assert_eq!(after.block_entities().count(), 0);
 }

@@ -131,6 +131,10 @@ impl Presence {
         }
     }
 
+    pub fn demand_exact(&mut self) {
+        self.tracked.demand_exact();
+    }
+
     pub fn is_shown_to(&self, viewer: i32, now: u64) -> bool {
         self.viewers
             .get(&viewer)

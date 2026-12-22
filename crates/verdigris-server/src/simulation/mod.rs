@@ -1,6 +1,9 @@
 mod bodies;
 mod bubbles;
 mod conditions;
+mod explosion;
+#[cfg(test)]
+mod explosion_tests;
 mod falling;
 #[cfg(test)]
 mod falling_tests;
@@ -13,6 +16,7 @@ mod reactions;
 #[cfg(test)]
 mod tests;
 mod ticking;
+pub(crate) mod tnt;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
@@ -33,10 +37,12 @@ use verdigris_worldgen::xoroshiro::Xoroshiro;
 
 use self::bodies::Bodies;
 use self::conditions::Conditions;
+use self::explosion::Target;
 use self::level::{Effect, Level, Place, SectionChanges};
 use self::ticking::{TickingSections, Walk};
 use crate::chunk_view::DEFAULT_SIMULATION_DISTANCE;
 use crate::registry::{Outbound, PlayerRegistry};
+use crate::sounds::{self, SOUND_RANGE};
 use crate::teleport::seed_rng;
 use crate::vitals::DamageSource;
 use crate::{frame_arc, push_frame};
@@ -93,7 +99,10 @@ impl Simulation {
                 .map(|watcher| (chunk_coord(watcher.x), chunk_coord(watcher.z)))
                 .collect()
         });
-        let conditions = Conditions::of(registry);
+        let mut conditions = Conditions::of(registry);
+        if self.bodies.about_to_blow() {
+            conditions.targets = Target::all(registry);
+        }
         let now = registry.time_snapshot().0;
         let outcome = self.advance(world, now, &players, &conditions);
         broadcast_changes(registry, world, &outcome.changes);
@@ -123,6 +132,9 @@ impl Simulation {
             level.follow_edit(&edit);
         }
         world.ticks().now = now;
+        for primer in &conditions.primers {
+            tnt::prime(&mut level, primer.at, Some(primer.by));
+        }
         let within = |radius| {
             move |chunk| {
                 players
@@ -338,6 +350,13 @@ fn deliver(registry: &PlayerRegistry, effect: Effect) {
         }
         Effect::Drop { at, stack } => registry.items.pop(at, stack),
         Effect::Spill { from, stack } => registry.items.scatter(from, stack),
+        Effect::Shock(shock) => shock.deliver(registry),
+        Effect::Sound(noise) => {
+            let near = registry.players_within(noise.at.into(), SOUND_RANGE, NOBODY);
+            if let Some(frame) = sounds::frame(&noise, seed_rng() as i64) {
+                push_frame(&near, &frame);
+            }
+        }
         Effect::Crush(crush) => {
             let source = DamageSource {
                 direct: Some(crush.by),

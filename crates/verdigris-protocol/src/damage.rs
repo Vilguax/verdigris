@@ -6,6 +6,7 @@ pub const DAMAGE_TYPE_REGISTRY: &str = "minecraft:damage_type";
 
 pub const CAMPFIRE: i32 = 3;
 pub const DROWN: i32 = 6;
+pub const EXPLOSION: i32 = 9;
 pub const FALL: i32 = 10;
 pub const FALLING_ANVIL: i32 = 11;
 pub const FALLING_STALACTITE: i32 = 13;
@@ -20,6 +21,7 @@ pub const MAGIC: i32 = 27;
 pub const ON_FIRE: i32 = 31;
 pub const OUT_OF_WORLD: i32 = 32;
 pub const PLAYER_ATTACK: i32 = 34;
+pub const PLAYER_EXPLOSION: i32 = 35;
 pub const STALAGMITE: i32 = 39;
 pub const STARVE: i32 = 40;
 pub const THORNS: i32 = 44;
@@ -220,6 +222,7 @@ mod tests {
         for (name, id) in [
             ("minecraft:campfire", CAMPFIRE),
             ("minecraft:drown", DROWN),
+            ("minecraft:explosion", EXPLOSION),
             ("minecraft:fall", FALL),
             ("minecraft:falling_anvil", FALLING_ANVIL),
             ("minecraft:falling_stalactite", FALLING_STALACTITE),
@@ -234,6 +237,7 @@ mod tests {
             ("minecraft:on_fire", ON_FIRE),
             ("minecraft:out_of_world", OUT_OF_WORLD),
             ("minecraft:player_attack", PLAYER_ATTACK),
+            ("minecraft:player_explosion", PLAYER_EXPLOSION),
             ("minecraft:starve", STARVE),
             ("minecraft:thorns", THORNS),
         ] {

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
 use verdigris_protocol::combat::AttributeSnapshot;
+use verdigris_protocol::level_packets::Explosion;
 use verdigris_protocol::survival::SHARED_FLAG_ON_FIRE;
 use verdigris_protocol::{
     BlockPos, Component, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack,
@@ -27,6 +28,8 @@ use crate::orb_entity::ExperienceOrbs;
 use crate::orb_physics::Magnet;
 use crate::player::{EYE_HEIGHT, SNEAKING_EYE_HEIGHT};
 use crate::playerdata::PlayerStore;
+use crate::presence::distance_squared;
+use crate::simulation::tnt::Primer;
 use crate::smash::Wave;
 use crate::surroundings::{Posture, Stance};
 use crate::time::move_to_marker;
@@ -98,6 +101,10 @@ pub enum ControlMsg {
     Outcome {
         ticket: u64,
         verdict: Verdict,
+    },
+    Shock {
+        explosion: Explosion,
+        push: Option<[f64; 3]>,
     },
 }
 
@@ -482,6 +489,7 @@ pub struct PlayerRegistry {
     pub(crate) core: CoreLink,
     pub(crate) orbs: ExperienceOrbs,
     pub(crate) login: LoginPolicy,
+    pub(crate) primers: Mutex<Vec<Primer>>,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -533,6 +541,7 @@ impl PlayerRegistry {
             core: CoreLink::new(),
             orbs: ExperienceOrbs::new(),
             login: LoginPolicy::default(),
+            primers: Mutex::default(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,
@@ -780,15 +789,22 @@ impl PlayerRegistry {
         radius: f64,
         except: u128,
     ) -> Vec<OutboundSender> {
+        self.audience(center.into(), radius)
+            .into_iter()
+            .filter(|&(uuid, _)| uuid != except)
+            .map(|(_, sender)| sender)
+            .collect()
+    }
+
+    pub(crate) fn audience(&self, center: [f64; 3], radius: f64) -> Vec<(u128, OutboundSender)> {
         self.slots
             .lock()
             .unwrap()
             .iter()
-            .filter(|&(&uuid, slot)| {
-                let (dx, dy, dz) = (slot.x - center.0, slot.y - center.1, slot.z - center.2);
-                uuid != except && dx * dx + dy * dy + dz * dz < radius * radius
+            .filter(|(_, slot)| {
+                distance_squared([slot.x, slot.y, slot.z], center) < radius * radius
             })
-            .map(|(_, slot)| slot.sender.clone())
+            .map(|(&uuid, slot)| (uuid, slot.sender.clone()))
             .collect()
     }
 

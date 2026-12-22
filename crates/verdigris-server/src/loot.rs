@@ -133,6 +133,7 @@ enum Condition {
     Enchanted(Enchant, i32),
     ChanceByLevel(Enchant, Vec<f32>),
     Biome(Vec<i32>),
+    SurvivesBlast,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,6 +149,7 @@ enum Effect {
     KeepDrawnMap,
     CopyComponents(Vec<i32>),
     CopyState(Vec<String>),
+    WearInBlast,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -193,11 +195,16 @@ pub(crate) struct LootContext<'a> {
     pub(crate) above: &'a dyn Fn(i32) -> i32,
     pub(crate) biome: Option<i32>,
     pub(crate) carried: Option<&'a ItemComponents>,
+    pub(crate) blast: Option<f32>,
 }
 
 impl LootContext<'_> {
     fn level(&self, enchant: Enchant) -> i32 {
         self.tool.enchants.level(enchant)
+    }
+
+    fn survives(&self, rng: &mut dyn Draw) -> bool {
+        self.blast.is_none_or(|power| rng.unit() <= 1.0 / power)
     }
 }
 
@@ -233,6 +240,7 @@ impl Condition {
                     .or(chances.last());
                 chance.is_some_and(|chance| rng.unit() < *chance)
             }
+            Condition::SurvivesBlast => context.survives(rng),
             Condition::Biome(biomes) => context.biome.is_some_and(|here| biomes.contains(&here)),
         }
     }
@@ -273,6 +281,7 @@ fn apply(modifiers: &[Modifier], loot: &mut Loot, context: &LootContext<'_>, rng
                 loot.components = state_onto_item(context.state, properties, &loot.components);
                 loot.count
             }
+            Effect::WearInBlast => (0..loot.count).filter(|_| context.survives(rng)).count() as i32,
         };
         loot.count = count.max(0);
     }
@@ -340,7 +349,7 @@ impl LootTable {
                     for modifiers in [&entry.modifiers, &pool.modifiers, &self.modifiers] {
                         apply(modifiers, &mut loot, context, rng);
                     }
-                    if loot.count > 0 {
+                    if loot.count > 0 || context.blast.is_some() {
                         out(loot, rng);
                     }
                 };
@@ -558,7 +567,7 @@ impl Compiler<'_> {
         match self.text(value, "type")? {
             "minecraft:survives_explosion" => {
                 self.object(value, &["type"])?;
-                Ok(Condition::Always)
+                Ok(Condition::SurvivesBlast)
             }
             "minecraft:entity_properties" => {
                 self.object(value, &["type", "entity", "predicate"])?;
@@ -679,7 +688,8 @@ impl Compiler<'_> {
                 Ok(Effect::Limit(min, max))
             }
             "minecraft:apply_bonus" => self.bonus(value),
-            "minecraft:explosion_decay" | "minecraft:exploration_map" => Ok(Effect::Keep),
+            "minecraft:explosion_decay" => Ok(Effect::WearInBlast),
+            "minecraft:exploration_map" => Ok(Effect::Keep),
             "minecraft:copy_components" => {
                 self.object(value, &["type", "condition", "include", "source"])?;
                 match self.text(value, "source")? {
@@ -868,6 +878,12 @@ impl BlockLoot {
         Ok(BlockLoot { by_block })
     }
 
+    fn stacks(&self, context: &LootContext<'_>, rng: &mut Xoroshiro) -> Vec<ItemStack> {
+        let mut drops = Vec::new();
+        self.roll(context, rng, &mut drops);
+        into_stacks(drops)
+    }
+
     fn roll(&self, context: &LootContext<'_>, rng: &mut Xoroshiro, drops: &mut Vec<Loot>) {
         let table = usize::try_from(block_of_state(context.state))
             .ok()
@@ -893,7 +909,11 @@ pub fn block_loot() -> Result<&'static BlockLoot, LootError> {
 }
 
 fn into_stacks(drops: Vec<Loot>) -> Vec<ItemStack> {
-    drops.into_iter().flat_map(Loot::into_stacks).collect()
+    let stacks = drops.into_iter().flat_map(|loot| {
+        let nothing = (loot.count == 0).then_some(ItemStack::Empty);
+        nothing.into_iter().chain(loot.into_stacks())
+    });
+    stacks.collect()
 }
 
 pub fn block_drops(
@@ -907,16 +927,34 @@ pub fn block_drops(
     if !has_correct_tool(state, tool.item) {
         return Vec::new();
     }
-    let mut drops = Vec::new();
     let context = LootContext {
         state,
         tool,
         above,
         biome: None,
         carried,
+        blast: None,
     };
-    loot.roll(&context, rng, &mut drops);
-    into_stacks(drops)
+    loot.stacks(&context, rng)
+}
+
+pub fn blast_drops(
+    loot: &BlockLoot,
+    state: i32,
+    blast: Option<f32>,
+    above: &dyn Fn(i32) -> i32,
+    carried: Option<&ItemComponents>,
+    rng: &mut Xoroshiro,
+) -> Vec<ItemStack> {
+    let context = LootContext {
+        state,
+        tool: &Tool::default(),
+        above,
+        biome: None,
+        carried,
+        blast,
+    };
+    loot.stacks(&context, rng)
 }
 
 #[cfg(test)]
@@ -1017,6 +1055,7 @@ mod tests {
                     above: &|_| AIR,
                     biome: None,
                     carried: None,
+                    blast: None,
                 };
                 loot().roll(&context, &mut rng, &mut drops);
                 for loot in drops {

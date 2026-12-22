@@ -65,6 +65,10 @@ impl TrackedState {
         self.last_xrot as u8
     }
 
+    pub fn demand_exact(&mut self) {
+        self.teleport_delay = MAX_TELEPORT_DELAY;
+    }
+
     pub fn on_tick(&mut self, cur: &EntitySnapshot, out: &mut Vec<u8>) -> bool {
         let due = self.is_due(PLAYER_UPDATE_INTERVAL);
         self.advance(due, cur, out);

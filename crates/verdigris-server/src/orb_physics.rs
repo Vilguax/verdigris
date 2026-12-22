@@ -9,7 +9,7 @@ use crate::item_physics::{
 
 pub const ORB_SIZE: f64 = 0.5;
 const GRAVITY: f64 = 0.03;
-const EYE_HEIGHT: f32 = 0.425;
+pub const EYE_HEIGHT: f32 = 0.425;
 const WATER_DRAG: f32 = 0.99;
 const WATER_LIFT: f32 = 5.0e-4;
 const WATER_CEILING: f32 = 0.06;
@@ -78,6 +78,14 @@ impl Drift {
             health: HEALTH,
             burning: 0,
         }
+    }
+
+    pub fn batter(&mut self, amount: f32, push: [f64; 3]) -> bool {
+        self.health = (self.health as f32 - amount) as i32;
+        for (speed, push) in self.body.velocity.iter_mut().zip(push) {
+            *speed += push;
+        }
+        self.health > 0
     }
 
     pub fn tick(

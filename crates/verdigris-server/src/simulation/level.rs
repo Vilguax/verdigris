@@ -18,10 +18,11 @@ use verdigris_worldgen::zoom_seed;
 
 use super::bodies::Arrival;
 use super::conditions::Conditions;
+use super::explosion::Shock;
 use super::ticking::TickingSections;
 use super::{fire, reactions};
-use crate::loot::{block_drops, block_loot};
-use crate::mining_gear::Tool;
+use crate::loot::{blast_drops, block_loot};
+use crate::sounds::Noise;
 
 pub(crate) const NEIGHBORS: u16 = 1;
 pub(crate) const CLIENTS: u16 = 2;
@@ -76,6 +77,8 @@ pub(crate) enum Effect {
     Drop { at: [f64; 3], stack: ItemStack },
     Spill { from: BlockPos, stack: ItemStack },
     Crush(Crush),
+    Shock(Shock),
+    Sound(Noise),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,6 +151,10 @@ impl<'a> Level<'a> {
             effects: Vec::new(),
             arrivals: Vec::new(),
         }
+    }
+
+    pub(crate) fn world(&self) -> &'a World {
+        self.world
     }
 
     fn chunk(&mut self, at: (i32, i32)) -> Option<&SharedChunk> {
@@ -381,10 +388,10 @@ impl<'a> Level<'a> {
         let world = self.world;
         let above = |dy| i32::from(world.state_at(pos.x, pos.y + dy, pos.z));
         let carried = world.pack(pos).map(|entity| entity.components());
-        for stack in block_drops(
+        for stack in blast_drops(
             loot,
             i32::from(state),
-            &Tool::default(),
+            None,
             &above,
             carried.as_ref(),
             self.loot,
@@ -394,12 +401,9 @@ impl<'a> Level<'a> {
     }
 
     pub(crate) fn pop_item(&mut self, pos: BlockPos, stack: ItemStack) {
-        let mut around = || 0.5 + (-0.25 + self.rng.next_double() * 0.5);
-        let at = [
-            f64::from(pos.x) + around(),
-            f64::from(pos.y) + around() - 0.125,
-            f64::from(pos.z) + around(),
-        ];
+        let mut around =
+            |corner: i32| f64::from(corner) + 0.5 + (self.rng.next_double() * 0.5 - 0.25);
+        let at = [around(pos.x), around(pos.y) - 0.125, around(pos.z)];
         if stack != ItemStack::Empty {
             self.effects.push(Effect::Drop { at, stack });
         }

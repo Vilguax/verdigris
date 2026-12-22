@@ -43,6 +43,14 @@ fn hash((x, y, z): Pos) -> u32 {
     h ^ (h >> 16)
 }
 
+pub fn hashed_order(places: impl IntoIterator<Item = Pos>) -> Vec<Pos> {
+    let mut set = PositionSet::default();
+    for place in places {
+        set.insert(place);
+    }
+    set.iter().collect()
+}
+
 impl PositionSet {
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {

@@ -28,6 +28,7 @@ mod patch;
 pub mod placement;
 mod plants;
 mod positions;
+pub use positions::hashed_order;
 mod reactions;
 pub mod region;
 pub mod registry;

@@ -11,6 +11,7 @@ use verdigris_protocol::{
 
 use super::conditions::{is_humid, rains_around, rains_at};
 use super::level::{Level, NEIGHBOR_ORDER, PLACE, beside};
+use super::tnt;
 
 const EXTINGUISH_EVENT: i32 = 1009;
 const OLDEST: i32 = 15;
@@ -232,6 +233,9 @@ fn consume(level: &mut Level<'_>, pos: BlockPos, bound: i32, age: i32) {
         kindle(level, pos, older.min(OLDEST));
     } else {
         put_out(level, pos);
+    }
+    if tnt::is_tnt(fuel) {
+        tnt::prime(level, pos, None);
     }
 }
 

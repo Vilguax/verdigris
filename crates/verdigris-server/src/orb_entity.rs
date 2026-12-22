@@ -9,6 +9,7 @@ use verdigris_protocol::{
 };
 
 use crate::frame_arc;
+use crate::item_physics::Body;
 use crate::orb_physics::{Drift, Fate, Magnet};
 use crate::presence::{Presence, surroundings_loaded, unit};
 use crate::registry::{PlayerRegistry, Watcher};
@@ -191,6 +192,22 @@ impl Store {
 }
 
 impl ExperienceOrbs {
+    pub(crate) fn bodies(&self) -> Vec<(i32, Body)> {
+        let store = self.lock();
+        let bodies = store.orbs.iter().map(|(&id, orb)| (id, orb.drift.body));
+        bodies.collect()
+    }
+
+    pub(crate) fn batter(&self, id: i32, amount: f32, push: [f64; 3]) {
+        let mut store = self.lock();
+        if let Some(orb) = store.orbs.get_mut(&id) {
+            orb.needs_sync = true;
+            if !orb.drift.batter(amount, push) {
+                store.remove(id);
+            }
+        }
+    }
+
     pub fn new() -> Self {
         ExperienceOrbs {
             store: Mutex::new(Store {

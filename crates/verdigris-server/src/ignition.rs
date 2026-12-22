@@ -3,8 +3,8 @@ use std::sync::OnceLock;
 use verdigris_protocol::physics_tables::block_has_tag;
 use verdigris_protocol::survival::SOUND_SOURCE_BLOCKS;
 use verdigris_protocol::{
-    BlockPos, Direction, GameMode, ItemStack, State, UseItemOn, WORLD_MAX_Y, WORLD_MIN_Y, World,
-    block_of_state, is_air, item_id_of_name, property_of, with_property,
+    AIR_STATE, BlockPos, Direction, GameMode, ItemStack, State, UseItemOn, WORLD_MAX_Y,
+    WORLD_MIN_Y, World, block_of_state, is_air, item_id_of_name, property_of, with_property,
 };
 
 use crate::item_slot::{slot_of, stack_of};
@@ -12,8 +12,10 @@ use crate::placement::offset;
 use crate::player::{ActionResult, ItemSlot, PlayerState, index_to_menu_slot, write_tracked};
 use crate::presence::unit;
 use crate::simulation::fire;
+use crate::simulation::tnt::{self, Primer};
 use crate::sounds::{Noise, middle, play_to_others};
 use crate::transport::ClientStream as TcpStream;
+use crate::vitals::Attacker;
 use crate::{Framing, Session, SlotWrite, emit_slot_writes};
 
 const OFFHAND_CASE: i16 = 45;
@@ -33,6 +35,7 @@ pub(crate) struct Spark {
     lighter: Lighter,
     at: BlockPos,
     slot: Option<SlotWrite>,
+    primes: bool,
 }
 
 impl Lighter {
@@ -123,7 +126,9 @@ impl PlayerState {
         let clicked = packet.pos;
         let beside = offset(clicked, face);
         let state = i32::from(world.state_at(clicked.x, clicked.y, clicked.z));
+        let primes = tnt::is_tnt(state as u16);
         let (at, flame) = match lit(state) {
+            _ if primes => (clicked, i32::from(AIR_STATE)),
             Some(lit) => (clicked, lit),
             None => (beside, flame_on(world, beside)?),
         };
@@ -139,7 +144,12 @@ impl PlayerState {
                 stack,
             }
         });
-        self.sparks.push(Spark { lighter, at, slot });
+        self.sparks.push(Spark {
+            lighter,
+            at,
+            slot,
+            primes,
+        });
         let seen = |pos: BlockPos| (pos, i32::from(world.state_at(pos.x, pos.y, pos.z)));
         Some(ActionResult::Respond {
             updates: vec![seen(clicked), seen(beside)],
@@ -158,8 +168,17 @@ pub(crate) async fn publish(
 ) -> bool {
     let mut writes = Vec::new();
     for spark in std::mem::take(&mut session.player.sparks) {
-        let noise = spark.lighter.noise(spark.at, &mut session.rng);
-        play_to_others(session, &noise);
+        if spark.primes {
+            let by = Attacker {
+                entity_id: session.entity_id,
+                is_player: true,
+            };
+            let primer = Primer { at: spark.at, by };
+            session.registry.primers.lock().unwrap().push(primer);
+        } else {
+            let noise = spark.lighter.noise(spark.at, &mut session.rng);
+            play_to_others(session, &noise);
+        }
         writes.extend(spark.slot);
     }
     emit_slot_writes(stream, framing, state, &writes).await
@@ -167,7 +186,7 @@ pub(crate) async fn publish(
 
 #[cfg(test)]
 mod tests {
-    use verdigris_protocol::{AIR_STATE, default_state_of_name};
+    use verdigris_protocol::default_state_of_name;
 
     use super::*;
     use crate::player::{Inventory, SPAWN};

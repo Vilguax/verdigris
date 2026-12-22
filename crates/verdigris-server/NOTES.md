@@ -443,8 +443,22 @@ protocole. Le générateur `flat` reste inchangé.
   un bloc tombé de moins haut (`Body::fallen`).
 - `Presence::upright` sert ces corps : lacet nul, donnée d'apparition, suivi à 160 blocs.
 - Une stalactite frappe de `max(longueur, 6)` par bloc de chute, longueur 1 à 9 relevée sur le serveur.
-- Manquent : la sauvegarde des corps en l'air (perdus à l'arrêt), l'épaisseur des pointes après une
-  casse, la téléportation de l'œuf de dragon.
+- Explosions (`explosion.rs`) : `Blast { .. }.go_off(level, near)` choisit les cases, blesse, casse et
+  allume dans l'ordre de tirage de vanilla. `near` vient de `conditions.targets` (joueurs, objets,
+  orbes) et des corps. Les blocs passent par `Level`, donc un coffre rend son contenu. `Breaks::Worn`
+  use le butin, `Breaks::Whole` le garde entier (TNT), `Breaks::Nothing` ne casse rien.
+- `Effect::Shock` part après le tick : dégâts par `hurt`, puis `ControlMsg::Shock` envoie à chaque
+  joueur à moins de 64 blocs le paquet d'explosion avec son propre recul.
+- TNT (`tnt.rs`) : `tnt::prime` pose une entité à mèche de 80 ticks. Une session n'y touche pas : elle
+  dépose un `Primer` dans `registry.primers`, lu au tick suivant. Prise dans une explosion : mèche de
+  10 à 29 ticks, sans son ni objet. Brûlée : 80 ticks.
+- Écarts : pas de redstone, de `unstable=true`, de projectile en feu ni de règles de jeu sur la TNT et
+  les explosions ; un seul générateur de butin au lieu d'un par table. L'exposition d'une entité suit
+  la formule relevée, sans comparaison directe avec le serveur officiel.
+- Coût en release : 1 à 2 ms pour une TNT, 11 ms au pire tick pour un tas de 64, 107 ms au pire (7 ms
+  en moyenne) pour un tas de 1000, qui fait donc perdre quelques ticks.
+- Manquent : la sauvegarde des corps en l'air et de la TNT allumée (perdus à l'arrêt), l'épaisseur des
+  pointes après une casse, la téléportation de l'œuf de dragon.
 - Manquent aussi : les supports (torche, plante, rail sans appui) et les formes de clôture, de mur ou
   d'escalier après un changement voisin ; les précipitations.
 
@@ -807,7 +821,9 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - Toucher de soie et Fortune sont lus sur l'outil (`Tool`) : `table_bonus` prend la chance du niveau, ou la
   dernière au-delà ; `apply_bonus` multiplie un minerai par `max(1, tirage de 0 à niveau + 1)` (aucun tirage
   au niveau 0), ajoute de 0 à `bonusMultiplier × niveau`, ou ajoute des essais. Un autre enchantement dans
-  une table arrête le serveur. `explosion_decay` ne fait rien.
+  une table arrête le serveur.
+- `blast_drops(tables, état, usure, above, composants, rng)` sert aux explosions, sans contrôle d'outil :
+  `survives_explosion` et `explosion_decay` y tirent une chance de 1 / puissance si l'usure est donnée.
 - Le hasard vient du `Xoroshiro` de vanilla, consommé dans le même ordre. Le test
   `every_block_matches_the_vanilla_oracle` retrouve exactement les totaux de 500 tirages du jar pour tous
   les états, à main nue, aux cisailles et à la pioche en fer (herbe haute et grande fougère exclues : leur

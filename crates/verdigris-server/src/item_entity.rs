@@ -248,6 +248,26 @@ fn stack_limit(stack: &ItemStack) -> i32 {
 }
 
 impl ItemEntities {
+    pub(crate) fn bodies(&self) -> Vec<(i32, Body)> {
+        let store = self.lock();
+        let bodies = store.items.iter().map(|(&id, item)| (id, item.body));
+        bodies.collect()
+    }
+
+    pub(crate) fn batter(&self, id: i32, amount: f32, push: [f64; 3]) {
+        let mut store = self.lock();
+        if let Some(item) = store.items.get_mut(&id) {
+            item.needs_sync = true;
+            item.wear.health = (item.wear.health as f32 - amount) as i32;
+            for (speed, push) in item.body.velocity.iter_mut().zip(push) {
+                *speed += push;
+            }
+            if item.wear.health <= 0 {
+                store.remove(id);
+            }
+        }
+    }
+
     pub fn new() -> Self {
         ItemEntities {
             store: Mutex::new(Store {

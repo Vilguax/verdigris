@@ -71,8 +71,8 @@ mod respawn;
 mod server_config;
 mod simulation;
 mod smash;
-mod spear;
 mod sounds;
+mod spear;
 mod storage;
 mod strike;
 mod surroundings;
@@ -140,6 +140,7 @@ use tracing_subscriber::EnvFilter;
 use verdigris_protocol::combat::packet_ids::clientbound as combat_ids;
 use verdigris_protocol::combat::update_attributes_payload;
 use verdigris_protocol::component_json::login_refusal_payload;
+use verdigris_protocol::level_packets::{EXPLODE_ID, explode_payload};
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::recipe_display::update_recipes_payload;
 use verdigris_protocol::survival::packet_ids::clientbound as survival_ids;
@@ -2435,6 +2436,13 @@ async fn apply_outbound(
         }
         Outbound::Control(ControlMsg::Outcome { ticket, verdict }) => {
             melee::settle(stream, framing, session, ticket, verdict).await
+        }
+        Outbound::Control(ControlMsg::Shock { explosion, push }) => {
+            let push = push.filter(|_| !session.player.flying);
+            let payload = explode_payload(&explosion, push);
+            write_packet(stream, framing, state, EXPLODE_ID, &payload)
+                .await
+                .is_err()
         }
     }
 }

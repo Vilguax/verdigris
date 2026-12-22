@@ -4,7 +4,9 @@ use verdigris_protocol::BlockPos;
 use verdigris_worldgen::biome_names;
 use verdigris_worldgen::feature::climate::Climate;
 
+use super::explosion::Target;
 use super::level::Level;
+use super::tnt::Primer;
 use crate::registry::PlayerRegistry;
 use crate::weather::Weather;
 
@@ -26,6 +28,8 @@ pub(crate) struct Conditions {
     pub(crate) players: Vec<[f64; 3]>,
     pub(crate) raining: bool,
     pub(crate) difficulty: i32,
+    pub(crate) primers: Vec<Primer>,
+    pub(crate) targets: Vec<Target>,
 }
 
 impl Conditions {
@@ -40,6 +44,8 @@ impl Conditions {
             }),
             raining: registry.weather() != Weather::Clear,
             difficulty: registry.difficulty().value as i32,
+            primers: std::mem::take(&mut registry.primers.lock().unwrap()),
+            targets: Vec::new(),
         }
     }
 

@@ -287,3 +287,26 @@ fn lava_lights_what_burns_nearby_but_only_around_a_player() {
         assert_eq!(scene.state(at(5, 64, 5)), state("lava"));
     }
 }
+
+#[test]
+fn burnt_tnt_is_lit_instead_of_dropped() {
+    let mut scene = scene(4);
+    let charge = at(5, 64, 5);
+    scene.build(at(5, 63, 5), state("obsidian"));
+    scene.build(charge, state("tnt"));
+    scene.place(HEARTH, flame(0));
+    while scene.state(charge) == state("tnt") {
+        assert!(scene.now < 2000);
+        assert_eq!(scene.simulation.bodies.list.len(), 0);
+        let burnt = scene.step().effects;
+        let lit = scene.state(charge) != state("tnt");
+        let hiss = |effect: &Effect| matches!(effect, Effect::Sound(noise) if noise.name == "minecraft:entity.tnt.primed");
+        assert_eq!(burnt.iter().any(hiss), lit);
+        assert!(
+            !burnt
+                .iter()
+                .any(|effect| matches!(effect, Effect::Drop { .. }))
+        );
+    }
+    assert_eq!(scene.simulation.bodies.list.len(), 1);
+}

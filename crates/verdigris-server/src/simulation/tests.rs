@@ -10,7 +10,7 @@ use verdigris_protocol::{
 };
 
 use super::conditions::Conditions;
-use super::level::{Level, SectionChanges};
+use super::level::{Effect, Level, SectionChanges};
 use super::{Outcome, Simulation, simulated_chunks};
 
 const HERE: [(i32, i32); 1] = [(0, 0)];
@@ -64,6 +64,7 @@ impl Scene {
                 players: vec![[8.0, -60.0, 8.0]],
                 raining: false,
                 difficulty: 2,
+                ..Conditions::default()
             },
             now: 0,
         }
@@ -75,6 +76,20 @@ impl Scene {
 
     pub(super) fn place(&self, pos: BlockPos, state: u16) {
         self.world.place_state(pos, state, AUTHOR);
+    }
+
+    pub(super) fn act(&mut self, act: impl FnOnce(&mut Level<'_>)) -> Vec<Effect> {
+        let Simulation {
+            rng,
+            loot,
+            sections,
+            bodies,
+            ..
+        } = &mut self.simulation;
+        let mut level = Level::new(&self.world, &self.conditions, sections, rng, loot);
+        act(&mut level);
+        bodies.welcome(std::mem::take(&mut level.arrivals));
+        level.effects
     }
 
     fn command(&mut self, pos: BlockPos, state: u16) {
