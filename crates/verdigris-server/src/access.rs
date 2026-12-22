@@ -1,0 +1,377 @@
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Map, Value};
+use tracing::{error, info};
+use verdigris_protocol::MAX_PERMISSION_LEVEL;
+
+use crate::dates::Date;
+use crate::listfile::{Layout, ListEntry, ListFile, read_text, read_uuid, uuid_value};
+use crate::server_config::OPS_FILE;
+
+pub const USERCACHE_FILE: &str = "usercache.json";
+const MAX_CACHED_USERS: usize = 1000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Profile {
+    pub(crate) uuid: u128,
+    pub(crate) name: String,
+}
+
+fn read_profile(object: &Map<String, Value>) -> Option<Profile> {
+    Some(Profile {
+        uuid: read_uuid(object)?,
+        name: read_text(object, "name")?,
+    })
+}
+
+impl Profile {
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        vec![
+            ("uuid", uuid_value(self.uuid)),
+            ("name", Value::from(self.name.as_str())),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpEntry {
+    pub(crate) profile: Profile,
+    pub(crate) level: u8,
+    pub(crate) bypasses_player_limit: bool,
+}
+
+impl ListEntry for OpEntry {
+    fn read(object: &Map<String, Value>, _now: Date) -> Option<Self> {
+        let level = match object.get("level") {
+            None => 0,
+            Some(level) => level.as_f64()? as i64,
+        };
+        Some(OpEntry {
+            profile: read_profile(object)?,
+            level: level.clamp(0, i64::from(MAX_PERMISSION_LEVEL)) as u8,
+            bypasses_player_limit: object
+                .get("bypassesPlayerLimit")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        let mut fields = self.profile.fields();
+        fields.push(("level", Value::from(self.level)));
+        fields.push((
+            "bypassesPlayerLimit",
+            Value::from(self.bypasses_player_limit),
+        ));
+        fields
+    }
+
+    fn same_key(&self, other: &Self) -> bool {
+        self.profile.uuid == other.profile.uuid
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CachedUser {
+    profile: Profile,
+    expires_on: Date,
+}
+
+impl ListEntry for CachedUser {
+    fn read(object: &Map<String, Value>, _now: Date) -> Option<Self> {
+        Some(CachedUser {
+            profile: read_profile(object)?,
+            expires_on: Date::parse(object.get("expiresOn")?.as_str()?)?,
+        })
+    }
+
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        let mut fields = self.profile.fields();
+        fields.push(("expiresOn", Value::from(self.expires_on.to_string())));
+        fields
+    }
+
+    fn same_key(&self, other: &Self) -> bool {
+        self.profile.uuid == other.profile.uuid
+            || self.profile.name.eq_ignore_ascii_case(&other.profile.name)
+    }
+
+    fn expires(&self) -> Option<Date> {
+        Some(self.expires_on)
+    }
+}
+
+struct Lists {
+    ops: ListFile<OpEntry>,
+    users: ListFile<CachedUser>,
+}
+
+pub struct AccessLists {
+    writer: Mutex<()>,
+    lists: Mutex<Lists>,
+    users_queued: AtomicBool,
+}
+
+impl AccessLists {
+    pub fn load(root: &Path) -> Self {
+        let lists = Lists {
+            ops: ListFile::load(root.join(OPS_FILE), Layout::Pretty),
+            users: ListFile::load(root.join(USERCACHE_FILE), Layout::Compact),
+        };
+        info!(operateurs = lists.ops.live().count(), "listes d'accès lues");
+        AccessLists {
+            writer: Mutex::new(()),
+            lists: Mutex::new(lists),
+            users_queued: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn op(&self, uuid: u128) -> Option<OpEntry> {
+        let lists = self.lists.lock().unwrap();
+        lists.ops.find(|op| op.profile.uuid == uuid).cloned()
+    }
+
+    pub(crate) fn op_count(&self) -> usize {
+        self.lists.lock().unwrap().ops.live().count()
+    }
+
+    pub fn add_op(&self, uuid: u128, name: &str, level: u8) -> bool {
+        let entry = OpEntry {
+            profile: Profile {
+                uuid,
+                name: name.to_owned(),
+            },
+            level: level.min(MAX_PERMISSION_LEVEL),
+            bypasses_player_limit: false,
+        };
+        self.update(|lists| &mut lists.ops, |ops| ops.add(entry))
+    }
+
+    pub fn remove_op(&self, uuid: u128) -> bool {
+        self.update(
+            |lists| &mut lists.ops,
+            |ops| ops.remove(|op| op.profile.uuid == uuid),
+        )
+    }
+
+    fn update<E: ListEntry>(
+        &self,
+        select: fn(&mut Lists) -> &mut ListFile<E>,
+        change: impl FnOnce(&mut ListFile<E>) -> bool,
+    ) -> bool {
+        let _writing = self.writer.lock().unwrap();
+        let pending = {
+            let mut lists = self.lists.lock().unwrap();
+            let list = select(&mut lists);
+            if !change(list) {
+                return false;
+            }
+            list.pending_write()
+        };
+        match pending.write() {
+            Ok(()) => select(&mut self.lists.lock().unwrap()).written(),
+            Err(err) => error!(
+                fichier = %pending.path().display(),
+                erreur = %err,
+                "liste non écrite, le changement ne vaut que jusqu'à l'arrêt"
+            ),
+        }
+        true
+    }
+
+    pub(crate) fn remember(self: &Arc<Self>, uuid: u128, name: &str) {
+        let user = CachedUser {
+            profile: Profile {
+                uuid,
+                name: name.to_owned(),
+            },
+            expires_on: Date::now().next_month(),
+        };
+        self.lists
+            .lock()
+            .unwrap()
+            .users
+            .add_first(user, MAX_CACHED_USERS);
+        if self.users_queued.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let lists = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            lists.update(
+                |lists| &mut lists.users,
+                |_| {
+                    lists.users_queued.store(false, Ordering::Release);
+                    true
+                },
+            );
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicU64;
+
+    static DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    const TESTEUR: u128 = 0xd23bae5a_87b5_33af_b008_ff3dacc1166f;
+    const OPS: &str = "[\n  {\n    \"uuid\": \"d23bae5a-87b5-33af-b008-ff3dacc1166f\",\n    \
+                       \"name\": \"Testeur\",\n    \"level\": 4,\n    \
+                       \"bypassesPlayerLimit\": false\n  }\n]";
+
+    struct Root(PathBuf);
+
+    impl Root {
+        fn new() -> Root {
+            let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("verdigris-acces-{}-{seq}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Root(dir)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            fs::write(self.0.join(name), text).unwrap();
+        }
+
+        fn read(&self, name: &str) -> String {
+            fs::read_to_string(self.0.join(name)).unwrap()
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn op(uuid: u128, name: &str) -> OpEntry {
+        OpEntry {
+            profile: Profile {
+                uuid,
+                name: name.to_owned(),
+            },
+            level: 4,
+            bypasses_player_limit: false,
+        }
+    }
+
+    #[test]
+    fn the_operator_file_keeps_the_vanilla_form() {
+        let root = Root::new();
+        let lists = AccessLists::load(&root.0);
+        assert_eq!(lists.op_count(), 0);
+        assert!(!root.0.join(OPS_FILE).exists());
+        assert!(lists.add_op(TESTEUR, "Testeur", 4));
+        assert_eq!(root.read(OPS_FILE), OPS);
+        assert!(!lists.add_op(TESTEUR, "Testeur", 4), "déjà opérateur");
+        let again = AccessLists::load(&root.0);
+        assert_eq!(again.op(TESTEUR), Some(op(TESTEUR, "Testeur")));
+        assert!(lists.remove_op(TESTEUR));
+        assert!(!lists.remove_op(TESTEUR));
+        assert_eq!(root.read(OPS_FILE), "[]");
+    }
+
+    #[test]
+    fn odd_operator_entries_are_ignored_or_bounded() {
+        let root = Root::new();
+        let mut entries = String::new();
+        for (index, rest) in [
+            "\"name\": \"A\", \"level\": 9, \"bypassesPlayerLimit\": true",
+            "\"name\": \"B\"",
+            "\"name\": \"C\", \"level\": -3",
+            "\"name\": \"D\", \"level\": \"4\"",
+            "\"name\": \"\", \"level\": 4",
+        ]
+        .iter()
+        .enumerate()
+        {
+            entries += &format!(
+                "{{\"uuid\": \"{}\", {rest}}},",
+                uuid_value(index as u128).as_str().unwrap()
+            );
+        }
+        let text = format!(
+            "\u{feff}[{entries}{{\"name\": \"X\"}}, 3, {{\"uuid\": \"zz\", \"name\": \"Y\"}}]"
+        );
+        root.write(OPS_FILE, &text);
+        let lists = AccessLists::load(&root.0);
+        let level = |uuid| lists.op(uuid).map(|op| op.level);
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(level),
+            [Some(4), Some(0), Some(0), None, None]
+        );
+        assert!(lists.op(0).unwrap().bypasses_player_limit);
+        assert_eq!(lists.op_count(), 3);
+
+        assert!(lists.add_op(TESTEUR, "Testeur", 4));
+        assert_eq!(root.read("ops.json.rejete"), text, "original conservé");
+        assert!(lists.add_op(7, "Autre", 4));
+        assert!(!root.0.join("ops.json.rejete.1").exists(), "copié une fois");
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_until_and_after_the_first_change() {
+        for text in ["{", "{\"uuid\": 1}", "pas du json"] {
+            let root = Root::new();
+            root.write(OPS_FILE, text);
+            let lists = AccessLists::load(&root.0);
+            assert_eq!(lists.op_count(), 0);
+            assert_eq!(root.read(OPS_FILE), text);
+            assert!(lists.add_op(TESTEUR, "Testeur", 4));
+            assert_eq!(root.read(OPS_FILE), OPS);
+            assert_eq!(root.read("ops.json.rejete"), text);
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_keeps_the_change_in_memory() {
+        let root = Root::new();
+        fs::create_dir_all(root.0.join(OPS_FILE)).unwrap();
+        let lists = AccessLists::load(&root.0);
+        assert!(lists.add_op(TESTEUR, "Testeur", 4));
+        assert_eq!(lists.op_count(), 1);
+        assert!(root.0.join(OPS_FILE).is_dir());
+    }
+
+    #[tokio::test]
+    async fn the_user_cache_is_compact_recent_first_and_forgets_after_a_month() {
+        let root = Root::new();
+        root.write(
+            USERCACHE_FILE,
+            "[{\"uuid\":\"00000000-0000-0000-0000-000000000001\",\"name\":\"Vieux\",\
+             \"expiresOn\":\"2020-01-01 00:00:00 +0100\"},\
+             {\"uuid\":\"00000000-0000-0000-0000-000000000002\",\"name\":\"Garde\",\
+             \"expiresOn\":\"2999-01-01 00:00:00 +0100\"}]",
+        );
+        let lists = Arc::new(AccessLists::load(&root.0));
+        lists.remember(TESTEUR, "Testeur");
+        lists.remember(5, "Verdi");
+        let expected = |text: &str| {
+            text.starts_with(
+                "[{\"uuid\":\"00000000-0000-0000-0000-000000000005\",\"name\":\"Verdi\"",
+            ) && text.contains("},{\"uuid\":\"d23bae5a-87b5-33af-b008-ff3dacc1166f\"")
+                && text
+                    .ends_with("\"name\":\"Garde\",\"expiresOn\":\"2999-01-01 00:00:00 +0100\"}]")
+                && !text.contains("Vieux")
+        };
+        for _ in 0..200 {
+            if expected(&root.read(USERCACHE_FILE)) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let text = root.read(USERCACHE_FILE);
+        assert!(expected(&text), "{text}");
+        let first: Value = serde_json::from_str(&text).unwrap();
+        let expires = Date::parse(first[0]["expiresOn"].as_str().unwrap()).unwrap();
+        let days = (expires.epoch - Date::now().epoch) / 86_400;
+        assert!((27..=31).contains(&days), "{days} jours");
+    }
+}

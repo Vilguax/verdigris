@@ -63,6 +63,8 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 
 Les variables d'environnement `VERDIGRIS_GAMEMODE`, `VERDIGRIS_WORLD`, `VERDIGRIS_SEED` et `VERDIGRIS_GENERATOR` priment sur `gamemode`, `level-name`, `level-seed` et `level-type`. `VERDIGRIS_OPS` (pseudos séparés par des virgules) et `VERDIGRIS_DEFAULT_PERMISSION` (niveau des autres joueurs, `0` par défaut) n'ont pas d'équivalent dans le fichier.
 
+Les opérateurs durables sont dans `ops.json`, au format vanilla : un joueur prend le `level` de son entrée (0 à 4), sinon `op-permission-level` s'il est dans `VERDIGRIS_OPS`, sinon le niveau par défaut. Une modification à la main est prise en compte au redémarrage. `usercache.json` retient un mois les pseudos déjà venus et leur UUID.
+
 ## Génération du monde
 
 Deux générateurs sont disponibles, choisis au démarrage par `level-type` et `level-seed`, ou par variables d'environnement :

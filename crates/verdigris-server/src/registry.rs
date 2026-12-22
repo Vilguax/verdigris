@@ -9,6 +9,7 @@ use verdigris_protocol::{
     ListedPlayer, Pose, TrackedState, chunk_coord, frame_entity_pass, set_entity_data_payload,
 };
 
+use crate::access::AccessLists;
 use crate::item_entity::ItemEntities;
 use crate::playerdata::PlayerStore;
 use crate::time::move_to_marker;
@@ -56,6 +57,9 @@ pub enum ControlMsg {
     Give {
         item: i32,
         count: i32,
+    },
+    SetPermission {
+        level: u8,
     },
     Save {
         done: UnboundedSender<bool>,
@@ -330,6 +334,7 @@ pub struct PlayerRegistry {
     op_level: u8,
     default_gamemode: GameMode,
     player_store: Option<Arc<PlayerStore>>,
+    access: Option<Arc<AccessLists>>,
     departed: Notify,
     tick_counter: AtomicU64,
     clock: Mutex<ClockState>,
@@ -372,6 +377,7 @@ impl PlayerRegistry {
             op_level: crate::player::OP_PERMISSION_LEVEL,
             default_gamemode: crate::player::read_gamemode(),
             player_store: None,
+            access: None,
             departed: Notify::new(),
             tick_counter: AtomicU64::new(0),
             clock: Mutex::new(ClockState::new()),
@@ -395,6 +401,24 @@ impl PlayerRegistry {
 
     pub fn player_store(&self) -> Option<Arc<PlayerStore>> {
         self.player_store.clone()
+    }
+
+    pub fn with_access(mut self, access: AccessLists) -> Self {
+        self.access = Some(Arc::new(access));
+        self
+    }
+
+    pub fn level_of(&self, uuid: u128, name: &str) -> u8 {
+        self.access
+            .as_ref()
+            .and_then(|access| access.op(uuid))
+            .map_or_else(|| self.permission_for(name), |op| op.level)
+    }
+
+    pub fn remember(&self, uuid: u128, name: &str) {
+        if let Some(access) = &self.access {
+            access.remember(uuid, name);
+        }
     }
 
     pub fn owns(&self, uuid: u128, entity_id: i32) -> bool {

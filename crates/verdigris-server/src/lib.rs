@@ -1,6 +1,8 @@
+mod access;
 mod compression;
 mod container_menu;
 mod craft_menu;
+mod dates;
 mod decoration;
 mod digging;
 mod generator;
@@ -10,6 +12,7 @@ mod item_entity;
 mod item_physics;
 mod item_slot;
 mod level;
+mod listfile;
 mod loot;
 mod menu;
 mod mining;
@@ -34,6 +37,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub use access::{AccessLists, USERCACHE_FILE};
 pub use generator::{
     DEFAULT_SEED, GENERATOR_ENV, GENERATOR_FLAT, GENERATOR_NOISE, GenMetrics, GeneratorKind,
     GeneratorSetup, NoiseGenerator, SEED_ENV, parse_generator_kind, parse_seed,
@@ -53,7 +57,7 @@ use registry::{
     ControlMsg, EntitySpawn, GamemodeDecision, ObserverActions, Outbound, OutboundSender,
     PlayerHandle, allocate_entity_id,
 };
-pub use server_config::{PROPERTIES_FILE, Secret, ServerConfig};
+pub use server_config::{OPS_FILE, PROPERTIES_FILE, Secret, ServerConfig, WHITELIST_FILE};
 pub use storage::{
     CHUNKS_SUBDIR, ChunkStore, DEFAULT_WORLD_DIR, DiskLoader, LoadOutcome, REJECTED_SUFFIX,
     WORLD_ENV, world_dir,
@@ -406,6 +410,7 @@ pub fn broadcast_permission_change(registry: &Arc<PlayerRegistry>, uuid: u128, l
     let Some((entity_id, sender)) = registry.set_permission(uuid, level) else {
         return;
     };
+    let _ = sender.send(Outbound::Control(ControlMsg::SetPermission { level }));
     if let Some(frame) = frame_arc(play_cb::COMMANDS, &commands_payload(level)) {
         let _ = sender.send(Outbound::Frame(frame));
     }
@@ -612,7 +617,8 @@ where
     let store = Arc::new(ChunkStore::new(config.world_dir.clone()));
     let (kind, seed) = (config.generator, config.seed);
     compression::configure(config.network_compression_threshold);
-    server_config::announce_whitelist(&config);
+    let access = AccessLists::load(&config.root);
+    server_config::announce_whitelist(&config, access.op_count());
 
     let requested = LevelConfig {
         generator: kind.as_str().to_owned(),
@@ -638,6 +644,7 @@ where
     let players = PlayerRegistry::new(&config.motd, config.max_players)
         .with_gamemode(config.gamemode)
         .with_op_level(config.op_permission_level)
+        .with_access(access)
         .with_player_store(PlayerStore::new(&config.world_dir));
     run_core(
         listener,
@@ -1102,6 +1109,7 @@ async fn begin_login(
     let payload = login_success_payload(uuid, name, session_id);
     match write_packet(stream, framing, state, LOGIN_SUCCESS_ID, &payload).await {
         Ok(()) => {
+            registry.remember(uuid, name);
             *player = Some(joining);
             *awaiting_ack = true;
             Next::Continue
@@ -1491,7 +1499,8 @@ async fn enter_play(
         return;
     }
 
-    player.permission_level = registry.permission_for(&player.name);
+    let uuid = offline_uuid(&player.name);
+    player.permission_level = registry.level_of(uuid, &player.name);
     let permission_level = player.permission_level;
     if write_packet(
         stream,
@@ -1610,7 +1619,6 @@ async fn enter_play(
         return;
     }
 
-    let uuid = offline_uuid(&player.name);
     let (tx, rx) = unbounded_channel::<Outbound>();
     let snapshot = registry.register(
         uuid,
@@ -2237,6 +2245,10 @@ async fn apply_outbound(
             let max_stack = max_stack_size(item);
             let updates = give_or_drop(session, item, count, max_stack);
             emit_slot_updates(stream, framing, state, &mut session.player, updates).await
+        }
+        Outbound::Control(ControlMsg::SetPermission { level }) => {
+            session.player.permission_level = level;
+            false
         }
         Outbound::Control(ControlMsg::Save { done }) => {
             let _ = done.send(persistence::persist(&mut session.player).await);

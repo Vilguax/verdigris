@@ -507,15 +507,14 @@ fn entry_count(path: &Path) -> usize {
         .unwrap_or(0)
 }
 
-pub(crate) fn announce_whitelist(config: &ServerConfig) {
+pub(crate) fn announce_whitelist(config: &ServerConfig, ops: usize) {
     if !config.white_list {
         info!("liste blanche inactive");
         return;
     }
     let entries = entry_count(&config.root.join(WHITELIST_FILE));
     info!(entrees = entries, "liste blanche active");
-    let known_op = std::env::var(OPS_ENV).is_ok_and(|raw| !raw.trim().is_empty())
-        || entry_count(&config.root.join(OPS_FILE)) > 0;
+    let known_op = std::env::var(OPS_ENV).is_ok_and(|raw| !raw.trim().is_empty()) || ops > 0;
     if entries == 0 && !known_op {
         warn!(
             "liste blanche active et vide, aucun opérateur connu: aucun joueur ne pourra entrer \

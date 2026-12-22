@@ -39,6 +39,19 @@
 - La case du registre n'est libérée qu'après l'écriture. À l'arrêt, `disconnect_all` envoie
   `server_shutdown` puis attend un registre vide (5 s au plus) avant d'écrire les chunks.
 
+## Listes d'administration (`access.rs`, `listfile.rs`, `dates.rs`)
+
+- Même texte que vanilla (JSON indenté de 2 espaces, champs dans son ordre, `usercache.json`
+  sur une ligne). Dates lues avec leur décalage et réécrites à l'identique, dates nouvelles
+  en `+0000` : pas de fuseau local sans dépendance.
+- Une liste illisible vaut une liste vide et le serveur démarre, comme vanilla. Le fichier
+  reste en place, puis est copié en `.rejete` avant la première réécriture ; même règle si
+  des entrées ont été ignorées. Si l'écriture échoue, le changement reste en mémoire.
+- `writer` sérialise les écritures, `lists` n'est tenu que le temps d'une lecture ou d'une
+  modification en mémoire. Appeler les fonctions qui écrivent depuis `spawn_blocking`.
+- Le niveau courant d'une session suit `ControlMsg::SetPermission`, envoyé par
+  `broadcast_permission_change` avec l'arbre et l'`entity_event`.
+
 ## Commande /give
 
 - Le surplus d'un don qui ne tient pas dans les 36 cases tombe au sol devant le joueur.
