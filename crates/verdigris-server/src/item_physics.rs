@@ -3,6 +3,8 @@ use verdigris_protocol::collision::{
     collision_boxes, fluid_level, is_full_collision,
 };
 
+use crate::current::{bubbles, push, rise};
+
 pub const ITEM_SIZE: f64 = 0.25;
 const GRAVITY: f64 = 0.04;
 pub const DRAG: f32 = 0.98;
@@ -134,7 +136,7 @@ pub fn fluid_depth(bounds: &Aabb, kind: FluidKind, state: &impl Fn([i32; 3]) -> 
         for y in cell(low[1])..high[1].ceil() as i32 {
             for z in cell(low[2])..high[2].ceil() as i32 {
                 if let Some(height) = fluid_height([x, y, z], kind, state) {
-                    depth = depth.max(f64::from(y) + height - low[1]);
+                    depth = depth.max(f64::from(y) + height - bounds.min[1]);
                 }
             }
         }
@@ -222,7 +224,13 @@ fn touch_blocks(body: &mut Body, state: &impl Fn([i32; 3]) -> i32) {
     for x in cell(bounds.min[0])..=cell(bounds.max[0]) {
         for y in cell(bounds.min[1])..=cell(bounds.max[1]) {
             for z in cell(bounds.min[2])..=cell(bounds.max[2]) {
-                match block_contact(state([x, y, z])) {
+                let there = state([x, y, z]);
+                if let Some(sinking) = bubbles(there) {
+                    let above = state([x, y + 1, z]);
+                    let open = collision_boxes(above).is_empty() && fluid_level(above).is_none();
+                    rise(&mut body.velocity[1], sinking, open);
+                }
+                match block_contact(there) {
                     BlockContact::Cobweb => {
                         body.stuck = Some([0.25, f64::from(0.05f32), 0.25]);
                     }
@@ -311,6 +319,18 @@ pub fn step(
     random: &mut impl FnMut() -> f64,
 ) {
     let bounds = body.bounds();
+    push(&bounds, &mut body.velocity, state);
+    drift(body, phase, state, random);
+    push(&body.bounds(), &mut body.velocity, state);
+}
+
+fn drift(
+    body: &mut Body,
+    phase: i32,
+    state: &impl Fn([i32; 3]) -> i32,
+    random: &mut impl FnMut() -> f64,
+) {
+    let bounds = body.bounds();
     if fluid_depth(&bounds, FluidKind::Water, state) > FLOAT_DEPTH {
         float_in(&mut body.velocity, WATER_DRAG);
     } else if fluid_depth(&bounds, FluidKind::Lava, state) > FLOAT_DEPTH {
@@ -327,6 +347,7 @@ pub fn step(
         && vx * vx + vz * vz <= f64::from(REST_SPEED_SQUARED)
         && phase.rem_euclid(4) != 0
     {
+        touch_blocks(body, state);
         return;
     }
     if buried {
@@ -354,8 +375,13 @@ mod tests {
     use std::collections::HashMap;
 
     use serde_json::{Value, from_value};
+    use verdigris_protocol::{ItemStack, item_id_of_name};
 
     use super::*;
+    use crate::item_hazards::Wear;
+
+    const SURFACES: &str = include_str!("../../../tests-data/item-physics.json");
+    const CURRENTS: &str = include_str!("../../../tests-data/item-current.json");
 
     struct Fixture {
         ground: Vec<(i32, i32)>,
@@ -367,14 +393,16 @@ mod tests {
         blocks: Vec<[i32; 7]>,
         pos: [f64; 3],
         velocity: [f64; 3],
-        ticks: Vec<Tick>,
+        stack: ItemStack,
+        ticks: Vec<(Tick, Option<[f64; 2]>)>,
     }
 
     type Tick = (i32, f64, f64, f64, f64, f64, f64, bool);
 
-    fn fixture() -> Fixture {
-        let raw: Value =
-            serde_json::from_str(include_str!("../../../tests-data/item-physics.json")).unwrap();
+    const LAST_TICK: i32 = 70;
+
+    fn fixture(source: &str) -> Fixture {
+        let raw: Value = serde_json::from_str(source).unwrap();
         Fixture {
             ground: from_value(raw["ground"].clone()).unwrap(),
             cases: raw["cases"]
@@ -386,7 +414,26 @@ mod tests {
                     blocks: from_value(case["blocks"].clone()).unwrap(),
                     pos: from_value(case["pos"].clone()).unwrap(),
                     velocity: from_value(case["velocity"].clone()).unwrap(),
-                    ticks: from_value(case["ticks"].clone()).unwrap(),
+                    stack: ItemStack::new(
+                        item_id_of_name(&format!(
+                            "minecraft:{}",
+                            case["item"].as_str().unwrap_or("stone")
+                        ))
+                        .unwrap(),
+                        1,
+                    ),
+                    ticks: case["ticks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| {
+                            let (motion, wear) = row.as_array().unwrap().split_at(8);
+                            (
+                                from_value(motion.into()).unwrap(),
+                                from_value(wear.into()).ok(),
+                            )
+                        })
+                        .collect(),
                 })
                 .collect(),
         }
@@ -407,11 +454,27 @@ mod tests {
                 .unwrap_or(0)
         };
         let mut body = Body::new(case.pos, case.velocity);
+        let mut wear = Wear::new(&case.stack);
         let mut tick = 0;
-        for &(target, x, y, z, vx, vy, vz, on_ground) in &case.ticks {
+        let pass = |body: &mut Body, wear: &mut Wear, tick| {
+            let before = *body;
+            step(body, tick + parity, &state, &mut || 0.0);
+            let travelled = std::array::from_fn(|axis| body.pos[axis] - before.pos[axis]);
+            wear.endure(&before.bounds(), travelled, &state)
+        };
+        for &((target, x, y, z, vx, vy, vz, on_ground), worn) in &case.ticks {
             while tick < target {
                 tick += 1;
-                step(&mut body, tick + parity, &state, &mut || 0.0);
+                pass(&mut body, &mut wear, tick);
+            }
+            let got = [f64::from(wear.fire), f64::from(wear.health)];
+            if let Some(want) = worn
+                && want != got
+            {
+                return Some(format!(
+                    "{} tick {target}: feu et sante {got:?} au lieu de {want:?}",
+                    case.name
+                ));
             }
             let gap = body
                 .pos
@@ -421,18 +484,34 @@ mod tests {
                 .map(|(got, want)| (got - want).abs())
                 .fold(0.0, f64::max);
             if gap > 1e-12 || body.on_ground != on_ground {
-                return Some(format!("{} tick {target}: {body:?} ecart {gap}", case.name));
+                let want = [x, y, z, vx, vy, vz];
+                return Some(format!(
+                    "{} tick {target}: {body:?} au lieu de {want:?} {on_ground}",
+                    case.name
+                ));
             }
+        }
+        let gone = case.ticks.iter().any(|(_, worn)| worn.is_some()) && tick < LAST_TICK;
+        if gone && pass(&mut body, &mut wear, tick + 1) {
+            return Some(format!("{} tick {tick}: survit, {wear:?}", case.name));
         }
         None
     }
 
     #[test]
     fn matches_the_official_server_on_every_surface() {
-        let fixture = fixture();
+        assert_eq!(failures(&fixture(SURFACES), 51), [""; 0]);
+    }
+
+    #[test]
+    fn matches_the_official_server_in_every_current() {
+        assert_eq!(failures(&fixture(CURRENTS), 57), [""; 0]);
+    }
+
+    fn failures(fixture: &Fixture, cases: usize) -> Vec<String> {
         let ground: HashMap<i32, i32> = fixture.ground.iter().copied().collect();
-        assert_eq!(fixture.cases.len(), 51);
-        let failures: Vec<String> = fixture
+        assert_eq!(fixture.cases.len(), cases);
+        fixture
             .cases
             .iter()
             .filter_map(|case| {
@@ -445,8 +524,7 @@ mod tests {
                     gaps.into_iter().next().flatten()
                 }
             })
-            .collect();
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
+            .collect()
     }
 
     #[test]

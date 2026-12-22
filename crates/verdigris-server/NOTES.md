@@ -649,8 +649,13 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - La session écrit directement ce qu'elle ramasse, alors que l'apparition de l'entité passe par sa file
   sortante. `deliver_queued` vide donc la file avant chaque ramassage, objets et orbes : sinon, sous
   charge, la prise part avant l'apparition et l'entité reste affichée chez le client.
-- Manquent : la destruction dans la lave, le feu et les cactus, les colonnes de bulles, le courant de
-  l'eau, la sauvegarde des entités (perdues à l'arrêt du serveur).
+- Courant (`current.rs`) : poussée au début et à la fin de chaque tick, colonnes de bulles au contact.
+  Usure (`item_hazards.rs`) : 5 points de santé ; lave 4 par case touchée, feu 1, feu des âmes 2,
+  cactus 1, brûlure 1 toutes les 20 unités du compteur de feu ; la netherite ne craint que le cactus.
+  Le contact suit le trajet du tick, axe par axe. Position, vitesse, feu et santé sont identiques au
+  serveur officiel sur 57 cas (`tests-data/item-current.json`, `tools/oracle_currents.py`).
+- Manquent : la flamme visible d'un objet qui brûle, le son de l'objet détruit, la sauvegarde des
+  entités (perdues à l'arrêt du serveur).
 
 ## Minage
 

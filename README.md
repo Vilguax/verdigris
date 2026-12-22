@@ -128,6 +128,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/CollisionProbe.java` | Sonde qui exporte, pour chaque état de bloc, les boîtes de collision exactes, la friction, le facteur de vitesse et le fluide. Sa sortie est `collision.json` |
 | `tools/oracle_items.py` | Lance un serveur officiel, y lâche des objets sur 51 surfaces et relève leur position à chaque tick |
 | `tools/oracle_fluids.py` | Fait couler l'eau et la lave d'un serveur officiel dans 144 arènes tirées au hasard et relève chaque changement à 24 instants |
+| `tools/oracle_currents.py` | Lâche des objets dans des courants, des colonnes de bulles, du feu, de la lave et des cactus d'un serveur officiel et relève position, vitesse, feu et santé à chaque tick |
 | `tools/ComponentProbe.java` | Sonde qui fait juger par le `server.jar` officiel chaque ligne de `crates/verdigris-protocol/tests/data/components-26.3.txt` (type de composant, octets) et réécrit le verdict et la longueur lue |
 | `tools/ComponentNbtProbe.java` | Sonde qui donne, pour chaque valeur acceptée d'un fichier de même format, sa forme NBT de sauvegarde et les octets relus par le `server.jar` officiel ; `crates/verdigris-protocol/tests/data/component-nbt-26.3.txt` en est un extrait |
 | `tools/RecipeProbe.java` | Sonde qui fait fabriquer par le `server.jar` officiel chaque grille 3 × 3 de `crates/verdigris-protocol/tests/data/special-crafting-26.3.txt` (neuf piles en octets réseau) et réécrit la recette trouvée, le résultat et les restes |
@@ -136,6 +137,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
 | `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
 | `tests-data/orb-physics.json` | Trajectoires d'orbes d'expérience : 100 situations, dont l'attraction par un joueur, l'eau, la lave et le feu |
+| `tests-data/item-current.json` | Trajectoires et usure d'objets dans 57 courants et contacts, serveur officiel |
 | `tests-data/fluids.json` | Écoulements dans 144 arènes, serveur officiel, graine 26 |
 | `tests-data/oracle-1a` | Relief vanilla de référence : 40 chunks, solide ou non solide bloc par bloc |
 | `tests-data/oracle-1b` | Relief et aquifères vanilla : 64 chunks, air, solide, eau ou lave bloc par bloc |

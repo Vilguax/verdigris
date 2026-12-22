@@ -9,6 +9,7 @@ use verdigris_protocol::{
 };
 
 use crate::frame_arc;
+use crate::item_hazards::Wear;
 use crate::item_physics::{Body, ITEM_SIZE, cell, step};
 use crate::presence::{Presence, distance_squared, surroundings_loaded, unit};
 use crate::registry::{PlayerRegistry, Watcher};
@@ -34,6 +35,7 @@ struct ItemEntity {
     presence: Presence,
     stack: ItemStack,
     body: Body,
+    wear: Wear,
     age: i32,
     pickup_delay: i32,
     tick_count: i32,
@@ -105,18 +107,23 @@ impl ItemEntity {
     fn simulate(&mut self, id: i32, world: &World, rng: &mut u64) -> bool {
         self.tick_count = self.tick_count.wrapping_add(1);
         self.pickup_delay = (self.pickup_delay - 1).max(0);
-        let before = self.body.velocity;
+        let before = self.body;
+        let state = |[x, y, z]: [i32; 3]| i32::from(world.state_at(x, y, z));
         step(
             &mut self.body,
             self.tick_count.wrapping_add(id),
-            &|[x, y, z]| i32::from(world.state_at(x, y, z)),
+            &state,
             &mut || unit(rng),
         );
+        let travelled = std::array::from_fn(|axis| self.body.pos[axis] - before.pos[axis]);
+        let intact = self.wear.endure(&before.bounds(), travelled, &state);
         self.age += 1;
-        if distance_squared(self.body.velocity, before) > IMPULSE_SQUARED {
+        if distance_squared(self.body.velocity, before.velocity) > IMPULSE_SQUARED {
             self.needs_sync = true;
         }
-        self.age < LIFETIME && self.body.pos[1] >= f64::from(verdigris_protocol::MIN_Y) - VOID_DEPTH
+        intact
+            && self.age < LIFETIME
+            && self.body.pos[1] >= f64::from(verdigris_protocol::MIN_Y) - VOID_DEPTH
     }
 }
 
@@ -133,6 +140,7 @@ impl Store {
             id,
             ItemEntity {
                 presence,
+                wear: Wear::new(&stack),
                 stack,
                 body,
                 age: 0,
