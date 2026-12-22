@@ -16,6 +16,7 @@ use verdigris_protocol::{
 
 use crate::condition::Condition;
 use crate::player::{HOTBAR_SLOTS, INVENTORY_SLOTS, ItemSlot, PlayerState};
+use crate::recipe_book::PlayerBook;
 use crate::storage::{copy_aside, set_aside, stage_file};
 use crate::survival::Survival;
 
@@ -30,6 +31,7 @@ const MAX_HORIZONTAL: f64 = 30_000_000.0;
 const MAX_VERTICAL: f64 = 20_000_000.0;
 const ARMOR_KEYS: [&str; 4] = ["head", "chest", "legs", "feet"];
 const OFFHAND_KEY: &str = "offhand";
+const BOOK_KEY: &str = "recipeBook";
 const CUSTOM_DATA: &str = "minecraft:custom_data";
 const REMOVED_CUSTOM_DATA: &str = "!minecraft:custom_data";
 const EXACT_COMPONENTS: &str = "verdigris:components";
@@ -64,6 +66,7 @@ pub struct SavedPlayer {
     pub armor: [Option<ItemSlot>; 4],
     pub offhand: Option<ItemSlot>,
     pub condition: Condition,
+    pub book: PlayerBook,
     pub altered: usize,
 }
 
@@ -415,6 +418,15 @@ pub fn read_player(root: &Compound) -> Result<SavedPlayer, PlayerDataError> {
 
     let (condition, unreadable) = Condition::read(root);
     altered += unreadable;
+    let book = match root.get(BOOK_KEY).map(Tag::as_compound) {
+        None => PlayerBook::default(),
+        Some(Some(stored)) => PlayerBook::read(stored),
+        Some(None) => {
+            warn!("livre de recettes illisible, remis à vide");
+            altered += 1;
+            PlayerBook::default()
+        }
+    };
 
     Ok(SavedPlayer {
         position,
@@ -427,6 +439,7 @@ pub fn read_player(root: &Compound) -> Result<SavedPlayer, PlayerDataError> {
         armor,
         offhand,
         condition,
+        book,
         altered,
     })
 }
@@ -457,6 +470,7 @@ pub fn restore_player(saved: &SavedPlayer, player: &mut PlayerState) {
     player.menu.armor = saved.armor.clone();
     player.menu.offhand = saved.offhand.clone();
     player.survival = Survival::resume(&saved.condition);
+    player.book = saved.book.clone();
 }
 
 pub fn write_player(root: &mut Compound, uuid: u128, player: &PlayerState) {
@@ -481,6 +495,12 @@ pub fn write_player(root: &mut Compound, uuid: u128, player: &PlayerState) {
     write_inventory(root, player);
     write_equipment(root, player);
     player.survival.condition().write(root);
+    let mut book = match root.remove(BOOK_KEY) {
+        Some(Tag::Compound(book)) => book,
+        _ => Compound::new(),
+    };
+    player.book.write(&mut book);
+    root.set(BOOK_KEY, Tag::Compound(book));
 }
 
 fn write_abilities(root: &mut Compound, player: &PlayerState) {
@@ -832,6 +852,93 @@ mod tests {
             entries[1].as_compound().unwrap().get("components"),
             moved.get("components")
         );
+    }
+
+    #[test]
+    fn fabricated_items_are_stored_as_vanilla_writes_them() {
+        let mut motif = Compound::new();
+        motif.set("pattern", Tag::text("minecraft:cross"));
+        motif.set("color", Tag::text("red"));
+        let mut book = Compound::new();
+        let mut title = Compound::new();
+        title.set("raw", Tag::text("Titre"));
+        book.set("title", Tag::Compound(title));
+        book.set("author", Tag::text("Verdi"));
+        book.set("generation", Tag::Int(1));
+        let sherds = ["brick", "angler_pottery_sherd", "brick", "brick"];
+        let sherds = sherds.map(|name| format!("minecraft:{name}"));
+        let mut entries = Vec::new();
+        for (slot, id, component, value) in [
+            (0, "leather_boots", "dyed_color", Tag::Int(11_546_150)),
+            (
+                1,
+                "written_book",
+                "written_book_content",
+                Tag::Compound(book),
+            ),
+            (2, "shield", "base_color", Tag::text("white")),
+            (3, "shield", "banner_patterns", list_of(vec![motif])),
+            (
+                4,
+                "decorated_pot",
+                "pot_decorations",
+                Tag::List(TagList::texts(sherds.iter().map(String::as_str))),
+            ),
+            (5, "iron_pickaxe", "damage", Tag::Int(10)),
+        ] {
+            let mut entry = entry(Some(slot), &format!("minecraft:{id}"), 1);
+            let mut components = Compound::new();
+            components.set(&format!("minecraft:{component}"), value);
+            entry.set("components", Tag::Compound(components));
+            entries.push(entry);
+        }
+        let mut root = Compound::new();
+        root.set("DataVersion", Tag::Int(DATA_VERSION));
+        root.set("Inventory", list_of(entries.clone()));
+
+        let mut back = player();
+        let saved = read_player(&root).unwrap();
+        assert_eq!(saved.altered, 0);
+        restore_player(&saved, &mut back);
+        for slot in &back.inventory.slots[..6] {
+            assert_eq!(slot.as_ref().unwrap().components.added().count(), 1);
+        }
+        write_player(&mut root, 1, &back);
+        assert_eq!(root.get("Inventory"), Some(&list_of(entries)));
+    }
+
+    #[test]
+    fn the_recipe_book_follows_the_vanilla_keys() {
+        let mut stored = Compound::new();
+        let stick = || Tag::List(TagList::texts(["minecraft:stick"]));
+        let ids = ["minecraft:stick", "minecraft:inconnue"];
+        stored.set("recipes", Tag::List(TagList::texts(ids)));
+        stored.set("toBeDisplayed", stick());
+        stored.set("isGuiOpen", Tag::Byte(1));
+        stored.set("autreChamp", Tag::Int(3));
+        let mut root = Compound::new();
+        root.set("DataVersion", Tag::Int(DATA_VERSION));
+        root.set("recipeBook", Tag::Compound(stored));
+
+        let saved = read_player(&root).unwrap();
+        assert_eq!(saved.altered, 0);
+        let mut back = player();
+        restore_player(&saved, &mut back);
+        write_player(&mut root, 1, &back);
+        let stored = root.get("recipeBook").unwrap().as_compound().unwrap();
+        assert_eq!(stored.get("recipes"), Some(&stick()));
+        assert_eq!(stored.get("toBeDisplayed"), Some(&stick()));
+        assert_eq!(stored.get("isGuiOpen"), Some(&Tag::Byte(1)));
+        assert_eq!(stored.get("isFilteringCraftable"), Some(&Tag::Byte(0)));
+        assert_eq!(stored.get("autreChamp"), Some(&Tag::Int(3)));
+        assert_eq!(read_player(&root).unwrap().book, saved.book);
+
+        root.set("recipeBook", Tag::Int(4));
+        let broken = read_player(&root).unwrap();
+        assert_eq!((broken.altered, broken.book), (1, PlayerBook::default()));
+        root.remove("recipeBook");
+        let absent = read_player(&root).unwrap();
+        assert_eq!((absent.altered, absent.book), (0, PlayerBook::default()));
     }
 
     #[test]

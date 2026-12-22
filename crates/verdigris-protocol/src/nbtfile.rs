@@ -229,6 +229,14 @@ impl TagList {
         }
     }
 
+    pub fn texts<'a>(values: impl IntoIterator<Item = &'a str>) -> TagList {
+        let items: Vec<Tag> = values.into_iter().map(Tag::text).collect();
+        TagList {
+            kind: items.first().map_or(END, Tag::id),
+            items,
+        }
+    }
+
     pub fn compounds(values: Vec<Compound>) -> TagList {
         TagList {
             kind: if values.is_empty() { END } else { COMPOUND },

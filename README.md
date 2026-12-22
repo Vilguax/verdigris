@@ -106,7 +106,7 @@ Hors périmètre : le format région vanilla `.mca`, les entités, l'heure et la
 
 ## Persistance des joueurs
 
-Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (NBT gzip) : position, regard, mode de jeu, vol, inventaire, armure, seconde main, case sélectionnée, vie, faim, air, feu, chute en cours et lieu de la dernière mort. Un joueur déconnecté mort revient sur l'écran de mort. Un fichier écrit par un serveur vanilla 26.3 est lu tel quel, et inversement. Les champs que Verdigris ne gère pas encore (expérience, coffre de l'Ender, composants d'objets restés sur leur case) sont conservés.
+Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (NBT gzip) : position, regard, mode de jeu, vol, inventaire, armure, seconde main, case sélectionnée, vie, faim, air, feu, chute en cours, lieu de la dernière mort et livre de recettes. Un joueur déconnecté mort revient sur l'écran de mort. Un fichier écrit par un serveur vanilla 26.3 est lu tel quel, et inversement. Les champs que Verdigris ne gère pas encore (expérience, coffre de l'Ender, composants d'objets restés sur leur case) sont conservés.
 
 - Écriture à la déconnexion quelle qu'en soit la cause, toutes les 30 secondes et à l'arrêt propre. La version précédente devient `<uuid>.dat_old`.
 - Un fichier illisible est renommé en `<uuid>.dat.rejete` et `<uuid>.dat_old` prend le relais. Si le disque refuse l'accès, le joueur est refusé plutôt que d'écraser son fichier.

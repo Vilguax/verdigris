@@ -1,6 +1,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
 
+use tracing::warn;
+use verdigris_protocol::nbtfile::{Compound, Tag, TagList};
 use verdigris_protocol::play::packet_ids::clientbound;
 use verdigris_protocol::recipe_display::{
     BOOK_TYPES, BookSettings, ChangeBookSettings, HIGHLIGHT_FLAG, NOTIFICATION_FLAG,
@@ -11,6 +13,18 @@ use verdigris_protocol::{GameMode, World, block_id_of_name, block_of_state};
 
 use crate::player::PlayerState;
 use crate::surroundings::{loaded_states, touched};
+
+const KNOWN_KEY: &str = "recipes";
+const HIGHLIGHT_KEY: &str = "toBeDisplayed";
+const SETTING_KEYS: [[&str; 2]; BOOK_TYPES] = [
+    ["isGuiOpen", "isFilteringCraftable"],
+    ["isFurnaceGuiOpen", "isFurnaceFilteringCraftable"],
+    [
+        "isBlastingFurnaceGuiOpen",
+        "isBlastingFurnaceFilteringCraftable",
+    ],
+    ["isSmokerGuiOpen", "isSmokerFilteringCraftable"],
+];
 
 pub(crate) type BookFrame = (i32, Vec<u8>);
 
@@ -49,7 +63,7 @@ static UNLOCKS: LazyLock<Unlocks> = LazyLock::new(|| {
     unlocks
 });
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayerBook {
     known: BTreeSet<usize>,
     highlight: BTreeSet<usize>,
@@ -58,7 +72,50 @@ pub struct PlayerBook {
     news: Vec<BookFrame>,
 }
 
+fn read_recipes(stored: &Compound, name: &str) -> BTreeSet<usize> {
+    let entries = stored.get(name).and_then(Tag::as_list).unwrap_or(&[]);
+    let mut recipes = BTreeSet::new();
+    for entry in entries {
+        let id = entry.as_text();
+        match id.as_deref().and_then(|id| recipe_book().index_of(id)) {
+            Some(index) => {
+                recipes.insert(index);
+            }
+            None => warn!(champ = name, recette = ?id, "recette inconnue ignorée"),
+        }
+    }
+    recipes
+}
+
+fn write_recipes(recipes: &BTreeSet<usize>) -> Tag {
+    let all = recipe_book().recipes();
+    let ids = recipes.iter().map(|&index| all[index].id.as_str());
+    Tag::List(TagList::texts(ids))
+}
+
 impl PlayerBook {
+    pub(crate) fn read(stored: &Compound) -> Self {
+        let flag = |name| stored.get(name).and_then(Tag::as_i32).unwrap_or(0) != 0;
+        Self {
+            known: read_recipes(stored, KNOWN_KEY),
+            highlight: read_recipes(stored, HIGHLIGHT_KEY),
+            settings: SETTING_KEYS.map(|[open, filtering]| BookSettings {
+                open: flag(open),
+                filtering: flag(filtering),
+            }),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn write(&self, stored: &mut Compound) {
+        stored.set(KNOWN_KEY, write_recipes(&self.known));
+        stored.set(HIGHLIGHT_KEY, write_recipes(&self.highlight));
+        for ([open, filtering], settings) in SETTING_KEYS.iter().zip(&self.settings) {
+            stored.set(open, Tag::Byte(settings.open.into()));
+            stored.set(filtering, Tag::Byte(settings.filtering.into()));
+        }
+    }
+
     pub(crate) fn greeting(&self) -> [BookFrame; 2] {
         let recipes = recipe_book().recipes();
         let known = self.known.iter().map(|index| {

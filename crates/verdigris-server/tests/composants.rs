@@ -60,19 +60,27 @@ impl Server {
     }
 
     async fn open(dir: PathBuf) -> Self {
+        Self::serve(dir, Self::players()).await
+    }
+
+    fn players() -> PlayerRegistry {
+        PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
+            .with_gamemode(GameMode::Creative)
+    }
+
+    async fn serve(dir: PathBuf, players: PlayerRegistry) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let store = Arc::new(ChunkStore::new(&dir));
+        let players = Arc::new(players);
         let (stop, stopped) = oneshot::channel::<()>();
         let served = Arc::clone(&store);
-        let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
-            .with_gamemode(GameMode::Creative);
         let handle = tokio::spawn(async move {
             let _ = run_with_registry(
                 listener,
                 KeepAliveConfig::default(),
                 served,
-                Arc::new(players),
+                players,
                 async move {
                     let _ = stopped.await;
                 },

@@ -1,7 +1,10 @@
+use verdigris_protocol::nbtfile::{Compound, Tag, TagList};
+use verdigris_protocol::offline_uuid;
 use verdigris_protocol::recipe_display::{
     place_ghost_recipe_payload, recipe_book_add_payload, update_recipes_payload,
 };
 use verdigris_protocol::recipes::recipe_book;
+use verdigris_server::PlayerStore;
 
 use super::*;
 
@@ -202,5 +205,89 @@ async fn the_book_fills_the_table_or_shows_a_ghost() {
     for unusable in [0, -1, 1746] {
         assert!(alice.place_recipe(unusable, false).await.is_empty());
     }
+    server.discard().await;
+}
+
+fn stored_book(root: &Compound) -> &Compound {
+    root.get("recipeBook").unwrap().as_compound().unwrap()
+}
+
+#[tokio::test]
+async fn the_book_comes_back_from_the_player_file() {
+    let dir = std::env::temp_dir().join(format!("verdigris-livre-fichier-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = PlayerStore::new(&dir);
+    let players = || Server::players().with_player_store(PlayerStore::new(&dir));
+    let server = Server::serve(dir.clone(), players()).await;
+    let mut alice = Client::join(server.addr, "Alice").await;
+    alice.until(clientbound::RECIPE_BOOK_ADD).await;
+    alice.command("give Alice minecraft:oak_log 1").await;
+    alice.until(clientbound::CONTAINER_SET_SLOT).await;
+    let mut seen = Vec::new();
+    write_var_int(339, &mut seen);
+    alice
+        .send(serverbound::RECIPE_BOOK_SEEN_RECIPE, &seen)
+        .await;
+    for change in [[0, 1, 0], [3, 0, 1]] {
+        alice
+            .send(serverbound::RECIPE_BOOK_CHANGE_SETTINGS, &change)
+            .await;
+    }
+    alice.settle().await;
+    server.close().await;
+
+    let uuid = offline_uuid("Alice");
+    let mut root = store.load(uuid).unwrap().root;
+    let mut book = stored_book(&root).clone();
+    let list = |names: &[&str]| {
+        let ids: Vec<String> = names
+            .iter()
+            .map(|name| format!("minecraft:{name}"))
+            .collect();
+        Tag::List(TagList::texts(ids.iter().map(String::as_str)))
+    };
+    let known = list(&["charcoal", "crafting_table", "oak_planks", "oak_wood"]);
+    let highlight = list(&["charcoal", "oak_planks", "oak_wood"]);
+    assert_eq!(book.get("recipes"), Some(&known));
+    assert_eq!(book.get("toBeDisplayed"), Some(&highlight));
+    for (name, value) in [
+        ("isGuiOpen", 1),
+        ("isFilteringCraftable", 0),
+        ("isFurnaceGuiOpen", 0),
+        ("isSmokerFilteringCraftable", 1),
+    ] {
+        assert_eq!(book.get(name), Some(&Tag::Byte(value)), "{name}");
+    }
+    let with_unknown = [
+        "charcoal",
+        "crafting_table",
+        "inconnue",
+        "oak_planks",
+        "oak_wood",
+    ];
+    book.set("recipes", list(&with_unknown));
+    root.set("recipeBook", Tag::Compound(book));
+    store.save(uuid, &root).unwrap();
+
+    let server = Server::serve(dir.clone(), players()).await;
+    let mut alice = Client::enter(server.addr, "Alice").await;
+    let frames = alice.before(clientbound::TAB_LIST, &JOIN_FRAMES).await;
+    assert_eq!(frames[3].1, [1, 0, 0, 0, 0, 0, 0, 1]);
+    let recipes = [
+        ("charcoal", 2),
+        ("crafting_table", 0),
+        ("oak_planks", 2),
+        ("oak_wood", 2),
+    ];
+    let recipes = recipes.map(|(name, flags)| {
+        let id = format!("minecraft:{name}");
+        (recipe_book().recipe(&id).unwrap(), flags)
+    });
+    assert_eq!(frames[4].1, recipe_book_add_payload(recipes, true));
+    alice.command("give Alice minecraft:bedrock 1").await;
+    let silent = alice
+        .before(clientbound::CONTAINER_SET_SLOT, &BOOK_FRAMES)
+        .await;
+    assert!(silent.is_empty());
     server.discard().await;
 }

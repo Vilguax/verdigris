@@ -36,6 +36,9 @@
   erreur, l'appelant doit refuser le joueur au lieu d'écraser le fichier.
 - Écarts : `Pos` absent donne le point d'apparition (vanilla : 0, 0, 0) ; `OnGround` est
   déduit du vol, le serveur ne suit pas le sol dans `PlayerState`.
+- `recipeBook` porte le livre de recettes sous ses clés vanilla (`PlayerBook::read` et `write`) : recettes
+  connues, surbrillances et huit réglages. Une recette inconnue est ignorée avec un message, un livre absent
+  ou d'un autre type devient un livre vide. Le format a été relu par le `server.jar` officiel.
 - Cycle (`persistence.rs`) : `open` au login avant la compression, `persist` après
   `run_play` quelle que soit la sortie (le curseur et la grille reviennent d'abord dans
   l'inventaire, le surplus tombe au sol), `ControlMsg::Save` toutes les 30 s. `PlayerState::save` vaut `None` sans
