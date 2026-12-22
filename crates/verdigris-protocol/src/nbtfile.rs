@@ -272,6 +272,30 @@ impl Compound {
         let index = self.entries.iter().position(|(key, _)| *key == name)?;
         Some(self.entries.remove(index).1)
     }
+
+    pub fn fill_from(&mut self, other: Compound) {
+        for (name, tag) in other.entries {
+            if !self.entries.iter().any(|(key, _)| *key == name) {
+                self.entries.push((name, tag));
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&NbtText, &Tag)> {
+        self.entries.iter().map(|(name, tag)| (name, tag))
+    }
+}
+
+impl FromIterator<(NbtText, Tag)> for Compound {
+    fn from_iter<I: IntoIterator<Item = (NbtText, Tag)>>(entries: I) -> Self {
+        Compound {
+            entries: entries.into_iter().collect(),
+        }
+    }
 }
 
 struct Reader<'a> {
@@ -462,6 +486,19 @@ pub fn encode_nbt(root: &Compound) -> Result<Vec<u8>, NbtError> {
         return Err(NbtError::TooLarge);
     }
     Ok(out)
+}
+
+pub fn decode_network_nbt(cursor: &mut &[u8]) -> Result<Tag, NbtError> {
+    let mut reader = Reader { rest: cursor };
+    let id = reader.byte()?;
+    let tag = reader.tag(id, 0)?;
+    *cursor = reader.rest;
+    Ok(tag)
+}
+
+pub fn encode_network_nbt(tag: &Tag, depth: usize, out: &mut Vec<u8>) -> Result<(), NbtError> {
+    out.push(tag.id());
+    write_tag(out, tag, depth)
 }
 
 pub fn decode_nbt_gzip(bytes: &[u8]) -> Result<Compound, NbtError> {

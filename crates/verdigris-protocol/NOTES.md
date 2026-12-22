@@ -43,6 +43,10 @@
   `component_shape.rs` décrit donc la forme exacte des 122 types et refuse tout écart à l'entrée.
   L'erreur remonte en `ProtocolError` et ferme la connexion fautive. Aucune allocation ne dépend d'une
   longueur annoncée, l'imbrication est limitée à 512 niveaux et le NBT au quota vanilla de 2 Mio.
+- `component_nbt.rs` traduit une valeur réseau vers sa forme de sauvegarde et retour, par une table
+  de 106 types sur 122. Une valeur en ligne là où vanilla pointe un registre (motif d'armure, instrument), un
+  champ inconnu ou plus de 64 niveaux rendent `None` : l'appelant garde alors l'original.
+  `tests/data/component-nbt-26.3.txt` (`type réseau nbt`) vient de `tools/ComponentNbtProbe.java`.
 - `tests/data/components-26.3.txt` : 5020 cas jugés par le `server.jar` à travers
   `tools/ComponentProbe.java`, un par ligne (`type verdict longueur hexa`). `y` accepté, `n` refusé, `s`
   forme NBT valide mais contenu refusé par vanilla, `r` accepté par vanilla et refusé ici (texte qui

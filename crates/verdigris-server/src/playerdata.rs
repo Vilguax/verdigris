@@ -4,10 +4,15 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use tracing::{error, info, warn};
+use verdigris_protocol::component_nbt::{
+    component_from_nbt, component_to_nbt, components_from_nbt, components_to_nbt,
+};
 use verdigris_protocol::nbtfile::{
     Compound, MAX_NBT_FILE_LEN, NbtError, Tag, TagList, decode_nbt_gzip, encode_nbt_gzip,
 };
-use verdigris_protocol::{GameMode, ItemComponents, item_id_of_name, item_name_of_id};
+use verdigris_protocol::{
+    GameMode, ItemComponents, component_type_id, item_id_of_name, item_name_of_id,
+};
 
 use crate::player::{HOTBAR_SLOTS, INVENTORY_SLOTS, ItemSlot, PlayerState};
 use crate::storage::{copy_aside, set_aside, stage_file};
@@ -23,7 +28,10 @@ const MAX_HORIZONTAL: f64 = 30_000_000.0;
 const MAX_VERTICAL: f64 = 20_000_000.0;
 const ARMOR_KEYS: [&str; 4] = ["head", "chest", "legs", "feet"];
 const OFFHAND_KEY: &str = "offhand";
+const CUSTOM_DATA: &str = "minecraft:custom_data";
+const REMOVED_CUSTOM_DATA: &str = "!minecraft:custom_data";
 const EXACT_COMPONENTS: &str = "verdigris:components";
+const UNREAD_COMPONENTS: &str = "verdigris:components";
 
 #[derive(Debug)]
 pub enum PlayerDataError {
@@ -234,11 +242,7 @@ fn read_stack(tag: &Compound) -> Result<Option<ItemSlot>, ()> {
     if !(1..=MAX_STORED_COUNT).contains(&count) {
         return Err(());
     }
-    let components = match tag.get(EXACT_COMPONENTS) {
-        None => ItemComponents::EMPTY,
-        Some(Tag::ByteArray(bytes)) => read_exact_components(bytes).ok_or(())?,
-        Some(_) => return Err(()),
-    };
+    let components = read_components(tag).ok_or(())?;
     Ok(Some(ItemSlot {
         item,
         count,
@@ -246,37 +250,85 @@ fn read_stack(tag: &Compound) -> Result<Option<ItemSlot>, ()> {
     }))
 }
 
-fn read_exact_components(mut cursor: &[u8]) -> Option<ItemComponents> {
+fn read_components(tag: &Compound) -> Option<ItemComponents> {
+    let (mut components, mut unread) = match tag.get("components") {
+        None => (ItemComponents::EMPTY, Compound::new()),
+        Some(stored) => components_from_nbt(stored.as_compound()?),
+    };
+    if let Some(exact) = tag.get(EXACT_COMPONENTS) {
+        for (ty, value) in read_exact(exact.as_compound()?)?.added() {
+            components = components.with(ty, value.to_vec()).ok()?;
+        }
+    }
+    if unread.is_empty() {
+        return Some(components);
+    }
+    let ty = component_type_id(CUSTOM_DATA)?;
+    if components.is_removed(ty) {
+        unread.set(REMOVED_CUSTOM_DATA, Tag::Compound(Compound::new()));
+    }
+    let mut data = match components.get(ty) {
+        None => Compound::new(),
+        Some(value) => component_to_nbt(ty, value)?.as_compound()?.clone(),
+    };
+    data.set(UNREAD_COMPONENTS, Tag::Compound(unread));
+    let value = component_from_nbt(ty, &Tag::Compound(data))?;
+    components.with(ty, value).ok()
+}
+
+fn read_exact(exact: &Compound) -> Option<ItemComponents> {
+    let version = exact.get("DataVersion")?.as_i32()?;
+    let Some(Tag::ByteArray(bytes)) = exact.get("patch") else {
+        return None;
+    };
+    let mut cursor = bytes.as_slice();
     let components = ItemComponents::read_delimited(&mut cursor).ok()?;
-    cursor.is_empty().then_some(components)
+    (version == DATA_VERSION && cursor.is_empty()).then_some(components)
 }
 
-fn write_exact_components(components: &ItemComponents) -> Tag {
-    let mut bytes = Vec::new();
-    components.write_delimited(&mut bytes);
-    Tag::ByteArray(bytes)
+fn take_unread(components: &ItemComponents) -> Option<(ItemComponents, Compound)> {
+    let ty = component_type_id(CUSTOM_DATA)?;
+    let mut data = component_to_nbt(ty, components.get(ty)?)?
+        .as_compound()?
+        .clone();
+    let Some(Tag::Compound(unread)) = data.remove(UNREAD_COMPONENTS) else {
+        return None;
+    };
+    let rest = if data.is_empty() {
+        components.restored(ty)
+    } else {
+        let value = component_from_nbt(ty, &Tag::Compound(data))?;
+        components.with(ty, value).ok()?
+    };
+    Some((rest, unread))
 }
 
-fn write_stack(stack: &ItemSlot, previous: Option<&Compound>) -> Option<Compound> {
+fn write_components(entry: &mut Compound, components: &ItemComponents) {
+    let (components, unread) =
+        take_unread(components).unwrap_or_else(|| (components.clone(), Compound::new()));
+    let (mut stored, inexact) = components_to_nbt(&components);
+    stored.fill_from(unread);
+    if !stored.is_empty() {
+        entry.set("components", Tag::Compound(stored));
+    }
+    if !inexact.is_empty() {
+        let mut patch = Vec::new();
+        inexact.write_delimited(&mut patch);
+        let mut exact = Compound::new();
+        exact.set("DataVersion", Tag::Int(DATA_VERSION));
+        exact.set("patch", Tag::ByteArray(patch));
+        entry.set(EXACT_COMPONENTS, Tag::Compound(exact));
+    }
+}
+
+fn write_stack(mut entry: Compound, stack: &ItemSlot) -> Option<Compound> {
     let Some(name) = item_name_of_id(stack.item) else {
         error!(objet = stack.item, "objet sans nom, case non sauvegardée");
         return None;
     };
-    let kept = previous.filter(|entry| {
-        entry.get("id").and_then(Tag::as_text).as_deref() == Some(name)
-            && entry
-                .get("count")
-                .map_or(Some(1), Tag::as_i32)
-                .is_some_and(|count| stack.count <= count)
-    });
-    let mut entry = kept.cloned().unwrap_or_default();
     entry.set("id", Tag::text(name));
     entry.set("count", Tag::Int(stack.count));
-    if stack.components.is_empty() {
-        entry.remove(EXACT_COMPONENTS);
-    } else {
-        entry.set(EXACT_COMPONENTS, write_exact_components(&stack.components));
-    }
+    write_components(&mut entry, &stack.components);
     Some(entry)
 }
 
@@ -460,28 +512,15 @@ fn write_abilities(root: &mut Compound, player: &PlayerState) {
 }
 
 fn write_inventory(root: &mut Compound, player: &PlayerState) {
-    let previous = root.remove("Inventory");
-    let entries: Vec<&Compound> = previous
-        .as_ref()
-        .and_then(Tag::as_list)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(Tag::as_compound)
-        .collect();
     let written = player
         .inventory
         .slots
         .iter()
         .enumerate()
         .filter_map(|(index, slot)| {
-            let previous = entries
-                .iter()
-                .rev()
-                .find(|entry| entry_slot(entry) == Some(index))
-                .copied();
-            let mut entry = write_stack(slot.as_ref()?, previous)?;
+            let mut entry = Compound::new();
             entry.set("Slot", Tag::Byte(index as i8));
-            Some(entry)
+            write_stack(entry, slot.as_ref()?)
         })
         .collect();
     root.set("Inventory", Tag::List(TagList::compounds(written)));
@@ -497,10 +536,10 @@ fn write_equipment(root: &mut Compound, player: &PlayerState) {
         .zip(&player.menu.armor)
         .chain([(OFFHAND_KEY, &player.menu.offhand)]);
     for (key, cell) in cells {
-        let previous = equipment.remove(key);
+        equipment.remove(key);
         let written = cell
             .as_ref()
-            .and_then(|stack| write_stack(stack, previous.as_ref().and_then(Tag::as_compound)));
+            .and_then(|stack| write_stack(Compound::new(), stack));
         if let Some(entry) = written {
             equipment.set(key, Tag::Compound(entry));
         }
@@ -514,7 +553,7 @@ fn write_equipment(root: &mut Compound, player: &PlayerState) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use verdigris_protocol::{component_type_id, offline_uuid};
+    use verdigris_protocol::offline_uuid;
 
     static DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -713,7 +752,12 @@ mod tests {
 
         let mut back = player();
         restore_player(&read_player(&root).unwrap(), &mut back);
-        assert_eq!(back.menu.armor[0], item("minecraft:iron_helmet", 1));
+        assert_eq!(
+            back.menu.armor[0]
+                .as_ref()
+                .map(|slot| slot.components.clone()),
+            sharp(1).map(|slot| slot.components)
+        );
         write_player(&mut root, 1, &back);
         for (name, tag) in &foreign {
             assert_eq!(root.get(name), Some(tag), "{name}");
@@ -755,31 +799,113 @@ mod tests {
         );
     }
 
+    fn sharp(count: i32) -> Option<ItemSlot> {
+        let ty = component_type_id("minecraft:enchantments").unwrap();
+        let mut levels = Compound::new();
+        levels.set("minecraft:sharpness", Tag::Int(5));
+        let value = component_from_nbt(ty, &Tag::Compound(levels)).unwrap();
+        item("minecraft:diamond_sword", count).map(|slot| ItemSlot {
+            components: ItemComponents::EMPTY.with(ty, value).unwrap(),
+            ..slot
+        })
+    }
+
     #[test]
-    fn components_follow_the_stack_that_stays_in_place() {
+    fn components_of_the_file_follow_the_stack() {
         let mut root = Compound::new();
         write_player(&mut root, 1, &player());
         let sword = enchanted(entry(Some(0), "minecraft:diamond_sword", 1));
-        let stones = enchanted(entry(Some(9), "minecraft:cobblestone", 32));
-        root.set("Inventory", list_of(vec![sword.clone(), stones]));
+        root.set("Inventory", list_of(vec![sword.clone()]));
 
         let mut back = player();
         restore_player(&read_player(&root).unwrap(), &mut back);
-        back.inventory.slots[9] = item("minecraft:cobblestone", 40);
-        back.inventory.slots[1] = item("minecraft:diamond_sword", 1);
+        assert_eq!(back.inventory.slots[0], sharp(1));
         write_player(&mut root, 1, &back);
+        assert_eq!(root.get("Inventory"), Some(&list_of(vec![sword])));
+
+        back.inventory.slots[7] = back.inventory.slots[0].take();
+        back.inventory.slots[0] = item("minecraft:diamond_sword", 1);
+        write_player(&mut root, 1, &back);
+        let moved = enchanted(entry(None, "minecraft:diamond_sword", 1));
         let entries = root.get("Inventory").unwrap().as_list().unwrap();
-        assert_eq!(entries[0], Tag::Compound(sword));
+        assert_eq!(entries[0].as_compound().unwrap().get("components"), None);
         assert_eq!(
             entries[1].as_compound().unwrap().get("components"),
-            None,
-            "un nouvel objet du même type ne reprend rien"
+            moved.get("components")
         );
-        assert_eq!(
-            entries[2].as_compound().unwrap().get("components"),
+    }
+
+    #[test]
+    fn components_without_a_network_form_travel_with_the_stack() {
+        let mut unknown = Compound::new();
+        unknown.set("minecraft:futur", Tag::LongArray(vec![1, 2]));
+        unknown.set("minecraft:profile", Tag::text("Verdi"));
+        unknown.set("minecraft:damage", Tag::text("beaucoup"));
+        for custom in [
             None,
-            "une pile qui a grossi ne reprend rien"
-        );
+            Some("minecraft:custom_data"),
+            Some("!minecraft:custom_data"),
+        ] {
+            let mut stored = unknown.clone();
+            if let Some(name) = custom {
+                let mut data = Compound::new();
+                if !name.starts_with('!') {
+                    data.set("cle", Tag::Int(1));
+                }
+                stored.set(name, Tag::Compound(data));
+            }
+            stored.set("minecraft:max_damage", Tag::Int(12));
+            let mut pick = entry(Some(0), "minecraft:diamond_pickaxe", 1);
+            pick.set("components", Tag::Compound(stored.clone()));
+            let mut root = Compound::new();
+            root.set("DataVersion", Tag::Int(DATA_VERSION));
+            root.set("Inventory", list_of(vec![pick]));
+            let saved = read_player(&root).unwrap();
+            assert_eq!(saved.altered, 0);
+            let mut back = player();
+            restore_player(&saved, &mut back);
+            let pick = back.inventory.slots[0].take().unwrap();
+            assert_eq!(pick.components.max_damage(pick.item), 12);
+            back.menu.offhand = Some(pick);
+            write_player(&mut root, 1, &back);
+            let equipment = root.get("equipment").unwrap().as_compound().unwrap();
+            let written = equipment.get("offhand").unwrap().as_compound().unwrap();
+            assert_eq!(written.get(EXACT_COMPONENTS), None);
+            let written = written.get("components").unwrap().as_compound().unwrap();
+            assert_eq!(written.len(), stored.len());
+            for (name, tag) in stored.iter() {
+                assert_eq!(written.get(&name.to_text().unwrap()), Some(tag));
+            }
+        }
+    }
+
+    #[test]
+    fn an_exact_patch_from_another_version_is_refused() {
+        let glint = component_type_id("minecraft:creative_slot_lock").unwrap();
+        let mut before = player();
+        before.inventory.slots[0] = item("minecraft:stone", 1).map(|slot| ItemSlot {
+            components: ItemComponents::EMPTY.with(glint, Vec::new()).unwrap(),
+            ..slot
+        });
+        let mut root = Compound::new();
+        write_player(&mut root, 1, &before);
+        assert_eq!(read_player(&root).unwrap().altered, 0);
+        let mut entry = root.get("Inventory").unwrap().as_list().unwrap()[0]
+            .as_compound()
+            .unwrap()
+            .clone();
+        let mut exact = entry
+            .get(EXACT_COMPONENTS)
+            .unwrap()
+            .as_compound()
+            .unwrap()
+            .clone();
+        exact.set("DataVersion", Tag::Int(DATA_VERSION + 1));
+        entry.set(EXACT_COMPONENTS, Tag::Compound(exact));
+        root.set("Inventory", list_of(vec![entry]));
+        let saved = read_player(&root).unwrap();
+        assert_eq!(saved.altered, 1);
+        assert_eq!(saved.inventory[0], None);
     }
 
     #[test]

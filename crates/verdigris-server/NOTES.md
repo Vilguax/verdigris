@@ -23,9 +23,13 @@
   `read_player` et `write_player` ne touchent que les champs gérés ; la racine lue est
   gardée entière et réécrite, donc un champ d'une autre fonctionnalité n'est jamais perdu.
   Une fonctionnalité nouvelle ajoute ses champs dans ces deux fonctions.
-- `write_stack` est le seul passage d'une pile vers le NBT. Tant que `ItemSlot` ne porte
-  pas de composants, ceux du fichier restent sur la case si elle garde le même objet et
-  une pile qui n'a pas grossi ; un objet déplacé les perd.
+- `read_stack` et `write_stack` sont le seul passage entre une pile et le NBT. Les composants
+  sont écrits sous leur forme vanilla (`component_nbt.rs` côté protocole). Ce qui ne revient
+  pas à l'octet près est ajouté dans la clé `verdigris:components` de l'entrée, que vanilla
+  ignore ; elle est liée au `DataVersion` et prime à la relecture.
+- Un composant du fichier sans forme réseau connue (tête de joueur, prédicat, type inconnu)
+  voyage avec la pile dans son `custom_data`, sous `verdigris:components`, et reprend sa
+  place dans le fichier à la sauvegarde. Il n'a pas d'effet en jeu en attendant.
 - Fichier illisible : renommé `.rejete` (puis `.rejete.1`, ...) et `.dat_old` essayé.
   Lecture partielle (objet inconnu, autre `DataVersion`, autre dimension) : l'original est
   copié à côté avant la première réécriture. Erreur d'accès au disque : `load` rend une
