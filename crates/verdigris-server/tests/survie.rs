@@ -46,6 +46,7 @@ const ITEM_FRAMES: [i32; 7] = [
     0x67,
 ];
 const SPAWN: [f64; 3] = [0.5, -60.0, 0.5];
+const AWAY: [f64; 3] = [10.5, -60.0, 0.5];
 const VOID: [f64; 3] = [0.5, -200.0, 0.5];
 
 static WORLDS: AtomicU32 = AtomicU32::new(0);
@@ -640,6 +641,7 @@ async fn kill_sur_soi_suit_l_ordre_vanilla() {
     let addr = start_server().await;
     let mut alice = Client::join(addr, "Alice").await;
     let mut bob = Client::join(addr, "Bob").await;
+    alice.move_to(AWAY, true).await;
     bob.collect_for(Duration::from_millis(400)).await;
     for item in ["stone 5", "dirt 3", "bread 2"] {
         alice.command(&format!("give Alice {item}")).await;
@@ -785,6 +787,7 @@ async fn reapparition_remet_le_joueur_en_jeu() {
     let addr = start_server().await;
     let mut alice = Client::join(addr, "Alice").await;
     let mut bob = Client::join(addr, "Bob").await;
+    alice.move_to(AWAY, true).await;
     bob.collect_for(Duration::from_millis(400)).await;
     alice.send(0x0C, &[0x00]).await;
     alice.command("give Alice stone 5").await;
@@ -820,7 +823,7 @@ async fn reapparition_remet_le_joueur_en_jeu() {
     );
     let overworld = "13 6d696e6563726166743a6f766572776f726c64";
     let respawn = format!(
-        "00 {overworld} 0000000000000000 00 00 00 00 01 {overworld} 0000000000000fc4 00 3f 00"
+        "00 {overworld} 0000000000000000 00 00 00 00 01 {overworld} 0000028000000fc4 00 3f 00"
     );
     assert_eq!(of(&frames, cb::RESPAWN), [hex(&respawn)]);
     let position = &of(&frames, PLAYER_POSITION)[0];
@@ -869,7 +872,7 @@ async fn reapparition_remet_le_joueur_en_jeu() {
     alice.move_to([1.5, -60.0, 0.5], true).await;
     let seen = bob.collect_for(Duration::from_millis(300)).await;
     let seen = without_other_entities(&seen, alice.entity_id);
-    assert!(order(&seen).is_empty(), "client pas encore charge");
+    assert_eq!(order(&seen), [0; 0], "client pas encore charge");
     alice.send(0x2C, &[]).await;
     alice.move_to([2.5, -60.0, 0.5], true).await;
     let seen = bob.collect_for(Duration::from_millis(300)).await;
