@@ -10,10 +10,11 @@ use tokio::time::{Duration, timeout};
 
 use verdigris_protocol::play::packet_ids::{clientbound, serverbound};
 use verdigris_protocol::{
-    BlockPos, ItemComponents, ItemStack, WORLD_MIN_Y, build_compressed_packet, build_packet,
-    container_set_slot_payload, decode_compressed_frame, decode_frame, item_entity_data_payload,
-    item_id_of_name, network_data, read_var_int, set_cursor_item_payload, set_equipment_payload,
-    write_f32, write_i64, write_item_stack, write_string, write_u16, write_var_int,
+    BlockPos, ItemComponents, ItemStack, MOVE_ENTITY_POS_ID, WORLD_MIN_Y, build_compressed_packet,
+    build_packet, container_set_slot_payload, decode_compressed_frame, decode_frame,
+    item_entity_data_payload, item_id_of_name, network_data, read_var_int, set_cursor_item_payload,
+    set_equipment_payload, write_f32, write_f64, write_i64, write_item_stack, write_string,
+    write_u16, write_var_int,
 };
 use verdigris_server::{ChunkStore, KeepAliveConfig, LoadOutcome, run_with_store};
 
@@ -153,12 +154,17 @@ impl Client {
     }
 
     async fn until(&mut self, wanted: i32) -> Vec<u8> {
-        loop {
-            let (id, body) = self.next().await.expect("connexion fermée");
-            if id == wanted {
-                return body;
+        let search = async {
+            loop {
+                let (id, body) = self.next().await.expect("connexion fermée");
+                if id == wanted {
+                    return body;
+                }
             }
-        }
+        };
+        timeout(Duration::from_secs(60), search)
+            .await
+            .unwrap_or_else(|_| panic!("paquet {wanted:#04x} jamais reçu"))
     }
 
     async fn wait_for_close(&mut self) {
@@ -194,6 +200,15 @@ impl Client {
         write_f32(pitch, &mut body);
         body.push(1);
         self.send(serverbound::MOVE_PLAYER_ROT, &body).await;
+    }
+
+    async fn step_to(&mut self, x: f64, y: f64, z: f64) {
+        let mut body = Vec::new();
+        for axis in [x, y, z] {
+            write_f64(axis, &mut body);
+        }
+        body.push(1);
+        self.send(serverbound::MOVE_PLAYER_POS, &body).await;
     }
 
     async fn drop_held(&mut self) {
@@ -335,6 +350,8 @@ async fn a_thrown_item_comes_back_with_every_component() {
     let server = Server::start("jet").await;
     let mut alice = Client::join(server.addr, "Alice").await;
     let mut bob = Client::join(server.addr, "Bob").await;
+    bob.step_to(6.5, -60.0, 0.5).await;
+    alice.until(MOVE_ENTITY_POS_ID).await;
     let stack = ItemStack::with_components(id("minecraft:stone"), 1, every_component());
     alice.look(0.0, 90.0).await;
     alice.creative_slot(36, &stack).await;
