@@ -369,10 +369,13 @@ fn resolve(
     if validate_name(name).is_err() {
         return Err(failure(UNKNOWN_PLAYER));
     }
-    Ok(Profile {
-        uuid: offline_uuid(name),
-        name: name.to_owned(),
-    })
+    match registry.login.accounts() {
+        Some(accounts) => accounts.profile(name).map_err(|_| failure(UNKNOWN_PLAYER)),
+        None => Ok(Profile {
+            uuid: offline_uuid(name),
+            name: name.to_owned(),
+        }),
+    }
 }
 
 fn change_lists(registry: &Arc<PlayerRegistry>, source: &Source, input: &str) -> Outcome {

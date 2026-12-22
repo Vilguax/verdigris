@@ -75,7 +75,46 @@
   annoncée au-delà de 2048 octets est refusée dès son en-tête.
 - Le délai de login (30 s, `ServerConfig::login_budget`) part de l'acceptation du socket et couvre
   tout jusqu'à `login_acknowledged` : `slow_login`. Il ne redémarre pas à chaque lecture.
-- Le déchiffrement RSA sort des tâches réseau, 32 à la fois au plus.
+- Le déchiffrement RSA sort des tâches réseau, 32 à la fois au plus, avec l'appel au serveur de
+  sessions.
+- Coût (2026-12-22, release, machine partagée) : 84 Mo/s par flux. Une vue complète de 289 chunks
+  fait 1,5 Mo sur le fil, soit environ 18 ms ; mesurée 20 fois de bout en bout, médiane 416 ms en
+  clair et 423 ms chiffrée.
+
+## Comptes vérifiés (`accounts.rs`, `online-mode=true`)
+
+- `hasJoined` est appelé avec le nom annoncé et le hash du secret, plus `ip` si
+  `prevent-proxy-connections=true`. L'UUID et les propriétés viennent de la réponse, le nom reste
+  celui du client, comme vanilla. Rien n'est créé avant la réponse : ni place, ni fichier, ni case.
+- Tout doute est un refus, jamais un repli hors ligne. 204, 4xx, réponse illisible, sans `id` ou pour
+  un autre nom : `unverified_username`. Autre code, réseau, TLS, délai (5 s par étape, 10 s en tout),
+  propriétés hors limites : `authservers_down`. Un client qui parle ou part pendant l'appel est coupé.
+- Plus strict que vanilla (sonde du jar 26.3) : il accepte un `name` absent ou différent, un 201, et
+  suit les redirections. Il lit aussi l'adresse du service dans `discovery.minecraftservices.com`,
+  ici elle est dans `session-server-url`.
+- `ureq` ne passe par aucun proxy d'environnement et ne réessaie pas. Ses journaux et ceux de `rustls`
+  sont bridés à `warn` (`log_filter`) : en `debug` ils écriraient l'adresse, donc le hash.
+- Les propriétés (`textures` et sa signature) sont relayées telles quelles dans `login_finished` et
+  `player_info_update` ; le client vérifie lui-même la signature.
+- `/op`, `/ban` et `/whitelist add` d'un inconnu demandent son UUID à `profile-server-url`. Échec ou
+  nom inconnu : `argument.player.unknown`, fichier inchangé. Hors ligne, aucun appel réseau.
+
+### Passer un serveur de hors ligne à en ligne
+
+L'UUID d'un joueur change (dérivé du nom, puis réel), et rien n'est converti :
+
+- fichier joueur : chacun repart de zéro. L'ancien fichier reste sur le disque sous l'UUID hors
+  ligne ; le renommer avec le nouvel UUID, serveur arrêté, rend l'inventaire ;
+- `ops.json`, `whitelist.json` : les anciennes entrées ne donnent plus aucun droit. Un avertissement
+  les compte au démarrage. Refaire `/op` et `/whitelist add`, retirer les anciennes à la main ;
+- `banned-players.json` : les anciens bans ne bloquent plus personne, à reposer. `banned-ips.json`
+  n'est pas concerné ;
+- `usercache.json` : une entrée à UUID hors ligne est ignorée en mode en ligne, sinon `/ban` viserait
+  le mauvais joueur. Une commande de retrait vise d'abord l'entrée vérifiée ;
+- `VERDIGRIS_OPS` reste une liste de noms : le nom est alors vérifié, mais il suit le compte qui le
+  porte. Préférer `ops.json`.
+
+Revenir hors ligne fait le chemin inverse et rouvre l'entrée à n'importe quel pseudo.
 
 ## Contrôles à l'entrée (`login_control.rs`)
 
@@ -101,7 +140,7 @@
 - Les changements de liste passent par `spawn_blocking` et la session attend la réponse :
   deux commandes du même joueur gardent leur ordre.
 - Une cible est cherchée parmi les connectés, puis dans `usercache.json`, sinon c'est l'UUID
-  hors ligne du nom tapé. Pour retirer une entrée, la liste elle-même passe en premier.
+  hors ligne du nom tapé, ou celui du service de profils en mode en ligne. Pour retirer une entrée, la liste elle-même passe en premier.
 - `/ban-ip <joueur>` lit l'adresse gardée dans la case du registre. `login_control::refusal`
   est revu juste avant l'entrée en jeu : un ban posé pendant le chargement compte.
 - `CoreLink` relie les commandes à la boucle du monde : `SaveChunks` y est traité entre deux

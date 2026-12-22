@@ -273,7 +273,12 @@ impl Resolver<'_> {
         } else {
             (trimmed.to_owned(), origin)
         };
-        self.record(key, value.clone(), origin);
+        let shown = if value.contains('@') {
+            "(masqué)"
+        } else {
+            &value
+        };
+        self.record(key, shown, origin);
         value
     }
 
@@ -747,6 +752,16 @@ mod tests {
         let out = resolve(Path::new(""), Some("difficulty=hard"), &env).unwrap();
         assert_eq!(out.config.difficulty, Difficulty::Easy);
         assert_eq!(origin_of(&out, "difficulty"), Origin::Environment);
+    }
+
+    #[test]
+    fn credentials_of_a_service_address_are_not_displayed() {
+        let out = resolved("session-server-url=https://nom:tres-secret@exemple.test\n");
+        assert!(
+            out.effective
+                .iter()
+                .all(|entry| !entry.value.contains("tres-secret"))
+        );
     }
 
     #[test]

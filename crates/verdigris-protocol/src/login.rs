@@ -2,7 +2,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 
 use crate::MAX_USERNAME_LEN;
 use crate::primitives::write_string;
-use crate::varint::write_var_int;
+use crate::profile::{ProfileProperty, write_profile_properties};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvalidName {
@@ -58,11 +58,16 @@ pub fn random_session_id() -> u128 {
     u128::from_be_bytes(bytes)
 }
 
-pub fn login_success_payload(uuid: u128, username: &str, session_id: u128) -> Vec<u8> {
+pub fn login_success_payload(
+    uuid: u128,
+    username: &str,
+    properties: &[ProfileProperty],
+    session_id: u128,
+) -> Vec<u8> {
     let mut payload = Vec::new();
     payload.extend_from_slice(&uuid.to_be_bytes());
     write_string(username, &mut payload);
-    write_var_int(0, &mut payload);
+    write_profile_properties(properties, &mut payload);
     payload.extend_from_slice(&session_id.to_be_bytes());
     payload
 }
@@ -244,7 +249,7 @@ mod tests {
     fn login_success_payload_layout() {
         let uuid = offline_uuid("Verdi");
         let session_id = random_session_id();
-        let payload = login_success_payload(uuid, "Verdi", session_id);
+        let payload = login_success_payload(uuid, "Verdi", &[], session_id);
 
         assert_eq!(&payload[..16], &uuid.to_be_bytes());
 

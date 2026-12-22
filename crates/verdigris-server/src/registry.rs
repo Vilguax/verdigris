@@ -9,7 +9,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use verdigris_protocol::survival::SHARED_FLAG_ON_FIRE;
 use verdigris_protocol::{
     BlockPos, Component, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack,
-    ListedPlayer, Pose, TrackedState, chunk_coord, frame_entity_pass, set_entity_data_payload,
+    ListedPlayer, Pose, ProfileProperty, TrackedState, chunk_coord, frame_entity_pass,
+    set_entity_data_payload,
 };
 
 use crate::access::AccessLists;
@@ -228,6 +229,7 @@ pub fn allocate_entity_id() -> i32 {
 
 struct Slot {
     name: String,
+    properties: Arc<[ProfileProperty]>,
     game_mode: i32,
     latency_ms: i32,
     entity_id: i32,
@@ -272,6 +274,17 @@ impl Slot {
         let dz = f64::from(pos.z) - self.z;
         dx * dx + dy * dy + dz * dz < CRACK_RANGE_BLOCKS * CRACK_RANGE_BLOCKS
     }
+}
+
+pub struct Arrival {
+    pub uuid: u128,
+    pub entity_id: i32,
+    pub spawn: (f64, f64, f64),
+    pub name: String,
+    pub properties: Arc<[ProfileProperty]>,
+    pub game_mode: i32,
+    pub latency_ms: i32,
+    pub sender: OutboundSender,
 }
 
 pub struct RegisterSnapshot {
@@ -812,6 +825,29 @@ impl PlayerRegistry {
         latency_ms: i32,
         sender: OutboundSender,
     ) -> RegisterSnapshot {
+        self.welcome(Arrival {
+            uuid,
+            entity_id,
+            spawn,
+            name,
+            properties: Arc::default(),
+            game_mode,
+            latency_ms,
+            sender,
+        })
+    }
+
+    pub fn welcome(&self, arrival: Arrival) -> RegisterSnapshot {
+        let Arrival {
+            uuid,
+            entity_id,
+            spawn,
+            name,
+            properties,
+            game_mode,
+            latency_ms,
+            sender,
+        } = arrival;
         let mut slots = self.slots.lock().unwrap();
         let existing = slots
             .iter()
@@ -821,6 +857,7 @@ impl PlayerRegistry {
                 game_mode: slot.game_mode,
                 latency_ms: slot.latency_ms,
                 listed: true,
+                properties: Arc::clone(&slot.properties),
             })
             .collect();
         let other_senders = slots.values().map(|slot| slot.sender.clone()).collect();
@@ -837,6 +874,7 @@ impl PlayerRegistry {
             uuid,
             Slot {
                 name,
+                properties,
                 game_mode,
                 latency_ms,
                 entity_id,

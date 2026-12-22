@@ -1,10 +1,12 @@
+use std::sync::Arc;
+
 use tracing::warn;
 use verdigris_protocol::{
     AIR_STATE, Aabb, BlockPos, BucketIds, Direction, GameMode, ItemComponents, ItemStack,
-    PickItemFromBlock, PlayerAction, UseItem, UseItemOn, World, block_item_of_state, bucket_ids,
-    horizontal_direction, is_air, is_filled_frame, is_liquid_block, is_source_fluid,
-    is_waterloggable, lava_source_state, offline_uuid, property_of, state_in_replaceable,
-    water_source_state, with_property,
+    PickItemFromBlock, PlayerAction, ProfileProperty, UseItem, UseItemOn, World,
+    block_item_of_state, bucket_ids, horizontal_direction, is_air, is_filled_frame,
+    is_liquid_block, is_source_fluid, is_waterloggable, lava_source_state, offline_uuid,
+    property_of, state_in_replaceable, water_source_state, with_property,
 };
 
 use crate::buckets::Splash;
@@ -421,6 +423,7 @@ pub struct PlayerState {
     pub entity_id: i32,
     pub uuid: u128,
     pub name: String,
+    pub properties: Arc<[ProfileProperty]>,
     pub mode: GameMode,
     pub flying: bool,
     pub pos: (f64, f64, f64),
@@ -448,6 +451,7 @@ impl PlayerState {
             entity_id: 0,
             uuid: offline_uuid(name),
             name: name.to_owned(),
+            properties: Arc::default(),
             mode,
             flying,
             pos: SPAWN,
@@ -973,6 +977,7 @@ impl PlayerState {
             entity_id: 0,
             uuid: 0,
             name: "test".to_owned(),
+            properties: Arc::default(),
             mode,
             flying: false,
             pos,

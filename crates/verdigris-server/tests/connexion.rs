@@ -1,11 +1,12 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
-use std::sync::Once;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Once};
 
 use aes::Aes128;
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use rsa::{BoxedUint, Pkcs1v15Encrypt, PublicKey};
+use sha1::{Digest, Sha1};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -19,7 +20,9 @@ use verdigris_protocol::{
     encode_frame, network_data, offline_uuid, read_string, read_var_int, write_nbt, write_string,
     write_var_int,
 };
-use verdigris_server::{KeepAliveConfig, PROPERTIES_FILE, ServerConfig, run_configured};
+use verdigris_server::{
+    KeepAliveConfig, PROPERTIES_FILE, ServerConfig, log_filter, run_configured,
+};
 
 const STEP: Duration = Duration::from_secs(30);
 const PROMPT: Duration = Duration::from_secs(5);
@@ -28,9 +31,150 @@ const PLAY_DISCONNECT: i32 = 0x20;
 const HIDDEN: &str = "level-type=minecraft\\:flat\nwhite-list=false\nonline-mode=false\n\
                       verdigris-encrypt-offline=true\n";
 
+const NOTCH: u128 = 0x069a79f4_44e9_4726_a5be_fca90e38aaf5;
+const NOTCH_FILE: &str = "069a79f4-44e9-4726-a5be-fca90e38aaf5.dat";
+const UNVERIFIED: &str = "multiplayer.disconnect.unverified_username";
+const UNAVAILABLE: &str = "multiplayer.disconnect.authservers_down";
+
 static ROOT_SEQ: AtomicU64 = AtomicU64::new(0);
 static PANICS: AtomicUsize = AtomicUsize::new(0);
 static WATCH_PANICS: Once = Once::new();
+
+fn new_root(tag: &str) -> PathBuf {
+    let seq = ROOT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!(
+        "verdigris-connexion-{}-{tag}-{seq}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+struct Reply {
+    delay: Duration,
+    text: String,
+}
+
+fn reply(code: u16, body: &str) -> Reply {
+    Reply {
+        delay: Duration::ZERO,
+        text: format!(
+            "HTTP/1.1 {code} X\r\nLocation: /ailleurs\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    }
+}
+
+struct Accounts {
+    addr: SocketAddr,
+    seen: Arc<Mutex<Vec<String>>>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Accounts {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Accounts {
+    async fn start(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Accounts {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (log, answer) = (Arc::clone(&seen), Arc::new(answer));
+        let task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let (log, answer) = (Arc::clone(&log), Arc::clone(&answer));
+                tokio::spawn(async move {
+                    let (mut request, mut chunk) = (Vec::new(), [0u8; 1024]);
+                    while !request.ends_with(b"\r\n\r\n") {
+                        match stream.read(&mut chunk).await {
+                            Ok(read) if read > 0 => request.extend_from_slice(&chunk[..read]),
+                            _ => return,
+                        }
+                    }
+                    let request = String::from_utf8(request).unwrap();
+                    let line = request.lines().next().unwrap().to_owned();
+                    let Reply { delay, text } = answer(&line);
+                    log.lock().unwrap().push(line);
+                    tokio::time::sleep(delay).await;
+                    let _ = stream.write_all(text.as_bytes()).await;
+                    let _ = stream.read(&mut chunk).await;
+                });
+            }
+        });
+        Accounts { addr, seen, task }
+    }
+
+    fn properties(&self, more: &str) -> String {
+        online(self.addr, more)
+    }
+
+    fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+fn online(services: SocketAddr, more: &str) -> String {
+    format!(
+        "level-type=minecraft\\:flat\nwhite-list=false\nonline-mode=true\n\
+         session-server-url=http://{services}\nprofile-server-url=http://{services}/\n{more}"
+    )
+}
+
+fn notch(name: &str) -> String {
+    account(NOTCH, name, "dGV4dHVyZQ==", "c2lnbmF0dXJl")
+}
+
+fn account(uuid: u128, name: &str, skin: &str, signature: &str) -> String {
+    format!(
+        r#"{{"id":"{uuid:032x}","name":"{name}","properties":[{{"name":"textures","value":"{skin}","signature":"{signature}"}}],"profileActions":[]}}"#
+    )
+}
+
+fn expected_hash(secret: &[u8], der: &[u8]) -> String {
+    let mut digest = Sha1::digest([secret, der].concat()).to_vec();
+    let negative = digest[0] >= 0x80;
+    if negative {
+        let mut carry = true;
+        for byte in digest.iter_mut().rev() {
+            let (sum, overflow) = (!*byte).overflowing_add(u8::from(carry));
+            (*byte, carry) = (sum, overflow);
+        }
+    }
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let sign = if negative { "-" } else { "" };
+    format!("{sign}{}", hex.trim_start_matches('0'))
+}
+
+fn dashed(uuid: u128) -> String {
+    let hex = format!("{uuid:032x}");
+    [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-")
+}
+
+fn player_files(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(root.join("world/players/data")) else {
+        return Vec::new();
+    };
+    entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+fn contains(haystack: &[u8], needle: &str) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle.as_bytes())
+}
 
 struct Server {
     addr: SocketAddr,
@@ -63,13 +207,15 @@ impl Server {
                 report(panic);
             }));
         });
-        let seq = ROOT_SEQ.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "verdigris-connexion-{}-{tag}-{seq}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        Server::start_in(new_root(tag), properties, keep_alive, login_budget).await
+    }
+
+    async fn start_in(
+        root: PathBuf,
+        properties: &str,
+        keep_alive: KeepAliveConfig,
+        login_budget: Option<Duration>,
+    ) -> Server {
         std::fs::write(root.join(PROPERTIES_FILE), properties).unwrap();
         let mut config = ServerConfig::load(&root).unwrap();
         if let Some(budget) = login_budget {
@@ -377,6 +523,12 @@ impl Client {
         self.send(0x03, &[]).await;
     }
 
+    async fn command(&mut self, text: &str) {
+        let mut command = Vec::new();
+        write_string(text, &mut command);
+        self.send(play_sb::CHAT_COMMAND, &command).await;
+    }
+
     async fn enter(addr: SocketAddr, name: &str) -> Client {
         let (mut client, _, _) = Client::encrypted(addr, name).await;
         client.finish_login().await;
@@ -420,9 +572,7 @@ async fn frames_of_other_tasks_and_disconnections_are_encrypted() {
     let mut first = Client::enter(server.addr, "Alice").await;
     let mut second = Client::enter(server.addr, "Bob").await;
     first.until(play_cb::PLAYER_INFO_UPDATE).await;
-    let mut command = Vec::new();
-    write_string("msg Alice coucou", &mut command);
-    second.send(play_sb::CHAT_COMMAND, &command).await;
+    second.command("msg Alice coucou").await;
     first.until(play_cb::PLAYER_CHAT).await;
 
     let _again = Client::enter(server.addr, "Alice").await;
@@ -573,4 +723,409 @@ async fn login_time_is_bounded_even_when_the_client_drips() {
     };
     tokio::join!(silent, dripping, nameless, mute, unacknowledged);
     server.is_unharmed().await;
+}
+
+#[tokio::test]
+async fn a_verified_account_enters_with_its_real_identity() {
+    let accounts = Accounts::start(|_| reply(200, &notch("Notch"))).await;
+    let mut server = Server::start("reel", &accounts.properties("")).await;
+    let (mut client, request, secret) = Client::encrypted(server.addr, "notch").await;
+    assert!(request.authenticate);
+
+    assert_eq!(client.plain().await.unwrap().0, 0x03);
+    let (id, body) = client.next().await.unwrap();
+    assert_eq!(id, 0x02);
+    let mut expected = NOTCH.to_be_bytes().to_vec();
+    write_string("notch", &mut expected);
+    expected.push(1);
+    for text in ["textures", "dGV4dHVyZQ=="] {
+        write_string(text, &mut expected);
+    }
+    expected.push(1);
+    write_string("c2lnbmF0dXJl", &mut expected);
+    assert_eq!(body[..expected.len()], expected);
+    assert_eq!(body.len(), expected.len() + 16, "identifiant de session");
+
+    client.send(0x03, &[]).await;
+    client.configure().await;
+    let login = client.until(play_cb::LOGIN).await;
+    assert!(login.ends_with(&[1, 0]), "comptes vérifiés, chat non signé");
+    client.until(play_cb::TAB_LIST).await;
+    let hash = expected_hash(&secret, &request.der);
+    assert_eq!(
+        accounts.seen(),
+        [format!(
+            "GET /session/minecraft/hasJoined?username=notch&serverId={hash} HTTP/1.1"
+        )]
+    );
+
+    drop(client);
+    server.stop.take().unwrap().send(()).unwrap();
+    timeout(STEP, &mut server.task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(player_files(&server.root), [NOTCH_FILE]);
+}
+
+#[tokio::test]
+async fn the_address_is_checked_only_on_demand() {
+    let accounts = Accounts::start(|_| reply(200, &notch("Notch"))).await;
+    let properties = accounts.properties("prevent-proxy-connections=true\n");
+    let server = Server::start("adresse", &properties).await;
+    let (mut client, request, secret) = Client::encrypted(server.addr, "Notch").await;
+    assert_eq!(client.finish_login().await, (NOTCH, "Notch".to_owned()));
+    let hash = expected_hash(&secret, &request.der);
+    assert_eq!(
+        accounts.seen(),
+        [format!(
+            "GET /session/minecraft/hasJoined?username=Notch&serverId={hash}&ip=127.0.0.1 HTTP/1.1"
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_doubtful_answer_never_lets_anyone_in() {
+    let bad_property = r#"{"id":"069a79f444e94726a5befca90e38aaf5","name":"Notch","properties":[{"name":"textures"}]}"#;
+    let huge = format!("{}{}", notch("Notch"), " ".repeat(1024 * 1024));
+    let good = notch("Notch");
+    let cases = [
+        (204, "", UNVERIFIED),
+        (400, good.as_str(), UNVERIFIED),
+        (403, good.as_str(), UNVERIFIED),
+        (404, good.as_str(), UNVERIFIED),
+        (429, "", UNVERIFIED),
+        (200, r#"{"name":"Notch"}"#, UNVERIFIED),
+        (200, r#"{"id":"zz","name":"Notch"}"#, UNVERIFIED),
+        (
+            200,
+            r#"{"id":"069a79f444e94726a5befca90e38aaf5"}"#,
+            UNVERIFIED,
+        ),
+        (200, &notch("Autre"), UNVERIFIED),
+        (201, good.as_str(), UNAVAILABLE),
+        (302, good.as_str(), UNAVAILABLE),
+        (500, good.as_str(), UNAVAILABLE),
+        (503, "", UNAVAILABLE),
+        (200, "", UNVERIFIED),
+        (200, "<html>", UNVERIFIED),
+        (200, "[]", UNVERIFIED),
+        (200, bad_property, UNAVAILABLE),
+        (200, huge.as_str(), UNAVAILABLE),
+    ]
+    .map(|(code, body, reason)| (code, body.to_owned(), reason));
+    let replies: Vec<_> = cases
+        .iter()
+        .map(|(code, body, _)| (*code, body.clone()))
+        .collect();
+    let turn = AtomicUsize::new(0);
+    let accounts = Accounts::start(move |_| {
+        let (code, body) = &replies[turn.fetch_add(1, Ordering::Relaxed)];
+        reply(*code, body)
+    })
+    .await;
+    let server = Server::start("doute", &accounts.properties("")).await;
+    for (case, (code, _, reason)) in cases.iter().enumerate() {
+        let (mut client, _, _) = Client::encrypted(server.addr, "Notch").await;
+        let refusal = client.refusal().await;
+        assert_eq!(refusal, translated(reason), "cas {case}, réponse {code}");
+    }
+    assert_eq!(accounts.seen().len(), cases.len(), "ni reprise ni renvoi");
+    server.is_unharmed().await;
+    assert!(player_files(&server.root).is_empty());
+    assert!(!server.root.join("usercache.json").exists());
+}
+
+#[tokio::test]
+async fn an_unreachable_session_server_is_a_refusal() {
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = closed.local_addr().unwrap();
+    drop(closed);
+    let accounts = Accounts::start(|_| reply(200, &notch("Notch"))).await;
+    let clear_behind_https = accounts.properties("").replace("http://", "https://");
+    for properties in [online(addr, ""), clear_behind_https] {
+        let server = Server::start("injoignable", &properties).await;
+        let (mut client, _, _) = Client::encrypted(server.addr, "Notch").await;
+        assert_eq!(client.refusal().await, translated(UNAVAILABLE));
+        server.is_unharmed().await;
+    }
+    assert!(accounts.seen().is_empty());
+}
+
+#[tokio::test]
+async fn a_slow_session_server_is_a_refusal() {
+    let accounts = Accounts::start(|line| {
+        let mut late = reply(200, &notch("Notch"));
+        if line.contains("username=Notch&") {
+            late.delay = Duration::from_secs(25);
+        } else {
+            late.text.truncate(late.text.len() - 1);
+        }
+        late
+    })
+    .await;
+    let server = Server::start("lenteur", &accounts.properties("")).await;
+    let refused = async |name: &str| {
+        let started = Instant::now();
+        let (mut client, _, _) = Client::encrypted(server.addr, name).await;
+        assert_eq!(client.refusal().await, translated(UNAVAILABLE), "{name}");
+        assert!(started.elapsed() < Duration::from_secs(20), "{name}");
+    };
+    tokio::join!(refused("Notch"), refused("notch"));
+    server.is_unharmed().await;
+}
+
+#[tokio::test]
+async fn a_client_that_does_not_wait_for_the_check_is_dropped() {
+    let accounts = Accounts::start(|_| Reply {
+        delay: Duration::from_secs(3),
+        ..reply(200, &notch("Notch"))
+    })
+    .await;
+    let server = Server::start("impatient", &accounts.properties("")).await;
+    let secret = random_secret();
+
+    let (mut twice, request) = Client::hello(server.addr, "Notch").await;
+    let answer = request.answer(&secret);
+    twice.send_plain(&answer).await;
+    twice.start_encryption(secret);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    twice.send_plain(&answer).await;
+    assert!(twice.is_closed().await, "clé répétée pendant l'appel");
+
+    let (gone, _, _) = Client::encrypted(server.addr, "Notch").await;
+    drop(gone);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    server.is_unharmed().await;
+    assert!(player_files(&server.root).is_empty());
+}
+
+#[tokio::test]
+async fn signed_skins_reach_every_player() {
+    let accounts = Accounts::start(|line| {
+        if line.contains("username=Alice&") {
+            reply(200, &account(0xa11ce, "Alice", "cGVhdS1h", "c2lnbi1h"))
+        } else {
+            reply(200, &account(0xb0b, "Bob", "cGVhdS1i", "c2lnbi1i"))
+        }
+    })
+    .await;
+    let server = Server::start("apparences", &accounts.properties("")).await;
+    let mut alice = Client::enter(server.addr, "Alice").await;
+    let (mut bob, _, _) = Client::encrypted(server.addr, "Bob").await;
+    assert_eq!(bob.finish_login().await, (0xb0b, "Bob".to_owned()));
+    bob.configure().await;
+
+    let listing = bob.until(play_cb::PLAYER_INFO_UPDATE).await;
+    for text in ["cGVhdS1h", "c2lnbi1h", "cGVhdS1i", "c2lnbi1i"] {
+        assert!(contains(&listing, text), "{text} chez Bob");
+    }
+    loop {
+        let update = alice.until(play_cb::PLAYER_INFO_UPDATE).await;
+        if contains(&update, "Bob") {
+            assert!(contains(&update, "cGVhdS1i") && contains(&update, "c2lnbi1i"));
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn lists_follow_the_verified_identifier() {
+    let accounts = Accounts::start(|line| {
+        let name = line.split(['=', '&']).nth(1).unwrap();
+        let uuid = match name {
+            "Admis" => 0xa,
+            "Banni" => 0xb,
+            _ => 0xc,
+        };
+        reply(200, &account(uuid, name, "", ""))
+    })
+    .await;
+    let root = new_root("listes");
+    let listed = [
+        (0xa, "AncienNom"),
+        (0xb, "Banni"),
+        (offline_uuid("Usurpateur"), "Usurpateur"),
+    ]
+    .map(|(uuid, name)| format!(r#"{{"uuid":"{}","name":"{name}"}}"#, dashed(uuid)));
+    std::fs::write(
+        root.join("whitelist.json"),
+        format!("[{}]", listed.join(",")),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("banned-players.json"),
+        format!(
+            r#"[{{"uuid":"{}","name":"AutreNom","created":"2026-01-01 00:00:00 +0000","source":"Server","expires":"forever","reason":"non"}}]"#,
+            dashed(0xb)
+        ),
+    )
+    .unwrap();
+    let properties = accounts
+        .properties("")
+        .replace("white-list=false", "white-list=true");
+    let server = Server::start_in(root, &properties, KeepAliveConfig::default(), None).await;
+
+    let (mut client, _, _) = Client::encrypted(server.addr, "Admis").await;
+    assert_eq!(client.finish_login().await, (0xa, "Admis".to_owned()));
+    let (mut client, _, _) = Client::encrypted(server.addr, "Banni").await;
+    let refusal = client.refusal().await;
+    assert!(
+        refusal.contains("multiplayer.disconnect.banned"),
+        "{refusal}"
+    );
+    let (mut client, _, _) = Client::encrypted(server.addr, "Usurpateur").await;
+    assert_eq!(
+        client.refusal().await,
+        translated("multiplayer.disconnect.not_whitelisted"),
+        "un UUID hors ligne ne donne aucun droit"
+    );
+}
+
+#[tokio::test]
+async fn unknown_players_are_named_by_the_profile_service() {
+    let accounts = Accounts::start(|line| match line.split('/').nth(4) {
+        Some("jeb_ HTTP") => reply(
+            200,
+            r#"{"id":"853c80ef3c3749fdaa49938b674adae6","name":"Jeb_"}"#,
+        ),
+        Some("Panne HTTP") => reply(500, &notch("Panne")),
+        Some("Autre HTTP") => reply(200, &notch("Notch")),
+        Some("Personne HTTP") => reply(404, ""),
+        _ => reply(200, &notch("Notch")),
+    })
+    .await;
+    let root = new_root("profils");
+    std::fs::write(
+        root.join("ops.json"),
+        r#"[{"uuid":"069a79f4-44e9-4726-a5be-fca90e38aaf5","name":"Notch","level":4,"bypassesPlayerLimit":false}]"#,
+    )
+    .unwrap();
+    let list = root.join("whitelist.json");
+    let server = Server::start_in(
+        root,
+        &accounts.properties(""),
+        KeepAliveConfig::default(),
+        None,
+    )
+    .await;
+    let mut chief = Client::enter(server.addr, "Notch").await;
+    let mut say = async |command: &str, wanted: &str| {
+        chief.command(command).await;
+        loop {
+            let line = chief.until(play_cb::SYSTEM_CHAT).await;
+            if contains(&line, wanted) {
+                break;
+            }
+        }
+    };
+    for name in ["Panne", "Autre", "Personne"] {
+        say(&format!("whitelist add {name}"), "argument.player.unknown").await;
+    }
+    assert!(!std::fs::read_to_string(&list).is_ok_and(|text| text.contains("name")));
+    say("whitelist add jeb_", "commands.whitelist.add.success").await;
+    let text = std::fs::read_to_string(&list).unwrap();
+    assert!(
+        text.contains("853c80ef-3c37-49fd-aa49-938b674adae6") && text.contains("\"Jeb_\""),
+        "{text}"
+    );
+    let asked: Vec<_> = accounts.seen().split_off(1);
+    assert_eq!(
+        asked,
+        ["Panne", "Autre", "Personne", "jeb_"]
+            .map(|name| format!("GET /users/profiles/minecraft/{name} HTTP/1.1"))
+    );
+}
+
+#[tokio::test]
+async fn an_offline_server_asks_nobody() {
+    let accounts = Accounts::start(|_| reply(200, &notch("Notch"))).await;
+    let root = new_root("muet");
+    let properties = accounts
+        .properties("verdigris-encrypt-offline=true\n")
+        .replace("online-mode=true", "online-mode=false");
+    let list = root.join("whitelist.json");
+    let uuid = dashed(offline_uuid("Notch"));
+    std::fs::write(
+        root.join("ops.json"),
+        format!(r#"[{{"uuid":"{uuid}","name":"Notch","level":4,"bypassesPlayerLimit":false}}]"#),
+    )
+    .unwrap();
+    let server = Server::start_in(root, &properties, KeepAliveConfig::default(), None).await;
+    let mut chief = Client::enter(server.addr, "Notch").await;
+    chief.command("whitelist add jeb_").await;
+    loop {
+        let line = chief.until(play_cb::SYSTEM_CHAT).await;
+        if contains(&line, "commands.whitelist.add.success") {
+            break;
+        }
+    }
+    assert!(std::fs::read_to_string(&list).unwrap().contains("jeb_"));
+    assert!(accounts.seen().is_empty());
+}
+
+#[derive(Clone, Default)]
+struct Journal(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Journal {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn no_secret_reaches_the_most_verbose_journal() {
+    let journal = Journal::default();
+    let writer = journal.clone();
+    tracing_subscriber::fmt()
+        .with_env_filter(log_filter(Some("trace")))
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .init();
+    let accounts = Accounts::start(|line| {
+        if line.contains("username=Notch&") {
+            reply(200, &notch("Notch"))
+        } else {
+            reply(500, "")
+        }
+    })
+    .await;
+    let server = Server::start("journal", &accounts.properties("")).await;
+    let (mut accepted, request, secret) = Client::encrypted(server.addr, "Notch").await;
+    accepted.finish_login().await;
+    let (mut refused, other_request, other_secret) = Client::encrypted(server.addr, "Refus").await;
+    refused.refusal().await;
+
+    let text = String::from_utf8_lossy(&journal.0.lock().unwrap()).into_owned();
+    assert!(text.contains("compte vérifié"), "journal en service");
+    assert!(text.contains("vérification impossible"));
+    assert!(!text.contains("hasJoined"));
+    for (request, secret) in [(request, secret), (other_request, other_secret)] {
+        assert!(!text.contains(&expected_hash(&secret, &request.der)));
+        for hidden in [&secret[..], &request.challenge] {
+            let hex: String = hidden.iter().map(|byte| format!("{byte:02x}")).collect();
+            assert!(!text.to_lowercase().contains(&hex));
+            assert!(!text.contains(format!("{hidden:?}").trim_matches(['[', ']'])));
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_unusable_session_address_prevents_the_start() {
+    for url in [
+        "exemple.test",
+        "ftp://exemple.test",
+        "https://a:b@exemple.test",
+    ] {
+        let properties = format!("online-mode=true\nsession-server-url={url}\n");
+        let mut server = Server::start("url", &properties).await;
+        let ended = timeout(STEP, &mut server.task).await.unwrap().unwrap();
+        assert!(ended.is_err(), "{url}");
+    }
 }

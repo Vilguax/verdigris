@@ -1,4 +1,5 @@
 mod access;
+mod accounts;
 mod admin;
 mod buckets;
 mod chest_loot;
@@ -87,7 +88,7 @@ pub use playerdata::{
 };
 pub use registry::PlayerRegistry;
 use registry::{
-    ControlMsg, Departure, EntitySpawn, GamemodeDecision, ObserverActions, Outbound,
+    Arrival, ControlMsg, Departure, EntitySpawn, GamemodeDecision, ObserverActions, Outbound,
     OutboundSender, PlayerHandle, allocate_entity_id,
 };
 pub use server_config::{OPS_FILE, PROPERTIES_FILE, Secret, ServerConfig, WHITELIST_FILE};
@@ -210,6 +211,7 @@ const GEN_METRICS_INTERVAL: Duration = Duration::from_secs(30);
 const READ_CHUNK: usize = 4096;
 const ABILITY_FLYING: u8 = 0x02;
 const DISCONNECT_INVALID_PLAYER_DATA: &str = "multiplayer.disconnect.invalid_player_data";
+const QUIET_TARGETS: [&str; 3] = ["ureq", "ureq_proto", "rustls"];
 const CLOSE_BUDGET: Duration = Duration::from_secs(1);
 const DRAIN_LIMIT: usize = 64 * 1024;
 
@@ -618,8 +620,15 @@ pub fn build_env_filter(value: Option<&str>) -> EnvFilter {
     }
 }
 
+pub fn log_filter(value: Option<&str>) -> EnvFilter {
+    QUIET_TARGETS
+        .iter()
+        .filter_map(|target| format!("{target}=warn").parse().ok())
+        .fold(build_env_filter(value), EnvFilter::add_directive)
+}
+
 pub fn init_logging() {
-    let filter = build_env_filter(std::env::var("VERDIGRIS_LOG").ok().as_deref());
+    let filter = log_filter(std::env::var("VERDIGRIS_LOG").ok().as_deref());
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }
 
@@ -664,7 +673,8 @@ where
     compression::configure(config.network_compression_threshold);
     let access = AccessLists::load(&config.root)
         .with_white_list(config.white_list)
-        .with_enforcement(config.enforce_whitelist);
+        .with_enforcement(config.enforce_whitelist)
+        .with_verified_accounts(config.online_mode);
     server_config::announce_whitelist(&config, access.listed_count(), access.op_count());
 
     let requested = LevelConfig {
@@ -1205,6 +1215,7 @@ async fn welcome(
     };
     let mut joining = PlayerState::with_mode(name, registry.default_gamemode());
     joining.uuid = uuid;
+    joining.properties = Arc::clone(&identity.properties);
     joining.seat = Some(seat);
     if let Err(err) = persistence::open(registry.player_store(), uuid, &mut joining).await {
         error!(player = name, erreur = %err, "fichier joueur inaccessible, entrée refusée");
@@ -1221,7 +1232,7 @@ async fn welcome(
     *framing = Framing::Compressed(threshold);
     info!(threshold, "compression activée");
     let session_id = random_session_id();
-    let payload = login_success_payload(uuid, name, session_id);
+    let payload = login_success_payload(uuid, name, &identity.properties, session_id);
     match write_packet(stream, framing, state, LOGIN_SUCCESS_ID, &payload).await {
         Ok(()) => {
             registry.remember(uuid, name);
@@ -1588,6 +1599,7 @@ async fn enter_play(
                 PLAY_SIMULATION_DISTANCE,
                 registry.max_players(),
                 &info,
+                registry.login.is_online(),
             )
         }
         Err(err) => {
@@ -1769,15 +1781,16 @@ async fn enter_play(
     let (tx, rx) = unbounded_channel::<Outbound>();
     let seat = player.seat.take();
     let register = || {
-        registry.register(
+        registry.welcome(Arrival {
             uuid,
             entity_id,
-            (spawn[0], spawn[1], spawn[2]),
-            player.name.clone(),
-            player.mode.game_type(),
-            0,
-            tx,
-        )
+            spawn: (spawn[0], spawn[1], spawn[2]),
+            name: player.name.clone(),
+            properties: Arc::clone(&player.properties),
+            game_mode: player.mode.game_type(),
+            latency_ms: 0,
+            sender: tx,
+        })
     };
     let entry = match login_control::refusal(registry, uuid, &player.name, peer.ip()) {
         Some(reason) => Err(reason),
@@ -1817,6 +1830,7 @@ async fn enter_play(
         game_mode: player.mode.game_type(),
         latency_ms: 0,
         listed: true,
+        properties: Arc::clone(&player.properties),
     };
 
     let mut everyone = snapshot.existing;

@@ -44,6 +44,7 @@ pub mod play;
 pub mod playerlist;
 pub mod portal_tables;
 pub mod primitives;
+pub mod profile;
 pub mod recipe_display;
 pub mod recipes;
 pub mod static_registries;
@@ -208,6 +209,7 @@ pub use primitives::{
     read_string, read_u16, write_f32, write_f64, write_i16, write_i32, write_i64, write_string,
     write_u16,
 };
+pub use profile::{MAX_PROFILE_PROPERTIES, ProfileProperty, write_profile_properties};
 pub use recipes::{Ingredient, Recipe, RecipeBook, RecipeKind, RecipeResult, recipe_book};
 pub use static_registries::{
     BLOCK_ENTITY_TYPE_REGISTRY, ENTITY_TYPE_REGISTRY, MENU_REGISTRY, SOUND_EVENT_REGISTRY,

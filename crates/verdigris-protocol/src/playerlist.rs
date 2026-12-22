@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use crate::MAX_USERNAME_LEN;
 use crate::clientbound::{EncodeError, text_component_nbt};
 use crate::primitives::write_string;
+use crate::profile::{ProfileProperty, write_profile_properties};
 use crate::varint::write_var_int;
 
 pub const ACTION_ADD_PLAYER: u8 = 0x01;
@@ -28,6 +31,7 @@ pub struct ListedPlayer {
     pub game_mode: i32,
     pub latency_ms: i32,
     pub listed: bool,
+    pub properties: Arc<[ProfileProperty]>,
 }
 
 fn write_uuid(uuid: u128, out: &mut Vec<u8>) {
@@ -51,7 +55,7 @@ pub fn player_info_update_init_payload(players: &[ListedPlayer]) -> Result<Vec<u
     for player in players {
         write_uuid(player.uuid, &mut payload);
         write_string(&player.name, &mut payload);
-        write_var_int(0, &mut payload);
+        write_profile_properties(&player.properties, &mut payload);
         write_bool(false, &mut payload);
         write_var_int(player.game_mode, &mut payload);
         write_bool(player.listed, &mut payload);
@@ -119,6 +123,7 @@ mod tests {
             game_mode: 1,
             latency_ms: 0,
             listed: true,
+            properties: Arc::default(),
         }];
         let payload = player_info_update_init_payload(&players).unwrap();
 
@@ -140,6 +145,7 @@ mod tests {
             game_mode: 0,
             latency_ms: 0,
             listed: true,
+            properties: Arc::default(),
         }];
         assert_eq!(
             player_info_update_init_payload(&players),

@@ -20,7 +20,7 @@ Un client 26.3 vanilla :
 - met à jour son inventaire en créatif via `set_creative_mode_slot` pour les cases menu 9 à 44 ;
 - voit la liste des joueurs (touche Tab) : à l'entrée, chaque joueur reçoit une mise à jour unique contenant tous les joueurs présents, et les joueurs déjà connectés reçoivent l'ajout du nouveau ; à chaque départ (propre ou interrompu), les joueurs restants reçoivent la suppression du partant. L'en-tête affiche le MOTD, le pied `joueurs_en_ligne/maximum`. La latence mesurée par le keep alive est diffusée à tous toutes les 30 secondes, et un changement de mode de jeu est diffusé immédiatement avec l'action correspondante seule.
 
-Hors périmètre pour le choix de bloc : le booléen `include_data` et les entités de bloc (lus puis ignorés), `pick_item_from_entity`, l'inventaire de survie côté serveur, l'armure et la main secondaire, les menus et conteneurs. Plus largement : le mode online (chiffrement et authentification), les entités et les plugins ne sont pas implémentés.
+Hors périmètre pour le choix de bloc : le booléen `include_data` et les entités de bloc (lus puis ignorés), `pick_item_from_entity`, l'inventaire de survie côté serveur, l'armure et la main secondaire, les menus et conteneurs. Plus largement : le chat signé, les entités et les plugins ne sont pas implémentés.
 
 Hors périmètre de la liste Tab : les entités des autres joueurs dans le monde, les skins et propriétés signées, le chat et son initialisation, le nom d'affichage personnalisé.
 
@@ -61,18 +61,21 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 | `op-permission-level` | `4` | Niveau donné aux opérateurs |
 | `network-compression-threshold` | `256` | Seuil de compression ; une valeur négative la désactive de fait |
 | `enable-rcon`, `rcon.port`, `rcon.password`, `broadcast-rcon-to-ops` | `false`, `25575`, vide, `true` | Administration à distance |
-| `online-mode`, `verdigris-encrypt-offline` | `true`, `false` | Chiffrement de la connexion |
-| `prevent-proxy-connections`, `session-server-url`, `profile-server-url`, `enforce-secure-profile` | | Lues et journalisées, sans effet pour l'instant |
+| `online-mode` | `true` | Connexion chiffrée et compte de chaque joueur vérifié |
+| `verdigris-encrypt-offline` | `false` | Chiffre aussi les connexions hors ligne, sans rien vérifier |
+| `prevent-proxy-connections` | `false` | Fait aussi vérifier l'adresse du joueur |
+| `session-server-url`, `profile-server-url` | services officiels | Serveurs qui vérifient les comptes et donnent l'UUID d'un nom |
+| `enforce-secure-profile` | `true` | Lue et journalisée, sans effet pour l'instant : le chat n'est pas signé |
 
-`online-mode=true` chiffre la connexion mais refuse encore tous les joueurs : la vérification des comptes n'est pas branchée. `online-mode=false` ne vérifie aucune identité : n'ouvrez pas le serveur sur Internet dans cet état. `verdigris-encrypt-offline=true` chiffre aussi les connexions hors ligne.
+Avec `online-mode=true`, un joueur dont le compte ne peut pas être vérifié est refusé, y compris quand le serveur de sessions est en panne. `online-mode=false` ne vérifie aucune identité : n'ouvrez pas le serveur sur Internet dans cet état. Qui contrôle `session-server-url` décide de l'identité des joueurs : gardez une adresse `https` de confiance. Passer un serveur de `false` à `true` change l'UUID de chaque joueur, voir `crates/verdigris-server/NOTES.md`.
 
 Les variables d'environnement `VERDIGRIS_GAMEMODE`, `VERDIGRIS_DIFFICULTY`, `VERDIGRIS_WORLD`, `VERDIGRIS_SEED` et `VERDIGRIS_GENERATOR` priment sur `gamemode`, `difficulty`, `level-name`, `level-seed` et `level-type`. `VERDIGRIS_OPS` (pseudos séparés par des virgules) et `VERDIGRIS_DEFAULT_PERMISSION` (niveau des autres joueurs, `0` par défaut) n'ont pas d'équivalent dans le fichier.
 
 Les opérateurs durables sont dans `ops.json`, au format vanilla : un joueur prend le `level` de son entrée (0 à 4), sinon `op-permission-level` s'il est dans `VERDIGRIS_OPS`, sinon le niveau par défaut. Une modification à la main est prise en compte au redémarrage (`/whitelist reload` relit `whitelist.json` sans redémarrer). `usercache.json` retient un mois les pseudos déjà venus et leur UUID.
 
-Avant d'entrer, un joueur passe les contrôles de vanilla dans le même ordre : `banned-players.json`, liste blanche (`whitelist.json`, opérateurs exemptés), `banned-ips.json`, puis `max-players` (exempté si son entrée d'opérateur porte `bypassesPlayerLimit`). Un pseudo déjà connecté est remplacé par la nouvelle connexion, qui reprend sa position. Le serveur ne vérifiant pas encore les comptes, ces listes protègent un pseudo, pas une identité.
+Avant d'entrer, un joueur passe les contrôles de vanilla dans le même ordre : `banned-players.json`, liste blanche (`whitelist.json`, opérateurs exemptés), `banned-ips.json`, puis `max-players` (exempté si son entrée d'opérateur porte `bypassesPlayerLimit`). Un pseudo déjà connecté est remplacé par la nouvelle connexion, qui reprend sa position. En mode en ligne ces listes suivent l'UUID vérifié ; avec `online-mode=false` elles protègent un pseudo, pas une identité.
 
-Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla : `/op`, `/deop`, `/ban`, `/ban-ip`, `/pardon`, `/pardon-ip`, `/banlist` et `/whitelist on|off|list|reload|add|remove`. Chaque changement est écrit aussitôt, y compris `white-list` dans `server.properties`, et annoncé aux autres opérateurs connectés. Un joueur jamais venu est accepté : son UUID hors ligne est calculé depuis le nom tel que tapé, donc avec ses majuscules.
+Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla : `/op`, `/deop`, `/ban`, `/ban-ip`, `/pardon`, `/pardon-ip`, `/banlist` et `/whitelist on|off|list|reload|add|remove`. Chaque changement est écrit aussitôt, y compris `white-list` dans `server.properties`, et annoncé aux autres opérateurs connectés. Un joueur jamais venu est accepté : son UUID vient du service de profils en mode en ligne, sinon il est calculé depuis le nom tel que tapé, donc avec ses majuscules.
 
 `/kick <joueur> [raison]` demande aussi le niveau 3. Au niveau 4 : `/save-all` écrit tout de suite les chunks modifiés et les joueurs connectés, `/save-off` suspend l'écriture périodique des chunks jusqu'à `/save-on` (les joueurs restent sauvegardés, comme en vanilla, et l'arrêt écrit toujours tout), `/stop` prévient les joueurs, sauvegarde et termine le processus avec le code 0.
 
@@ -113,7 +116,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 
 - Écriture à la déconnexion quelle qu'en soit la cause, toutes les 30 secondes et à l'arrêt propre. La version précédente devient `<uuid>.dat_old`.
 - Un fichier illisible est renommé en `<uuid>.dat.rejete` et `<uuid>.dat_old` prend le relais. Si le disque refuse l'accès, le joueur est refusé plutôt que d'écraser son fichier.
-- L'UUID est celui du mode hors ligne : passer un jour en `online-mode=true` donnera d'autres fichiers, comme en vanilla.
+- L'UUID est celui du compte en mode en ligne, et dérivé du pseudo sinon : changer `online-mode` donne d'autres fichiers, comme en vanilla.
 
 ## Structure
 
@@ -240,7 +243,7 @@ Le mode d'aquifère est explicite à la construction : `WorldGenerator::new(seed
 
 ## Mesure de charge
 
-Le binaire `verdigris-bots` ouvre un grand nombre de faux clients Java 26.3 (protocole 777) pour mesurer la tenue en charge d'un serveur. Chaque bot se connecte en **mode hors ligne** (UUID dérivé du pseudo, compression zlib), traverse login puis configuration, entre en jeu, répond aux keep-alive, ping et téléportations, accuse réception des lots de chunks et émet un tick toutes les 50 ms. Les données de chunks reçues sont comptées puis **jetées** : rien n'est conservé en mémoire.
+Le binaire `verdigris-bots` ouvre un grand nombre de faux clients Java 26.3 (protocole 777) pour mesurer la tenue en charge d'un serveur. Chaque bot se connecte en **mode hors ligne** (UUID dérivé du pseudo, compression zlib), donc à un serveur en `online-mode=false`, Verdigris compris ; il traverse login puis configuration, entre en jeu, répond aux keep-alive, ping et téléportations, accuse réception des lots de chunks et émet un tick toutes les 50 ms. Les données de chunks reçues sont comptées puis **jetées** : rien n'est conservé en mémoire.
 
 Le générateur ne dépend d'aucune particularité de Verdigris : il n'utilise que les identifiants et formats de la 26.3, et fonctionne donc aussi contre un serveur **vanilla** ou **Paper** 26.3 configuré en mode hors ligne (`online-mode=false`). Le mode hors ligne des deux côtés est la condition d'une comparaison équitable.
 

@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
-use tracing::{error, info};
-use verdigris_protocol::{Arg, Component, MAX_PERMISSION_LEVEL};
+use tracing::{error, info, warn};
+use verdigris_protocol::{Arg, Component, MAX_PERMISSION_LEVEL, offline_uuid};
 
 use crate::dates::Date;
 use crate::listfile::{Layout, ListEntry, ListFile, read_text, read_uuid, uuid_value};
@@ -38,6 +38,10 @@ fn read_profile(object: &Map<String, Value>) -> Option<Profile> {
 impl Profile {
     fn is_named(&self, name: &str) -> bool {
         self.name.eq_ignore_ascii_case(name)
+    }
+
+    fn is_offline(&self) -> bool {
+        self.uuid == offline_uuid(&self.name)
     }
 
     fn fields(&self) -> Vec<(&'static str, Value)> {
@@ -248,6 +252,10 @@ impl ListEntry for CachedUser {
     }
 }
 
+fn offline_count<'a>(profiles: impl Iterator<Item = &'a Profile>) -> usize {
+    profiles.filter(|profile| profile.is_offline()).count()
+}
+
 struct Lists {
     ops: ListFile<OpEntry>,
     listed: ListFile<Profile>,
@@ -262,6 +270,7 @@ pub struct AccessLists {
     users_queued: AtomicBool,
     white_list: AtomicBool,
     enforced: bool,
+    verified: bool,
     root: PathBuf,
 }
 
@@ -287,6 +296,7 @@ impl AccessLists {
             users_queued: AtomicBool::new(false),
             white_list: AtomicBool::new(true),
             enforced: false,
+            verified: false,
             root: root.to_owned(),
         }
     }
@@ -299,6 +309,43 @@ impl AccessLists {
     pub fn with_enforcement(mut self, enforced: bool) -> Self {
         self.enforced = enforced;
         self
+    }
+
+    pub fn with_verified_accounts(mut self, verified: bool) -> Self {
+        self.verified = verified;
+        if verified {
+            let lists = self.lists.lock().unwrap();
+            let bans = lists.bans.live().map(|ban| &ban.profile);
+            for (fichier, entrees) in [
+                (
+                    OPS_FILE,
+                    offline_count(lists.ops.live().map(|op| &op.profile)),
+                ),
+                (WHITELIST_FILE, offline_count(lists.listed.live())),
+                (BANNED_PLAYERS_FILE, offline_count(bans)),
+            ] {
+                if entrees > 0 {
+                    warn!(
+                        fichier,
+                        entrees,
+                        "entrées à UUID hors ligne: sans effet en mode en ligne, à refaire par commande"
+                    );
+                }
+            }
+        }
+        self
+    }
+
+    fn named<'a>(
+        &self,
+        profiles: impl Iterator<Item = &'a Profile>,
+        name: &str,
+    ) -> Option<Profile> {
+        let mut found: Vec<&Profile> = profiles.filter(|entry| entry.is_named(name)).collect();
+        if self.verified {
+            found.sort_by_key(|entry| entry.is_offline());
+        }
+        found.first().map(|&profile| profile.clone())
     }
 
     pub(crate) fn enforced(&self) -> bool {
@@ -345,25 +392,25 @@ impl AccessLists {
 
     pub(crate) fn cached(&self, name: &str) -> Option<Profile> {
         let lists = self.lists.lock().unwrap();
-        let user = lists.users.find(|user| user.profile.is_named(name))?;
+        let user = lists.users.find(|user| {
+            user.profile.is_named(name) && !(self.verified && user.profile.is_offline())
+        })?;
         Some(user.profile.clone())
     }
 
     pub(crate) fn op_named(&self, name: &str) -> Option<Profile> {
         let lists = self.lists.lock().unwrap();
-        let op = lists.ops.find(|op| op.profile.is_named(name))?;
-        Some(op.profile.clone())
+        self.named(lists.ops.live().map(|op| &op.profile), name)
     }
 
     pub(crate) fn ban_named(&self, name: &str) -> Option<Profile> {
         let lists = self.lists.lock().unwrap();
-        let ban = lists.bans.find(|ban| ban.profile.is_named(name))?;
-        Some(ban.profile.clone())
+        self.named(lists.bans.live().map(|ban| &ban.profile), name)
     }
 
     pub(crate) fn listed_named(&self, name: &str) -> Option<Profile> {
         let lists = self.lists.lock().unwrap();
-        lists.listed.find(|listed| listed.is_named(name)).cloned()
+        self.named(lists.listed.live(), name)
     }
 
     pub(crate) fn listed_names(&self) -> Vec<String> {
@@ -572,6 +619,54 @@ mod tests {
         assert!(lists.remove_op(TESTEUR));
         assert!(!lists.remove_op(TESTEUR));
         assert_eq!(root.read(OPS_FILE), "[]");
+    }
+
+    #[test]
+    fn verified_accounts_come_before_offline_entries() {
+        let root = Root::new();
+        let lists = AccessLists::load(&root.0);
+        let offline = offline_uuid("Testeur");
+        for uuid in [offline, 7] {
+            lists.add_op(uuid, "Testeur", 4);
+            lists.list(op(uuid, "Testeur").profile);
+            lists.ban(Ban {
+                profile: op(uuid, "Testeur").profile,
+                details: BanDetails::new("Server", None),
+            });
+        }
+        let named = |lists: &AccessLists| {
+            [
+                lists.op_named("testeur"),
+                lists.listed_named("testeur"),
+                lists.ban_named("testeur"),
+            ]
+            .map(|found| found.unwrap().uuid)
+        };
+        let lists = lists.with_verified_accounts(true);
+        assert_eq!(named(&lists), [7; 3]);
+        lists.remove_op(7);
+        assert_eq!(lists.op_named("Testeur").unwrap().uuid, offline);
+    }
+
+    #[test]
+    fn an_offline_cache_entry_does_not_answer_for_a_verified_account() {
+        let root = Root::new();
+        let cache = |uuid| {
+            format!(
+                "[{{\"uuid\": \"{}\", \"name\": \"Testeur\", \"expiresOn\": \
+                 \"2999-01-01 00:00:00 +0000\"}}]",
+                uuid_value(uuid).as_str().unwrap()
+            )
+        };
+        let found = |verified| {
+            let lists = AccessLists::load(&root.0).with_verified_accounts(verified);
+            lists.cached("testeur").map(|profile| profile.uuid)
+        };
+        let offline = offline_uuid("Testeur");
+        root.write(USERCACHE_FILE, &cache(offline));
+        assert_eq!((found(false), found(true)), (Some(offline), None));
+        root.write(USERCACHE_FILE, &cache(7));
+        assert_eq!((found(false), found(true)), (Some(7), Some(7)));
     }
 
     #[test]

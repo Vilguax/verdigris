@@ -207,6 +207,7 @@ pub fn login_play_payload(
         simulation_distance,
         max_players,
         &spawn_info,
+        false,
     ))
 }
 
@@ -216,6 +217,7 @@ pub fn login_payload(
     simulation_distance: i32,
     max_players: i32,
     spawn_info: &SpawnInfo,
+    online_mode: bool,
 ) -> Vec<u8> {
     let mut payload = Vec::new();
     write_i32(player_id, &mut payload);
@@ -233,7 +235,7 @@ pub fn login_payload(
 
     spawn_info.write(&mut payload);
 
-    write_bool(false, &mut payload);
+    write_bool(online_mode, &mut payload);
     write_bool(false, &mut payload);
 
     payload

@@ -5,15 +5,18 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use tokio::time::Instant;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use verdigris_protocol::crypt::{
-    CHALLENGE_LEN, ServerKey, SharedSecret, encryption_request_payload, random_challenge,
+    CHALLENGE_LEN, ServerKey, encryption_request_payload, random_challenge,
 };
 use verdigris_protocol::{
-    Component, ProtocolError, Serverbound, State, decode_serverbound, offline_uuid, read_var_int,
+    Component, ProfileProperty, ProtocolError, Serverbound, State, decode_serverbound,
+    offline_uuid, read_var_int,
 };
 
+use crate::accounts::{Accounts, Doubt};
 use crate::player::PlayerState;
+use crate::playerdata::dashed_uuid;
 use crate::server_config::ServerConfig;
 use crate::transport::ClientStream;
 use crate::{Framing, Next, refuse, write_packet};
@@ -24,11 +27,13 @@ const ENCRYPTION_REQUEST_ID: i32 = 0x01;
 const MAX_LOGIN_FRAME: i32 = 2048;
 const PARALLEL_CHECKS: usize = 32;
 const DISCONNECT_UNVERIFIED: &str = "multiplayer.disconnect.unverified_username";
+const DISCONNECT_UNAVAILABLE: &str = "multiplayer.disconnect.authservers_down";
 const DISCONNECT_SLOW_LOGIN: &str = "multiplayer.disconnect.slow_login";
 
 pub(crate) struct Identity {
     pub(crate) uuid: u128,
     pub(crate) name: String,
+    pub(crate) properties: Arc<[ProfileProperty]>,
 }
 
 impl Identity {
@@ -36,6 +41,7 @@ impl Identity {
         Identity {
             uuid: offline_uuid(&name),
             name,
+            properties: Arc::default(),
         }
     }
 }
@@ -43,7 +49,7 @@ impl Identity {
 enum LoginMode {
     Plain,
     Encrypted(Arc<ServerKey>),
-    Online(Arc<ServerKey>),
+    Online(Arc<ServerKey>, Arc<Accounts>),
 }
 
 pub(crate) struct LoginPolicy {
@@ -69,7 +75,7 @@ impl LoginPolicy {
 
     pub(crate) fn from_config(config: &ServerConfig) -> io::Result<Self> {
         let mode = if config.online_mode {
-            LoginMode::Online(fresh_key()?)
+            LoginMode::Online(fresh_key()?, Arc::new(Accounts::from_config(config)?))
         } else if config.encrypt_offline {
             LoginMode::Encrypted(fresh_key()?)
         } else {
@@ -82,10 +88,21 @@ impl LoginPolicy {
         Instant::now() + self.budget
     }
 
+    pub(crate) fn is_online(&self) -> bool {
+        self.accounts().is_some()
+    }
+
+    pub(crate) fn accounts(&self) -> Option<&Arc<Accounts>> {
+        match &self.mode {
+            LoginMode::Online(_, accounts) => Some(accounts),
+            LoginMode::Plain | LoginMode::Encrypted(_) => None,
+        }
+    }
+
     fn key(&self) -> Option<&Arc<ServerKey>> {
         match &self.mode {
             LoginMode::Plain => None,
-            LoginMode::Encrypted(key) | LoginMode::Online(key) => Some(key),
+            LoginMode::Encrypted(key) | LoginMode::Online(key, _) => Some(key),
         }
     }
 }
@@ -148,8 +165,7 @@ pub(crate) async fn identify(
         error!(erreur = %err, "générateur aléatoire du système indisponible, entrée refusée");
         Next::Close(PROTOCOL_ERROR)
     })?;
-    let authenticate = matches!(policy.mode, LoginMode::Online(_));
-    let request = encryption_request_payload(key.public_der(), &challenge, authenticate);
+    let request = encryption_request_payload(key.public_der(), &challenge, policy.is_online());
     write_packet(
         stream,
         framing,
@@ -191,7 +207,9 @@ pub(crate) async fn receive_key(
     match &policy.mode {
         LoginMode::Plain => Err(REJECTED),
         LoginMode::Encrypted(_) => Ok(Identity::offline(name)),
-        LoginMode::Online(key) => verify(key, &secret, &name).await,
+        LoginMode::Online(key, accounts) => {
+            verify(stream, policy, accounts, key.server_hash(&secret), name).await
+        }
     }
 }
 
@@ -209,7 +227,52 @@ async fn checked<T: Send + 'static>(
     .ok()
 }
 
-async fn verify(_key: &ServerKey, _secret: &SharedSecret, name: &str) -> Result<Identity, Next> {
-    info!(player = name, "aucun serveur de sessions, entrée refusée");
-    Err(refuse(Component::translate(DISCONNECT_UNVERIFIED)))
+async fn verify(
+    stream: &mut ClientStream,
+    policy: &LoginPolicy,
+    accounts: &Arc<Accounts>,
+    server_hash: String,
+    name: String,
+) -> Result<Identity, Next> {
+    let address = stream
+        .peer_addr()
+        .map_err(|_| Next::Close(PROTOCOL_ERROR))?
+        .ip();
+    let (accounts, asked) = (Arc::clone(accounts), name.clone());
+    let question = checked(policy, move || {
+        accounts.has_joined(&asked, &server_hash, address)
+    });
+    let mut stray = [0u8; 1];
+    let answer = tokio::select! {
+        biased;
+        _ = stream.read(&mut stray) => return Err(Next::Close(PROTOCOL_ERROR)),
+        answer = question => answer,
+    };
+    match answer {
+        Some(Ok(account)) => {
+            info!(
+                player = name,
+                uuid = %dashed_uuid(account.uuid),
+                proprietes = account.properties.len(),
+                "compte vérifié"
+            );
+            Ok(Identity {
+                uuid: account.uuid,
+                name,
+                properties: account.properties,
+            })
+        }
+        Some(Err(Doubt::Unknown(cause))) => {
+            warn!(player = name, %cause, "compte non vérifié, entrée refusée");
+            Err(refuse(Component::translate(DISCONNECT_UNVERIFIED)))
+        }
+        Some(Err(Doubt::Unavailable(cause))) => {
+            warn!(player = name, %cause, "vérification impossible, entrée refusée");
+            Err(refuse(Component::translate(DISCONNECT_UNAVAILABLE)))
+        }
+        None => {
+            error!(player = name, "vérification interrompue, entrée refusée");
+            Err(refuse(Component::translate(DISCONNECT_UNAVAILABLE)))
+        }
+    }
 }

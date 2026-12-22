@@ -288,4 +288,6 @@
   16 octets et compare le défi en temps constant ; tout échec donne le même `None`.
 - `StreamCiphers` : un flux AES/CFB8 par sens, vecteur initial égal au secret, jamais réinitialisé.
 - `SharedSecret` n'a pas de `Debug`, celui de `EncryptionResponse` est masqué.
+- `ProfileProperty` (`profile.rs`) : bornes de vanilla, 16 propriétés, nom 64, valeur 32767,
+  signature 1024 caractères. `is_sendable` se vérifie à l'entrée, l'écriture ne tronque rien.
 - Vecteurs des tests : NIST SP 800-38A F.3.7, et ceux recoupés avec `Cipher` et `BigInteger` de Java.
