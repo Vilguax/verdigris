@@ -1,5 +1,4 @@
 use tokio::net::TcpStream;
-use tokio::time::{Duration, Instant};
 
 use verdigris_protocol::damage::{DamageEffects, damage_type};
 use verdigris_protocol::survival::{
@@ -26,8 +25,6 @@ use crate::{
     write_packet,
 };
 
-const TICK: Duration = Duration::from_millis(50);
-const MAX_CATCH_UP_TICKS: u32 = 20;
 const SOUND_RANGE: f64 = 16.0;
 const DEATH_SOUND: &str = "minecraft:entity.player.death";
 
@@ -40,7 +37,6 @@ pub(crate) struct Survival {
     pub(crate) sprinting: bool,
     pub(crate) last_death: Option<DeathLocation>,
     respawned: bool,
-    next_tick: Instant,
     announced: bool,
     public: PublicVitals,
 }
@@ -56,7 +52,6 @@ impl Survival {
             sprinting: false,
             last_death: None,
             respawned: false,
-            next_tick: Instant::now() + TICK,
             announced: false,
             public: PublicVitals::healthy(),
         }
@@ -81,19 +76,6 @@ impl Survival {
 
     fn is_waiting(&self) -> bool {
         self.vitals.is_dead() || (self.respawned && self.vitals.is_loading())
-    }
-
-    fn due_ticks(&mut self, now: Instant) -> u32 {
-        let mut due = 0;
-        while self.next_tick <= now {
-            if due == MAX_CATCH_UP_TICKS {
-                self.next_tick = now + TICK;
-                break;
-            }
-            self.next_tick += TICK;
-            due += 1;
-        }
-        due
     }
 }
 
@@ -376,21 +358,12 @@ pub(crate) async fn send_to_all(
     send(stream, framing, id, payload).await
 }
 
-pub(crate) async fn advance(
+pub(crate) async fn tick(
     stream: &mut TcpStream,
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
     tire_from_mining(session);
-    for _ in 0..session.survival.due_ticks(Instant::now()) {
-        if tick(stream, framing, session).await {
-            return true;
-        }
-    }
-    false
-}
-
-async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'_>) -> bool {
     if !session.survival.announced {
         session.survival.announced = true;
         if announce(stream, framing, session).await {
@@ -596,20 +569,6 @@ pub(crate) async fn publish_data(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn horloge_rattrape_et_plafonne() {
-        let mut survival = Survival::new();
-        let start = survival.next_tick;
-        assert_eq!(survival.due_ticks(start - Duration::from_millis(1)), 0);
-        assert_eq!(survival.due_ticks(start), 1);
-        assert_eq!(survival.due_ticks(start + Duration::from_millis(49)), 0);
-        assert_eq!(survival.due_ticks(start + Duration::from_millis(162)), 3);
-        let late = start + Duration::from_secs(30);
-        assert_eq!(survival.due_ticks(late), MAX_CATCH_UP_TICKS);
-        assert_eq!(survival.due_ticks(late), 0);
-        assert_eq!(survival.due_ticks(late + TICK), 1);
-    }
 
     #[test]
     fn attente_seulement_apres_la_mort_ou_la_reapparition() {

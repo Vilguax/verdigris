@@ -643,10 +643,8 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   des coups. `survival.rs` fait avancer ce modèle et traduit ses événements en
   paquets. Sans configuration un joueur arrive en survie ; `VERDIGRIS_GAMEMODE` ou
   `PlayerRegistry::with_gamemode` imposent un autre mode.
-- Horloge : chaque tâche joueur compte ses ticks de 50 ms sur l'heure réelle et
-  rattrape les retards (20 ticks au plus, le reste est abandonné). La minuterie de
-  50 ms de la boucle ne rattrape rien, et la granularité des minuteries de Windows
-  la ferait dériver. Mesuré : 491 à 498 ms entre deux coups de vide.
+- Horloge : `survival::tick` avance d'un tick à chaque battement du `TickClock` de la
+  tâche joueur, qui rattrape les retards.
 - Un seul chemin pour les dégâts : `Vitals::hurt(source, montant, règles)` décide,
   `survival::show_blow` diffuse. Le vide passe par là comme tout le reste.
 - Ordre dans un tick : `damage_event`, puis `set_health`, puis `set_entity_data`.

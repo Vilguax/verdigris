@@ -2114,7 +2114,7 @@ async fn run_play(
                     return;
                 }
                 if digging::tick(stream, framing, *state, session).await
-                    || survival::advance(stream, framing, session).await
+                    || survival::tick(stream, framing, session).await
                 {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
