@@ -2139,16 +2139,24 @@ async fn run_play(
                     return;
                 }
                 let news = session.player.tick_book(session.world);
+                let chat_index = &mut chat.next_chat_index;
                 if emit_book_frames(stream, framing, *state, &news).await
                     || sync_menu(stream, framing, *state, session).await
+                    || deliver_queued(stream, framing, session, chat_index, &mut rx).await
                     || pick_up_items(stream, framing, *state, session).await
                 {
                     return;
                 }
                 if digging::tick(stream, framing, *state, session).await
                     || survival::tick(stream, framing, session).await
-                    || experience::tick(stream, framing, session).await
                 {
+                    disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
+                    return;
+                }
+                if deliver_queued(stream, framing, session, chat_index, &mut rx).await {
+                    return;
+                }
+                if experience::tick(stream, framing, session).await {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
                 }
@@ -2157,31 +2165,9 @@ async fn run_play(
                     return;
                 }
             }
-            PlayStep::Outbound(Some(Outbound::Control(ControlMsg::Disconnect { reason }))) => {
-                close_play(
-                    stream,
-                    framing,
-                    threshold,
-                    &mut chat.next_chat_index,
-                    &mut rx,
-                    &reason,
-                )
-                .await;
-                return;
-            }
             PlayStep::Outbound(Some(outbound)) => {
-                if apply_outbound(
-                    stream,
-                    framing,
-                    *state,
-                    threshold,
-                    session,
-                    &mut chat.next_chat_index,
-                    outbound,
-                )
-                .await
-                {
-                    disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
+                let chat_index = &mut chat.next_chat_index;
+                if deliver(stream, framing, session, chat_index, &mut rx, outbound).await {
                     return;
                 }
             }
@@ -2198,6 +2184,48 @@ async fn run_play(
             }
         }
     }
+}
+
+async fn deliver(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    chat_index: &mut i32,
+    rx: &mut UnboundedReceiver<Outbound>,
+    outbound: Outbound,
+) -> bool {
+    let threshold = compression::threshold();
+    if let Outbound::Control(ControlMsg::Disconnect { reason }) = &outbound {
+        close_play(stream, framing, threshold, chat_index, rx, reason).await;
+        return true;
+    }
+    let state = State::Play;
+    let lost = apply_outbound(
+        stream, framing, state, threshold, session, chat_index, outbound,
+    )
+    .await;
+    if lost {
+        disconnect(stream, framing, state, REASON_CONNECTION_LOST).await;
+    }
+    lost
+}
+
+async fn deliver_queued(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    chat_index: &mut i32,
+    rx: &mut UnboundedReceiver<Outbound>,
+) -> bool {
+    for _ in 0..rx.len() {
+        let Ok(outbound) = rx.try_recv() else {
+            return false;
+        };
+        if deliver(stream, framing, session, chat_index, rx, outbound).await {
+            return true;
+        }
+    }
+    false
 }
 
 fn drain_socket(stream: &TcpStream, buf: &mut Vec<u8>, chunk: &mut [u8]) -> bool {

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -326,6 +326,7 @@ impl Client {
     }
 
     async fn gather(&mut self, source: [f64; 3]) -> i32 {
+        let mut shown = HashSet::new();
         let mut orbs = HashMap::new();
         let mut gained = 0;
         loop {
@@ -333,6 +334,7 @@ impl Client {
             match id {
                 ADD_ENTITY => {
                     let (orb, used) = read_var_int(&body).unwrap().unwrap();
+                    shown.insert(orb);
                     if body[used + 16] != EXPERIENCE_ORB as u8 {
                         continue;
                     }
@@ -342,7 +344,9 @@ impl Client {
                     orbs.insert(orb, data[3]);
                 }
                 TAKE_ITEM_ENTITY => {
-                    gained += orbs.get(&numbers(&body)[0]).copied().unwrap_or(0);
+                    let taken = numbers(&body)[0];
+                    assert!(shown.contains(&taken), "{taken} pris avant d'etre montre");
+                    gained += orbs.get(&taken).copied().unwrap_or(0);
                 }
                 REMOVE_ENTITIES => {
                     orbs.remove(&numbers(&body)[1]);

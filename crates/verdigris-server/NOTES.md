@@ -622,6 +622,9 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   leurs composants sont égaux.
 - Le ramassage se fait dans la session du joueur, sous le verrou des entités : deux joueurs ne peuvent
   pas prendre la même unité. Un objet n'est ramassable qu'un tick après avoir été montré.
+- La session écrit directement ce qu'elle ramasse, alors que l'apparition de l'entité passe par sa file
+  sortante. `deliver_queued` vide donc la file avant chaque ramassage, objets et orbes : sinon, sous
+  charge, la prise part avant l'apparition et l'entité reste affichée chez le client.
 - Manquent : la destruction dans la lave, le feu et les cactus, les colonnes de bulles, le courant de
   l'eau, la sauvegarde des entités (perdues à l'arrêt du serveur).
 
