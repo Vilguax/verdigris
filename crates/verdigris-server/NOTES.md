@@ -818,6 +818,10 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   `2n / (5n + 5)` pour les objets du tag `enchantable/armor`.
 - `Enchants::of(pile).level(Enchant::Efficiency)` lit un niveau sans passer par le combat. Un enchantement
   absent de `NAMES` est ignoré, une valeur illisible donne une pile sans enchantement.
+- Minage (`tool_wear.rs`) : `mine` note les points dus (`cost_of_breaking`, nul pour un bloc de dureté 0,
+  jamais en créatif), `settle` use la main après le butin et l'expérience et avant tout envoi, `show`
+  envoie `entity_event` 47, puis l'équipement et la case : le client dessine les éclats de l'objet
+  encore en main.
 - `Dice` sépare les règles de leur hasard : `Luck` sur la graine de la session, une suite écrite d'avance
   dans les tests.
 

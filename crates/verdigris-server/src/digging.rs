@@ -17,6 +17,7 @@ use crate::placement::twin_to_break;
 use crate::player::{ActionResult, CREATIVE_REACH, PlayerState, SURVIVAL_REACH, write_tracked};
 use crate::registry::PlayerRegistry;
 use crate::teleport::seed_rng;
+use crate::tool_wear::{self, cost_of_breaking};
 use crate::transport::ClientStream as TcpStream;
 use crate::{Framing, Session, frame_arc, on_ground_flag, write_packet};
 
@@ -55,6 +56,7 @@ pub struct Digging {
     stages: Vec<CrackStage>,
     drops: Vec<(BlockPos, ItemStack)>,
     mined: u32,
+    strain: i32,
     points: Vec<(BlockPos, i32)>,
     rng: Xoroshiro,
 }
@@ -69,6 +71,7 @@ impl Default for Digging {
             stages: Vec::new(),
             drops: Vec::new(),
             mined: 0,
+            strain: 0,
             points: Vec::new(),
             rng: Xoroshiro::from_seed(seed_rng() as i64),
         }
@@ -91,6 +94,10 @@ impl Digging {
 
     pub fn take_mined(&mut self) -> u32 {
         std::mem::take(&mut self.mined)
+    }
+
+    pub fn take_strain(&mut self) -> i32 {
+        std::mem::take(&mut self.strain)
     }
 
     pub fn abandon(&mut self) {
@@ -347,6 +354,7 @@ impl PlayerState {
         let tool = self.held_item();
         self.digging.harvest(world, pos, tool);
         self.digging.mined += 1;
+        self.digging.strain += cost_of_breaking(state_at(world, pos), tool);
         outcome.break_block(world, self.entity_id, pos);
     }
 }
@@ -395,6 +403,7 @@ pub(crate) async fn tick(
     let Some(outcome) = broken else {
         return false;
     };
+    let worn = tool_wear::settle(session);
     for (pos, stack) in outcome.lost {
         session.registry.items.scatter(pos, stack);
     }
@@ -407,7 +416,7 @@ pub(crate) async fn tick(
             return true;
         }
     }
-    false
+    tool_wear::show(stream, framing, session, worn).await
 }
 
 #[cfg(test)]
@@ -613,6 +622,21 @@ mod tests {
             assert_eq!(state_at(&world, HERE), 0);
             assert_eq!(player.digging.take_mined(), mined, "{mode:?} {stop}");
             assert_eq!(player.digging.take_mined(), 0);
+        }
+    }
+
+    #[test]
+    fn only_hard_blocks_mined_in_survival_strain_the_tool() {
+        for (mode, block, tool, strain) in [
+            (GameMode::Survival, "stone", Some("wooden_pickaxe"), 1),
+            (GameMode::Survival, "stone", Some("iron_sword"), 2),
+            (GameMode::Survival, "stone", None, 0),
+            (GameMode::Survival, "short_grass", Some("shears"), 0),
+            (GameMode::Creative, "stone", Some("wooden_pickaxe"), 0),
+        ] {
+            let mut player = miner(mode, block, tool);
+            assert_eq!(player.digging.take_strain(), strain, "{block} {tool:?}");
+            assert_eq!(player.digging.take_strain(), 0);
         }
     }
 

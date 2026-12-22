@@ -59,6 +59,7 @@ mod survival;
 mod teleport;
 mod tick_clock;
 mod time;
+mod tool_wear;
 mod transport;
 mod vitals;
 mod wear;
@@ -4151,8 +4152,10 @@ async fn handle_play_packet(
                 digging::observe(session);
                 let result = session.player.handle_player_action(session.world, action);
                 digging::publish(&mut session.player, &session.registry, session.uuid);
+                let worn = tool_wear::settle(session);
                 scatter_containers(&session.registry, &result);
                 emit_interaction(stream, framing, state, result).await
+                    || tool_wear::show(stream, framing, session, worn).await
             }
         },
         Serverbound::PlayUseItemOn(use_item_on) => {
