@@ -2129,7 +2129,9 @@ async fn run_play(
                 {
                     return;
                 }
-                if sync_menu(stream, framing, *state, session).await
+                let news = session.player.tick_book(session.world);
+                if emit_book_frames(stream, framing, *state, &news).await
+                    || sync_menu(stream, framing, *state, session).await
                     || pick_up_items(stream, framing, *state, session).await
                 {
                     return;
@@ -3116,11 +3118,13 @@ async fn emit_slot_updates(
     player_state: &mut PlayerState,
     updates: Vec<player::SlotUpdate>,
 ) -> bool {
+    let news = player_state.book_news();
     let frames: Vec<_> = updates
         .into_iter()
         .filter_map(|update| container_menu::inventory_frame(player_state, update))
         .collect();
-    emit_menu_frames(stream, framing, state, &frames).await
+    emit_book_frames(stream, framing, state, &news).await
+        || emit_menu_frames(stream, framing, state, &frames).await
 }
 
 async fn emit_slot_writes(
@@ -4149,12 +4153,18 @@ async fn handle_play_packet(
             throw_losses(&session.registry, &session.player, &response.losses);
             let (x, y, z) = session.player.pos;
             furnaces::release_experience([x, y, z], &response.cooked);
-            emit_menu_frames(stream, framing, state, &response.frames).await
+            let cooked = response.cooked.keys().copied();
+            session.player.book.award_used(cooked);
+            let news = session.player.book_news();
+            emit_book_frames(stream, framing, state, &news).await
+                || emit_menu_frames(stream, framing, state, &response.frames).await
         }
         Serverbound::ContainerClick(click) => {
             let response = click_response(&mut session.player, &click);
             throw_losses(&session.registry, &session.player, &response.losses);
-            emit_click_frames(stream, framing, state, &response.frames).await
+            let news = session.player.book_news();
+            emit_book_frames(stream, framing, state, &news).await
+                || emit_click_frames(stream, framing, state, &response.frames).await
         }
         Serverbound::ContainerClose(_) => close_menu(stream, framing, state, session).await,
         Serverbound::PlayClientCommand(action) => {

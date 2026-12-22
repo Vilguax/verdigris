@@ -114,6 +114,8 @@ impl PlayerState {
         let Some((side, input)) = self.crafting_input(kind) else {
             return;
         };
+        let used = self.result(kind).and_then(|result| result.recipe);
+        self.book.award_used(used);
         for (index, rest) in craft_remainders(&input).into_iter().enumerate() {
             let row = input.top + index / input.width;
             let cell = row * side + input.left + index % input.width;

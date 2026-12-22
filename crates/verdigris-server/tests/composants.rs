@@ -289,6 +289,10 @@ impl Client {
     }
 
     async fn settle(&mut self) -> Vec<Frame> {
+        self.settle_on(&MENU_FRAMES).await
+    }
+
+    async fn settle_on(&mut self, kept: &[i32]) -> Vec<Frame> {
         self.sequence += 1;
         let mut body = vec![1];
         write_i64(0, &mut body);
@@ -303,7 +307,7 @@ impl Client {
             if id == clientbound::BLOCK_CHANGED_ACK && body == acknowledged {
                 return frames;
             }
-            if MENU_FRAMES.contains(&id) {
+            if kept.contains(&id) {
                 frames.push((id, body));
             }
         }

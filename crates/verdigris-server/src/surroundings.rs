@@ -226,7 +226,7 @@ pub fn is_hot_floor(state: i32) -> bool {
     state_to_block(state).name == "minecraft:magma_block"
 }
 
-fn touched(bounds: &Aabb) -> impl Iterator<Item = [i32; 3]> + use<> {
+pub(crate) fn touched(bounds: &Aabb) -> impl Iterator<Item = [i32; 3]> + use<> {
     let low = bounds.min.map(|value| cell(value + SUPPORT_DEPTH));
     let high = bounds.max.map(|value| cell(value - SUPPORT_DEPTH));
     (low[0]..=high[0]).flat_map(move |x| {

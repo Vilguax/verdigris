@@ -564,7 +564,7 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   un inventaire plein arrête tout sans rien consommer. Un shift-clic peut donc émettre 64 trames de case 0.
 - Touche 1 à 9 ou F sur le résultat : seulement vers une place vide. Q jette une fabrication, Ctrl+Q toutes.
 - Une case créative écrite dans la grille met aussi le résultat à jour, par une trame de case 0.
-- `CraftResult.recipe` retient l'identifiant de la recette montrée, pour le futur livre de recettes.
+- `CraftResult.recipe` retient l'identifiant de la recette montrée : la prise la débloque dans le livre.
 - `tests/composants.rs` rejoue des séquences capturées sur un serveur officiel
   (`tests/data/fabrication-26.3.txt`, clics et réponses octet pour octet).
 
@@ -574,6 +574,15 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   de `recipe_book()`. À l'entrée en jeu partent `update_recipes`, puis `recipe_book_settings` et
   `recipe_book_add` avec remplacement ; un joueur nouveau reçoit un livre vide.
 - `recipe_book_seen_recipe` retire la surbrillance, `recipe_book_change_settings` mémorise. Rien ne répond.
+- Déblocages : objet présent dans les 36 cases, l'armure ou la main secondaire, dix cases occupées pour le
+  coffre, premier tick pour l'établi (sans notification), bloc `water` dans la boîte du joueur pour les
+  bateaux, recette utilisée à la prise d'un résultat. `PlayerBook.held` évite de réévaluer un inventaire
+  inchangé ; le curseur et la grille ne comptent pas.
+- `book_news` rend les paquets en attente. Il est appelé avant les trames de cases (don, ramassage, clic),
+  `tick_book` rattrape tout le reste à chaque tick. Un paquet par recette, dans l'ordre alphabétique (vanilla :
+  ordre de hachage), sauf la prise dans un fourneau : un seul paquet, après l'expérience.
+- Une recette sans affichage (`firework_rocket`, réparation) n'entre jamais dans le livre. Une recette
+  inconnue du livre se fabrique quand même.
 
 ## Objets au sol
 

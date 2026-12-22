@@ -113,7 +113,8 @@
   correspondance se sert des objets, le réseau du nom.
 - `RecipeResult` porte ses composants. Seules les 17 soupes suspectes en ont. `datagen.py` refuse tout
   autre composant de résultat, pour qu'une nouvelle version ne le perde pas en silence.
-- Les déblocages sont chargés sans être évalués.
+- `Unlock.items` liste des critères, un objet ou un tag chacun, et un seul suffit : du silex ou une plume
+  débloquent la flèche. Le serveur les évalue dans `recipe_book.rs`.
 
 ## Moteur de fabrication (`crafting.rs`)
 

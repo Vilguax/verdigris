@@ -250,6 +250,10 @@ fn is_survival_gauge(id: i32, payload: &[u8]) -> bool {
     matches!(id, 0x0A | 0x69 | 0x6A) || (id == 0x65 && only_health())
 }
 
+fn is_recipe_unlock(id: i32, payload: &[u8]) -> bool {
+    id == 0x4B && payload.last() == Some(&0)
+}
+
 async fn read_one_compressed_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) -> (i32, Vec<u8>) {
     let mut chunk = [0u8; 1024];
     loop {
@@ -257,7 +261,10 @@ async fn read_one_compressed_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) ->
             let (id, header) = read_var_int(&body).unwrap().unwrap();
             let payload = body[header..].to_vec();
             buf.drain(..consumed);
-            if is_periodic_set_time(id, &payload) || is_survival_gauge(id, &payload) {
+            if is_periodic_set_time(id, &payload)
+                || is_survival_gauge(id, &payload)
+                || is_recipe_unlock(id, &payload)
+            {
                 continue;
             }
             return (id, payload);
@@ -1416,7 +1423,10 @@ async fn try_read_compressed_frame(
             let (id, header) = read_var_int(&body).unwrap().unwrap();
             let payload = body[header..].to_vec();
             buf.drain(..consumed);
-            if is_periodic_set_time(id, &payload) || is_survival_gauge(id, &payload) {
+            if is_periodic_set_time(id, &payload)
+                || is_survival_gauge(id, &payload)
+                || is_recipe_unlock(id, &payload)
+            {
                 continue;
             }
             return Some((id, payload));
