@@ -121,15 +121,19 @@
   `craft` rend la recette et la pile, `craft_remainders` les restes case par case.
 - Une famille de recettes répond à trois questions dans `RecipeKind` : `takes` (combien de cases
   pleines), `assemble` (le résultat, ou `None` si la grille ne correspond pas) et `remainders`. La
-  recherche suit l'ordre alphabétique des identifiants, toutes familles confondues : papier et
-  poudre donnent donc `firework_rocket`, jamais `firework_rocket_simple`.
+  recherche suit l'ordre alphabétique des identifiants, toutes familles confondues : quatre briques en
+  croix donnent donc `decorated_pot`, jamais `decorated_pot_simple`, et de même pour `firework_rocket`.
 - Les recettes spéciales sont vérifiées contre `tests/data/special-crafting-26.3.txt` : des grilles tirées
   au hasard, fabriquées par le `server.jar` à travers `tools/RecipeProbe.java` (recette, résultat, restes).
 - Teintures (`dye_crafting.rs`) : la couleur vient du composant `dye` de la pile, l'objet doit en plus être
   dans le tag `dyes`. Une forme d'explosion inconnue devient la petite boule.
+- Motifs et réparation (`cross_crafting.rs`) : un résultat dont le composant égale celui du prototype ne le
+  porte pas (quatre briques nues, usure nulle). La réparation ignore `unbreakable` et ne garde que les
+  malédictions. `map_extending` est écrite et testée, mais ne correspond jamais : le serveur n'a pas de
+  données de carte à lui donner (dernier argument de `extend_map`).
 - Un résultat qui dépasse sa taille de pile, qui est à la fois empilable et usable, ou dont le contenu
-  déborde devient une pile vide, comme en vanilla. Exception relevée sur le jar : une transmutation d'un
-  seul objet ne correspond alors pas du tout.
+  déborde devient une pile vide, comme en vanilla. Exceptions relevées sur le jar : la réparation n'est pas
+  contrôlée, et une transmutation d'un seul objet ne correspond alors pas du tout.
 - Un ingrédient ne regarde que l'objet, jamais la quantité ni les composants.
 - Si aucune recette ne correspond plus au calcul des restes, chaque case rend une copie de son contenu,
   comme vanilla. L'appelant ne doit donc demander les restes que d'une grille qui donne un résultat.

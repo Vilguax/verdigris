@@ -13,6 +13,7 @@ pub mod components;
 pub mod config;
 pub mod container;
 pub mod crafting;
+mod cross_crafting;
 pub mod damage;
 mod dye_crafting;
 pub mod entitydata;

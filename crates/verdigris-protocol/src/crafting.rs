@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 
 use crate::components::ItemComponents;
+use crate::cross_crafting::{decorated_pot, extend_map, imbue, repair};
 use crate::dye_crafting::{StarParts, dye_item, fade_star, firework_rocket, firework_star};
 use crate::play::ItemStack;
 use crate::recipes::{
@@ -198,12 +199,18 @@ impl RecipeKind {
             | Self::FireworkStar { .. }
             | Self::FireworkStarFade { .. }
             | Self::FireworkRocket { .. } => filled >= 2,
+            Self::Imbue { .. } | Self::MapExtending { .. } => filled == MAX_CELLS,
+            Self::DecoratedPot { .. } => filled == 4,
+            Self::RepairItem => filled == 2,
             _ => false,
         }
     }
 
     fn assemble(&self, input: &CraftingInput) -> Option<ItemStack> {
-        self.build(input).map(checked)
+        match self {
+            Self::RepairItem => repair(input),
+            _ => self.build(input).map(checked),
+        }
     }
 
     fn build(&self, input: &CraftingInput) -> Option<ItemStack> {
@@ -247,6 +254,19 @@ impl RecipeKind {
                 star,
                 result,
             } => firework_rocket(input, shell, fuel, star, result),
+            Self::Imbue {
+                source,
+                material,
+                result,
+            } => imbue(input, source, material, result),
+            Self::DecoratedPot {
+                back,
+                left,
+                right,
+                front,
+                result,
+            } => decorated_pot(input, [back, left, right, front], result),
+            Self::MapExtending { map, material } => extend_map(input, map, material, |_| None),
             _ => None,
         }
     }
@@ -462,6 +482,7 @@ mod tests {
                 };
                 let crafted = craft_grid(3, &cells).unwrap();
                 let found_id = match recipe.id.as_str() {
+                    "minecraft:decorated_pot_simple" => "minecraft:decorated_pot",
                     "minecraft:firework_rocket_simple" => "minecraft:firework_rocket",
                     id => id,
                 };

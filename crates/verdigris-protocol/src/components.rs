@@ -177,6 +177,14 @@ impl ItemComponents {
         }
     }
 
+    pub(crate) fn copying(&self, from: &Self, ty: i32, default: &[u8]) -> Option<Self> {
+        if from.is_removed(ty) {
+            return self.excluding(ty).ok();
+        }
+        let value = from.get(ty).unwrap_or(default);
+        self.with_unless_default(ty, value.to_vec(), default)
+    }
+
     fn number(&self, ty: i32, default: i32) -> i32 {
         if self.is_removed(ty) {
             return 0;
@@ -192,6 +200,11 @@ impl ItemComponents {
 
     pub fn max_damage(&self, item: i32) -> i32 {
         self.number(component_ids().max_damage, blocks::max_damage(item))
+    }
+
+    pub(crate) fn tracks_damage(&self, item: i32) -> bool {
+        let ids = component_ids();
+        self.has_durability(ids.max_damage, item) && self.has_durability(ids.damage, item)
     }
 
     fn has_durability(&self, ty: i32, item: i32) -> bool {
@@ -226,6 +239,18 @@ impl ItemComponents {
         .into_iter()
         .any(|(ty, optional)| self.overfills(ty, optional).unwrap_or(true));
         count <= max && (max == 1 || !self.has_durability(ids.max_damage, item)) && !overfilled
+    }
+
+    pub(crate) fn with_durability(&self, item: i32, max_damage: i32, damage: i32) -> Option<Self> {
+        let (ids, prototype) = (component_ids(), blocks::max_damage(item));
+        let encoded = |value| {
+            let mut out = Vec::with_capacity(5);
+            write_var_int(value, &mut out);
+            out
+        };
+        let default = if prototype > 0 { vec![0] } else { Vec::new() };
+        self.with_unless_default(ids.max_damage, encoded(max_damage), &encoded(prototype))?
+            .with_unless_default(ids.damage, encoded(damage), &default)
     }
 
     pub fn is_damageable(&self, item: i32) -> bool {
