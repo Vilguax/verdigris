@@ -169,60 +169,56 @@
 ## Décoration côté serveur (générateur noise)
 
 Le générateur `noise` passe par `DecoratedGenerator` : chaque chunk émis contient le
-terrain puis les décorations (minerais, argile, gravier, sable) dans les états
+terrain puis les décorations (minerais, végétation, arbres, gel) dans les états
 protocole. Le générateur `flat` reste inchangé.
 
 ### Séquence d'émission d'un chunk C
 
-1. Sous verrou, liste des prototypes manquants du carré 5x5 centré sur C
-   (`!is_loaded && !emitted`), puis verrou relâché.
-2. Hors verrou, remplissage du terrain (brouillon `thread_local`) et construction de
-   chaque prototype manquant.
-3. Un seul tenu de verrou, jamais pendant un remplissage : insertion des prototypes
-   construits (double garde), décoration du carré 3x3 centré sur C dans l'ordre `cz`
-   croissant puis `cx` croissant, copie des états et biomes de C (état 0 = air),
-   marquage de C émis, puis libération des prototypes devenus inutiles.
+1. Sous verrou, `EmissionPlan::new(C)` (crate worldgen, `feature/schedule.rs`) donne les
+   décorations encore à faire avant d'émettre C, dans l'ordre, et les terrains qu'elles touchent
+   (le 3x3 de chacune).
+2. S'il manque des terrains : la génération réserve ceux qui ne le sont pas déjà (`building`),
+   relâche le verrou, les remplit en parallèle, les insère et refait le plan. Si tous ceux qui
+   manquent sont réservés ailleurs, elle attend (`Condvar`).
+3. Plus rien ne manque : dans le même tenu de verrou, décorations dans l'ordre du plan, copie des
+   états et biomes de C (état 0 = air), libération du prototype de C.
 
-### Modèle d'états et correctif de concurrence
+### Ordre fixe entre chunks
 
-- Un seul `Mutex`, aucune `Condvar` ni attente par chunk. La décoration est
-  sérialisée sous verrou ; seul le remplissage de terrain est parallèle, hors verrou.
-  Deux ensembles sous verrou : `decorated` (chunks déjà décorés) et `emitted` (chunks
-  déjà copiés dans une colonne protocole). `emitted` ne retire jamais son marqueur,
-  même après libération du prototype (anti-résurrection).
-- Invariant `emitted ⟹ decorated` : un chunk n'est émis que comme centre C d'un
-  `generate`, dont l'étape de décoration couvre le 3x3 incluant C. Tout chunk émis est
-  donc déjà décoré.
-- Garde d'insertion `!is_loaded && !emitted`, évaluée hors verrou pour choisir quoi
-  construire PUIS réévaluée sous verrou juste avant l'insertion. Un prototype construit
-  hors verrou n'est jamais inséré après avoir été émis puis libéré par un autre thread.
-- Non-perte d'écritures à distance 0–1 : une décoration de N n'écrit qu'à distance ≤ 1
-  (spec 09 §1.2, `WRITE_RADIUS = 1`). Une cible d'écriture P d'une décoration de N est
-  un voisin de N, donc dans le 5x5 de C. Si P avait été libéré, ses 8 voisins (dont N)
-  seraient décorés ; or N n'est décoré (sauté) que s'il est déjà dans `decorated`, ce
-  qui contredit « N en cours de décoration ». Donc P est présent. Aucune attente requise.
-- Un voisin requis n'est jamais retiré : `remove_chunk(P)` n'a lieu que si P est émis ET
-  ses 8 voisins décorés. Si N est en cours de décoration (absent de `decorated`), aucun
-  de ses voisins (dont P) n'a pu être retiré, car ce retrait aurait exigé N décoré.
-- Pas de double décoration : la boucle de décoration saute tout N déjà dans `decorated`.
-  L'ensemble étant idempotent, un chunk décoré par un thread n'est jamais redécoré par un
-  autre, sans réveil ni réévaluation d'attente à surveiller.
+- Deux décorations à distance de Tchebychev 1 ou 2 ne donnent pas le même résultat selon laquelle
+  passe la première ; à 3 ou plus elles sont indépendantes (spec 10 §1.3). Vanilla suit l'ordre de
+  ses tâches, donc le joueur. Ici chaque chunk a un rang, lu dans une table 4x4 sur
+  `(x mod 4, z mod 4)`, et ne se décore qu'après tous ses voisins de rang inférieur à distance 2.
+  Le résultat ne dépend donc que de la graine : ni du trajet, ni du nombre de joueurs, ni d'un
+  redémarrage entre deux chunks voisins.
+- Coût : un chunk isolé demande au plus 52 décorations et 96 terrains (9 et 25 sans ordre fixe),
+  une vue de rayon 8 672 terrains (441). C'est du travail avancé, pas perdu : chaque chunk n'est
+  rempli et décoré qu'une fois. La table vient d'une recherche ; 96 et 672 sont les meilleures
+  valeurs trouvées, les périodes 3, 5 et 6 font moins bien.
+- Une lecture à plus d'un chunk du centre rend de l'air, chargé ou non (`TerrainRegion`) : sinon
+  le résultat dépendrait des prototypes présents. Aucune n'a été relevée sur 245 décorations.
+
+### Invariants
+
+- Un seul `Mutex`. La décoration est sérialisée sous verrou, seul le terrain est parallèle.
+- C émis ⟹ son 3x3 est décoré ⟹ aucune décoration à venir ne lit ni n'écrit C (`WRITE_RADIUS = 1`).
+  Son prototype est donc libéré tout de suite.
+- Pas de double décoration : le plan ne contient aucun chunk de `decorated`.
+- Mémoire : restent les prototypes de la frontière (environ 0,2 Mo chacun, 383 pour une vue de
+  rayon 8, 152 sans ordre fixe). Au-delà de `RESIDENT_LIMIT` (4096), tout l'état est oublié et la
+  suite se recalcule à l'identique. Chaque oubli suit une émission : pas de blocage possible.
+- Un chunk déjà émis et redemandé passe aussi par cet oubli : il revient à l'identique, au prix
+  d'un chunk isolé. `World` garde ses chunks, donc cela n'arrive pas aujourd'hui.
 
 ### Hors périmètre
 
-- Persistance des prototypes : un chunk non émis est régénéré depuis le terrain après
-  redémarrage ; l'ordre de décoration des bords peut alors différer (analogue à
-  l'ambiguïté H-ordre de l'oracle). Aucun prototype n'est conservé sur disque.
-- Structures, arbres et features non implémentées (`Unimplemented`) ne posent rien.
+- Aucun prototype n'est conservé sur disque.
+- Structures et features non écrites (`Unimplemented`) ne posent rien.
 - Aucun calcul d'éclairage nouveau n'est introduit par la décoration.
-- D9 : une lecture de bloc ou de hauteur à distance 2–8 d'un chunk absent renvoie de
-  l'air / une valeur vide. Accepté : ce cas est non déterministe côté vanilla et
-  n'entraîne aucune rétention de prototype.
 - Les erreurs de remplissage de terrain insèrent un prototype d'air (biomes normaux)
   traité comme un succès, en parité avec le chunk d'air déjà renvoyé auparavant. Une
   erreur de décoration est journalisée, conserve les poses déjà faites, inscrit le
-  chunk dans `decorated` et laisse la génération se poursuivre. La règle de libération
-  s'applique sans exception : aucune transaction ni retour arrière.
+  chunk dans `decorated` et laisse la génération se poursuivre.
 
 ### Correspondance d'états worldgen → protocole (D5)
 
@@ -242,15 +238,36 @@ protocole. Le générateur `flat` reste inchangé.
 | décoration, terrains du 5x5 remplis en séquence | 2566 ms | 4265 ms | 12 867 |
 | décoration, terrains réservés et remplis en parallèle | 12 ms | 790 à 895 ms | 17 900 à 18 200 |
 
-- Remplissage du 5x5 : sous le verrou, une génération réserve (`building`) les terrains qu'elle
+- Remplissage du terrain : sous le verrou, une génération réserve (`building`) les terrains qu'elle
   calcule ; ceux réservés par une autre génération sont attendus (`Condvar`), jamais recalculés.
   Les terrains réservés sont remplis en parallèle hors verrou (`thread::scope`, au plus
-  `TERRAIN_WORKERS = 8` threads). Un garde `Claim` libère les réservations si un remplissage
+  `TERRAIN_WORKERS = 16` threads). Un garde `Claim` libère les réservations si un remplissage
   panique, pour qu'aucune génération n'attende indéfiniment.
 - Coût restant de la décoration (environ -25 % de chunks reçus, p95 sous la seconde) : 25
   terrains par chunk au démarrage et un verrou de décoration unique. Piste suivante si besoin :
   décorer hors du verrou global les chunks dont les 3x3 ne se recouvrent pas.
-- Les quatre tests coûteux de `decoration.rs` sont `#[ignore]` en debug et ne tournent ni dans
+- Ces chiffres datent d'avant les arbres et l'ordre fixe, voir la mesure suivante.
+
+### Arbres et ordre fixe (2026-12-22, release, 20 cœurs, machine partagée avec d'autres bancs)
+
+| une vue de rayon 8, 19 demandes à la fois | premier chunk | vue complète |
+|---|---|---|
+| avant, ordre d'arrivée | 1,2 à 2,0 s | 8 à 10 s |
+| ordre fixe, `TERRAIN_WORKERS = 8` | 3,2 à 4,9 s | 15 à 19 s |
+| ordre fixe, `TERRAIN_WORKERS = 16` | 2,2 à 4,2 s | 13 à 16 s (un tour à 34 s) |
+
+| même banc à 100 bots, deux tours chacun | premier chunk p50 | p95 | chunks reçus |
+|---|---|---|---|
+| arbres, ordre d'arrivée | 1,5 à 1,8 s | 2,8 à 3,0 s | 10 380 à 12 400 |
+| arbres, ordre fixe | 1,9 à 2,1 s | 3,2 à 3,4 s | 27 600 à 31 794 |
+
+- Le surcoût est celui des 672 terrains au lieu de 441, il se paie à l'arrivée d'un joueur. Une fois
+  la frontière remplie, la moitié des chunks demandés sortent en moins de 5 ms.
+- Décoration seule, par chunk, un fil, minimum de 9 passes, moyenne de 49 chunks par biome :
+  1,3 à 2,9 ms avec les 154 features écrites, dont 1,4 ms au plus pour les arbres et la
+  végétation haute. Le terrain en demande 60 à 115.
+
+- Les cinq tests coûteux de `decoration.rs` sont `#[ignore]` en debug et ne tournent ni dans
   la porte ni en CI : `cargo test --release -p verdigris-server decoration -- --include-ignored`.
 
 ## Diffusion des changements de bloc

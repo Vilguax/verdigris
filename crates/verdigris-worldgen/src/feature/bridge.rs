@@ -261,8 +261,8 @@ impl Region for TerrainRegion<'_> {
             )));
         }
         match self.world.chunks.get(&(x >> 4, z >> 4)) {
-            Some(ch) => Ok(ch.states[self.world.column_index(x, y, z)]),
-            None => Ok(AIR),
+            Some(ch) if d <= WRITE_RADIUS => Ok(ch.states[self.world.column_index(x, y, z)]),
+            _ => Ok(AIR),
         }
     }
 
@@ -274,8 +274,8 @@ impl Region for TerrainRegion<'_> {
             )));
         }
         match self.world.chunks.get(&(x >> 4, z >> 4)) {
-            Some(ch) => Ok(self.world.heightmap_value(map, ch, x, z)),
-            None => Ok(WORLD_MIN_Y),
+            Some(ch) if d <= WRITE_RADIUS => Ok(self.world.heightmap_value(map, ch, x, z)),
+            _ => Ok(WORLD_MIN_Y),
         }
     }
 

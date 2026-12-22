@@ -5,7 +5,9 @@ use std::time::Instant;
 
 use tracing::error;
 use verdigris_protocol::{ChunkColumn, ChunkGenerator, biome_index, block_index, plains_biome_id};
-use verdigris_worldgen::feature::{Decoration, DecorationContext, ProtoChunk, TerrainFeatureWorld};
+use verdigris_worldgen::feature::{
+    Decoration, DecorationContext, EmissionPlan, ProtoChunk, TerrainFeatureWorld,
+};
 use verdigris_worldgen::{ChunkTerrain, SearchState, WorldGenerator};
 
 use crate::generator::GenMetrics;
@@ -124,26 +126,6 @@ impl DecoratedGenerator {
         column
     }
 
-    fn claim_terrain(&self, cx: i32, cz: i32) -> (Coords, Coords) {
-        let mut guard = self.state.lock().unwrap();
-        let mut mine = Vec::new();
-        let mut theirs = Vec::new();
-        for dz in -2..=2 {
-            for dx in -2..=2 {
-                let p = (cx + dx, cz + dz);
-                if guard.world.is_loaded(p.0, p.1) || guard.emitted.contains(&p) {
-                    continue;
-                }
-                if guard.building.insert(p) {
-                    mine.push(p);
-                } else {
-                    theirs.push(p);
-                }
-            }
-        }
-        (mine, theirs)
-    }
-
     fn build_many(&self, claimed: &[(i32, i32)]) -> Vec<((i32, i32), ProtoChunk)> {
         let workers = claimed.len().min(TERRAIN_WORKERS);
         if workers <= 1 {
@@ -172,88 +154,83 @@ impl DecoratedGenerator {
     }
 
     fn generate_column(&self, cx: i32, cz: i32) -> ChunkColumn {
-        let (mine, theirs) = self.claim_terrain(cx, cz);
-        let claim = Claim {
-            owner: self,
-            points: &mine,
-        };
-        let built = self.build_many(&mine);
-
         let mut guard = self.state.lock().unwrap();
-        for (p, proto) in built {
-            if !guard.world.is_loaded(p.0, p.1) && !guard.emitted.contains(&p) {
+        loop {
+            if guard.emitted.contains(&(cx, cz)) {
+                self.forget(&mut guard);
+            }
+            let plan = EmissionPlan::new((cx, cz), |p| guard.decorated.contains(&p));
+            let missing: Coords = plan
+                .terrain
+                .iter()
+                .copied()
+                .filter(|p| !guard.world.is_loaded(p.0, p.1))
+                .collect();
+            if missing.is_empty() {
+                self.decorate(&mut guard, &plan.decorations);
+                return self.emit(&mut guard, cx, cz);
+            }
+            let mine: Coords = missing
+                .into_iter()
+                .filter(|p| guard.building.insert(*p))
+                .collect();
+            if mine.is_empty() {
+                guard = self.built.wait(guard).unwrap();
+                continue;
+            }
+            drop(guard);
+            let claim = Claim {
+                owner: self,
+                points: &mine,
+            };
+            let built = self.build_many(&mine);
+            guard = self.state.lock().unwrap();
+            std::mem::forget(claim);
+            for (p, proto) in built {
                 guard.world.insert_chunk(p.0, p.1, proto);
+                guard.building.remove(&p);
             }
+            self.built.notify_all();
         }
-        for p in &mine {
-            guard.building.remove(p);
-        }
-        std::mem::forget(claim);
-        self.built.notify_all();
-        while theirs.iter().any(|p| guard.building.contains(p)) {
-            guard = self.built.wait(guard).unwrap();
-        }
+    }
 
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                let n = (cx + dx, cz + dz);
-                if guard.decorated.contains(&n) {
-                    continue;
-                }
-                let DecorationState {
-                    world,
-                    ctx,
-                    decorated,
-                    ..
-                } = &mut *guard;
-                let mut region = world.region(n.0, n.1);
-                if let Err(err) =
-                    self.decoration
-                        .decorate_chunk(&mut region, ctx, self.seed, n.0, n.1)
-                {
-                    error!(
-                        x = n.0,
-                        z = n.1,
-                        erreur = %err,
-                        "décoration de chunk échouée, poses partielles conservées"
-                    );
-                }
-                decorated.insert(n);
+    fn forget(&self, state: &mut DecorationState) {
+        state.world = TerrainFeatureWorld::new(Arc::clone(&self.generator));
+        state.decorated.clear();
+        state.emitted.clear();
+    }
+
+    fn decorate(&self, state: &mut DecorationState, places: &[(i32, i32)]) {
+        for &(x, z) in places {
+            let mut region = state.world.region(x, z);
+            if let Err(err) =
+                self.decoration
+                    .decorate_chunk(&mut region, &mut state.ctx, self.seed, x, z)
+            {
+                error!(
+                    x,
+                    z,
+                    erreur = %err,
+                    "décoration de chunk échouée, poses partielles conservées"
+                );
             }
+            state.decorated.insert((x, z));
         }
+    }
 
-        let column = self.emit_column(&guard.world, cx, cz);
-        guard.emitted.insert((cx, cz));
-
-        let mut to_remove: Vec<(i32, i32)> = Vec::new();
-        for dz in -2..=2 {
-            for dx in -2..=2 {
-                let p = (cx + dx, cz + dz);
-                if !guard.emitted.contains(&p) || !guard.world.is_loaded(p.0, p.1) {
-                    continue;
-                }
-                let neighbors_done = (-1..=1).all(|ez| {
-                    (-1..=1).all(|ex| {
-                        if ex == 0 && ez == 0 {
-                            return true;
-                        }
-                        guard.decorated.contains(&(p.0 + ex, p.1 + ez))
-                    })
-                });
-                if neighbors_done {
-                    to_remove.push(p);
-                }
-            }
+    fn emit(&self, state: &mut DecorationState, cx: i32, cz: i32) -> ChunkColumn {
+        let column = self.emit_column(&state.world, cx, cz);
+        state.emitted.insert((cx, cz));
+        state.world.remove_chunk(cx, cz);
+        if state.world.chunk_count() > RESIDENT_LIMIT {
+            self.forget(state);
         }
-        for p in to_remove {
-            guard.world.remove_chunk(p.0, p.1);
-        }
-
         column
     }
 }
 
-const TERRAIN_WORKERS: usize = 8;
+const TERRAIN_WORKERS: usize = 16;
+const RESIDENT_LIMIT: usize = 4096;
 
 type Coords = Vec<(i32, i32)>;
 
@@ -316,20 +293,12 @@ mod tests {
     fn reference_column(generator: Arc<WorldGenerator>, cx: i32, cz: i32) -> (Vec<u16>, Vec<u16>) {
         let decoration = Decoration::embedded().expect("decoration");
         let mut world = TerrainFeatureWorld::new(generator);
-        for dz in -2..=2 {
-            for dx in -2..=2 {
-                world.load_chunk(cx + dx, cz + dz).expect("load terrain");
-            }
+        let plan = EmissionPlan::new((cx, cz), |_| false);
+        for (nx, nz) in plan.terrain {
+            world.load_chunk(nx, nz).expect("load terrain");
         }
         let mut ctx = DecorationContext::new();
-        let mut order: Vec<(i32, i32)> = Vec::new();
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                order.push((cx + dx, cz + dz));
-            }
-        }
-        order.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-        for (nx, nz) in order {
+        for (nx, nz) in plan.decorations {
             let mut region = world.region(nx, nz);
             decoration
                 .decorate_chunk(&mut region, &mut ctx, SEED, nx, nz)
@@ -445,27 +414,46 @@ mod tests {
         );
         let guard = dec.state.lock().unwrap();
         for &(px, pz) in guard.emitted.iter() {
-            if !guard.world.is_loaded(px, pz) {
-                continue;
-            }
-            let neighbors_done = (-1..=1).all(|ez| {
-                (-1..=1).all(|ex| {
-                    if ex == 0 && ez == 0 {
-                        return true;
-                    }
-                    guard.decorated.contains(&(px + ex, pz + ez))
-                })
-            });
             assert!(
-                !neighbors_done,
-                "prototype émis ({px},{pz}) non libéré alors que ses 8 voisins sont décorés"
+                !guard.world.is_loaded(px, pz),
+                "prototype émis ({px},{pz}) non libéré"
             );
         }
         assert!(
-            guard.world.chunk_count() <= 64,
+            guard.world.chunk_count() <= 160,
             "nombre de prototypes résidents borné: {}",
             guard.world.chunk_count()
         );
+    }
+
+    fn blocks_of(dec: &DecoratedGenerator, place: (i32, i32)) -> Vec<Vec<u16>> {
+        let column = dec.generate(place.0, place.1);
+        column.sections.iter().map(|s| s.states.to_vec()).collect()
+    }
+
+    #[test]
+    fn exploration_order_does_not_change_the_blocks() {
+        let zone = [(-215, 3), (-214, 3), (-215, 4), (-214, 4)];
+        let near = decorated(generator());
+        let expected: Vec<_> = zone.iter().map(|p| blocks_of(&near, *p)).collect();
+        let far = decorated(generator());
+        for place in [(-211, 6), (-217, 2)] {
+            far.generate(place.0, place.1);
+        }
+        for (place, expected) in zone.iter().zip(&expected).rev() {
+            assert!(blocks_of(&far, *place) == *expected, "chunk {place:?}");
+        }
+        let log = default_state_of_name("minecraft:dark_oak_log").unwrap() as u16;
+        assert!(expected.iter().flatten().flatten().any(|s| *s == log));
+    }
+
+    #[test]
+    #[ignore = "génération de terrain coûteuse en debug: lancer avec --ignored ou en release"]
+    fn a_chunk_asked_twice_is_the_same() {
+        let dec = decorated(generator());
+        let first = blocks_of(&dec, (4, -3));
+        dec.generate(5, -3);
+        assert!(blocks_of(&dec, (4, -3)) == first);
     }
 
     #[test]
