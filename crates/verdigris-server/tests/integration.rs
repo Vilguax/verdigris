@@ -1461,10 +1461,10 @@ async fn keep_alive_responder_stays_connected_across_intervals() {
         .await
         .unwrap();
 
-    let gap = Duration::from_millis(80);
-    let silence = try_read_compressed_frame(&mut client, &mut buf, gap).await;
-    assert!(
-        silence.is_none(),
+    let id4 = read_keep_alive_id(&mut client, &mut buf).await;
+    assert_eq!(
+        id4,
+        id3 + 1,
         "connexion maintenue sur plusieurs intervalles"
     );
 }
