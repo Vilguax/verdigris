@@ -8,6 +8,7 @@ use verdigris_protocol::{
 use verdigris_worldgen::lcg::Lcg;
 
 use crate::loot::{Compiler, Draw, LootContext, LootError, LootTable};
+use crate::mining_gear::Tool;
 use crate::teleport::seed_rng;
 
 const CHEST_CONTEXT: &str = "minecraft:chest";
@@ -90,7 +91,7 @@ impl ChestLoot {
         let mut rng = Lcg::from_seed(seed);
         let context = LootContext {
             state: i32::from(AIR_STATE),
-            tool: None,
+            tool: &Tool::default(),
             above: &|_| i32::from(AIR_STATE),
             biome: Some(biome),
         };

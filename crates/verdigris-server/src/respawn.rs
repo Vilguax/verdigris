@@ -12,6 +12,7 @@ use verdigris_protocol::{
     player_abilities_payload, player_position_payload, set_entity_data_payload, set_time_full,
 };
 
+use crate::mining_gear::Boosts;
 use crate::survival::send;
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::MAX_HEALTH;
@@ -83,6 +84,7 @@ async fn respawn(stream: &mut TcpStream, framing: &Framing, session: &mut Sessio
 fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {
     session.player.survival.renew();
     let player = &mut session.player;
+    player.digging.shown_boosts = Boosts::default();
     player.pos = (spawn[0], spawn[1], spawn[2]);
     player.yaw = 0.0;
     player.pitch = 0.0;

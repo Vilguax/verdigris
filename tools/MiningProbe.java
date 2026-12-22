@@ -16,22 +16,35 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.tags.TagKey;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityEquipment;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeMap;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.LootTable;
@@ -60,8 +73,93 @@ public class MiningProbe {
         try (PrintWriter out = open(folder.resolve("outils.tsv"))) {
             tools(out);
         }
+        HolderLookup.Provider data = VanillaRegistries.createReloadableLookup(world);
         try (PrintWriter out = open(folder.resolve("butin.tsv"))) {
-            loot(out, VanillaRegistries.createReloadableLookup(world));
+            loot(out, data, new ItemStack[]{ItemStack.EMPTY, new ItemStack(Items.SHEARS), new ItemStack(Items.IRON_PICKAXE)});
+        }
+        enchantments = world.lookupOrThrow(Registries.ENCHANTMENT);
+        try (PrintWriter out = open(folder.resolve("butin-enchante.tsv"))) {
+            ItemStack both = enchanted(Items.IRON_PICKAXE, Enchantments.SILK_TOUCH, 1);
+            both.enchant(enchantments.getOrThrow(Enchantments.FORTUNE), 3);
+            loot(out, data, new ItemStack[]{enchanted(Items.IRON_PICKAXE, Enchantments.SILK_TOUCH, 1),
+                    enchanted(Items.IRON_PICKAXE, Enchantments.FORTUNE, 1), enchanted(Items.IRON_PICKAXE, Enchantments.FORTUNE, 2),
+                    enchanted(Items.IRON_PICKAXE, Enchantments.FORTUNE, 3), enchanted(Items.IRON_PICKAXE, Enchantments.FORTUNE, 7), both});
+        }
+        try (PrintWriter out = open(folder.resolve("vitesse.tsv"))) {
+            speeds(out);
+        }
+    }
+
+    static HolderLookup.RegistryLookup<Enchantment> enchantments;
+
+    static ItemStack enchanted(Item item, ResourceKey<Enchantment> key, int level) {
+        ItemStack stack = new ItemStack(item);
+        if (level > 0) stack.enchant(enchantments.getOrThrow(key), level);
+        return stack;
+    }
+
+    static class Miner extends Player {
+        boolean wet;
+        boolean ground;
+
+        Miner() {
+            super(null, null);
+        }
+
+        @Override
+        public GameType gameMode() {
+            return GameType.SURVIVAL;
+        }
+
+        @Override
+        public boolean isEyeInFluid(TagKey<Fluid> fluid) {
+            return wet && fluid == FluidTags.WATER;
+        }
+
+        @Override
+        public boolean onGround() {
+            return ground;
+        }
+    }
+
+    static sun.misc.Unsafe unsafe() throws Exception {
+        Field unsafe = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+        unsafe.setAccessible(true);
+        return (sun.misc.Unsafe) unsafe.get(null);
+    }
+
+    static void put(Object target, Class<?> owner, String field, Object value) throws Exception {
+        sun.misc.Unsafe unsafe = unsafe();
+        unsafe.putObject(target, unsafe.objectFieldOffset(owner.getDeclaredField(field)), value);
+    }
+
+    static Miner miner(ItemStack tool, ItemStack helmet, boolean wet, boolean ground) throws Exception {
+        Miner miner = (Miner) unsafe().allocateInstance(Miner.class);
+        put(miner, LivingEntity.class, "attributes", new AttributeMap(Player.createAttributes().build()));
+        put(miner, LivingEntity.class, "activeEffects", new java.util.HashMap<>());
+        Inventory inventory = new Inventory(miner, new EntityEquipment());
+        put(miner, Player.class, "inventory", inventory);
+        inventory.setSelectedItem(tool);
+        tool.forEachModifier(EquipmentSlot.MAINHAND, (attribute, modifier) -> miner.getAttribute(attribute).addTransientModifier(modifier));
+        helmet.forEachModifier(EquipmentSlot.HEAD, (attribute, modifier) -> miner.getAttribute(attribute).addTransientModifier(modifier));
+        miner.wet = wet;
+        miner.ground = ground;
+        return miner;
+    }
+
+    static void speeds(PrintWriter out) throws Exception {
+        for (Item item : List.of(Items.STICK, Items.IRON_PICKAXE, Items.GOLDEN_SHOVEL, Items.DIAMOND_AXE, Items.SHEARS)) {
+            for (int efficiency : new int[]{0, 1, 3, 5}) for (int affinity = 0; affinity < 2; affinity++) for (int stance = 0; stance < 4; stance++) {
+                Miner miner = miner(enchanted(item, Enchantments.EFFICIENCY, efficiency),
+                        enchanted(Items.IRON_HELMET, Enchantments.AQUA_AFFINITY, affinity), stance >= 2, stance % 2 == 0);
+                long hash = FNV_OFFSET;
+                for (BlockState state : Block.BLOCK_STATE_REGISTRY) {
+                    int bits = Float.floatToIntBits(state.getDestroyProgress(miner, null, null));
+                    for (int k = 0; k < 4; k++) hash = (hash ^ ((bits >>> (8 * k)) & 0xff)) * FNV_PRIME;
+                }
+                out.print(BuiltInRegistries.ITEM.getKey(item) + "\t" + efficiency + "\t" + affinity + "\t"
+                        + (miner.wet ? "eau" : "air") + "\t" + (miner.onGround() ? "sol" : "vol") + "\t" + String.format("%016x", hash) + "\n");
+            }
         }
     }
 
@@ -88,14 +186,11 @@ public class MiningProbe {
         }
     }
 
-    static void loot(PrintWriter out, HolderLookup.Provider data) throws Exception {
+    static void loot(PrintWriter out, HolderLookup.Provider data, ItemStack[] tools) throws Exception {
         Constructor<?> context = LootContext.class.getDeclaredConstructors()[0];
         context.setAccessible(true);
-        Field unsafe = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
-        unsafe.setAccessible(true);
-        Entity breaker = (Entity) ((sun.misc.Unsafe) unsafe.get(null)).allocateInstance(ItemEntity.class);
+        Entity breaker = (Entity) unsafe().allocateInstance(ItemEntity.class);
         HolderLookup.RegistryLookup<LootTable> tables = data.lookupOrThrow(Registries.LOOT_TABLE);
-        ItemStack[] tools = {ItemStack.EMPTY, new ItemStack(Items.SHEARS), new ItemStack(Items.IRON_PICKAXE)};
         for (Block block : BuiltInRegistries.BLOCK) {
             var key = block.getLootTable();
             if (key.isEmpty()) continue;

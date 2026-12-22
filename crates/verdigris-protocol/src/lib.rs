@@ -32,6 +32,7 @@ pub mod level_packets;
 pub mod light;
 pub mod login;
 pub mod loot_tables;
+pub mod mining_enchantments;
 pub mod mining_tables;
 pub mod mth;
 pub mod nbt_scan;
@@ -76,7 +77,7 @@ pub enum State {
     Play,
 }
 
-pub use block_experience::block_experience;
+pub use block_experience::{block_experience, experience_ignores_enchantments};
 pub use blockentity::{
     BlockEntity, CONTAINER_SLOTS, LootSource, PendingLoot, block_entity_type,
     container_block_entity_type, is_container_block_entity_type,

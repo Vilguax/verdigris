@@ -1,0 +1,45 @@
+{
+  "game_version": "26.3",
+  "server_jar_sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+  "attributes": [
+    {
+      "enchantment": "minecraft:aqua_affinity",
+      "slots": [
+        "head"
+      ],
+      "amount": {
+        "type": "minecraft:linear",
+        "base": 4.0,
+        "per_level_above_first": 4.0
+      },
+      "attribute": "minecraft:submerged_mining_speed",
+      "id": "minecraft:enchantment.aqua_affinity",
+      "operation": "add_multiplied_total"
+    },
+    {
+      "enchantment": "minecraft:efficiency",
+      "slots": [
+        "mainhand"
+      ],
+      "amount": {
+        "type": "minecraft:levels_squared",
+        "added": 1.0
+      },
+      "attribute": "minecraft:mining_efficiency",
+      "id": "minecraft:enchantment.efficiency",
+      "operation": "add_value"
+    }
+  ],
+  "block_experience": [
+    {
+      "enchantment": "minecraft:silk_touch",
+      "slots": [
+        "mainhand"
+      ],
+      "effect": {
+        "type": "minecraft:set",
+        "value": 0.0
+      }
+    }
+  ]
+}

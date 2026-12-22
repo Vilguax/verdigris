@@ -736,14 +736,21 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 ### Vitesse (`mining.rs`)
 
 - `destroy_progress` rend la part du bloc cassée par tick : `vitesse / dureté / diviseur`, diviseur 30
-  avec le bon outil, 100 sinon. La vitesse est multipliée par 0,2 si l'œil est dans l'eau et divisée
-  par 5 en l'air. Calcul en `f32`, dans l'ordre des opérations de vanilla.
+  avec le bon outil, 100 sinon. Une vitesse au-dessus de 1 reçoit d'abord `mining_efficiency`, puis elle
+  est multipliée par `submerged_mining_speed` (0,2 au départ) si l'œil est dans l'eau et divisée par 5 en
+  l'air. Calcul en `f32`, dans l'ordre des opérations de vanilla.
 - Dureté 0 donne l'infini (casse au premier tick), dureté négative donne 0 (jamais cassé).
 - La vitesse et le droit au butin viennent des règles du composant `tool`, lues séparément : la première
   règle qui porte une vitesse, puis la première qui porte `correct_for_drops`.
 - Le test `every_tool_agrees_with_the_vanilla_oracle` compare les 38 outils et la main nue aux
   35 723 états du jar.
-- Enchantements, effets et attributs de minage sont absents : valeurs par défaut.
+- `Gear` (`mining_gear.rs`) réunit l'outil et les deux attributs, tirés d'Efficacité (main) et d'Affinité
+  aquatique (casque) avec les valeurs de `mining_enchantments.json`. Le test
+  `enchanted_gear_agrees_with_the_vanilla_oracle` compare 160 combinaisons aux 35 723 états du jar.
+- Le client calcule lui-même sa casse : `mining_gear::show` lui envoie `update_attributes` au tick qui suit
+  un changement, sinon Efficacité ne se verrait pas. `shown_boosts` retient ce qu'il connaît et se vide à
+  la réapparition. Les autres joueurs ne reçoivent pas ces deux attributs, sans effet chez eux.
+- Célérité, Fatigue et l'attribut `block_break_speed` sont absents : valeurs par défaut.
 
 ### Butin des blocs (`loot.rs`)
 
@@ -755,12 +762,15 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   l'herbe haute vérifie que son autre moitié est là.
 - Le jumeau (porte, lit, plante double) est évalué à part, sans outil et avec de l'air autour : la table
   d'une porte ne donne l'objet que pour la moitié basse, donc casser le haut doit aussi lire le bas.
-- Niveau d'enchantement 0 partout : toucher de soie faux, première chance de `table_bonus`, `apply_bonus`
-  sans fortune. `explosion_decay`, `copy_components` et `copy_state` ne font rien.
+- Toucher de soie et Fortune sont lus sur l'outil (`Tool`) : `table_bonus` prend la chance du niveau, ou la
+  dernière au-delà ; `apply_bonus` multiplie un minerai par `max(1, tirage de 0 à niveau + 1)` (aucun tirage
+  au niveau 0), ajoute de 0 à `bonusMultiplier × niveau`, ou ajoute des essais. Un autre enchantement dans
+  une table arrête le serveur. `explosion_decay`, `copy_components` et `copy_state` ne font rien.
 - Le hasard vient du `Xoroshiro` de vanilla, consommé dans le même ordre. Le test
   `every_block_matches_the_vanilla_oracle` retrouve exactement les totaux de 500 tirages du jar pour tous
   les états, à main nue, aux cisailles et à la pioche en fer (herbe haute et grande fougère exclues : leur
-  table lit le monde).
+  table lit le monde). `enchanted_tools_match_the_vanilla_oracle` fait de même à la pioche en fer avec
+  Toucher de soie, Fortune 1, 2, 3 et 7, puis les deux ensemble.
 - Écarts : `dynamic` (tessons d'un pot fêlé) ne lâche rien ; les ruches, bannières, boîtes de Shulker et
   têtes tombent sans leurs composants.
 
@@ -971,3 +981,4 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 
 - Tirée après le butin, avec le même droit au butin (bon outil, survie), et lâchée au centre du bloc. Les
   bornes viennent de `block_experience.json` (crate protocole).
+- Toucher de soie la met à zéro (`Tool::block_experience`), sauf pour le générateur de monstres.

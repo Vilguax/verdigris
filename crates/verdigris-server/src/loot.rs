@@ -10,10 +10,12 @@ use verdigris_protocol::{
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
+use crate::enchants::Enchant;
 use crate::loot_items::{ItemEffect, Loot};
 use crate::mining::has_correct_tool;
+use crate::mining_gear::Tool;
 
-const SILK_TOUCH_PREDICATE: &str = "minecraft:enchantments";
+const ENCHANTMENTS_PREDICATE: &str = "minecraft:enchantments";
 const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
 const BLOCK_CONTEXT: &str = "minecraft:block";
 const MAX_NESTED_TABLES: usize = 8;
@@ -118,7 +120,6 @@ impl BlockTest {
 #[derive(Debug, Clone, PartialEq)]
 enum Condition {
     Always,
-    Never,
     All(Vec<Condition>),
     Any(Vec<Condition>),
     Not(Box<Condition>),
@@ -126,6 +127,8 @@ enum Condition {
     State(BlockTest),
     Above(i32, BlockTest),
     Tool(Vec<i32>),
+    Enchanted(Enchant, i32),
+    ChanceByLevel(Enchant, Vec<f32>),
     Biome(Vec<i32>),
 }
 
@@ -134,8 +137,9 @@ enum Effect {
     Keep,
     SetCount(Number),
     AddCount(Number),
-    UniformBonus,
-    ExtraTries(i32, f32),
+    Multiplied(Enchant),
+    AddUpTo(Enchant, i32),
+    ExtraTries(Enchant, i32, f32),
     Limit(i32, i32),
     Item(ItemEffect),
     KeepDrawnMap,
@@ -180,9 +184,22 @@ pub(crate) struct LootTable {
 
 pub(crate) struct LootContext<'a> {
     pub(crate) state: i32,
-    pub(crate) tool: Option<i32>,
+    pub(crate) tool: &'a Tool,
     pub(crate) above: &'a dyn Fn(i32) -> i32,
     pub(crate) biome: Option<i32>,
+}
+
+impl LootContext<'_> {
+    fn level(&self, enchant: Enchant) -> i32 {
+        self.tool.enchants.level(enchant)
+    }
+}
+
+fn ore_multiplier(level: i32, rng: &mut dyn Draw) -> i32 {
+    if level <= 0 {
+        return 1;
+    }
+    rng.below(level + 2).max(1)
 }
 
 fn successes(tries: i32, chance: f32, rng: &mut dyn Draw) -> i32 {
@@ -193,14 +210,23 @@ impl Condition {
     fn test(&self, context: &LootContext<'_>, rng: &mut dyn Draw) -> bool {
         match self {
             Condition::Always => true,
-            Condition::Never => false,
             Condition::All(terms) => terms.iter().all(|term| term.test(context, rng)),
             Condition::Any(terms) => terms.iter().any(|term| term.test(context, rng)),
             Condition::Not(term) => !term.test(context, rng),
             Condition::Chance(chance) => rng.unit() < *chance,
             Condition::State(test) => test.matches(context.state),
             Condition::Above(offset, test) => test.matches((context.above)(*offset)),
-            Condition::Tool(items) => context.tool.is_some_and(|tool| items.contains(&tool)),
+            Condition::Tool(items) => {
+                let held = context.tool.item;
+                held.is_some_and(|held| items.contains(&held))
+            }
+            Condition::Enchanted(enchant, least) => context.level(*enchant) >= *least,
+            Condition::ChanceByLevel(enchant, chances) => {
+                let chance = chances
+                    .get(context.level(*enchant) as usize)
+                    .or(chances.last());
+                chance.is_some_and(|chance| rng.unit() < *chance)
+            }
             Condition::Biome(biomes) => context.biome.is_some_and(|here| biomes.contains(&here)),
         }
     }
@@ -215,8 +241,15 @@ fn apply(modifiers: &[Modifier], loot: &mut Loot, context: &LootContext<'_>, rng
             Effect::Keep => loot.count,
             Effect::SetCount(number) => number.roll(rng),
             Effect::AddCount(number) => loot.count + number.roll(rng),
-            Effect::UniformBonus => loot.count + rng.below(1),
-            Effect::ExtraTries(tries, chance) => loot.count + successes(*tries, *chance, rng),
+            Effect::Multiplied(enchant) => {
+                loot.count * ore_multiplier(context.level(*enchant), rng)
+            }
+            Effect::AddUpTo(enchant, per_level) => {
+                loot.count + rng.below(context.level(*enchant) * per_level + 1)
+            }
+            Effect::ExtraTries(enchant, tries, chance) => {
+                loot.count + successes(context.level(*enchant) + tries, *chance, rng)
+            }
             Effect::Limit(min, max) => loot.count.clamp(*min, *max),
             Effect::Item(effect) => {
                 effect.apply(loot, rng);
@@ -451,17 +484,31 @@ impl Compiler<'_> {
         Ok(BlockTest { blocks, properties })
     }
 
+    fn enchantment(&self, value: &Value, name: &str) -> Compiled<Enchant> {
+        match self.text(value, name)? {
+            "minecraft:fortune" => Ok(Enchant::Fortune),
+            "minecraft:silk_touch" => Ok(Enchant::SilkTouch),
+            kind => self.unknown("enchantement", kind),
+        }
+    }
+
     fn tool_test(&self, predicate: &Value) -> Compiled<Condition> {
         let fields = self.object(predicate, &["items", "predicates"])?;
         if let Some(components) = fields.get("predicates") {
-            self.object(components, &[SILK_TOUCH_PREDICATE])?;
-            for wanted in self.list(components, SILK_TOUCH_PREDICATE)? {
+            self.object(components, &[ENCHANTMENTS_PREDICATE])?;
+            let wanted = self.list(components, ENCHANTMENTS_PREDICATE)?.iter();
+            let terms = wanted.map(|wanted| {
+                self.object(wanted, &["enchantments", "levels"])?;
                 let levels = self.field(wanted, "levels")?;
-                if self.int(self.field(levels, "min")?)? < 1 {
+                self.object(levels, &["min"])?;
+                let least = self.int(self.field(levels, "min")?)?;
+                if least < 1 {
                     return self.malformed(format!("niveau nul accepté par {wanted}"));
                 }
-            }
-            return Ok(Condition::Never);
+                let enchant = self.enchantment(wanted, "enchantments")?;
+                Ok(Condition::Enchanted(enchant, least))
+            });
+            return Ok(Condition::All(terms.collect::<Compiled<_>>()?));
         }
         let items = self.ids(
             self.field(predicate, "items")?,
@@ -512,10 +559,17 @@ impl Compiler<'_> {
             }
             "minecraft:table_bonus" => {
                 self.object(value, &["type", "enchantment", "chances"])?;
-                match self.list(value, "chances")?.first() {
-                    Some(chance) => Ok(Condition::Chance(self.float(chance)?)),
-                    None => self.malformed(format!("aucune chance dans {value}")),
+                let chances = self.list(value, "chances")?;
+                if chances.is_empty() {
+                    return self.malformed(format!("aucune chance dans {value}"));
                 }
+                Ok(Condition::ChanceByLevel(
+                    self.enchantment(value, "enchantment")?,
+                    chances
+                        .iter()
+                        .map(|chance| self.float(chance))
+                        .collect::<Compiled<_>>()?,
+                ))
             }
             "minecraft:match_block" => Ok(Condition::State(
                 self.block_test(value, &["type", "blocks", "state"])?,
@@ -555,13 +609,23 @@ impl Compiler<'_> {
             value,
             &["type", "condition", "enchantment", "formula", "parameters"],
         )?;
+        let enchant = self.enchantment(value, "enchantment")?;
         match self.text(value, "formula")? {
-            "minecraft:ore_drops" => Ok(Effect::Keep),
-            "minecraft:uniform_bonus_count" => Ok(Effect::UniformBonus),
+            "minecraft:ore_drops" => Ok(Effect::Multiplied(enchant)),
+            "minecraft:uniform_bonus_count" => {
+                let parameters = self.field(value, "parameters")?;
+                self.object(parameters, &["bonusMultiplier"])?;
+                let per_level = self.int(self.field(parameters, "bonusMultiplier")?)?;
+                if per_level < 0 {
+                    return self.malformed(format!("multiplicateur négatif dans {value}"));
+                }
+                Ok(Effect::AddUpTo(enchant, per_level))
+            }
             "minecraft:binomial_with_bonus_count" => {
                 let parameters = self.field(value, "parameters")?;
                 self.object(parameters, &["extra", "probability"])?;
                 Ok(Effect::ExtraTries(
+                    enchant,
                     self.int(self.field(parameters, "extra")?)?,
                     self.float(self.field(parameters, "probability")?)?,
                 ))
@@ -793,11 +857,11 @@ fn into_stacks(drops: Vec<(i32, i32)>) -> Vec<ItemStack> {
 pub fn block_drops(
     loot: &BlockLoot,
     state: i32,
-    tool: Option<i32>,
+    tool: &Tool,
     above: &dyn Fn(i32) -> i32,
     rng: &mut Xoroshiro,
 ) -> Vec<ItemStack> {
-    if !has_correct_tool(state, tool) {
+    if !has_correct_tool(state, tool.item) {
         return Vec::new();
     }
     let mut drops = Vec::new();
@@ -814,6 +878,7 @@ pub fn block_drops(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::enchants::tests::enchanted;
     use std::collections::BTreeMap;
     use verdigris_protocol::{AIR_STATE, BLOCK_LOOT_FOLDER, default_state_of_name, state_with};
 
@@ -859,9 +924,9 @@ mod tests {
         tool: Option<i32>,
         rng: &mut Xoroshiro,
     ) -> Vec<ItemStack> {
-        let mut stacks = block_drops(loot(), state, tool, &|_| twin.unwrap_or(AIR), rng);
+        let mut stacks = block_drops(loot(), state, &tool.into(), &|_| twin.unwrap_or(AIR), rng);
         if let Some(twin) = twin {
-            stacks.extend(block_drops(loot(), twin, None, &|_| AIR, rng));
+            stacks.extend(block_drops(loot(), twin, &Tool::default(), &|_| AIR, rng));
         }
         stacks
     }
@@ -888,14 +953,8 @@ mod tests {
         assert_eq!(inventory["tables"]["minecraft:block"], 1201);
     }
 
-    #[test]
-    fn every_block_matches_the_vanilla_oracle() {
-        let oracle = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests-data/oracle-minage/butin.tsv"
-        ));
-        let tools = [None, Some(item("shears")), Some(item("iron_pickaxe"))];
-        let roll = |state: i32, tool: Option<i32>, rolls: i32| {
+    fn agrees_with_the_oracle(oracle: &str, tools: &[Tool]) {
+        let roll = |state: i32, tool: &Tool, rolls: i32| {
             let mut rng = Xoroshiro::from_seed(ORACLE_SEED);
             let mut seen: BTreeMap<i32, (i32, i32)> = BTreeMap::new();
             for _ in 0..rolls {
@@ -938,7 +997,7 @@ mod tests {
                 })
                 .collect();
             for digit in used.chars() {
-                let tool = tools[digit.to_digit(10).unwrap() as usize];
+                let tool = &tools[digit.to_digit(10).unwrap() as usize];
                 assert_eq!(
                     roll(first, tool, ORACLE_ROLLS),
                     expected,
@@ -958,7 +1017,37 @@ mod tests {
             .filter(|block| loot().by_block[block.id as usize].is_none())
             .map(|block| block.state_count)
             .sum::<i32>();
-        assert_eq!(covered, 3 * (blocks_data().state_count - untabled - 4));
+        let tools = tools.len() as i32;
+        assert_eq!(covered, tools * (blocks_data().state_count - untabled - 4));
+    }
+
+    #[test]
+    fn every_block_matches_the_vanilla_oracle() {
+        let oracle = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests-data/oracle-minage/butin.tsv"
+        ));
+        let tools = [None, Some(item("shears")), Some(item("iron_pickaxe"))];
+        agrees_with_the_oracle(oracle, &tools.map(Tool::from));
+    }
+
+    #[test]
+    fn enchanted_tools_match_the_vanilla_oracle() {
+        let oracle = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests-data/oracle-minage/butin-enchante.tsv"
+        ));
+        let pickaxe =
+            |levels: &[(&str, i32)]| Tool::of(Some(&enchanted(item("iron_pickaxe"), levels)));
+        let tools = [
+            pickaxe(&[("silk_touch", 1)]),
+            pickaxe(&[("fortune", 1)]),
+            pickaxe(&[("fortune", 2)]),
+            pickaxe(&[("fortune", 3)]),
+            pickaxe(&[("fortune", 7)]),
+            pickaxe(&[("silk_touch", 1), ("fortune", 3)]),
+        ];
+        agrees_with_the_oracle(oracle, &tools);
     }
 
     #[test]
@@ -1053,13 +1142,13 @@ mod tests {
         let lower = state("tall_grass", &[("half", "lower")]);
         let upper = state("tall_grass", &[("half", "upper")]);
         let mut rng = Xoroshiro::from_seed(1);
-        let shears = Some(item("shears"));
+        let shears = Some(item("shears")).into();
         let world = |dy| if dy == 1 { upper } else { AIR };
         assert_eq!(
-            named(&block_drops(loot(), lower, shears, &world, &mut rng)),
+            named(&block_drops(loot(), lower, &shears, &world, &mut rng)),
             [("short_grass", 2)]
         );
-        assert!(block_drops(loot(), upper, shears, &world, &mut rng).is_empty());
+        assert!(block_drops(loot(), upper, &shears, &world, &mut rng).is_empty());
     }
 
     #[test]
@@ -1105,6 +1194,13 @@ mod tests {
                     "modifier": {"type": "minecraft:set_count", "count": {"type": "minecraft:score"}}})),
                 "nombre",
                 "minecraft:score",
+            ),
+            (
+                entry(json!({"type": "minecraft:item", "name": "minecraft:stone",
+                    "condition": {"type": "minecraft:table_bonus",
+                        "enchantment": "minecraft:mending", "chances": [0.1]}})),
+                "enchantement",
+                "minecraft:mending",
             ),
             (
                 entry(json!({"type": "minecraft:item", "name": "minecraft:stone",

@@ -1,0 +1,2514 @@
+stone	05	1	1	stone 500 500
+stone	1234	1	1	cobblestone 500 500
+granite	012345	2	2	granite 500 500
+polished_granite	012345	3	3	polished_granite 500 500
+diorite	012345	4	4	diorite 500 500
+polished_diorite	012345	5	5	polished_diorite 500 500
+andesite	012345	6	6	andesite 500 500
+polished_andesite	012345	7	7	polished_andesite 500 500
+grass_block	05	8	9	grass_block 500 500
+grass_block	1234	8	9	dirt 500 500
+dirt	012345	10	10	dirt 500 500
+coarse_dirt	012345	11	11	coarse_dirt 500 500
+podzol	05	12	13	podzol 500 500
+podzol	1234	12	13	dirt 500 500
+cobblestone	012345	14	14	cobblestone 500 500
+oak_planks	012345	15	15	oak_planks 500 500
+spruce_planks	012345	16	16	spruce_planks 500 500
+birch_planks	012345	17	17	birch_planks 500 500
+jungle_planks	012345	18	18	jungle_planks 500 500
+acacia_planks	012345	19	19	acacia_planks 500 500
+cherry_planks	012345	20	20	cherry_planks 500 500
+dark_oak_planks	012345	21	21	dark_oak_planks 500 500
+pale_oak_wood	012345	22	24	pale_oak_wood 500 500
+pale_oak_planks	012345	25	25	pale_oak_planks 500 500
+mangrove_planks	012345	26	26	mangrove_planks 500 500
+poplar_planks	012345	27	27	poplar_planks 500 500
+bamboo_planks	012345	28	28	bamboo_planks 500 500
+bamboo_mosaic	012345	29	29	bamboo_mosaic 500 500
+oak_sapling	012345	30	31	oak_sapling 500 500
+spruce_sapling	012345	32	33	spruce_sapling 500 500
+birch_sapling	012345	34	35	birch_sapling 500 500
+jungle_sapling	012345	36	37	jungle_sapling 500 500
+acacia_sapling	012345	38	39	acacia_sapling 500 500
+cherry_sapling	012345	40	41	cherry_sapling 500 500
+dark_oak_sapling	012345	42	43	dark_oak_sapling 500 500
+pale_oak_sapling	012345	44	45	pale_oak_sapling 500 500
+mangrove_propagule	012345	46	77	
+mangrove_propagule	012345	78	85	mangrove_propagule 500 500
+poplar_sapling	012345	86	87	poplar_sapling 500 500
+sand	012345	121	121	sand 500 500
+suspicious_sand	012345	122	125	
+red_sand	012345	126	126	red_sand 500 500
+gravel	05	127	127	gravel 500 500
+gravel	1	127	127	flint 70 70,gravel 430 430
+gravel	2	127	127	flint 121 121,gravel 379 379
+gravel	34	127	127	flint 500 500
+suspicious_gravel	012345	128	131	
+gold_ore	05	132	132	gold_ore 500 500
+gold_ore	1	132	132	raw_gold 500 667
+gold_ore	2	132	132	raw_gold 500 866
+gold_ore	3	132	132	raw_gold 500 1104
+gold_ore	4	132	132	raw_gold 500 2056
+deepslate_gold_ore	05	133	133	deepslate_gold_ore 500 500
+deepslate_gold_ore	1	133	133	raw_gold 500 667
+deepslate_gold_ore	2	133	133	raw_gold 500 866
+deepslate_gold_ore	3	133	133	raw_gold 500 1104
+deepslate_gold_ore	4	133	133	raw_gold 500 2056
+iron_ore	05	134	134	iron_ore 500 500
+iron_ore	1	134	134	raw_iron 500 667
+iron_ore	2	134	134	raw_iron 500 866
+iron_ore	3	134	134	raw_iron 500 1104
+iron_ore	4	134	134	raw_iron 500 2056
+deepslate_iron_ore	05	135	135	deepslate_iron_ore 500 500
+deepslate_iron_ore	1	135	135	raw_iron 500 667
+deepslate_iron_ore	2	135	135	raw_iron 500 866
+deepslate_iron_ore	3	135	135	raw_iron 500 1104
+deepslate_iron_ore	4	135	135	raw_iron 500 2056
+coal_ore	05	136	136	coal_ore 500 500
+coal_ore	1	136	136	coal 500 667
+coal_ore	2	136	136	coal 500 866
+coal_ore	3	136	136	coal 500 1104
+coal_ore	4	136	136	coal 500 2056
+deepslate_coal_ore	05	137	137	deepslate_coal_ore 500 500
+deepslate_coal_ore	1	137	137	coal 500 667
+deepslate_coal_ore	2	137	137	coal 500 866
+deepslate_coal_ore	3	137	137	coal 500 1104
+deepslate_coal_ore	4	137	137	coal 500 2056
+nether_gold_ore	05	138	138	nether_gold_ore 500 500
+nether_gold_ore	1	138	138	gold_nugget 500 2660
+nether_gold_ore	2	138	138	gold_nugget 500 3474
+nether_gold_ore	3	138	138	gold_nugget 500 4386
+nether_gold_ore	4	138	138	gold_nugget 500 8220
+oak_log	012345	139	141	oak_log 500 500
+spruce_log	012345	142	144	spruce_log 500 500
+birch_log	012345	145	147	birch_log 500 500
+jungle_log	012345	148	150	jungle_log 500 500
+acacia_log	012345	151	153	acacia_log 500 500
+cherry_log	012345	154	156	cherry_log 500 500
+dark_oak_log	012345	157	159	dark_oak_log 500 500
+pale_oak_log	012345	160	162	pale_oak_log 500 500
+mangrove_log	012345	163	165	mangrove_log 500 500
+poplar_log	012345	166	168	poplar_log 500 500
+mangrove_roots	012345	169	170	mangrove_roots 500 500
+muddy_mangrove_roots	012345	171	173	muddy_mangrove_roots 500 500
+bamboo_block	012345	174	176	bamboo_block 500 500
+stripped_spruce_log	012345	177	179	stripped_spruce_log 500 500
+stripped_birch_log	012345	180	182	stripped_birch_log 500 500
+stripped_jungle_log	012345	183	185	stripped_jungle_log 500 500
+stripped_acacia_log	012345	186	188	stripped_acacia_log 500 500
+stripped_cherry_log	012345	189	191	stripped_cherry_log 500 500
+stripped_dark_oak_log	012345	192	194	stripped_dark_oak_log 500 500
+stripped_pale_oak_log	012345	195	197	stripped_pale_oak_log 500 500
+stripped_oak_log	012345	198	200	stripped_oak_log 500 500
+stripped_mangrove_log	012345	201	203	stripped_mangrove_log 500 500
+stripped_poplar_log	012345	204	206	stripped_poplar_log 500 500
+stripped_bamboo_block	012345	207	209	stripped_bamboo_block 500 500
+oak_wood	012345	210	212	oak_wood 500 500
+spruce_wood	012345	213	215	spruce_wood 500 500
+birch_wood	012345	216	218	birch_wood 500 500
+jungle_wood	012345	219	221	jungle_wood 500 500
+acacia_wood	012345	222	224	acacia_wood 500 500
+cherry_wood	012345	225	227	cherry_wood 500 500
+dark_oak_wood	012345	228	230	dark_oak_wood 500 500
+mangrove_wood	012345	231	233	mangrove_wood 500 500
+poplar_wood	012345	234	236	poplar_wood 500 500
+stripped_oak_wood	012345	237	239	stripped_oak_wood 500 500
+stripped_spruce_wood	012345	240	242	stripped_spruce_wood 500 500
+stripped_birch_wood	012345	243	245	stripped_birch_wood 500 500
+stripped_jungle_wood	012345	246	248	stripped_jungle_wood 500 500
+stripped_acacia_wood	012345	249	251	stripped_acacia_wood 500 500
+stripped_cherry_wood	012345	252	254	stripped_cherry_wood 500 500
+stripped_dark_oak_wood	012345	255	257	stripped_dark_oak_wood 500 500
+stripped_pale_oak_wood	012345	258	260	stripped_pale_oak_wood 500 500
+stripped_mangrove_wood	012345	261	263	stripped_mangrove_wood 500 500
+stripped_poplar_wood	012345	264	266	stripped_poplar_wood 500 500
+oak_leaves	05	267	294	oak_leaves 500 500
+oak_leaves	1	267	294	apple 4 4,oak_sapling 37 37,stick 9 14
+oak_leaves	2	267	294	apple 5 5,oak_sapling 47 47,stick 9 15
+oak_leaves	3	267	294	apple 4 4,oak_sapling 59 59,stick 27 42
+oak_leaves	4	267	294	apple 16 16,oak_sapling 55 55,stick 53 79
+spruce_leaves	05	295	322	spruce_leaves 500 500
+spruce_leaves	1	295	322	spruce_sapling 39 39,stick 13 20
+spruce_leaves	2	295	322	spruce_sapling 46 46,stick 15 24
+spruce_leaves	3	295	322	spruce_sapling 54 54,stick 19 30
+spruce_leaves	4	295	322	spruce_sapling 51 51,stick 48 72
+birch_leaves	05	323	350	birch_leaves 500 500
+birch_leaves	1	323	350	birch_sapling 39 39,stick 13 20
+birch_leaves	2	323	350	birch_sapling 46 46,stick 15 24
+birch_leaves	3	323	350	birch_sapling 54 54,stick 19 30
+birch_leaves	4	323	350	birch_sapling 51 51,stick 48 72
+jungle_leaves	05	351	378	jungle_leaves 500 500
+jungle_leaves	1	351	378	jungle_sapling 16 16,stick 13 20
+jungle_leaves	2	351	378	jungle_sapling 22 22,stick 15 24
+jungle_leaves	3	351	378	jungle_sapling 28 28,stick 19 30
+jungle_leaves	4	351	378	jungle_sapling 51 51,stick 48 72
+acacia_leaves	05	379	406	acacia_leaves 500 500
+acacia_leaves	1	379	406	acacia_sapling 39 39,stick 13 20
+acacia_leaves	2	379	406	acacia_sapling 46 46,stick 15 24
+acacia_leaves	3	379	406	acacia_sapling 54 54,stick 19 30
+acacia_leaves	4	379	406	acacia_sapling 51 51,stick 48 72
+cherry_leaves	05	407	434	cherry_leaves 500 500
+cherry_leaves	1	407	434	cherry_sapling 39 39,stick 13 20
+cherry_leaves	2	407	434	cherry_sapling 46 46,stick 15 24
+cherry_leaves	3	407	434	cherry_sapling 54 54,stick 19 30
+cherry_leaves	4	407	434	cherry_sapling 51 51,stick 48 72
+dark_oak_leaves	05	435	462	dark_oak_leaves 500 500
+dark_oak_leaves	1	435	462	apple 4 4,dark_oak_sapling 37 37,stick 9 14
+dark_oak_leaves	2	435	462	apple 5 5,dark_oak_sapling 47 47,stick 9 15
+dark_oak_leaves	3	435	462	apple 4 4,dark_oak_sapling 59 59,stick 27 42
+dark_oak_leaves	4	435	462	apple 16 16,dark_oak_sapling 55 55,stick 53 79
+pale_oak_leaves	05	463	490	pale_oak_leaves 500 500
+pale_oak_leaves	1	463	490	pale_oak_sapling 39 39,stick 13 20
+pale_oak_leaves	2	463	490	pale_oak_sapling 46 46,stick 15 24
+pale_oak_leaves	3	463	490	pale_oak_sapling 54 54,stick 19 30
+pale_oak_leaves	4	463	490	pale_oak_sapling 51 51,stick 48 72
+mangrove_leaves	05	491	518	mangrove_leaves 500 500
+mangrove_leaves	1	491	518	stick 10 15
+mangrove_leaves	2	491	518	stick 11 17
+mangrove_leaves	3	491	518	stick 16 25
+mangrove_leaves	4	491	518	stick 42 65
+red_poplar_leaves	05	519	546	red_poplar_leaves 500 500
+red_poplar_leaves	1	519	546	poplar_sapling 39 39,stick 13 20
+red_poplar_leaves	2	519	546	poplar_sapling 46 46,stick 15 24
+red_poplar_leaves	3	519	546	poplar_sapling 54 54,stick 19 30
+red_poplar_leaves	4	519	546	poplar_sapling 51 51,stick 48 72
+orange_poplar_leaves	05	547	574	orange_poplar_leaves 500 500
+orange_poplar_leaves	1	547	574	poplar_sapling 39 39,stick 13 20
+orange_poplar_leaves	2	547	574	poplar_sapling 46 46,stick 15 24
+orange_poplar_leaves	3	547	574	poplar_sapling 54 54,stick 19 30
+orange_poplar_leaves	4	547	574	poplar_sapling 51 51,stick 48 72
+yellow_poplar_leaves	05	575	602	yellow_poplar_leaves 500 500
+yellow_poplar_leaves	1	575	602	poplar_sapling 39 39,stick 13 20
+yellow_poplar_leaves	2	575	602	poplar_sapling 46 46,stick 15 24
+yellow_poplar_leaves	3	575	602	poplar_sapling 54 54,stick 19 30
+yellow_poplar_leaves	4	575	602	poplar_sapling 51 51,stick 48 72
+azalea_leaves	05	603	630	azalea_leaves 500 500
+azalea_leaves	1	603	630	azalea 39 39,stick 13 20
+azalea_leaves	2	603	630	azalea 46 46,stick 15 24
+azalea_leaves	3	603	630	azalea 54 54,stick 19 30
+azalea_leaves	4	603	630	azalea 51 51,stick 48 72
+flowering_azalea_leaves	05	631	658	flowering_azalea_leaves 500 500
+flowering_azalea_leaves	1	631	658	flowering_azalea 39 39,stick 13 20
+flowering_azalea_leaves	2	631	658	flowering_azalea 46 46,stick 15 24
+flowering_azalea_leaves	3	631	658	flowering_azalea 54 54,stick 19 30
+flowering_azalea_leaves	4	631	658	flowering_azalea 51 51,stick 48 72
+sponge	012345	659	659	sponge 500 500
+wet_sponge	012345	660	660	wet_sponge 500 500
+glass	05	661	661	glass 500 500
+glass	1234	661	661	
+lapis_ore	05	662	662	lapis_ore 500 500
+lapis_ore	1	662	662	lapis_lazuli 500 4310
+lapis_ore	2	662	662	lapis_lazuli 500 5620
+lapis_ore	3	662	662	lapis_lazuli 500 7111
+lapis_ore	4	662	662	lapis_lazuli 500 13319
+deepslate_lapis_ore	05	663	663	deepslate_lapis_ore 500 500
+deepslate_lapis_ore	1	663	663	lapis_lazuli 500 4310
+deepslate_lapis_ore	2	663	663	lapis_lazuli 500 5620
+deepslate_lapis_ore	3	663	663	lapis_lazuli 500 7111
+deepslate_lapis_ore	4	663	663	lapis_lazuli 500 13319
+lapis_block	012345	664	664	lapis_block 500 500
+dispenser	012345	665	676	dispenser 500 500
+sandstone	012345	677	677	sandstone 500 500
+chiseled_sandstone	012345	678	678	chiseled_sandstone 500 500
+cut_sandstone	012345	679	679	cut_sandstone 500 500
+note_block	012345	680	2029	note_block 500 500
+white_bed	012345	2030	2030	white_bed 500 500
+white_bed	012345	2031	2031	
+white_bed	012345	2032	2032	white_bed 500 500
+white_bed	012345	2033	2033	
+white_bed	012345	2034	2034	white_bed 500 500
+white_bed	012345	2035	2035	
+white_bed	012345	2036	2036	white_bed 500 500
+white_bed	012345	2037	2037	
+white_bed	012345	2038	2038	white_bed 500 500
+white_bed	012345	2039	2039	
+white_bed	012345	2040	2040	white_bed 500 500
+white_bed	012345	2041	2041	
+white_bed	012345	2042	2042	white_bed 500 500
+white_bed	012345	2043	2043	
+white_bed	012345	2044	2044	white_bed 500 500
+white_bed	012345	2045	2045	
+orange_bed	012345	2046	2046	orange_bed 500 500
+orange_bed	012345	2047	2047	
+orange_bed	012345	2048	2048	orange_bed 500 500
+orange_bed	012345	2049	2049	
+orange_bed	012345	2050	2050	orange_bed 500 500
+orange_bed	012345	2051	2051	
+orange_bed	012345	2052	2052	orange_bed 500 500
+orange_bed	012345	2053	2053	
+orange_bed	012345	2054	2054	orange_bed 500 500
+orange_bed	012345	2055	2055	
+orange_bed	012345	2056	2056	orange_bed 500 500
+orange_bed	012345	2057	2057	
+orange_bed	012345	2058	2058	orange_bed 500 500
+orange_bed	012345	2059	2059	
+orange_bed	012345	2060	2060	orange_bed 500 500
+orange_bed	012345	2061	2061	
+magenta_bed	012345	2062	2062	magenta_bed 500 500
+magenta_bed	012345	2063	2063	
+magenta_bed	012345	2064	2064	magenta_bed 500 500
+magenta_bed	012345	2065	2065	
+magenta_bed	012345	2066	2066	magenta_bed 500 500
+magenta_bed	012345	2067	2067	
+magenta_bed	012345	2068	2068	magenta_bed 500 500
+magenta_bed	012345	2069	2069	
+magenta_bed	012345	2070	2070	magenta_bed 500 500
+magenta_bed	012345	2071	2071	
+magenta_bed	012345	2072	2072	magenta_bed 500 500
+magenta_bed	012345	2073	2073	
+magenta_bed	012345	2074	2074	magenta_bed 500 500
+magenta_bed	012345	2075	2075	
+magenta_bed	012345	2076	2076	magenta_bed 500 500
+magenta_bed	012345	2077	2077	
+light_blue_bed	012345	2078	2078	light_blue_bed 500 500
+light_blue_bed	012345	2079	2079	
+light_blue_bed	012345	2080	2080	light_blue_bed 500 500
+light_blue_bed	012345	2081	2081	
+light_blue_bed	012345	2082	2082	light_blue_bed 500 500
+light_blue_bed	012345	2083	2083	
+light_blue_bed	012345	2084	2084	light_blue_bed 500 500
+light_blue_bed	012345	2085	2085	
+light_blue_bed	012345	2086	2086	light_blue_bed 500 500
+light_blue_bed	012345	2087	2087	
+light_blue_bed	012345	2088	2088	light_blue_bed 500 500
+light_blue_bed	012345	2089	2089	
+light_blue_bed	012345	2090	2090	light_blue_bed 500 500
+light_blue_bed	012345	2091	2091	
+light_blue_bed	012345	2092	2092	light_blue_bed 500 500
+light_blue_bed	012345	2093	2093	
+yellow_bed	012345	2094	2094	yellow_bed 500 500
+yellow_bed	012345	2095	2095	
+yellow_bed	012345	2096	2096	yellow_bed 500 500
+yellow_bed	012345	2097	2097	
+yellow_bed	012345	2098	2098	yellow_bed 500 500
+yellow_bed	012345	2099	2099	
+yellow_bed	012345	2100	2100	yellow_bed 500 500
+yellow_bed	012345	2101	2101	
+yellow_bed	012345	2102	2102	yellow_bed 500 500
+yellow_bed	012345	2103	2103	
+yellow_bed	012345	2104	2104	yellow_bed 500 500
+yellow_bed	012345	2105	2105	
+yellow_bed	012345	2106	2106	yellow_bed 500 500
+yellow_bed	012345	2107	2107	
+yellow_bed	012345	2108	2108	yellow_bed 500 500
+yellow_bed	012345	2109	2109	
+lime_bed	012345	2110	2110	lime_bed 500 500
+lime_bed	012345	2111	2111	
+lime_bed	012345	2112	2112	lime_bed 500 500
+lime_bed	012345	2113	2113	
+lime_bed	012345	2114	2114	lime_bed 500 500
+lime_bed	012345	2115	2115	
+lime_bed	012345	2116	2116	lime_bed 500 500
+lime_bed	012345	2117	2117	
+lime_bed	012345	2118	2118	lime_bed 500 500
+lime_bed	012345	2119	2119	
+lime_bed	012345	2120	2120	lime_bed 500 500
+lime_bed	012345	2121	2121	
+lime_bed	012345	2122	2122	lime_bed 500 500
+lime_bed	012345	2123	2123	
+lime_bed	012345	2124	2124	lime_bed 500 500
+lime_bed	012345	2125	2125	
+pink_bed	012345	2126	2126	pink_bed 500 500
+pink_bed	012345	2127	2127	
+pink_bed	012345	2128	2128	pink_bed 500 500
+pink_bed	012345	2129	2129	
+pink_bed	012345	2130	2130	pink_bed 500 500
+pink_bed	012345	2131	2131	
+pink_bed	012345	2132	2132	pink_bed 500 500
+pink_bed	012345	2133	2133	
+pink_bed	012345	2134	2134	pink_bed 500 500
+pink_bed	012345	2135	2135	
+pink_bed	012345	2136	2136	pink_bed 500 500
+pink_bed	012345	2137	2137	
+pink_bed	012345	2138	2138	pink_bed 500 500
+pink_bed	012345	2139	2139	
+pink_bed	012345	2140	2140	pink_bed 500 500
+pink_bed	012345	2141	2141	
+gray_bed	012345	2142	2142	gray_bed 500 500
+gray_bed	012345	2143	2143	
+gray_bed	012345	2144	2144	gray_bed 500 500
+gray_bed	012345	2145	2145	
+gray_bed	012345	2146	2146	gray_bed 500 500
+gray_bed	012345	2147	2147	
+gray_bed	012345	2148	2148	gray_bed 500 500
+gray_bed	012345	2149	2149	
+gray_bed	012345	2150	2150	gray_bed 500 500
+gray_bed	012345	2151	2151	
+gray_bed	012345	2152	2152	gray_bed 500 500
+gray_bed	012345	2153	2153	
+gray_bed	012345	2154	2154	gray_bed 500 500
+gray_bed	012345	2155	2155	
+gray_bed	012345	2156	2156	gray_bed 500 500
+gray_bed	012345	2157	2157	
+light_gray_bed	012345	2158	2158	light_gray_bed 500 500
+light_gray_bed	012345	2159	2159	
+light_gray_bed	012345	2160	2160	light_gray_bed 500 500
+light_gray_bed	012345	2161	2161	
+light_gray_bed	012345	2162	2162	light_gray_bed 500 500
+light_gray_bed	012345	2163	2163	
+light_gray_bed	012345	2164	2164	light_gray_bed 500 500
+light_gray_bed	012345	2165	2165	
+light_gray_bed	012345	2166	2166	light_gray_bed 500 500
+light_gray_bed	012345	2167	2167	
+light_gray_bed	012345	2168	2168	light_gray_bed 500 500
+light_gray_bed	012345	2169	2169	
+light_gray_bed	012345	2170	2170	light_gray_bed 500 500
+light_gray_bed	012345	2171	2171	
+light_gray_bed	012345	2172	2172	light_gray_bed 500 500
+light_gray_bed	012345	2173	2173	
+cyan_bed	012345	2174	2174	cyan_bed 500 500
+cyan_bed	012345	2175	2175	
+cyan_bed	012345	2176	2176	cyan_bed 500 500
+cyan_bed	012345	2177	2177	
+cyan_bed	012345	2178	2178	cyan_bed 500 500
+cyan_bed	012345	2179	2179	
+cyan_bed	012345	2180	2180	cyan_bed 500 500
+cyan_bed	012345	2181	2181	
+cyan_bed	012345	2182	2182	cyan_bed 500 500
+cyan_bed	012345	2183	2183	
+cyan_bed	012345	2184	2184	cyan_bed 500 500
+cyan_bed	012345	2185	2185	
+cyan_bed	012345	2186	2186	cyan_bed 500 500
+cyan_bed	012345	2187	2187	
+cyan_bed	012345	2188	2188	cyan_bed 500 500
+cyan_bed	012345	2189	2189	
+purple_bed	012345	2190	2190	purple_bed 500 500
+purple_bed	012345	2191	2191	
+purple_bed	012345	2192	2192	purple_bed 500 500
+purple_bed	012345	2193	2193	
+purple_bed	012345	2194	2194	purple_bed 500 500
+purple_bed	012345	2195	2195	
+purple_bed	012345	2196	2196	purple_bed 500 500
+purple_bed	012345	2197	2197	
+purple_bed	012345	2198	2198	purple_bed 500 500
+purple_bed	012345	2199	2199	
+purple_bed	012345	2200	2200	purple_bed 500 500
+purple_bed	012345	2201	2201	
+purple_bed	012345	2202	2202	purple_bed 500 500
+purple_bed	012345	2203	2203	
+purple_bed	012345	2204	2204	purple_bed 500 500
+purple_bed	012345	2205	2205	
+blue_bed	012345	2206	2206	blue_bed 500 500
+blue_bed	012345	2207	2207	
+blue_bed	012345	2208	2208	blue_bed 500 500
+blue_bed	012345	2209	2209	
+blue_bed	012345	2210	2210	blue_bed 500 500
+blue_bed	012345	2211	2211	
+blue_bed	012345	2212	2212	blue_bed 500 500
+blue_bed	012345	2213	2213	
+blue_bed	012345	2214	2214	blue_bed 500 500
+blue_bed	012345	2215	2215	
+blue_bed	012345	2216	2216	blue_bed 500 500
+blue_bed	012345	2217	2217	
+blue_bed	012345	2218	2218	blue_bed 500 500
+blue_bed	012345	2219	2219	
+blue_bed	012345	2220	2220	blue_bed 500 500
+blue_bed	012345	2221	2221	
+brown_bed	012345	2222	2222	brown_bed 500 500
+brown_bed	012345	2223	2223	
+brown_bed	012345	2224	2224	brown_bed 500 500
+brown_bed	012345	2225	2225	
+brown_bed	012345	2226	2226	brown_bed 500 500
+brown_bed	012345	2227	2227	
+brown_bed	012345	2228	2228	brown_bed 500 500
+brown_bed	012345	2229	2229	
+brown_bed	012345	2230	2230	brown_bed 500 500
+brown_bed	012345	2231	2231	
+brown_bed	012345	2232	2232	brown_bed 500 500
+brown_bed	012345	2233	2233	
+brown_bed	012345	2234	2234	brown_bed 500 500
+brown_bed	012345	2235	2235	
+brown_bed	012345	2236	2236	brown_bed 500 500
+brown_bed	012345	2237	2237	
+green_bed	012345	2238	2238	green_bed 500 500
+green_bed	012345	2239	2239	
+green_bed	012345	2240	2240	green_bed 500 500
+green_bed	012345	2241	2241	
+green_bed	012345	2242	2242	green_bed 500 500
+green_bed	012345	2243	2243	
+green_bed	012345	2244	2244	green_bed 500 500
+green_bed	012345	2245	2245	
+green_bed	012345	2246	2246	green_bed 500 500
+green_bed	012345	2247	2247	
+green_bed	012345	2248	2248	green_bed 500 500
+green_bed	012345	2249	2249	
+green_bed	012345	2250	2250	green_bed 500 500
+green_bed	012345	2251	2251	
+green_bed	012345	2252	2252	green_bed 500 500
+green_bed	012345	2253	2253	
+red_bed	012345	2254	2254	red_bed 500 500
+red_bed	012345	2255	2255	
+red_bed	012345	2256	2256	red_bed 500 500
+red_bed	012345	2257	2257	
+red_bed	012345	2258	2258	red_bed 500 500
+red_bed	012345	2259	2259	
+red_bed	012345	2260	2260	red_bed 500 500
+red_bed	012345	2261	2261	
+red_bed	012345	2262	2262	red_bed 500 500
+red_bed	012345	2263	2263	
+red_bed	012345	2264	2264	red_bed 500 500
+red_bed	012345	2265	2265	
+red_bed	012345	2266	2266	red_bed 500 500
+red_bed	012345	2267	2267	
+red_bed	012345	2268	2268	red_bed 500 500
+red_bed	012345	2269	2269	
+black_bed	012345	2270	2270	black_bed 500 500
+black_bed	012345	2271	2271	
+black_bed	012345	2272	2272	black_bed 500 500
+black_bed	012345	2273	2273	
+black_bed	012345	2274	2274	black_bed 500 500
+black_bed	012345	2275	2275	
+black_bed	012345	2276	2276	black_bed 500 500
+black_bed	012345	2277	2277	
+black_bed	012345	2278	2278	black_bed 500 500
+black_bed	012345	2279	2279	
+black_bed	012345	2280	2280	black_bed 500 500
+black_bed	012345	2281	2281	
+black_bed	012345	2282	2282	black_bed 500 500
+black_bed	012345	2283	2283	
+black_bed	012345	2284	2284	black_bed 500 500
+black_bed	012345	2285	2285	
+straw_bed	012345	2286	2286	straw_bed 500 500
+straw_bed	012345	2287	2287	
+straw_bed	012345	2288	2288	straw_bed 500 500
+straw_bed	012345	2289	2289	
+straw_bed	012345	2290	2290	straw_bed 500 500
+straw_bed	012345	2291	2291	
+straw_bed	012345	2292	2292	straw_bed 500 500
+straw_bed	012345	2293	2293	
+straw_bed	012345	2294	2294	straw_bed 500 500
+straw_bed	012345	2295	2295	
+straw_bed	012345	2296	2296	straw_bed 500 500
+straw_bed	012345	2297	2297	
+straw_bed	012345	2298	2298	straw_bed 500 500
+straw_bed	012345	2299	2299	
+straw_bed	012345	2300	2300	straw_bed 500 500
+straw_bed	012345	2301	2301	
+powered_rail	012345	2302	2325	powered_rail 500 500
+detector_rail	012345	2326	2349	detector_rail 500 500
+sticky_piston	012345	2350	2361	sticky_piston 500 500
+cobweb	05	2362	2362	cobweb 500 500
+cobweb	1234	2362	2362	string 500 500
+short_grass	0	2363	2363	wheat_seeds 68 68
+short_grass	1	2363	2363	wheat_seeds 68 134
+short_grass	2	2363	2363	wheat_seeds 68 208
+short_grass	35	2363	2363	wheat_seeds 68 277
+short_grass	4	2363	2363	wheat_seeds 68 553
+fern	0	2364	2364	wheat_seeds 68 68
+fern	1	2364	2364	wheat_seeds 68 134
+fern	2	2364	2364	wheat_seeds 68 208
+fern	35	2364	2364	wheat_seeds 68 277
+fern	4	2364	2364	wheat_seeds 68 553
+dead_bush	012345	2365	2365	stick 338 505
+bush	05	2366	2366	bush 500 500
+bush	1234	2366	2366	
+red_shrub	012345	2367	2367	red_shrub 500 500
+short_dry_grass	05	2368	2368	short_dry_grass 500 500
+short_dry_grass	1234	2368	2368	
+tall_dry_grass	05	2369	2369	tall_dry_grass 500 500
+tall_dry_grass	1234	2369	2369	
+seagrass	012345	2370	2370	
+tall_seagrass	012345	2371	2372	
+piston	012345	2373	2384	piston 500 500
+white_wool	012345	2409	2409	white_wool 500 500
+orange_wool	012345	2410	2410	orange_wool 500 500
+magenta_wool	012345	2411	2411	magenta_wool 500 500
+light_blue_wool	012345	2412	2412	light_blue_wool 500 500
+yellow_wool	012345	2413	2413	yellow_wool 500 500
+lime_wool	012345	2414	2414	lime_wool 500 500
+pink_wool	012345	2415	2415	pink_wool 500 500
+gray_wool	012345	2416	2416	gray_wool 500 500
+light_gray_wool	012345	2417	2417	light_gray_wool 500 500
+cyan_wool	012345	2418	2418	cyan_wool 500 500
+purple_wool	012345	2419	2419	purple_wool 500 500
+blue_wool	012345	2420	2420	blue_wool 500 500
+brown_wool	012345	2421	2421	brown_wool 500 500
+green_wool	012345	2422	2422	green_wool 500 500
+red_wool	012345	2423	2423	red_wool 500 500
+black_wool	012345	2424	2424	black_wool 500 500
+white_wool_stairs	012345	2425	2504	white_wool_stairs 500 500
+orange_wool_stairs	012345	2505	2584	orange_wool_stairs 500 500
+magenta_wool_stairs	012345	2585	2664	magenta_wool_stairs 500 500
+light_blue_wool_stairs	012345	2665	2744	light_blue_wool_stairs 500 500
+yellow_wool_stairs	012345	2745	2824	yellow_wool_stairs 500 500
+lime_wool_stairs	012345	2825	2904	lime_wool_stairs 500 500
+pink_wool_stairs	012345	2905	2984	pink_wool_stairs 500 500
+gray_wool_stairs	012345	2985	3064	gray_wool_stairs 500 500
+light_gray_wool_stairs	012345	3065	3144	light_gray_wool_stairs 500 500
+cyan_wool_stairs	012345	3145	3224	cyan_wool_stairs 500 500
+purple_wool_stairs	012345	3225	3304	purple_wool_stairs 500 500
+blue_wool_stairs	012345	3305	3384	blue_wool_stairs 500 500
+brown_wool_stairs	012345	3385	3464	brown_wool_stairs 500 500
+green_wool_stairs	012345	3465	3544	green_wool_stairs 500 500
+red_wool_stairs	012345	3545	3624	red_wool_stairs 500 500
+black_wool_stairs	012345	3625	3704	black_wool_stairs 500 500
+white_wool_slab	012345	3705	3708	white_wool_slab 500 500
+white_wool_slab	012345	3709	3710	white_wool_slab 500 1000
+orange_wool_slab	012345	3711	3714	orange_wool_slab 500 500
+orange_wool_slab	012345	3715	3716	orange_wool_slab 500 1000
+magenta_wool_slab	012345	3717	3720	magenta_wool_slab 500 500
+magenta_wool_slab	012345	3721	3722	magenta_wool_slab 500 1000
+light_blue_wool_slab	012345	3723	3726	light_blue_wool_slab 500 500
+light_blue_wool_slab	012345	3727	3728	light_blue_wool_slab 500 1000
+yellow_wool_slab	012345	3729	3732	yellow_wool_slab 500 500
+yellow_wool_slab	012345	3733	3734	yellow_wool_slab 500 1000
+lime_wool_slab	012345	3735	3738	lime_wool_slab 500 500
+lime_wool_slab	012345	3739	3740	lime_wool_slab 500 1000
+pink_wool_slab	012345	3741	3744	pink_wool_slab 500 500
+pink_wool_slab	012345	3745	3746	pink_wool_slab 500 1000
+gray_wool_slab	012345	3747	3750	gray_wool_slab 500 500
+gray_wool_slab	012345	3751	3752	gray_wool_slab 500 1000
+light_gray_wool_slab	012345	3753	3756	light_gray_wool_slab 500 500
+light_gray_wool_slab	012345	3757	3758	light_gray_wool_slab 500 1000
+cyan_wool_slab	012345	3759	3762	cyan_wool_slab 500 500
+cyan_wool_slab	012345	3763	3764	cyan_wool_slab 500 1000
+purple_wool_slab	012345	3765	3768	purple_wool_slab 500 500
+purple_wool_slab	012345	3769	3770	purple_wool_slab 500 1000
+blue_wool_slab	012345	3771	3774	blue_wool_slab 500 500
+blue_wool_slab	012345	3775	3776	blue_wool_slab 500 1000
+brown_wool_slab	012345	3777	3780	brown_wool_slab 500 500
+brown_wool_slab	012345	3781	3782	brown_wool_slab 500 1000
+green_wool_slab	012345	3783	3786	green_wool_slab 500 500
+green_wool_slab	012345	3787	3788	green_wool_slab 500 1000
+red_wool_slab	012345	3789	3792	red_wool_slab 500 500
+red_wool_slab	012345	3793	3794	red_wool_slab 500 1000
+black_wool_slab	012345	3795	3798	black_wool_slab 500 500
+black_wool_slab	012345	3799	3800	black_wool_slab 500 1000
+dandelion	012345	3813	3813	dandelion 500 500
+golden_dandelion	012345	3814	3814	golden_dandelion 500 500
+torchflower	012345	3815	3815	torchflower 500 500
+poppy	012345	3816	3816	poppy 500 500
+blue_orchid	012345	3817	3817	blue_orchid 500 500
+allium	012345	3818	3818	allium 500 500
+azure_bluet	012345	3819	3819	azure_bluet 500 500
+red_tulip	012345	3820	3820	red_tulip 500 500
+orange_tulip	012345	3821	3821	orange_tulip 500 500
+white_tulip	012345	3822	3822	white_tulip 500 500
+pink_tulip	012345	3823	3823	pink_tulip 500 500
+oxeye_daisy	012345	3824	3824	oxeye_daisy 500 500
+cornflower	012345	3825	3825	cornflower 500 500
+wither_rose	012345	3826	3826	wither_rose 500 500
+lily_of_the_valley	012345	3827	3827	lily_of_the_valley 500 500
+brown_mushroom	012345	3828	3828	brown_mushroom 500 500
+red_mushroom	012345	3829	3829	red_mushroom 500 500
+gold_block	012345	3830	3830	gold_block 500 500
+iron_block	012345	3831	3831	iron_block 500 500
+bricks	012345	3832	3832	bricks 500 500
+tnt	012345	3833	3833	
+tnt	012345	3834	3834	tnt 500 500
+bookshelf	05	3835	3835	bookshelf 500 500
+bookshelf	1234	3835	3835	book 500 1500
+chiseled_bookshelf	05	3836	4091	chiseled_bookshelf 500 500
+chiseled_bookshelf	1234	3836	4091	
+acacia_shelf	012345	4092	4155	acacia_shelf 500 500
+bamboo_shelf	012345	4156	4219	bamboo_shelf 500 500
+birch_shelf	012345	4220	4283	birch_shelf 500 500
+cherry_shelf	012345	4284	4347	cherry_shelf 500 500
+crimson_shelf	012345	4348	4411	crimson_shelf 500 500
+dark_oak_shelf	012345	4412	4475	dark_oak_shelf 500 500
+jungle_shelf	012345	4476	4539	jungle_shelf 500 500
+mangrove_shelf	012345	4540	4603	mangrove_shelf 500 500
+oak_shelf	012345	4604	4667	oak_shelf 500 500
+pale_oak_shelf	012345	4668	4731	pale_oak_shelf 500 500
+poplar_shelf	012345	4732	4795	poplar_shelf 500 500
+spruce_shelf	012345	4796	4859	spruce_shelf 500 500
+warped_shelf	012345	4860	4923	warped_shelf 500 500
+mossy_cobblestone	012345	4924	4924	mossy_cobblestone 500 500
+obsidian	012345	4925	4925	obsidian 500 500
+torch	012345	4926	4926	torch 500 500
+wall_torch	012345	4927	4930	torch 500 500
+fire	012345	4931	5442	
+soul_fire	012345	5443	5443	
+spawner	012345	5444	5444	
+creaking_heart	05	5445	5462	creaking_heart 500 500
+creaking_heart	1	5445	5462	resin_clump 500 1265
+creaking_heart	2	5445	5462	resin_clump 500 1513
+creaking_heart	3	5445	5462	resin_clump 500 1754
+creaking_heart	4	5445	5462	resin_clump 500 2723
+oak_stairs	012345	5463	5542	oak_stairs 500 500
+chest	012345	5543	5566	chest 500 500
+redstone_wire	012345	5567	6862	redstone 500 500
+diamond_ore	05	6863	6863	diamond_ore 500 500
+diamond_ore	1	6863	6863	diamond 500 667
+diamond_ore	2	6863	6863	diamond 500 866
+diamond_ore	3	6863	6863	diamond 500 1104
+diamond_ore	4	6863	6863	diamond 500 2056
+deepslate_diamond_ore	05	6864	6864	deepslate_diamond_ore 500 500
+deepslate_diamond_ore	1	6864	6864	diamond 500 667
+deepslate_diamond_ore	2	6864	6864	diamond 500 866
+deepslate_diamond_ore	3	6864	6864	diamond 500 1104
+deepslate_diamond_ore	4	6864	6864	diamond 500 2056
+diamond_block	012345	6865	6865	diamond_block 500 500
+crafting_table	012345	6866	6866	crafting_table 500 500
+wheat	012345	6867	6873	wheat_seeds 500 500
+wheat	0	6874	6874	wheat 500 500,wheat_seeds 500 1360
+wheat	1	6874	6874	wheat 500 500,wheat_seeds 500 1640
+wheat	2	6874	6874	wheat 500 500,wheat_seeds 500 1933
+wheat	35	6874	6874	wheat 500 500,wheat_seeds 500 2205
+wheat	4	6874	6874	wheat 500 500,wheat_seeds 500 3378
+farmland	012345	6875	6882	dirt 500 500
+furnace	012345	6883	6890	furnace 500 500
+oak_sign	012345	6891	6922	oak_sign 500 500
+spruce_sign	012345	6923	6954	spruce_sign 500 500
+birch_sign	012345	6955	6986	birch_sign 500 500
+acacia_sign	012345	6987	7018	acacia_sign 500 500
+cherry_sign	012345	7019	7050	cherry_sign 500 500
+jungle_sign	012345	7051	7082	jungle_sign 500 500
+dark_oak_sign	012345	7083	7114	dark_oak_sign 500 500
+pale_oak_sign	012345	7115	7146	pale_oak_sign 500 500
+mangrove_sign	012345	7147	7178	mangrove_sign 500 500
+poplar_sign	012345	7179	7210	poplar_sign 500 500
+bamboo_sign	012345	7211	7242	bamboo_sign 500 500
+oak_door	012345	7243	7250	
+oak_door	012345	7251	7258	oak_door 500 500
+oak_door	012345	7259	7266	
+oak_door	012345	7267	7274	oak_door 500 500
+oak_door	012345	7275	7282	
+oak_door	012345	7283	7290	oak_door 500 500
+oak_door	012345	7291	7298	
+oak_door	012345	7299	7306	oak_door 500 500
+ladder	012345	7307	7314	ladder 500 500
+rail	012345	7315	7334	rail 500 500
+cobblestone_stairs	012345	7335	7414	cobblestone_stairs 500 500
+oak_wall_sign	012345	7415	7422	oak_sign 500 500
+spruce_wall_sign	012345	7423	7430	spruce_sign 500 500
+birch_wall_sign	012345	7431	7438	birch_sign 500 500
+acacia_wall_sign	012345	7439	7446	acacia_sign 500 500
+cherry_wall_sign	012345	7447	7454	cherry_sign 500 500
+jungle_wall_sign	012345	7455	7462	jungle_sign 500 500
+dark_oak_wall_sign	012345	7463	7470	dark_oak_sign 500 500
+pale_oak_wall_sign	012345	7471	7478	pale_oak_sign 500 500
+mangrove_wall_sign	012345	7479	7486	mangrove_sign 500 500
+poplar_wall_sign	012345	7487	7494	poplar_sign 500 500
+bamboo_wall_sign	012345	7495	7502	bamboo_sign 500 500
+oak_hanging_sign	012345	7503	7566	oak_hanging_sign 500 500
+spruce_hanging_sign	012345	7567	7630	spruce_hanging_sign 500 500
+birch_hanging_sign	012345	7631	7694	birch_hanging_sign 500 500
+acacia_hanging_sign	012345	7695	7758	acacia_hanging_sign 500 500
+cherry_hanging_sign	012345	7759	7822	cherry_hanging_sign 500 500
+jungle_hanging_sign	012345	7823	7886	jungle_hanging_sign 500 500
+dark_oak_hanging_sign	012345	7887	7950	dark_oak_hanging_sign 500 500
+pale_oak_hanging_sign	012345	7951	8014	pale_oak_hanging_sign 500 500
+crimson_hanging_sign	012345	8015	8078	crimson_hanging_sign 500 500
+warped_hanging_sign	012345	8079	8142	warped_hanging_sign 500 500
+mangrove_hanging_sign	012345	8143	8206	mangrove_hanging_sign 500 500
+poplar_hanging_sign	012345	8207	8270	poplar_hanging_sign 500 500
+bamboo_hanging_sign	012345	8271	8334	bamboo_hanging_sign 500 500
+oak_wall_hanging_sign	012345	8335	8342	oak_hanging_sign 500 500
+spruce_wall_hanging_sign	012345	8343	8350	spruce_hanging_sign 500 500
+birch_wall_hanging_sign	012345	8351	8358	birch_hanging_sign 500 500
+acacia_wall_hanging_sign	012345	8359	8366	acacia_hanging_sign 500 500
+cherry_wall_hanging_sign	012345	8367	8374	cherry_hanging_sign 500 500
+jungle_wall_hanging_sign	012345	8375	8382	jungle_hanging_sign 500 500
+dark_oak_wall_hanging_sign	012345	8383	8390	dark_oak_hanging_sign 500 500
+pale_oak_wall_hanging_sign	012345	8391	8398	pale_oak_hanging_sign 500 500
+mangrove_wall_hanging_sign	012345	8399	8406	mangrove_hanging_sign 500 500
+poplar_wall_hanging_sign	012345	8407	8414	poplar_hanging_sign 500 500
+crimson_wall_hanging_sign	012345	8415	8422	crimson_hanging_sign 500 500
+warped_wall_hanging_sign	012345	8423	8430	warped_hanging_sign 500 500
+bamboo_wall_hanging_sign	012345	8431	8438	bamboo_hanging_sign 500 500
+lever	012345	8439	8462	lever 500 500
+stone_pressure_plate	012345	8463	8464	stone_pressure_plate 500 500
+iron_door	012345	8465	8472	
+iron_door	012345	8473	8480	iron_door 500 500
+iron_door	012345	8481	8488	
+iron_door	012345	8489	8496	iron_door 500 500
+iron_door	012345	8497	8504	
+iron_door	012345	8505	8512	iron_door 500 500
+iron_door	012345	8513	8520	
+iron_door	012345	8521	8528	iron_door 500 500
+oak_pressure_plate	012345	8529	8530	oak_pressure_plate 500 500
+spruce_pressure_plate	012345	8531	8532	spruce_pressure_plate 500 500
+birch_pressure_plate	012345	8533	8534	birch_pressure_plate 500 500
+jungle_pressure_plate	012345	8535	8536	jungle_pressure_plate 500 500
+acacia_pressure_plate	012345	8537	8538	acacia_pressure_plate 500 500
+cherry_pressure_plate	012345	8539	8540	cherry_pressure_plate 500 500
+dark_oak_pressure_plate	012345	8541	8542	dark_oak_pressure_plate 500 500
+pale_oak_pressure_plate	012345	8543	8544	pale_oak_pressure_plate 500 500
+mangrove_pressure_plate	012345	8545	8546	mangrove_pressure_plate 500 500
+poplar_pressure_plate	012345	8547	8548	poplar_pressure_plate 500 500
+bamboo_pressure_plate	012345	8549	8550	bamboo_pressure_plate 500 500
+redstone_ore	05	8551	8552	redstone_ore 500 500
+redstone_ore	1	8551	8552	redstone 500 2490
+redstone_ore	2	8551	8552	redstone 500 2738
+redstone_ore	3	8551	8552	redstone 500 2979
+redstone_ore	4	8551	8552	redstone 500 3975
+deepslate_redstone_ore	05	8553	8554	deepslate_redstone_ore 500 500
+deepslate_redstone_ore	1	8553	8554	redstone 500 2490
+deepslate_redstone_ore	2	8553	8554	redstone 500 2738
+deepslate_redstone_ore	3	8553	8554	redstone 500 2979
+deepslate_redstone_ore	4	8553	8554	redstone 500 3975
+redstone_torch	012345	8555	8556	redstone_torch 500 500
+redstone_wall_torch	012345	8557	8564	redstone_torch 500 500
+stone_button	012345	8565	8588	stone_button 500 500
+snow	05	8589	8589	snow 500 500
+snow	05	8590	8590	snow 500 1000
+snow	05	8591	8591	snow 500 1500
+snow	05	8592	8592	snow 500 2000
+snow	05	8593	8593	snow 500 2500
+snow	05	8594	8594	snow 500 3000
+snow	05	8595	8595	snow 500 3500
+snow	05	8596	8596	snow_block 500 500
+snow	1234	8589	8589	snowball 500 500
+snow	1234	8590	8590	snowball 500 1000
+snow	1234	8591	8591	snowball 500 1500
+snow	1234	8592	8592	snowball 500 2000
+snow	1234	8593	8593	snowball 500 2500
+snow	1234	8594	8594	snowball 500 3000
+snow	1234	8595	8595	snowball 500 3500
+snow	1234	8596	8596	snowball 500 4000
+ice	05	8597	8597	ice 500 500
+ice	1234	8597	8597	
+snow_block	05	8598	8598	snow_block 500 500
+snow_block	1234	8598	8598	snowball 500 2000
+cactus	012345	8599	8614	cactus 500 500
+cactus_flower	012345	8615	8615	cactus_flower 500 500
+clay	05	8616	8616	clay 500 500
+clay	1234	8616	8616	clay_ball 500 2000
+sugar_cane	012345	8617	8632	sugar_cane 500 500
+jukebox	012345	8633	8634	jukebox 500 500
+oak_fence	012345	8635	8666	oak_fence 500 500
+netherrack	012345	8667	8667	netherrack 500 500
+soul_sand	012345	8668	8668	soul_sand 500 500
+soul_soil	012345	8669	8669	soul_soil 500 500
+basalt	012345	8670	8672	basalt 500 500
+polished_basalt	012345	8673	8675	polished_basalt 500 500
+soul_torch	012345	8676	8676	soul_torch 500 500
+soul_wall_torch	012345	8677	8680	soul_torch 500 500
+copper_torch	012345	8681	8681	copper_torch 500 500
+copper_wall_torch	012345	8682	8685	copper_torch 500 500
+glowstone	05	8686	8686	glowstone 500 500
+glowstone	1	8686	8686	glowstone_dust 500 1689
+glowstone	2	8686	8686	glowstone_dust 500 1787
+glowstone	3	8686	8686	glowstone_dust 500 1841
+glowstone	4	8686	8686	glowstone_dust 500 1926
+nether_portal	012345	8687	8688	
+carved_pumpkin	012345	8689	8692	carved_pumpkin 500 500
+jack_o_lantern	012345	8693	8696	jack_o_lantern 500 500
+cake	012345	8697	8703	
+repeater	012345	8704	8767	repeater 500 500
+white_stained_glass	05	8768	8768	white_stained_glass 500 500
+white_stained_glass	1234	8768	8768	
+orange_stained_glass	05	8769	8769	orange_stained_glass 500 500
+orange_stained_glass	1234	8769	8769	
+magenta_stained_glass	05	8770	8770	magenta_stained_glass 500 500
+magenta_stained_glass	1234	8770	8770	
+light_blue_stained_glass	05	8771	8771	light_blue_stained_glass 500 500
+light_blue_stained_glass	1234	8771	8771	
+yellow_stained_glass	05	8772	8772	yellow_stained_glass 500 500
+yellow_stained_glass	1234	8772	8772	
+lime_stained_glass	05	8773	8773	lime_stained_glass 500 500
+lime_stained_glass	1234	8773	8773	
+pink_stained_glass	05	8774	8774	pink_stained_glass 500 500
+pink_stained_glass	1234	8774	8774	
+gray_stained_glass	05	8775	8775	gray_stained_glass 500 500
+gray_stained_glass	1234	8775	8775	
+light_gray_stained_glass	05	8776	8776	light_gray_stained_glass 500 500
+light_gray_stained_glass	1234	8776	8776	
+cyan_stained_glass	05	8777	8777	cyan_stained_glass 500 500
+cyan_stained_glass	1234	8777	8777	
+purple_stained_glass	05	8778	8778	purple_stained_glass 500 500
+purple_stained_glass	1234	8778	8778	
+blue_stained_glass	05	8779	8779	blue_stained_glass 500 500
+blue_stained_glass	1234	8779	8779	
+brown_stained_glass	05	8780	8780	brown_stained_glass 500 500
+brown_stained_glass	1234	8780	8780	
+green_stained_glass	05	8781	8781	green_stained_glass 500 500
+green_stained_glass	1234	8781	8781	
+red_stained_glass	05	8782	8782	red_stained_glass 500 500
+red_stained_glass	1234	8782	8782	
+black_stained_glass	05	8783	8783	black_stained_glass 500 500
+black_stained_glass	1234	8783	8783	
+oak_trapdoor	012345	8784	8847	oak_trapdoor 500 500
+spruce_trapdoor	012345	8848	8911	spruce_trapdoor 500 500
+birch_trapdoor	012345	8912	8975	birch_trapdoor 500 500
+jungle_trapdoor	012345	8976	9039	jungle_trapdoor 500 500
+acacia_trapdoor	012345	9040	9103	acacia_trapdoor 500 500
+cherry_trapdoor	012345	9104	9167	cherry_trapdoor 500 500
+dark_oak_trapdoor	012345	9168	9231	dark_oak_trapdoor 500 500
+pale_oak_trapdoor	012345	9232	9295	pale_oak_trapdoor 500 500
+mangrove_trapdoor	012345	9296	9359	mangrove_trapdoor 500 500
+poplar_trapdoor	012345	9360	9423	poplar_trapdoor 500 500
+bamboo_trapdoor	012345	9424	9487	bamboo_trapdoor 500 500
+stone_bricks	012345	9488	9488	stone_bricks 500 500
+mossy_stone_bricks	012345	9489	9489	mossy_stone_bricks 500 500
+cracked_stone_bricks	012345	9490	9490	cracked_stone_bricks 500 500
+chiseled_stone_bricks	012345	9491	9491	chiseled_stone_bricks 500 500
+packed_mud	012345	9492	9492	packed_mud 500 500
+mud_bricks	012345	9493	9493	mud_bricks 500 500
+infested_stone	05	9494	9494	stone 500 500
+infested_stone	1234	9494	9494	
+infested_cobblestone	05	9495	9495	cobblestone 500 500
+infested_cobblestone	1234	9495	9495	
+infested_stone_bricks	05	9496	9496	stone_bricks 500 500
+infested_stone_bricks	1234	9496	9496	
+infested_mossy_stone_bricks	05	9497	9497	mossy_stone_bricks 500 500
+infested_mossy_stone_bricks	1234	9497	9497	
+infested_cracked_stone_bricks	05	9498	9498	cracked_stone_bricks 500 500
+infested_cracked_stone_bricks	1234	9498	9498	
+infested_chiseled_stone_bricks	05	9499	9499	chiseled_stone_bricks 500 500
+infested_chiseled_stone_bricks	1234	9499	9499	
+brown_mushroom_block	05	9500	9563	brown_mushroom_block 500 500
+brown_mushroom_block	1234	9500	9563	brown_mushroom 117 179
+red_mushroom_block	05	9564	9627	red_mushroom_block 500 500
+red_mushroom_block	1234	9564	9627	red_mushroom 117 179
+mushroom_stem	05	9628	9691	mushroom_stem 500 500
+mushroom_stem	1234	9628	9691	
+iron_bars	012345	9692	9723	iron_bars 500 500
+copper_bars	012345	9724	9755	copper_bars 500 500
+exposed_copper_bars	012345	9756	9787	exposed_copper_bars 500 500
+weathered_copper_bars	012345	9788	9819	weathered_copper_bars 500 500
+oxidized_copper_bars	012345	9820	9851	oxidized_copper_bars 500 500
+waxed_copper_bars	012345	9852	9883	waxed_copper_bars 500 500
+waxed_exposed_copper_bars	012345	9884	9915	waxed_exposed_copper_bars 500 500
+waxed_weathered_copper_bars	012345	9916	9947	waxed_weathered_copper_bars 500 500
+waxed_oxidized_copper_bars	012345	9948	9979	waxed_oxidized_copper_bars 500 500
+iron_chain	012345	9980	9985	iron_chain 500 500
+copper_chain	012345	9986	9991	copper_chain 500 500
+exposed_copper_chain	012345	9992	9997	exposed_copper_chain 500 500
+weathered_copper_chain	012345	9998	10003	weathered_copper_chain 500 500
+oxidized_copper_chain	012345	10004	10009	oxidized_copper_chain 500 500
+waxed_copper_chain	012345	10010	10015	waxed_copper_chain 500 500
+waxed_exposed_copper_chain	012345	10016	10021	waxed_exposed_copper_chain 500 500
+waxed_weathered_copper_chain	012345	10022	10027	waxed_weathered_copper_chain 500 500
+waxed_oxidized_copper_chain	012345	10028	10033	waxed_oxidized_copper_chain 500 500
+glass_pane	05	10034	10065	glass_pane 500 500
+glass_pane	1234	10034	10065	
+pumpkin	012345	10066	10066	pumpkin 500 500
+melon	05	10067	10067	melon 500 500
+melon	1	10067	10067	melon_slice 500 2761
+melon	2	10067	10067	melon_slice 500 3009
+melon	3	10067	10067	melon_slice 500 3222
+melon	4	10067	10067	melon_slice 500 3825
+attached_pumpkin_stem	012345	10068	10071	pumpkin_seeds 452 809
+attached_melon_stem	012345	10072	10075	melon_seeds 452 809
+pumpkin_stem	012345	10076	10076	pumpkin_seeds 103 112
+pumpkin_stem	012345	10077	10077	pumpkin_seeds 182 212
+pumpkin_stem	012345	10078	10078	pumpkin_seeds 244 307
+pumpkin_stem	012345	10079	10079	pumpkin_seeds 306 402
+pumpkin_stem	012345	10080	10080	pumpkin_seeds 356 516
+pumpkin_stem	012345	10081	10081	pumpkin_seeds 389 606
+pumpkin_stem	012345	10082	10082	pumpkin_seeds 431 704
+pumpkin_stem	012345	10083	10083	pumpkin_seeds 452 809
+melon_stem	012345	10084	10084	melon_seeds 103 112
+melon_stem	012345	10085	10085	melon_seeds 182 212
+melon_stem	012345	10086	10086	melon_seeds 244 307
+melon_stem	012345	10087	10087	melon_seeds 306 402
+melon_stem	012345	10088	10088	melon_seeds 356 516
+melon_stem	012345	10089	10089	melon_seeds 389 606
+melon_stem	012345	10090	10090	melon_seeds 431 704
+melon_stem	012345	10091	10091	melon_seeds 452 809
+vine	012345	10092	10123	
+glow_lichen	012345	10124	10251	
+resin_clump	012345	10252	10252	resin_clump 500 3000
+resin_clump	012345	10253	10253	resin_clump 500 2500
+resin_clump	012345	10254	10254	resin_clump 500 3000
+resin_clump	012345	10255	10256	resin_clump 500 2500
+resin_clump	012345	10257	10257	resin_clump 500 2000
+resin_clump	012345	10258	10258	resin_clump 500 2500
+resin_clump	012345	10259	10259	resin_clump 500 2000
+resin_clump	012345	10260	10260	resin_clump 500 2500
+resin_clump	012345	10261	10261	resin_clump 500 2000
+resin_clump	012345	10262	10262	resin_clump 500 2500
+resin_clump	012345	10263	10264	resin_clump 500 2000
+resin_clump	012345	10265	10265	resin_clump 500 1500
+resin_clump	012345	10266	10266	resin_clump 500 2000
+resin_clump	012345	10267	10267	resin_clump 500 1500
+resin_clump	012345	10268	10268	resin_clump 500 2500
+resin_clump	012345	10269	10269	resin_clump 500 2000
+resin_clump	012345	10270	10270	resin_clump 500 2500
+resin_clump	012345	10271	10272	resin_clump 500 2000
+resin_clump	012345	10273	10273	resin_clump 500 1500
+resin_clump	012345	10274	10274	resin_clump 500 2000
+resin_clump	012345	10275	10275	resin_clump 500 1500
+resin_clump	012345	10276	10276	resin_clump 500 2000
+resin_clump	012345	10277	10277	resin_clump 500 1500
+resin_clump	012345	10278	10278	resin_clump 500 2000
+resin_clump	012345	10279	10280	resin_clump 500 1500
+resin_clump	012345	10281	10281	resin_clump 500 1000
+resin_clump	012345	10282	10282	resin_clump 500 1500
+resin_clump	012345	10283	10283	resin_clump 500 1000
+resin_clump	012345	10284	10284	resin_clump 500 2500
+resin_clump	012345	10285	10285	resin_clump 500 2000
+resin_clump	012345	10286	10286	resin_clump 500 2500
+resin_clump	012345	10287	10288	resin_clump 500 2000
+resin_clump	012345	10289	10289	resin_clump 500 1500
+resin_clump	012345	10290	10290	resin_clump 500 2000
+resin_clump	012345	10291	10291	resin_clump 500 1500
+resin_clump	012345	10292	10292	resin_clump 500 2000
+resin_clump	012345	10293	10293	resin_clump 500 1500
+resin_clump	012345	10294	10294	resin_clump 500 2000
+resin_clump	012345	10295	10296	resin_clump 500 1500
+resin_clump	012345	10297	10297	resin_clump 500 1000
+resin_clump	012345	10298	10298	resin_clump 500 1500
+resin_clump	012345	10299	10299	resin_clump 500 1000
+resin_clump	012345	10300	10300	resin_clump 500 2000
+resin_clump	012345	10301	10301	resin_clump 500 1500
+resin_clump	012345	10302	10302	resin_clump 500 2000
+resin_clump	012345	10303	10304	resin_clump 500 1500
+resin_clump	012345	10305	10305	resin_clump 500 1000
+resin_clump	012345	10306	10306	resin_clump 500 1500
+resin_clump	012345	10307	10307	resin_clump 500 1000
+resin_clump	012345	10308	10308	resin_clump 500 1500
+resin_clump	012345	10309	10309	resin_clump 500 1000
+resin_clump	012345	10310	10310	resin_clump 500 1500
+resin_clump	012345	10311	10312	resin_clump 500 1000
+resin_clump	012345	10313	10313	resin_clump 500 500
+resin_clump	012345	10314	10314	resin_clump 500 1000
+resin_clump	012345	10315	10315	resin_clump 500 500
+resin_clump	012345	10316	10316	resin_clump 500 2500
+resin_clump	012345	10317	10317	resin_clump 500 2000
+resin_clump	012345	10318	10318	resin_clump 500 2500
+resin_clump	012345	10319	10320	resin_clump 500 2000
+resin_clump	012345	10321	10321	resin_clump 500 1500
+resin_clump	012345	10322	10322	resin_clump 500 2000
+resin_clump	012345	10323	10323	resin_clump 500 1500
+resin_clump	012345	10324	10324	resin_clump 500 2000
+resin_clump	012345	10325	10325	resin_clump 500 1500
+resin_clump	012345	10326	10326	resin_clump 500 2000
+resin_clump	012345	10327	10328	resin_clump 500 1500
+resin_clump	012345	10329	10329	resin_clump 500 1000
+resin_clump	012345	10330	10330	resin_clump 500 1500
+resin_clump	012345	10331	10331	resin_clump 500 1000
+resin_clump	012345	10332	10332	resin_clump 500 2000
+resin_clump	012345	10333	10333	resin_clump 500 1500
+resin_clump	012345	10334	10334	resin_clump 500 2000
+resin_clump	012345	10335	10336	resin_clump 500 1500
+resin_clump	012345	10337	10337	resin_clump 500 1000
+resin_clump	012345	10338	10338	resin_clump 500 1500
+resin_clump	012345	10339	10339	resin_clump 500 1000
+resin_clump	012345	10340	10340	resin_clump 500 1500
+resin_clump	012345	10341	10341	resin_clump 500 1000
+resin_clump	012345	10342	10342	resin_clump 500 1500
+resin_clump	012345	10343	10344	resin_clump 500 1000
+resin_clump	012345	10345	10345	resin_clump 500 500
+resin_clump	012345	10346	10346	resin_clump 500 1000
+resin_clump	012345	10347	10347	resin_clump 500 500
+resin_clump	012345	10348	10348	resin_clump 500 2000
+resin_clump	012345	10349	10349	resin_clump 500 1500
+resin_clump	012345	10350	10350	resin_clump 500 2000
+resin_clump	012345	10351	10352	resin_clump 500 1500
+resin_clump	012345	10353	10353	resin_clump 500 1000
+resin_clump	012345	10354	10354	resin_clump 500 1500
+resin_clump	012345	10355	10355	resin_clump 500 1000
+resin_clump	012345	10356	10356	resin_clump 500 1500
+resin_clump	012345	10357	10357	resin_clump 500 1000
+resin_clump	012345	10358	10358	resin_clump 500 1500
+resin_clump	012345	10359	10360	resin_clump 500 1000
+resin_clump	012345	10361	10361	resin_clump 500 500
+resin_clump	012345	10362	10362	resin_clump 500 1000
+resin_clump	012345	10363	10363	resin_clump 500 500
+resin_clump	012345	10364	10364	resin_clump 500 1500
+resin_clump	012345	10365	10365	resin_clump 500 1000
+resin_clump	012345	10366	10366	resin_clump 500 1500
+resin_clump	012345	10367	10368	resin_clump 500 1000
+resin_clump	012345	10369	10369	resin_clump 500 500
+resin_clump	012345	10370	10370	resin_clump 500 1000
+resin_clump	012345	10371	10371	resin_clump 500 500
+resin_clump	012345	10372	10372	resin_clump 500 1000
+resin_clump	012345	10373	10373	resin_clump 500 500
+resin_clump	012345	10374	10374	resin_clump 500 1000
+resin_clump	012345	10375	10376	resin_clump 500 500
+resin_clump	012345	10377	10377	
+resin_clump	012345	10378	10378	resin_clump 500 500
+resin_clump	012345	10379	10379	
+oak_fence_gate	012345	10380	10411	oak_fence_gate 500 500
+brick_stairs	012345	10412	10491	brick_stairs 500 500
+stone_brick_stairs	012345	10492	10571	stone_brick_stairs 500 500
+mud_brick_stairs	012345	10572	10651	mud_brick_stairs 500 500
+mycelium	05	10652	10653	mycelium 500 500
+mycelium	1234	10652	10653	dirt 500 500
+lily_pad	012345	10654	10654	lily_pad 500 500
+resin_block	012345	10655	10655	resin_block 500 500
+resin_bricks	012345	10656	10656	resin_bricks 500 500
+resin_brick_stairs	012345	10657	10736	resin_brick_stairs 500 500
+resin_brick_slab	012345	10737	10740	resin_brick_slab 500 500
+resin_brick_slab	012345	10741	10742	resin_brick_slab 500 1000
+resin_brick_wall	012345	10743	11066	resin_brick_wall 500 500
+chiseled_resin_bricks	012345	11067	11067	chiseled_resin_bricks 500 500
+nether_bricks	012345	11068	11068	nether_bricks 500 500
+nether_brick_fence	012345	11069	11100	nether_brick_fence 500 500
+nether_brick_stairs	012345	11101	11180	nether_brick_stairs 500 500
+nether_wart	012345	11181	11183	nether_wart 500 500
+nether_wart	0	11184	11184	nether_wart 500 1523
+nether_wart	1	11184	11184	nether_wart 500 1765
+nether_wart	2	11184	11184	nether_wart 500 2013
+nether_wart	35	11184	11184	nether_wart 500 2254
+nether_wart	4	11184	11184	nether_wart 500 3250
+enchanting_table	012345	11185	11185	enchanting_table 500 500
+brewing_stand	012345	11186	11193	brewing_stand 500 500
+cauldron	012345	11194	11194	cauldron 500 500
+water_cauldron	012345	11195	11197	cauldron 500 500
+lava_cauldron	012345	11198	11198	cauldron 500 500
+powder_snow_cauldron	012345	11199	11201	cauldron 500 500
+end_stone	012345	11211	11211	end_stone 500 500
+dragon_egg	012345	11212	11212	dragon_egg 500 500
+redstone_lamp	012345	11213	11214	redstone_lamp 500 500
+cocoa	012345	11215	11222	cocoa_beans 500 500
+cocoa	012345	11223	11226	cocoa_beans 500 1500
+shelf_mushroom	012345	11227	11230	shelf_mushroom 500 500
+shelf_mushroom	012345	11231	11234	shelf_mushroom 500 1000
+sandstone_stairs	012345	11235	11314	sandstone_stairs 500 500
+emerald_ore	05	11315	11315	emerald_ore 500 500
+emerald_ore	1	11315	11315	emerald 500 667
+emerald_ore	2	11315	11315	emerald 500 866
+emerald_ore	3	11315	11315	emerald 500 1104
+emerald_ore	4	11315	11315	emerald 500 2056
+deepslate_emerald_ore	05	11316	11316	deepslate_emerald_ore 500 500
+deepslate_emerald_ore	1	11316	11316	emerald 500 667
+deepslate_emerald_ore	2	11316	11316	emerald 500 866
+deepslate_emerald_ore	3	11316	11316	emerald 500 1104
+deepslate_emerald_ore	4	11316	11316	emerald 500 2056
+ender_chest	05	11317	11324	ender_chest 500 500
+ender_chest	1234	11317	11324	obsidian 500 4000
+tripwire_hook	012345	11325	11340	tripwire_hook 500 500
+tripwire	012345	11341	11468	string 500 500
+emerald_block	012345	11469	11469	emerald_block 500 500
+spruce_stairs	012345	11470	11549	spruce_stairs 500 500
+birch_stairs	012345	11550	11629	birch_stairs 500 500
+jungle_stairs	012345	11630	11709	jungle_stairs 500 500
+beacon	012345	11722	11722	beacon 500 500
+cobblestone_wall	012345	11723	12046	cobblestone_wall 500 500
+mossy_cobblestone_wall	012345	12047	12370	mossy_cobblestone_wall 500 500
+flower_pot	012345	12371	12371	flower_pot 500 500
+potted_torchflower	012345	12372	12372	flower_pot 500 500,torchflower 500 500
+potted_oak_sapling	012345	12373	12373	flower_pot 500 500,oak_sapling 500 500
+potted_spruce_sapling	012345	12374	12374	flower_pot 500 500,spruce_sapling 500 500
+potted_birch_sapling	012345	12375	12375	birch_sapling 500 500,flower_pot 500 500
+potted_jungle_sapling	012345	12376	12376	flower_pot 500 500,jungle_sapling 500 500
+potted_acacia_sapling	012345	12377	12377	acacia_sapling 500 500,flower_pot 500 500
+potted_cherry_sapling	012345	12378	12378	cherry_sapling 500 500,flower_pot 500 500
+potted_dark_oak_sapling	012345	12379	12379	dark_oak_sapling 500 500,flower_pot 500 500
+potted_pale_oak_sapling	012345	12380	12380	flower_pot 500 500,pale_oak_sapling 500 500
+potted_poplar_sapling	012345	12381	12381	flower_pot 500 500,poplar_sapling 500 500
+potted_mangrove_propagule	012345	12382	12382	flower_pot 500 500,mangrove_propagule 500 500
+potted_fern	012345	12383	12383	fern 500 500,flower_pot 500 500
+potted_dandelion	012345	12384	12384	dandelion 500 500,flower_pot 500 500
+potted_golden_dandelion	012345	12385	12385	flower_pot 500 500,golden_dandelion 500 500
+potted_poppy	012345	12386	12386	flower_pot 500 500,poppy 500 500
+potted_blue_orchid	012345	12387	12387	blue_orchid 500 500,flower_pot 500 500
+potted_allium	012345	12388	12388	allium 500 500,flower_pot 500 500
+potted_azure_bluet	012345	12389	12389	azure_bluet 500 500,flower_pot 500 500
+potted_red_tulip	012345	12390	12390	flower_pot 500 500,red_tulip 500 500
+potted_orange_tulip	012345	12391	12391	flower_pot 500 500,orange_tulip 500 500
+potted_white_tulip	012345	12392	12392	flower_pot 500 500,white_tulip 500 500
+potted_pink_tulip	012345	12393	12393	flower_pot 500 500,pink_tulip 500 500
+potted_oxeye_daisy	012345	12394	12394	flower_pot 500 500,oxeye_daisy 500 500
+potted_cornflower	012345	12395	12395	cornflower 500 500,flower_pot 500 500
+potted_lily_of_the_valley	012345	12396	12396	flower_pot 500 500,lily_of_the_valley 500 500
+potted_wither_rose	012345	12397	12397	flower_pot 500 500,wither_rose 500 500
+potted_red_mushroom	012345	12398	12398	flower_pot 500 500,red_mushroom 500 500
+potted_brown_mushroom	012345	12399	12399	brown_mushroom 500 500,flower_pot 500 500
+potted_dead_bush	012345	12400	12400	dead_bush 500 500,flower_pot 500 500
+potted_cactus	012345	12401	12401	cactus 500 500,flower_pot 500 500
+carrots	012345	12402	12408	carrot 500 500
+carrots	0	12409	12409	carrot 500 1860
+carrots	1	12409	12409	carrot 500 2140
+carrots	2	12409	12409	carrot 500 2433
+carrots	35	12409	12409	carrot 500 2705
+carrots	4	12409	12409	carrot 500 3878
+potatoes	012345	12410	12416	potato 500 500
+potatoes	0	12417	12417	poisonous_potato 9 9,potato 500 1856
+potatoes	1	12417	12417	poisonous_potato 13 13,potato 500 2117
+potatoes	2	12417	12417	poisonous_potato 12 12,potato 500 2422
+potatoes	35	12417	12417	poisonous_potato 11 11,potato 500 2724
+potatoes	4	12417	12417	poisonous_potato 9 9,potato 500 3892
+oak_button	012345	12418	12441	oak_button 500 500
+spruce_button	012345	12442	12465	spruce_button 500 500
+birch_button	012345	12466	12489	birch_button 500 500
+jungle_button	012345	12490	12513	jungle_button 500 500
+acacia_button	012345	12514	12537	acacia_button 500 500
+cherry_button	012345	12538	12561	cherry_button 500 500
+dark_oak_button	012345	12562	12585	dark_oak_button 500 500
+pale_oak_button	012345	12586	12609	pale_oak_button 500 500
+mangrove_button	012345	12610	12633	mangrove_button 500 500
+poplar_button	012345	12634	12657	poplar_button 500 500
+bamboo_button	012345	12658	12681	bamboo_button 500 500
+skeleton_skull	012345	12682	12713	skeleton_skull 500 500
+skeleton_wall_skull	012345	12714	12721	skeleton_skull 500 500
+wither_skeleton_skull	012345	12722	12753	wither_skeleton_skull 500 500
+wither_skeleton_wall_skull	012345	12754	12761	wither_skeleton_skull 500 500
+zombie_head	012345	12762	12793	zombie_head 500 500
+zombie_wall_head	012345	12794	12801	zombie_head 500 500
+player_head	012345	12802	12833	player_head 500 500
+player_wall_head	012345	12834	12841	player_head 500 500
+creeper_head	012345	12842	12873	creeper_head 500 500
+creeper_wall_head	012345	12874	12881	creeper_head 500 500
+dragon_head	012345	12882	12913	dragon_head 500 500
+dragon_wall_head	012345	12914	12921	dragon_head 500 500
+piglin_head	012345	12922	12953	piglin_head 500 500
+piglin_wall_head	012345	12954	12961	piglin_head 500 500
+anvil	012345	12962	12965	anvil 500 500
+chipped_anvil	012345	12966	12969	chipped_anvil 500 500
+damaged_anvil	012345	12970	12973	damaged_anvil 500 500
+trapped_chest	012345	12974	12997	trapped_chest 500 500
+light_weighted_pressure_plate	012345	12998	13013	light_weighted_pressure_plate 500 500
+heavy_weighted_pressure_plate	012345	13014	13029	heavy_weighted_pressure_plate 500 500
+comparator	012345	13030	13045	comparator 500 500
+daylight_detector	012345	13046	13077	daylight_detector 500 500
+redstone_block	012345	13078	13078	redstone_block 500 500
+nether_quartz_ore	05	13079	13079	nether_quartz_ore 500 500
+nether_quartz_ore	1	13079	13079	quartz 500 667
+nether_quartz_ore	2	13079	13079	quartz 500 866
+nether_quartz_ore	3	13079	13079	quartz 500 1104
+nether_quartz_ore	4	13079	13079	quartz 500 2056
+hopper	012345	13080	13089	hopper 500 500
+quartz_block	012345	13090	13090	quartz_block 500 500
+chiseled_quartz_block	012345	13091	13091	chiseled_quartz_block 500 500
+quartz_pillar	012345	13092	13094	quartz_pillar 500 500
+quartz_stairs	012345	13095	13174	quartz_stairs 500 500
+activator_rail	012345	13175	13198	activator_rail 500 500
+dropper	012345	13199	13210	dropper 500 500
+white_terracotta	012345	13211	13211	white_terracotta 500 500
+orange_terracotta	012345	13212	13212	orange_terracotta 500 500
+magenta_terracotta	012345	13213	13213	magenta_terracotta 500 500
+light_blue_terracotta	012345	13214	13214	light_blue_terracotta 500 500
+yellow_terracotta	012345	13215	13215	yellow_terracotta 500 500
+lime_terracotta	012345	13216	13216	lime_terracotta 500 500
+pink_terracotta	012345	13217	13217	pink_terracotta 500 500
+gray_terracotta	012345	13218	13218	gray_terracotta 500 500
+light_gray_terracotta	012345	13219	13219	light_gray_terracotta 500 500
+cyan_terracotta	012345	13220	13220	cyan_terracotta 500 500
+purple_terracotta	012345	13221	13221	purple_terracotta 500 500
+blue_terracotta	012345	13222	13222	blue_terracotta 500 500
+brown_terracotta	012345	13223	13223	brown_terracotta 500 500
+green_terracotta	012345	13224	13224	green_terracotta 500 500
+red_terracotta	012345	13225	13225	red_terracotta 500 500
+black_terracotta	012345	13226	13226	black_terracotta 500 500
+white_stained_glass_pane	05	13227	13258	white_stained_glass_pane 500 500
+white_stained_glass_pane	1234	13227	13258	
+orange_stained_glass_pane	05	13259	13290	orange_stained_glass_pane 500 500
+orange_stained_glass_pane	1234	13259	13290	
+magenta_stained_glass_pane	05	13291	13322	magenta_stained_glass_pane 500 500
+magenta_stained_glass_pane	1234	13291	13322	
+light_blue_stained_glass_pane	05	13323	13354	light_blue_stained_glass_pane 500 500
+light_blue_stained_glass_pane	1234	13323	13354	
+yellow_stained_glass_pane	05	13355	13386	yellow_stained_glass_pane 500 500
+yellow_stained_glass_pane	1234	13355	13386	
+lime_stained_glass_pane	05	13387	13418	lime_stained_glass_pane 500 500
+lime_stained_glass_pane	1234	13387	13418	
+pink_stained_glass_pane	05	13419	13450	pink_stained_glass_pane 500 500
+pink_stained_glass_pane	1234	13419	13450	
+gray_stained_glass_pane	05	13451	13482	gray_stained_glass_pane 500 500
+gray_stained_glass_pane	1234	13451	13482	
+light_gray_stained_glass_pane	05	13483	13514	light_gray_stained_glass_pane 500 500
+light_gray_stained_glass_pane	1234	13483	13514	
+cyan_stained_glass_pane	05	13515	13546	cyan_stained_glass_pane 500 500
+cyan_stained_glass_pane	1234	13515	13546	
+purple_stained_glass_pane	05	13547	13578	purple_stained_glass_pane 500 500
+purple_stained_glass_pane	1234	13547	13578	
+blue_stained_glass_pane	05	13579	13610	blue_stained_glass_pane 500 500
+blue_stained_glass_pane	1234	13579	13610	
+brown_stained_glass_pane	05	13611	13642	brown_stained_glass_pane 500 500
+brown_stained_glass_pane	1234	13611	13642	
+green_stained_glass_pane	05	13643	13674	green_stained_glass_pane 500 500
+green_stained_glass_pane	1234	13643	13674	
+red_stained_glass_pane	05	13675	13706	red_stained_glass_pane 500 500
+red_stained_glass_pane	1234	13675	13706	
+black_stained_glass_pane	05	13707	13738	black_stained_glass_pane 500 500
+black_stained_glass_pane	1234	13707	13738	
+acacia_stairs	012345	13739	13818	acacia_stairs 500 500
+cherry_stairs	012345	13819	13898	cherry_stairs 500 500
+dark_oak_stairs	012345	13899	13978	dark_oak_stairs 500 500
+pale_oak_stairs	012345	13979	14058	pale_oak_stairs 500 500
+mangrove_stairs	012345	14059	14138	mangrove_stairs 500 500
+poplar_stairs	012345	14139	14218	poplar_stairs 500 500
+bamboo_stairs	012345	14219	14298	bamboo_stairs 500 500
+bamboo_mosaic_stairs	012345	14299	14378	bamboo_mosaic_stairs 500 500
+slime_block	012345	14379	14379	slime_block 500 500
+iron_trapdoor	012345	14414	14477	iron_trapdoor 500 500
+prismarine	012345	14478	14478	prismarine 500 500
+prismarine_bricks	012345	14479	14479	prismarine_bricks 500 500
+dark_prismarine	012345	14480	14480	dark_prismarine 500 500
+prismarine_stairs	012345	14481	14560	prismarine_stairs 500 500
+prismarine_brick_stairs	012345	14561	14640	prismarine_brick_stairs 500 500
+dark_prismarine_stairs	012345	14641	14720	dark_prismarine_stairs 500 500
+prismarine_slab	012345	14721	14724	prismarine_slab 500 500
+prismarine_slab	012345	14725	14726	prismarine_slab 500 1000
+prismarine_brick_slab	012345	14727	14730	prismarine_brick_slab 500 500
+prismarine_brick_slab	012345	14731	14732	prismarine_brick_slab 500 1000
+dark_prismarine_slab	012345	14733	14736	dark_prismarine_slab 500 500
+dark_prismarine_slab	012345	14737	14738	dark_prismarine_slab 500 1000
+sea_lantern	05	14739	14739	sea_lantern 500 500
+sea_lantern	1	14739	14739	prismarine_crystals 500 1490
+sea_lantern	2	14739	14739	prismarine_crystals 500 1738
+sea_lantern	3	14739	14739	prismarine_crystals 500 1919
+sea_lantern	4	14739	14739	prismarine_crystals 500 2223
+hay_block	012345	14740	14742	hay_block 500 500
+white_carpet	012345	14743	14743	white_carpet 500 500
+orange_carpet	012345	14744	14744	orange_carpet 500 500
+magenta_carpet	012345	14745	14745	magenta_carpet 500 500
+light_blue_carpet	012345	14746	14746	light_blue_carpet 500 500
+yellow_carpet	012345	14747	14747	yellow_carpet 500 500
+lime_carpet	012345	14748	14748	lime_carpet 500 500
+pink_carpet	012345	14749	14749	pink_carpet 500 500
+gray_carpet	012345	14750	14750	gray_carpet 500 500
+light_gray_carpet	012345	14751	14751	light_gray_carpet 500 500
+cyan_carpet	012345	14752	14752	cyan_carpet 500 500
+purple_carpet	012345	14753	14753	purple_carpet 500 500
+blue_carpet	012345	14754	14754	blue_carpet 500 500
+brown_carpet	012345	14755	14755	brown_carpet 500 500
+green_carpet	012345	14756	14756	green_carpet 500 500
+red_carpet	012345	14757	14757	red_carpet 500 500
+black_carpet	012345	14758	14758	black_carpet 500 500
+terracotta	012345	14759	14759	terracotta 500 500
+coal_block	012345	14760	14760	coal_block 500 500
+packed_ice	05	14761	14761	packed_ice 500 500
+packed_ice	1234	14761	14761	
+sunflower	012345	14762	14762	
+sunflower	012345	14763	14763	sunflower 500 500
+lilac	012345	14764	14764	
+lilac	012345	14765	14765	lilac 500 500
+rose_bush	012345	14766	14766	
+rose_bush	012345	14767	14767	rose_bush 500 500
+peony	012345	14768	14768	
+peony	012345	14769	14769	peony 500 500
+tall_grass	012345	14770	14771	monde requis
+large_fern	012345	14772	14773	monde requis
+white_banner	012345	14774	14789	white_banner 500 500
+orange_banner	012345	14790	14805	orange_banner 500 500
+magenta_banner	012345	14806	14821	magenta_banner 500 500
+light_blue_banner	012345	14822	14837	light_blue_banner 500 500
+yellow_banner	012345	14838	14853	yellow_banner 500 500
+lime_banner	012345	14854	14869	lime_banner 500 500
+pink_banner	012345	14870	14885	pink_banner 500 500
+gray_banner	012345	14886	14901	gray_banner 500 500
+light_gray_banner	012345	14902	14917	light_gray_banner 500 500
+cyan_banner	012345	14918	14933	cyan_banner 500 500
+purple_banner	012345	14934	14949	purple_banner 500 500
+blue_banner	012345	14950	14965	blue_banner 500 500
+brown_banner	012345	14966	14981	brown_banner 500 500
+green_banner	012345	14982	14997	green_banner 500 500
+red_banner	012345	14998	15013	red_banner 500 500
+black_banner	012345	15014	15029	black_banner 500 500
+white_wall_banner	012345	15030	15033	white_banner 500 500
+orange_wall_banner	012345	15034	15037	orange_banner 500 500
+magenta_wall_banner	012345	15038	15041	magenta_banner 500 500
+light_blue_wall_banner	012345	15042	15045	light_blue_banner 500 500
+yellow_wall_banner	012345	15046	15049	yellow_banner 500 500
+lime_wall_banner	012345	15050	15053	lime_banner 500 500
+pink_wall_banner	012345	15054	15057	pink_banner 500 500
+gray_wall_banner	012345	15058	15061	gray_banner 500 500
+light_gray_wall_banner	012345	15062	15065	light_gray_banner 500 500
+cyan_wall_banner	012345	15066	15069	cyan_banner 500 500
+purple_wall_banner	012345	15070	15073	purple_banner 500 500
+blue_wall_banner	012345	15074	15077	blue_banner 500 500
+brown_wall_banner	012345	15078	15081	brown_banner 500 500
+green_wall_banner	012345	15082	15085	green_banner 500 500
+red_wall_banner	012345	15086	15089	red_banner 500 500
+black_wall_banner	012345	15090	15093	black_banner 500 500
+red_sandstone	012345	15094	15094	red_sandstone 500 500
+chiseled_red_sandstone	012345	15095	15095	chiseled_red_sandstone 500 500
+cut_red_sandstone	012345	15096	15096	cut_red_sandstone 500 500
+red_sandstone_stairs	012345	15097	15176	red_sandstone_stairs 500 500
+oak_slab	012345	15177	15180	oak_slab 500 500
+oak_slab	012345	15181	15182	oak_slab 500 1000
+spruce_slab	012345	15183	15186	spruce_slab 500 500
+spruce_slab	012345	15187	15188	spruce_slab 500 1000
+birch_slab	012345	15189	15192	birch_slab 500 500
+birch_slab	012345	15193	15194	birch_slab 500 1000
+jungle_slab	012345	15195	15198	jungle_slab 500 500
+jungle_slab	012345	15199	15200	jungle_slab 500 1000
+acacia_slab	012345	15201	15204	acacia_slab 500 500
+acacia_slab	012345	15205	15206	acacia_slab 500 1000
+cherry_slab	012345	15207	15210	cherry_slab 500 500
+cherry_slab	012345	15211	15212	cherry_slab 500 1000
+dark_oak_slab	012345	15213	15216	dark_oak_slab 500 500
+dark_oak_slab	012345	15217	15218	dark_oak_slab 500 1000
+pale_oak_slab	012345	15219	15222	pale_oak_slab 500 500
+pale_oak_slab	012345	15223	15224	pale_oak_slab 500 1000
+mangrove_slab	012345	15225	15228	mangrove_slab 500 500
+mangrove_slab	012345	15229	15230	mangrove_slab 500 1000
+poplar_slab	012345	15231	15234	poplar_slab 500 500
+poplar_slab	012345	15235	15236	poplar_slab 500 1000
+bamboo_slab	012345	15237	15240	bamboo_slab 500 500
+bamboo_slab	012345	15241	15242	bamboo_slab 500 1000
+bamboo_mosaic_slab	012345	15243	15246	bamboo_mosaic_slab 500 500
+bamboo_mosaic_slab	012345	15247	15248	bamboo_mosaic_slab 500 1000
+stone_slab	012345	15249	15252	stone_slab 500 500
+stone_slab	012345	15253	15254	stone_slab 500 1000
+sandstone_slab	012345	15255	15258	sandstone_slab 500 500
+sandstone_slab	012345	15259	15260	sandstone_slab 500 1000
+cut_sandstone_slab	012345	15261	15264	cut_sandstone_slab 500 500
+cut_sandstone_slab	012345	15265	15266	cut_sandstone_slab 500 1000
+petrified_oak_slab	012345	15267	15270	petrified_oak_slab 500 500
+petrified_oak_slab	012345	15271	15272	petrified_oak_slab 500 1000
+cobblestone_slab	012345	15273	15276	cobblestone_slab 500 500
+cobblestone_slab	012345	15277	15278	cobblestone_slab 500 1000
+brick_slab	012345	15279	15282	brick_slab 500 500
+brick_slab	012345	15283	15284	brick_slab 500 1000
+stone_brick_slab	012345	15285	15288	stone_brick_slab 500 500
+stone_brick_slab	012345	15289	15290	stone_brick_slab 500 1000
+mud_brick_slab	012345	15291	15294	mud_brick_slab 500 500
+mud_brick_slab	012345	15295	15296	mud_brick_slab 500 1000
+nether_brick_slab	012345	15297	15300	nether_brick_slab 500 500
+nether_brick_slab	012345	15301	15302	nether_brick_slab 500 1000
+quartz_slab	012345	15303	15306	quartz_slab 500 500
+quartz_slab	012345	15307	15308	quartz_slab 500 1000
+red_sandstone_slab	012345	15309	15312	red_sandstone_slab 500 500
+red_sandstone_slab	012345	15313	15314	red_sandstone_slab 500 1000
+cut_red_sandstone_slab	012345	15315	15318	cut_red_sandstone_slab 500 500
+cut_red_sandstone_slab	012345	15319	15320	cut_red_sandstone_slab 500 1000
+smooth_stone	012345	15321	15321	smooth_stone 500 500
+smooth_stone_slab	012345	15322	15325	smooth_stone_slab 500 500
+smooth_stone_slab	012345	15326	15327	smooth_stone_slab 500 1000
+smooth_sandstone	012345	15328	15328	smooth_sandstone 500 500
+smooth_quartz	012345	15329	15329	smooth_quartz 500 500
+smooth_red_sandstone	012345	15330	15330	smooth_red_sandstone 500 500
+spruce_fence_gate	012345	15331	15362	spruce_fence_gate 500 500
+birch_fence_gate	012345	15363	15394	birch_fence_gate 500 500
+jungle_fence_gate	012345	15395	15426	jungle_fence_gate 500 500
+acacia_fence_gate	012345	15427	15458	acacia_fence_gate 500 500
+cherry_fence_gate	012345	15459	15490	cherry_fence_gate 500 500
+dark_oak_fence_gate	012345	15491	15522	dark_oak_fence_gate 500 500
+pale_oak_fence_gate	012345	15523	15554	pale_oak_fence_gate 500 500
+mangrove_fence_gate	012345	15555	15586	mangrove_fence_gate 500 500
+poplar_fence_gate	012345	15587	15618	poplar_fence_gate 500 500
+bamboo_fence_gate	012345	15619	15650	bamboo_fence_gate 500 500
+spruce_fence	012345	15651	15682	spruce_fence 500 500
+birch_fence	012345	15683	15714	birch_fence 500 500
+jungle_fence	012345	15715	15746	jungle_fence 500 500
+acacia_fence	012345	15747	15778	acacia_fence 500 500
+cherry_fence	012345	15779	15810	cherry_fence 500 500
+dark_oak_fence	012345	15811	15842	dark_oak_fence 500 500
+pale_oak_fence	012345	15843	15874	pale_oak_fence 500 500
+mangrove_fence	012345	15875	15906	mangrove_fence 500 500
+poplar_fence	012345	15907	15938	poplar_fence 500 500
+bamboo_fence	012345	15939	15970	bamboo_fence 500 500
+spruce_door	012345	15971	15978	
+spruce_door	012345	15979	15986	spruce_door 500 500
+spruce_door	012345	15987	15994	
+spruce_door	012345	15995	16002	spruce_door 500 500
+spruce_door	012345	16003	16010	
+spruce_door	012345	16011	16018	spruce_door 500 500
+spruce_door	012345	16019	16026	
+spruce_door	012345	16027	16034	spruce_door 500 500
+birch_door	012345	16035	16042	
+birch_door	012345	16043	16050	birch_door 500 500
+birch_door	012345	16051	16058	
+birch_door	012345	16059	16066	birch_door 500 500
+birch_door	012345	16067	16074	
+birch_door	012345	16075	16082	birch_door 500 500
+birch_door	012345	16083	16090	
+birch_door	012345	16091	16098	birch_door 500 500
+jungle_door	012345	16099	16106	
+jungle_door	012345	16107	16114	jungle_door 500 500
+jungle_door	012345	16115	16122	
+jungle_door	012345	16123	16130	jungle_door 500 500
+jungle_door	012345	16131	16138	
+jungle_door	012345	16139	16146	jungle_door 500 500
+jungle_door	012345	16147	16154	
+jungle_door	012345	16155	16162	jungle_door 500 500
+acacia_door	012345	16163	16170	
+acacia_door	012345	16171	16178	acacia_door 500 500
+acacia_door	012345	16179	16186	
+acacia_door	012345	16187	16194	acacia_door 500 500
+acacia_door	012345	16195	16202	
+acacia_door	012345	16203	16210	acacia_door 500 500
+acacia_door	012345	16211	16218	
+acacia_door	012345	16219	16226	acacia_door 500 500
+cherry_door	012345	16227	16234	
+cherry_door	012345	16235	16242	cherry_door 500 500
+cherry_door	012345	16243	16250	
+cherry_door	012345	16251	16258	cherry_door 500 500
+cherry_door	012345	16259	16266	
+cherry_door	012345	16267	16274	cherry_door 500 500
+cherry_door	012345	16275	16282	
+cherry_door	012345	16283	16290	cherry_door 500 500
+dark_oak_door	012345	16291	16298	
+dark_oak_door	012345	16299	16306	dark_oak_door 500 500
+dark_oak_door	012345	16307	16314	
+dark_oak_door	012345	16315	16322	dark_oak_door 500 500
+dark_oak_door	012345	16323	16330	
+dark_oak_door	012345	16331	16338	dark_oak_door 500 500
+dark_oak_door	012345	16339	16346	
+dark_oak_door	012345	16347	16354	dark_oak_door 500 500
+pale_oak_door	012345	16355	16362	
+pale_oak_door	012345	16363	16370	pale_oak_door 500 500
+pale_oak_door	012345	16371	16378	
+pale_oak_door	012345	16379	16386	pale_oak_door 500 500
+pale_oak_door	012345	16387	16394	
+pale_oak_door	012345	16395	16402	pale_oak_door 500 500
+pale_oak_door	012345	16403	16410	
+pale_oak_door	012345	16411	16418	pale_oak_door 500 500
+mangrove_door	012345	16419	16426	
+mangrove_door	012345	16427	16434	mangrove_door 500 500
+mangrove_door	012345	16435	16442	
+mangrove_door	012345	16443	16450	mangrove_door 500 500
+mangrove_door	012345	16451	16458	
+mangrove_door	012345	16459	16466	mangrove_door 500 500
+mangrove_door	012345	16467	16474	
+mangrove_door	012345	16475	16482	mangrove_door 500 500
+poplar_door	012345	16483	16490	
+poplar_door	012345	16491	16498	poplar_door 500 500
+poplar_door	012345	16499	16506	
+poplar_door	012345	16507	16514	poplar_door 500 500
+poplar_door	012345	16515	16522	
+poplar_door	012345	16523	16530	poplar_door 500 500
+poplar_door	012345	16531	16538	
+poplar_door	012345	16539	16546	poplar_door 500 500
+bamboo_door	012345	16547	16554	
+bamboo_door	012345	16555	16562	bamboo_door 500 500
+bamboo_door	012345	16563	16570	
+bamboo_door	012345	16571	16578	bamboo_door 500 500
+bamboo_door	012345	16579	16586	
+bamboo_door	012345	16587	16594	bamboo_door 500 500
+bamboo_door	012345	16595	16602	
+bamboo_door	012345	16603	16610	bamboo_door 500 500
+end_rod	012345	16611	16616	end_rod 500 500
+chorus_plant	012345	16617	16680	chorus_fruit 239 239
+chorus_flower	012345	16681	16686	chorus_flower 500 500
+purpur_block	012345	16687	16687	purpur_block 500 500
+purpur_slab	012345	16688	16691	purpur_slab 500 500
+purpur_slab	012345	16692	16693	purpur_slab 500 1000
+purpur_pillar	012345	16694	16696	purpur_pillar 500 500
+purpur_stairs	012345	16697	16776	purpur_stairs 500 500
+end_stone_bricks	012345	16777	16777	end_stone_bricks 500 500
+torchflower_crop	012345	16778	16779	torchflower_seeds 500 500
+pitcher_crop	012345	16780	16780	
+pitcher_crop	012345	16781	16781	pitcher_pod 500 500
+pitcher_crop	012345	16782	16782	
+pitcher_crop	012345	16783	16783	pitcher_pod 500 500
+pitcher_crop	012345	16784	16784	
+pitcher_crop	012345	16785	16785	pitcher_pod 500 500
+pitcher_crop	012345	16786	16786	
+pitcher_crop	012345	16787	16787	pitcher_pod 500 500
+pitcher_crop	012345	16788	16788	
+pitcher_crop	012345	16789	16789	pitcher_plant 500 500
+pitcher_plant	012345	16790	16790	
+pitcher_plant	012345	16791	16791	pitcher_plant 500 500
+beetroots	012345	16792	16794	beetroot_seeds 500 500
+beetroots	0	16795	16795	beetroot 500 500,beetroot_seeds 500 1360
+beetroots	1	16795	16795	beetroot 500 500,beetroot_seeds 500 1640
+beetroots	2	16795	16795	beetroot 500 500,beetroot_seeds 500 1933
+beetroots	35	16795	16795	beetroot 500 500,beetroot_seeds 500 2205
+beetroots	4	16795	16795	beetroot 500 500,beetroot_seeds 500 3378
+dirt_path	012345	16796	16796	dirt 500 500
+frosted_ice	012345	16822	16825	
+magma_block	012345	16826	16826	magma_block 500 500
+nether_wart_block	012345	16827	16827	nether_wart_block 500 500
+red_nether_bricks	012345	16828	16828	red_nether_bricks 500 500
+bone_block	012345	16829	16831	bone_block 500 500
+observer	012345	16833	16844	observer 500 500
+shulker_box	012345	16845	16850	shulker_box 500 500
+white_shulker_box	012345	16851	16856	white_shulker_box 500 500
+orange_shulker_box	012345	16857	16862	orange_shulker_box 500 500
+magenta_shulker_box	012345	16863	16868	magenta_shulker_box 500 500
+light_blue_shulker_box	012345	16869	16874	light_blue_shulker_box 500 500
+yellow_shulker_box	012345	16875	16880	yellow_shulker_box 500 500
+lime_shulker_box	012345	16881	16886	lime_shulker_box 500 500
+pink_shulker_box	012345	16887	16892	pink_shulker_box 500 500
+gray_shulker_box	012345	16893	16898	gray_shulker_box 500 500
+light_gray_shulker_box	012345	16899	16904	light_gray_shulker_box 500 500
+cyan_shulker_box	012345	16905	16910	cyan_shulker_box 500 500
+purple_shulker_box	012345	16911	16916	purple_shulker_box 500 500
+blue_shulker_box	012345	16917	16922	blue_shulker_box 500 500
+brown_shulker_box	012345	16923	16928	brown_shulker_box 500 500
+green_shulker_box	012345	16929	16934	green_shulker_box 500 500
+red_shulker_box	012345	16935	16940	red_shulker_box 500 500
+black_shulker_box	012345	16941	16946	black_shulker_box 500 500
+white_glazed_terracotta	012345	16947	16950	white_glazed_terracotta 500 500
+orange_glazed_terracotta	012345	16951	16954	orange_glazed_terracotta 500 500
+magenta_glazed_terracotta	012345	16955	16958	magenta_glazed_terracotta 500 500
+light_blue_glazed_terracotta	012345	16959	16962	light_blue_glazed_terracotta 500 500
+yellow_glazed_terracotta	012345	16963	16966	yellow_glazed_terracotta 500 500
+lime_glazed_terracotta	012345	16967	16970	lime_glazed_terracotta 500 500
+pink_glazed_terracotta	012345	16971	16974	pink_glazed_terracotta 500 500
+gray_glazed_terracotta	012345	16975	16978	gray_glazed_terracotta 500 500
+light_gray_glazed_terracotta	012345	16979	16982	light_gray_glazed_terracotta 500 500
+cyan_glazed_terracotta	012345	16983	16986	cyan_glazed_terracotta 500 500
+purple_glazed_terracotta	012345	16987	16990	purple_glazed_terracotta 500 500
+blue_glazed_terracotta	012345	16991	16994	blue_glazed_terracotta 500 500
+brown_glazed_terracotta	012345	16995	16998	brown_glazed_terracotta 500 500
+green_glazed_terracotta	012345	16999	17002	green_glazed_terracotta 500 500
+red_glazed_terracotta	012345	17003	17006	red_glazed_terracotta 500 500
+black_glazed_terracotta	012345	17007	17010	black_glazed_terracotta 500 500
+white_concrete	012345	17011	17011	white_concrete 500 500
+orange_concrete	012345	17012	17012	orange_concrete 500 500
+magenta_concrete	012345	17013	17013	magenta_concrete 500 500
+light_blue_concrete	012345	17014	17014	light_blue_concrete 500 500
+yellow_concrete	012345	17015	17015	yellow_concrete 500 500
+lime_concrete	012345	17016	17016	lime_concrete 500 500
+pink_concrete	012345	17017	17017	pink_concrete 500 500
+gray_concrete	012345	17018	17018	gray_concrete 500 500
+light_gray_concrete	012345	17019	17019	light_gray_concrete 500 500
+cyan_concrete	012345	17020	17020	cyan_concrete 500 500
+purple_concrete	012345	17021	17021	purple_concrete 500 500
+blue_concrete	012345	17022	17022	blue_concrete 500 500
+brown_concrete	012345	17023	17023	brown_concrete 500 500
+green_concrete	012345	17024	17024	green_concrete 500 500
+red_concrete	012345	17025	17025	red_concrete 500 500
+black_concrete	012345	17026	17026	black_concrete 500 500
+white_concrete_stairs	012345	17027	17106	white_concrete_stairs 500 500
+orange_concrete_stairs	012345	17107	17186	orange_concrete_stairs 500 500
+magenta_concrete_stairs	012345	17187	17266	magenta_concrete_stairs 500 500
+light_blue_concrete_stairs	012345	17267	17346	light_blue_concrete_stairs 500 500
+yellow_concrete_stairs	012345	17347	17426	yellow_concrete_stairs 500 500
+lime_concrete_stairs	012345	17427	17506	lime_concrete_stairs 500 500
+pink_concrete_stairs	012345	17507	17586	pink_concrete_stairs 500 500
+gray_concrete_stairs	012345	17587	17666	gray_concrete_stairs 500 500
+light_gray_concrete_stairs	012345	17667	17746	light_gray_concrete_stairs 500 500
+cyan_concrete_stairs	012345	17747	17826	cyan_concrete_stairs 500 500
+purple_concrete_stairs	012345	17827	17906	purple_concrete_stairs 500 500
+blue_concrete_stairs	012345	17907	17986	blue_concrete_stairs 500 500
+brown_concrete_stairs	012345	17987	18066	brown_concrete_stairs 500 500
+green_concrete_stairs	012345	18067	18146	green_concrete_stairs 500 500
+red_concrete_stairs	012345	18147	18226	red_concrete_stairs 500 500
+black_concrete_stairs	012345	18227	18306	black_concrete_stairs 500 500
+white_concrete_slab	012345	18307	18310	white_concrete_slab 500 500
+white_concrete_slab	012345	18311	18312	white_concrete_slab 500 1000
+orange_concrete_slab	012345	18313	18316	orange_concrete_slab 500 500
+orange_concrete_slab	012345	18317	18318	orange_concrete_slab 500 1000
+magenta_concrete_slab	012345	18319	18322	magenta_concrete_slab 500 500
+magenta_concrete_slab	012345	18323	18324	magenta_concrete_slab 500 1000
+light_blue_concrete_slab	012345	18325	18328	light_blue_concrete_slab 500 500
+light_blue_concrete_slab	012345	18329	18330	light_blue_concrete_slab 500 1000
+yellow_concrete_slab	012345	18331	18334	yellow_concrete_slab 500 500
+yellow_concrete_slab	012345	18335	18336	yellow_concrete_slab 500 1000
+lime_concrete_slab	012345	18337	18340	lime_concrete_slab 500 500
+lime_concrete_slab	012345	18341	18342	lime_concrete_slab 500 1000
+pink_concrete_slab	012345	18343	18346	pink_concrete_slab 500 500
+pink_concrete_slab	012345	18347	18348	pink_concrete_slab 500 1000
+gray_concrete_slab	012345	18349	18352	gray_concrete_slab 500 500
+gray_concrete_slab	012345	18353	18354	gray_concrete_slab 500 1000
+light_gray_concrete_slab	012345	18355	18358	light_gray_concrete_slab 500 500
+light_gray_concrete_slab	012345	18359	18360	light_gray_concrete_slab 500 1000
+cyan_concrete_slab	012345	18361	18364	cyan_concrete_slab 500 500
+cyan_concrete_slab	012345	18365	18366	cyan_concrete_slab 500 1000
+purple_concrete_slab	012345	18367	18370	purple_concrete_slab 500 500
+purple_concrete_slab	012345	18371	18372	purple_concrete_slab 500 1000
+blue_concrete_slab	012345	18373	18376	blue_concrete_slab 500 500
+blue_concrete_slab	012345	18377	18378	blue_concrete_slab 500 1000
+brown_concrete_slab	012345	18379	18382	brown_concrete_slab 500 500
+brown_concrete_slab	012345	18383	18384	brown_concrete_slab 500 1000
+green_concrete_slab	012345	18385	18388	green_concrete_slab 500 500
+green_concrete_slab	012345	18389	18390	green_concrete_slab 500 1000
+red_concrete_slab	012345	18391	18394	red_concrete_slab 500 500
+red_concrete_slab	012345	18395	18396	red_concrete_slab 500 1000
+black_concrete_slab	012345	18397	18400	black_concrete_slab 500 500
+black_concrete_slab	012345	18401	18402	black_concrete_slab 500 1000
+white_concrete_powder	012345	18403	18403	white_concrete_powder 500 500
+orange_concrete_powder	012345	18404	18404	orange_concrete_powder 500 500
+magenta_concrete_powder	012345	18405	18405	magenta_concrete_powder 500 500
+light_blue_concrete_powder	012345	18406	18406	light_blue_concrete_powder 500 500
+yellow_concrete_powder	012345	18407	18407	yellow_concrete_powder 500 500
+lime_concrete_powder	012345	18408	18408	lime_concrete_powder 500 500
+pink_concrete_powder	012345	18409	18409	pink_concrete_powder 500 500
+gray_concrete_powder	012345	18410	18410	gray_concrete_powder 500 500
+light_gray_concrete_powder	012345	18411	18411	light_gray_concrete_powder 500 500
+cyan_concrete_powder	012345	18412	18412	cyan_concrete_powder 500 500
+purple_concrete_powder	012345	18413	18413	purple_concrete_powder 500 500
+blue_concrete_powder	012345	18414	18414	blue_concrete_powder 500 500
+brown_concrete_powder	012345	18415	18415	brown_concrete_powder 500 500
+green_concrete_powder	012345	18416	18416	green_concrete_powder 500 500
+red_concrete_powder	012345	18417	18417	red_concrete_powder 500 500
+black_concrete_powder	012345	18418	18418	black_concrete_powder 500 500
+kelp	012345	18419	18444	kelp 500 500
+kelp_plant	012345	18445	18445	kelp 500 500
+dried_kelp_block	012345	18446	18446	dried_kelp_block 500 500
+turtle_egg	05	18447	18458	turtle_egg 500 500
+turtle_egg	1234	18447	18458	
+sniffer_egg	012345	18459	18461	sniffer_egg 500 500
+dried_ghast	012345	18462	18493	dried_ghast 500 500
+dead_tube_coral_block	012345	18494	18494	dead_tube_coral_block 500 500
+dead_brain_coral_block	012345	18495	18495	dead_brain_coral_block 500 500
+dead_bubble_coral_block	012345	18496	18496	dead_bubble_coral_block 500 500
+dead_fire_coral_block	012345	18497	18497	dead_fire_coral_block 500 500
+dead_horn_coral_block	012345	18498	18498	dead_horn_coral_block 500 500
+tube_coral_block	05	18499	18499	tube_coral_block 500 500
+tube_coral_block	1234	18499	18499	dead_tube_coral_block 500 500
+brain_coral_block	05	18500	18500	brain_coral_block 500 500
+brain_coral_block	1234	18500	18500	dead_brain_coral_block 500 500
+bubble_coral_block	05	18501	18501	bubble_coral_block 500 500
+bubble_coral_block	1234	18501	18501	dead_bubble_coral_block 500 500
+fire_coral_block	05	18502	18502	fire_coral_block 500 500
+fire_coral_block	1234	18502	18502	dead_fire_coral_block 500 500
+horn_coral_block	05	18503	18503	horn_coral_block 500 500
+horn_coral_block	1234	18503	18503	dead_horn_coral_block 500 500
+dead_tube_coral	05	18504	18505	dead_tube_coral 500 500
+dead_tube_coral	1234	18504	18505	
+dead_brain_coral	05	18506	18507	dead_brain_coral 500 500
+dead_brain_coral	1234	18506	18507	
+dead_bubble_coral	05	18508	18509	dead_bubble_coral 500 500
+dead_bubble_coral	1234	18508	18509	
+dead_fire_coral	05	18510	18511	dead_fire_coral 500 500
+dead_fire_coral	1234	18510	18511	
+dead_horn_coral	05	18512	18513	dead_horn_coral 500 500
+dead_horn_coral	1234	18512	18513	
+tube_coral	05	18514	18515	tube_coral 500 500
+tube_coral	1234	18514	18515	
+brain_coral	05	18516	18517	brain_coral 500 500
+brain_coral	1234	18516	18517	
+bubble_coral	05	18518	18519	bubble_coral 500 500
+bubble_coral	1234	18518	18519	
+fire_coral	05	18520	18521	fire_coral 500 500
+fire_coral	1234	18520	18521	
+horn_coral	05	18522	18523	horn_coral 500 500
+horn_coral	1234	18522	18523	
+dead_tube_coral_fan	05	18524	18525	dead_tube_coral_fan 500 500
+dead_tube_coral_fan	1234	18524	18525	
+dead_brain_coral_fan	05	18526	18527	dead_brain_coral_fan 500 500
+dead_brain_coral_fan	1234	18526	18527	
+dead_bubble_coral_fan	05	18528	18529	dead_bubble_coral_fan 500 500
+dead_bubble_coral_fan	1234	18528	18529	
+dead_fire_coral_fan	05	18530	18531	dead_fire_coral_fan 500 500
+dead_fire_coral_fan	1234	18530	18531	
+dead_horn_coral_fan	05	18532	18533	dead_horn_coral_fan 500 500
+dead_horn_coral_fan	1234	18532	18533	
+tube_coral_fan	05	18534	18535	tube_coral_fan 500 500
+tube_coral_fan	1234	18534	18535	
+brain_coral_fan	05	18536	18537	brain_coral_fan 500 500
+brain_coral_fan	1234	18536	18537	
+bubble_coral_fan	05	18538	18539	bubble_coral_fan 500 500
+bubble_coral_fan	1234	18538	18539	
+fire_coral_fan	05	18540	18541	fire_coral_fan 500 500
+fire_coral_fan	1234	18540	18541	
+horn_coral_fan	05	18542	18543	horn_coral_fan 500 500
+horn_coral_fan	1234	18542	18543	
+dead_tube_coral_wall_fan	05	18544	18551	dead_tube_coral_fan 500 500
+dead_tube_coral_wall_fan	1234	18544	18551	
+dead_brain_coral_wall_fan	05	18552	18559	dead_brain_coral_fan 500 500
+dead_brain_coral_wall_fan	1234	18552	18559	
+dead_bubble_coral_wall_fan	05	18560	18567	dead_bubble_coral_fan 500 500
+dead_bubble_coral_wall_fan	1234	18560	18567	
+dead_fire_coral_wall_fan	05	18568	18575	dead_fire_coral_fan 500 500
+dead_fire_coral_wall_fan	1234	18568	18575	
+dead_horn_coral_wall_fan	05	18576	18583	dead_horn_coral_fan 500 500
+dead_horn_coral_wall_fan	1234	18576	18583	
+tube_coral_wall_fan	05	18584	18591	tube_coral_fan 500 500
+tube_coral_wall_fan	1234	18584	18591	
+brain_coral_wall_fan	05	18592	18599	brain_coral_fan 500 500
+brain_coral_wall_fan	1234	18592	18599	
+bubble_coral_wall_fan	05	18600	18607	bubble_coral_fan 500 500
+bubble_coral_wall_fan	1234	18600	18607	
+fire_coral_wall_fan	05	18608	18615	fire_coral_fan 500 500
+fire_coral_wall_fan	1234	18608	18615	
+horn_coral_wall_fan	05	18616	18623	horn_coral_fan 500 500
+horn_coral_wall_fan	1234	18616	18623	
+sea_pickle	012345	18624	18625	sea_pickle 500 500
+sea_pickle	012345	18626	18627	sea_pickle 500 1000
+sea_pickle	012345	18628	18629	sea_pickle 500 1500
+sea_pickle	012345	18630	18631	sea_pickle 500 2000
+blue_ice	05	18632	18632	blue_ice 500 500
+blue_ice	1234	18632	18632	
+conduit	012345	18633	18634	conduit 500 500
+bamboo_sapling	012345	18635	18635	bamboo 500 500
+bamboo	012345	18636	18647	bamboo 500 500
+potted_bamboo	012345	18648	18648	bamboo 500 500,flower_pot 500 500
+polished_granite_stairs	012345	18653	18732	polished_granite_stairs 500 500
+smooth_red_sandstone_stairs	012345	18733	18812	smooth_red_sandstone_stairs 500 500
+mossy_stone_brick_stairs	012345	18813	18892	mossy_stone_brick_stairs 500 500
+polished_diorite_stairs	012345	18893	18972	polished_diorite_stairs 500 500
+mossy_cobblestone_stairs	012345	18973	19052	mossy_cobblestone_stairs 500 500
+end_stone_brick_stairs	012345	19053	19132	end_stone_brick_stairs 500 500
+stone_stairs	012345	19133	19212	stone_stairs 500 500
+smooth_sandstone_stairs	012345	19213	19292	smooth_sandstone_stairs 500 500
+smooth_quartz_stairs	012345	19293	19372	smooth_quartz_stairs 500 500
+granite_stairs	012345	19373	19452	granite_stairs 500 500
+andesite_stairs	012345	19453	19532	andesite_stairs 500 500
+red_nether_brick_stairs	012345	19533	19612	red_nether_brick_stairs 500 500
+polished_andesite_stairs	012345	19613	19692	polished_andesite_stairs 500 500
+diorite_stairs	012345	19693	19772	diorite_stairs 500 500
+polished_granite_slab	012345	19773	19776	polished_granite_slab 500 500
+polished_granite_slab	012345	19777	19778	polished_granite_slab 500 1000
+smooth_red_sandstone_slab	012345	19779	19782	smooth_red_sandstone_slab 500 500
+smooth_red_sandstone_slab	012345	19783	19784	smooth_red_sandstone_slab 500 1000
+mossy_stone_brick_slab	012345	19785	19788	mossy_stone_brick_slab 500 500
+mossy_stone_brick_slab	012345	19789	19790	mossy_stone_brick_slab 500 1000
+polished_diorite_slab	012345	19791	19794	polished_diorite_slab 500 500
+polished_diorite_slab	012345	19795	19796	polished_diorite_slab 500 1000
+mossy_cobblestone_slab	012345	19797	19800	mossy_cobblestone_slab 500 500
+mossy_cobblestone_slab	012345	19801	19802	mossy_cobblestone_slab 500 1000
+end_stone_brick_slab	012345	19803	19806	end_stone_brick_slab 500 500
+end_stone_brick_slab	012345	19807	19808	end_stone_brick_slab 500 1000
+smooth_sandstone_slab	012345	19809	19812	smooth_sandstone_slab 500 500
+smooth_sandstone_slab	012345	19813	19814	smooth_sandstone_slab 500 1000
+smooth_quartz_slab	012345	19815	19818	smooth_quartz_slab 500 500
+smooth_quartz_slab	012345	19819	19820	smooth_quartz_slab 500 1000
+granite_slab	012345	19821	19824	granite_slab 500 500
+granite_slab	012345	19825	19826	granite_slab 500 1000
+andesite_slab	012345	19827	19830	andesite_slab 500 500
+andesite_slab	012345	19831	19832	andesite_slab 500 1000
+red_nether_brick_slab	012345	19833	19836	red_nether_brick_slab 500 500
+red_nether_brick_slab	012345	19837	19838	red_nether_brick_slab 500 1000
+polished_andesite_slab	012345	19839	19842	polished_andesite_slab 500 500
+polished_andesite_slab	012345	19843	19844	polished_andesite_slab 500 1000
+diorite_slab	012345	19845	19848	diorite_slab 500 500
+diorite_slab	012345	19849	19850	diorite_slab 500 1000
+brick_wall	012345	19851	20174	brick_wall 500 500
+prismarine_wall	012345	20175	20498	prismarine_wall 500 500
+red_sandstone_wall	012345	20499	20822	red_sandstone_wall 500 500
+mossy_stone_brick_wall	012345	20823	21146	mossy_stone_brick_wall 500 500
+granite_wall	012345	21147	21470	granite_wall 500 500
+stone_brick_wall	012345	21471	21794	stone_brick_wall 500 500
+mud_brick_wall	012345	21795	22118	mud_brick_wall 500 500
+nether_brick_wall	012345	22119	22442	nether_brick_wall 500 500
+andesite_wall	012345	22443	22766	andesite_wall 500 500
+red_nether_brick_wall	012345	22767	23090	red_nether_brick_wall 500 500
+sandstone_wall	012345	23091	23414	sandstone_wall 500 500
+end_stone_brick_wall	012345	23415	23738	end_stone_brick_wall 500 500
+diorite_wall	012345	23739	24062	diorite_wall 500 500
+scaffolding	012345	24063	24094	scaffolding 500 500
+loom	012345	24095	24098	loom 500 500
+barrel	012345	24099	24110	barrel 500 500
+smoker	012345	24111	24118	smoker 500 500
+blast_furnace	012345	24119	24126	blast_furnace 500 500
+cartography_table	012345	24127	24127	cartography_table 500 500
+fletching_table	012345	24128	24128	fletching_table 500 500
+grindstone	012345	24129	24140	grindstone 500 500
+lectern	012345	24141	24156	lectern 500 500
+smithing_table	012345	24157	24157	smithing_table 500 500
+stonecutter	012345	24158	24161	stonecutter 500 500
+bell	012345	24162	24193	bell 500 500
+lantern	012345	24194	24197	lantern 500 500
+soul_lantern	012345	24198	24201	soul_lantern 500 500
+copper_lantern	012345	24202	24205	copper_lantern 500 500
+exposed_copper_lantern	012345	24206	24209	exposed_copper_lantern 500 500
+weathered_copper_lantern	012345	24210	24213	weathered_copper_lantern 500 500
+oxidized_copper_lantern	012345	24214	24217	oxidized_copper_lantern 500 500
+waxed_copper_lantern	012345	24218	24221	waxed_copper_lantern 500 500
+waxed_exposed_copper_lantern	012345	24222	24225	waxed_exposed_copper_lantern 500 500
+waxed_weathered_copper_lantern	012345	24226	24229	waxed_weathered_copper_lantern 500 500
+waxed_oxidized_copper_lantern	012345	24230	24233	waxed_oxidized_copper_lantern 500 500
+campfire	05	24234	24265	campfire 500 500
+campfire	1234	24234	24265	charcoal 500 1000
+soul_campfire	05	24266	24297	soul_campfire 500 500
+soul_campfire	1234	24266	24297	soul_soil 500 500
+sweet_berry_bush	012345	24298	24299	
+sweet_berry_bush	0	24300	24300	sweet_berries 500 748
+sweet_berry_bush	0	24301	24301	sweet_berries 500 1248
+sweet_berry_bush	1	24300	24300	sweet_berries 500 990
+sweet_berry_bush	1	24301	24301	sweet_berries 500 1490
+sweet_berry_bush	2	24300	24300	sweet_berries 500 1238
+sweet_berry_bush	2	24301	24301	sweet_berries 500 1738
+sweet_berry_bush	35	24300	24300	sweet_berries 500 1479
+sweet_berry_bush	35	24301	24301	sweet_berries 500 1979
+sweet_berry_bush	4	24300	24300	sweet_berries 500 2475
+sweet_berry_bush	4	24301	24301	sweet_berries 500 2975
+warped_stem	012345	24302	24304	warped_stem 500 500
+stripped_warped_stem	012345	24305	24307	stripped_warped_stem 500 500
+warped_hyphae	012345	24308	24310	warped_hyphae 500 500
+stripped_warped_hyphae	012345	24311	24313	stripped_warped_hyphae 500 500
+warped_nylium	05	24314	24314	warped_nylium 500 500
+warped_nylium	1234	24314	24314	netherrack 500 500
+warped_fungus	012345	24315	24315	warped_fungus 500 500
+warped_wart_block	012345	24316	24316	warped_wart_block 500 500
+warped_roots	012345	24317	24317	warped_roots 500 500
+nether_sprouts	012345	24318	24318	
+crimson_stem	012345	24319	24321	crimson_stem 500 500
+stripped_crimson_stem	012345	24322	24324	stripped_crimson_stem 500 500
+crimson_hyphae	012345	24325	24327	crimson_hyphae 500 500
+stripped_crimson_hyphae	012345	24328	24330	stripped_crimson_hyphae 500 500
+crimson_nylium	05	24331	24331	crimson_nylium 500 500
+crimson_nylium	1234	24331	24331	netherrack 500 500
+crimson_fungus	012345	24332	24332	crimson_fungus 500 500
+shroomlight	012345	24333	24333	shroomlight 500 500
+weeping_vines	0345	24334	24359	weeping_vines 500 500
+weeping_vines	1	24334	24359	weeping_vines 279 279
+weeping_vines	2	24334	24359	weeping_vines 381 381
+weeping_vines_plant	0345	24360	24360	weeping_vines 500 500
+weeping_vines_plant	1	24360	24360	weeping_vines 279 279
+weeping_vines_plant	2	24360	24360	weeping_vines 381 381
+twisting_vines	0345	24361	24386	twisting_vines 500 500
+twisting_vines	1	24361	24386	twisting_vines 279 279
+twisting_vines	2	24361	24386	twisting_vines 381 381
+twisting_vines_plant	0345	24387	24387	twisting_vines 500 500
+twisting_vines_plant	1	24387	24387	twisting_vines 279 279
+twisting_vines_plant	2	24387	24387	twisting_vines 381 381
+crimson_roots	012345	24388	24388	crimson_roots 500 500
+crimson_planks	012345	24389	24389	crimson_planks 500 500
+warped_planks	012345	24390	24390	warped_planks 500 500
+crimson_slab	012345	24391	24394	crimson_slab 500 500
+crimson_slab	012345	24395	24396	crimson_slab 500 1000
+warped_slab	012345	24397	24400	warped_slab 500 500
+warped_slab	012345	24401	24402	warped_slab 500 1000
+crimson_pressure_plate	012345	24403	24404	crimson_pressure_plate 500 500
+warped_pressure_plate	012345	24405	24406	warped_pressure_plate 500 500
+crimson_fence	012345	24407	24438	crimson_fence 500 500
+warped_fence	012345	24439	24470	warped_fence 500 500
+crimson_trapdoor	012345	24471	24534	crimson_trapdoor 500 500
+warped_trapdoor	012345	24535	24598	warped_trapdoor 500 500
+crimson_fence_gate	012345	24599	24630	crimson_fence_gate 500 500
+warped_fence_gate	012345	24631	24662	warped_fence_gate 500 500
+crimson_stairs	012345	24663	24742	crimson_stairs 500 500
+warped_stairs	012345	24743	24822	warped_stairs 500 500
+crimson_button	012345	24823	24846	crimson_button 500 500
+warped_button	012345	24847	24870	warped_button 500 500
+crimson_door	012345	24871	24878	
+crimson_door	012345	24879	24886	crimson_door 500 500
+crimson_door	012345	24887	24894	
+crimson_door	012345	24895	24902	crimson_door 500 500
+crimson_door	012345	24903	24910	
+crimson_door	012345	24911	24918	crimson_door 500 500
+crimson_door	012345	24919	24926	
+crimson_door	012345	24927	24934	crimson_door 500 500
+warped_door	012345	24935	24942	
+warped_door	012345	24943	24950	warped_door 500 500
+warped_door	012345	24951	24958	
+warped_door	012345	24959	24966	warped_door 500 500
+warped_door	012345	24967	24974	
+warped_door	012345	24975	24982	warped_door 500 500
+warped_door	012345	24983	24990	
+warped_door	012345	24991	24998	warped_door 500 500
+crimson_sign	012345	24999	25030	crimson_sign 500 500
+warped_sign	012345	25031	25062	warped_sign 500 500
+crimson_wall_sign	012345	25063	25070	crimson_sign 500 500
+warped_wall_sign	012345	25071	25078	warped_sign 500 500
+composter	012345	25100	25107	composter 500 500
+composter	012345	25108	25108	bone_meal 500 500,composter 500 500
+target	012345	25109	25124	target 500 500
+bee_nest	05	25125	25148	bee_nest 500 500
+bee_nest	1234	25125	25148	
+beehive	012345	25149	25172	beehive 500 500
+honey_block	012345	25173	25173	honey_block 500 500
+honeycomb_block	012345	25174	25174	honeycomb_block 500 500
+netherite_block	012345	25175	25175	netherite_block 500 500
+ancient_debris	012345	25176	25176	ancient_debris 500 500
+crying_obsidian	012345	25177	25177	crying_obsidian 500 500
+respawn_anchor	012345	25178	25182	respawn_anchor 500 500
+potted_crimson_fungus	012345	25183	25183	crimson_fungus 500 500,flower_pot 500 500
+potted_warped_fungus	012345	25184	25184	flower_pot 500 500,warped_fungus 500 500
+potted_crimson_roots	012345	25185	25185	crimson_roots 500 500,flower_pot 500 500
+potted_warped_roots	012345	25186	25186	flower_pot 500 500,warped_roots 500 500
+lodestone	012345	25187	25187	lodestone 500 500
+blackstone	012345	25188	25188	blackstone 500 500
+blackstone_stairs	012345	25189	25268	blackstone_stairs 500 500
+blackstone_wall	012345	25269	25592	blackstone_wall 500 500
+blackstone_slab	012345	25593	25596	blackstone_slab 500 500
+blackstone_slab	012345	25597	25598	blackstone_slab 500 1000
+polished_blackstone	012345	25599	25599	polished_blackstone 500 500
+polished_blackstone_bricks	012345	25600	25600	polished_blackstone_bricks 500 500
+cracked_polished_blackstone_bricks	012345	25601	25601	cracked_polished_blackstone_bricks 500 500
+chiseled_polished_blackstone	012345	25602	25602	chiseled_polished_blackstone 500 500
+polished_blackstone_brick_slab	012345	25603	25606	polished_blackstone_brick_slab 500 500
+polished_blackstone_brick_slab	012345	25607	25608	polished_blackstone_brick_slab 500 1000
+polished_blackstone_brick_stairs	012345	25609	25688	polished_blackstone_brick_stairs 500 500
+polished_blackstone_brick_wall	012345	25689	26012	polished_blackstone_brick_wall 500 500
+gilded_blackstone	05	26013	26013	gilded_blackstone 500 500
+gilded_blackstone	1	26013	26013	gilded_blackstone 430 430,gold_nugget 70 244
+gilded_blackstone	2	26013	26013	gilded_blackstone 383 383,gold_nugget 117 423
+gilded_blackstone	34	26013	26013	gold_nugget 500 1731
+polished_blackstone_stairs	012345	26014	26093	polished_blackstone_stairs 500 500
+polished_blackstone_slab	012345	26094	26097	polished_blackstone_slab 500 500
+polished_blackstone_slab	012345	26098	26099	polished_blackstone_slab 500 1000
+polished_blackstone_pressure_plate	012345	26100	26101	polished_blackstone_pressure_plate 500 500
+polished_blackstone_button	012345	26102	26125	polished_blackstone_button 500 500
+polished_blackstone_wall	012345	26126	26449	polished_blackstone_wall 500 500
+chiseled_nether_bricks	012345	26450	26450	chiseled_nether_bricks 500 500
+cracked_nether_bricks	012345	26451	26451	cracked_nether_bricks 500 500
+quartz_bricks	012345	26452	26452	quartz_bricks 500 500
+candle	012345	26453	26456	candle 500 500
+candle	012345	26457	26460	candle 500 1000
+candle	012345	26461	26464	candle 500 1500
+candle	012345	26465	26468	candle 500 2000
+white_candle	012345	26469	26472	white_candle 500 500
+white_candle	012345	26473	26476	white_candle 500 1000
+white_candle	012345	26477	26480	white_candle 500 1500
+white_candle	012345	26481	26484	white_candle 500 2000
+orange_candle	012345	26485	26488	orange_candle 500 500
+orange_candle	012345	26489	26492	orange_candle 500 1000
+orange_candle	012345	26493	26496	orange_candle 500 1500
+orange_candle	012345	26497	26500	orange_candle 500 2000
+magenta_candle	012345	26501	26504	magenta_candle 500 500
+magenta_candle	012345	26505	26508	magenta_candle 500 1000
+magenta_candle	012345	26509	26512	magenta_candle 500 1500
+magenta_candle	012345	26513	26516	magenta_candle 500 2000
+light_blue_candle	012345	26517	26520	light_blue_candle 500 500
+light_blue_candle	012345	26521	26524	light_blue_candle 500 1000
+light_blue_candle	012345	26525	26528	light_blue_candle 500 1500
+light_blue_candle	012345	26529	26532	light_blue_candle 500 2000
+yellow_candle	012345	26533	26536	yellow_candle 500 500
+yellow_candle	012345	26537	26540	yellow_candle 500 1000
+yellow_candle	012345	26541	26544	yellow_candle 500 1500
+yellow_candle	012345	26545	26548	yellow_candle 500 2000
+lime_candle	012345	26549	26552	lime_candle 500 500
+lime_candle	012345	26553	26556	lime_candle 500 1000
+lime_candle	012345	26557	26560	lime_candle 500 1500
+lime_candle	012345	26561	26564	lime_candle 500 2000
+pink_candle	012345	26565	26568	pink_candle 500 500
+pink_candle	012345	26569	26572	pink_candle 500 1000
+pink_candle	012345	26573	26576	pink_candle 500 1500
+pink_candle	012345	26577	26580	pink_candle 500 2000
+gray_candle	012345	26581	26584	gray_candle 500 500
+gray_candle	012345	26585	26588	gray_candle 500 1000
+gray_candle	012345	26589	26592	gray_candle 500 1500
+gray_candle	012345	26593	26596	gray_candle 500 2000
+light_gray_candle	012345	26597	26600	light_gray_candle 500 500
+light_gray_candle	012345	26601	26604	light_gray_candle 500 1000
+light_gray_candle	012345	26605	26608	light_gray_candle 500 1500
+light_gray_candle	012345	26609	26612	light_gray_candle 500 2000
+cyan_candle	012345	26613	26616	cyan_candle 500 500
+cyan_candle	012345	26617	26620	cyan_candle 500 1000
+cyan_candle	012345	26621	26624	cyan_candle 500 1500
+cyan_candle	012345	26625	26628	cyan_candle 500 2000
+purple_candle	012345	26629	26632	purple_candle 500 500
+purple_candle	012345	26633	26636	purple_candle 500 1000
+purple_candle	012345	26637	26640	purple_candle 500 1500
+purple_candle	012345	26641	26644	purple_candle 500 2000
+blue_candle	012345	26645	26648	blue_candle 500 500
+blue_candle	012345	26649	26652	blue_candle 500 1000
+blue_candle	012345	26653	26656	blue_candle 500 1500
+blue_candle	012345	26657	26660	blue_candle 500 2000
+brown_candle	012345	26661	26664	brown_candle 500 500
+brown_candle	012345	26665	26668	brown_candle 500 1000
+brown_candle	012345	26669	26672	brown_candle 500 1500
+brown_candle	012345	26673	26676	brown_candle 500 2000
+green_candle	012345	26677	26680	green_candle 500 500
+green_candle	012345	26681	26684	green_candle 500 1000
+green_candle	012345	26685	26688	green_candle 500 1500
+green_candle	012345	26689	26692	green_candle 500 2000
+red_candle	012345	26693	26696	red_candle 500 500
+red_candle	012345	26697	26700	red_candle 500 1000
+red_candle	012345	26701	26704	red_candle 500 1500
+red_candle	012345	26705	26708	red_candle 500 2000
+black_candle	012345	26709	26712	black_candle 500 500
+black_candle	012345	26713	26716	black_candle 500 1000
+black_candle	012345	26717	26720	black_candle 500 1500
+black_candle	012345	26721	26724	black_candle 500 2000
+candle_cake	012345	26725	26726	candle 500 500
+white_candle_cake	012345	26727	26728	white_candle 500 500
+orange_candle_cake	012345	26729	26730	orange_candle 500 500
+magenta_candle_cake	012345	26731	26732	magenta_candle 500 500
+light_blue_candle_cake	012345	26733	26734	light_blue_candle 500 500
+yellow_candle_cake	012345	26735	26736	yellow_candle 500 500
+lime_candle_cake	012345	26737	26738	lime_candle 500 500
+pink_candle_cake	012345	26739	26740	pink_candle 500 500
+gray_candle_cake	012345	26741	26742	gray_candle 500 500
+light_gray_candle_cake	012345	26743	26744	light_gray_candle 500 500
+cyan_candle_cake	012345	26745	26746	cyan_candle 500 500
+purple_candle_cake	012345	26747	26748	purple_candle 500 500
+blue_candle_cake	012345	26749	26750	blue_candle 500 500
+brown_candle_cake	012345	26751	26752	brown_candle 500 500
+green_candle_cake	012345	26753	26754	green_candle 500 500
+red_candle_cake	012345	26755	26756	red_candle 500 500
+black_candle_cake	012345	26757	26758	black_candle 500 500
+amethyst_block	012345	26759	26759	amethyst_block 500 500
+budding_amethyst	012345	26760	26760	
+amethyst_cluster	05	26761	26772	amethyst_cluster 500 500
+amethyst_cluster	1	26761	26772	amethyst_shard 500 2668
+amethyst_cluster	2	26761	26772	amethyst_shard 500 3464
+amethyst_cluster	3	26761	26772	amethyst_shard 500 4416
+amethyst_cluster	4	26761	26772	amethyst_shard 500 8224
+large_amethyst_bud	05	26773	26784	large_amethyst_bud 500 500
+large_amethyst_bud	1234	26773	26784	
+medium_amethyst_bud	05	26785	26796	medium_amethyst_bud 500 500
+medium_amethyst_bud	1234	26785	26796	
+small_amethyst_bud	05	26797	26808	small_amethyst_bud 500 500
+small_amethyst_bud	1234	26797	26808	
+tuff	012345	26809	26809	tuff 500 500
+tuff_slab	012345	26810	26813	tuff_slab 500 500
+tuff_slab	012345	26814	26815	tuff_slab 500 1000
+tuff_stairs	012345	26816	26895	tuff_stairs 500 500
+tuff_wall	012345	26896	27219	tuff_wall 500 500
+polished_tuff	012345	27220	27220	polished_tuff 500 500
+polished_tuff_slab	012345	27221	27224	polished_tuff_slab 500 500
+polished_tuff_slab	012345	27225	27226	polished_tuff_slab 500 1000
+polished_tuff_stairs	012345	27227	27306	polished_tuff_stairs 500 500
+polished_tuff_wall	012345	27307	27630	polished_tuff_wall 500 500
+chiseled_tuff	012345	27631	27631	chiseled_tuff 500 500
+tuff_bricks	012345	27632	27632	tuff_bricks 500 500
+tuff_brick_slab	012345	27633	27636	tuff_brick_slab 500 500
+tuff_brick_slab	012345	27637	27638	tuff_brick_slab 500 1000
+tuff_brick_stairs	012345	27639	27718	tuff_brick_stairs 500 500
+tuff_brick_wall	012345	27719	28042	tuff_brick_wall 500 500
+chiseled_tuff_bricks	012345	28043	28043	chiseled_tuff_bricks 500 500
+sulfur	012345	28044	28044	sulfur 500 500
+potent_sulfur	012345	28045	28049	potent_sulfur 500 500
+sulfur_slab	012345	28050	28053	sulfur_slab 500 500
+sulfur_slab	012345	28054	28055	sulfur_slab 500 1000
+sulfur_stairs	012345	28056	28135	sulfur_stairs 500 500
+sulfur_wall	012345	28136	28459	sulfur_wall 500 500
+polished_sulfur	012345	28460	28460	polished_sulfur 500 500
+polished_sulfur_slab	012345	28461	28464	polished_sulfur_slab 500 500
+polished_sulfur_slab	012345	28465	28466	polished_sulfur_slab 500 1000
+polished_sulfur_stairs	012345	28467	28546	polished_sulfur_stairs 500 500
+polished_sulfur_wall	012345	28547	28870	polished_sulfur_wall 500 500
+sulfur_bricks	012345	28871	28871	sulfur_bricks 500 500
+sulfur_brick_slab	012345	28872	28875	sulfur_brick_slab 500 500
+sulfur_brick_slab	012345	28876	28877	sulfur_brick_slab 500 1000
+sulfur_brick_stairs	012345	28878	28957	sulfur_brick_stairs 500 500
+sulfur_brick_wall	012345	28958	29281	sulfur_brick_wall 500 500
+chiseled_sulfur	012345	29282	29282	chiseled_sulfur 500 500
+cinnabar	012345	29283	29283	cinnabar 500 500
+cinnabar_slab	012345	29284	29287	cinnabar_slab 500 500
+cinnabar_slab	012345	29288	29289	cinnabar_slab 500 1000
+cinnabar_stairs	012345	29290	29369	cinnabar_stairs 500 500
+cinnabar_wall	012345	29370	29693	cinnabar_wall 500 500
+polished_cinnabar	012345	29694	29694	polished_cinnabar 500 500
+polished_cinnabar_slab	012345	29695	29698	polished_cinnabar_slab 500 500
+polished_cinnabar_slab	012345	29699	29700	polished_cinnabar_slab 500 1000
+polished_cinnabar_stairs	012345	29701	29780	polished_cinnabar_stairs 500 500
+polished_cinnabar_wall	012345	29781	30104	polished_cinnabar_wall 500 500
+cinnabar_bricks	012345	30105	30105	cinnabar_bricks 500 500
+cinnabar_brick_slab	012345	30106	30109	cinnabar_brick_slab 500 500
+cinnabar_brick_slab	012345	30110	30111	cinnabar_brick_slab 500 1000
+cinnabar_brick_stairs	012345	30112	30191	cinnabar_brick_stairs 500 500
+cinnabar_brick_wall	012345	30192	30515	cinnabar_brick_wall 500 500
+chiseled_cinnabar	012345	30516	30516	chiseled_cinnabar 500 500
+calcite	012345	30517	30517	calcite 500 500
+tinted_glass	012345	30518	30518	tinted_glass 500 500
+powder_snow	012345	30519	30519	
+sculk_sensor	05	30520	30615	sculk_sensor 500 500
+sculk_sensor	1234	30520	30615	
+calibrated_sculk_sensor	05	30616	30999	calibrated_sculk_sensor 500 500
+calibrated_sculk_sensor	1234	30616	30999	
+sculk	05	31000	31000	sculk 500 500
+sculk	1234	31000	31000	
+sculk_vein	05	31001	31001	sculk_vein 500 3000
+sculk_vein	05	31002	31002	sculk_vein 500 2500
+sculk_vein	05	31003	31003	sculk_vein 500 3000
+sculk_vein	05	31004	31005	sculk_vein 500 2500
+sculk_vein	05	31006	31006	sculk_vein 500 2000
+sculk_vein	05	31007	31007	sculk_vein 500 2500
+sculk_vein	05	31008	31008	sculk_vein 500 2000
+sculk_vein	05	31009	31009	sculk_vein 500 2500
+sculk_vein	05	31010	31010	sculk_vein 500 2000
+sculk_vein	05	31011	31011	sculk_vein 500 2500
+sculk_vein	05	31012	31013	sculk_vein 500 2000
+sculk_vein	05	31014	31014	sculk_vein 500 1500
+sculk_vein	05	31015	31015	sculk_vein 500 2000
+sculk_vein	05	31016	31016	sculk_vein 500 1500
+sculk_vein	05	31017	31017	sculk_vein 500 2500
+sculk_vein	05	31018	31018	sculk_vein 500 2000
+sculk_vein	05	31019	31019	sculk_vein 500 2500
+sculk_vein	05	31020	31021	sculk_vein 500 2000
+sculk_vein	05	31022	31022	sculk_vein 500 1500
+sculk_vein	05	31023	31023	sculk_vein 500 2000
+sculk_vein	05	31024	31024	sculk_vein 500 1500
+sculk_vein	05	31025	31025	sculk_vein 500 2000
+sculk_vein	05	31026	31026	sculk_vein 500 1500
+sculk_vein	05	31027	31027	sculk_vein 500 2000
+sculk_vein	05	31028	31029	sculk_vein 500 1500
+sculk_vein	05	31030	31030	sculk_vein 500 1000
+sculk_vein	05	31031	31031	sculk_vein 500 1500
+sculk_vein	05	31032	31032	sculk_vein 500 1000
+sculk_vein	05	31033	31033	sculk_vein 500 2500
+sculk_vein	05	31034	31034	sculk_vein 500 2000
+sculk_vein	05	31035	31035	sculk_vein 500 2500
+sculk_vein	05	31036	31037	sculk_vein 500 2000
+sculk_vein	05	31038	31038	sculk_vein 500 1500
+sculk_vein	05	31039	31039	sculk_vein 500 2000
+sculk_vein	05	31040	31040	sculk_vein 500 1500
+sculk_vein	05	31041	31041	sculk_vein 500 2000
+sculk_vein	05	31042	31042	sculk_vein 500 1500
+sculk_vein	05	31043	31043	sculk_vein 500 2000
+sculk_vein	05	31044	31045	sculk_vein 500 1500
+sculk_vein	05	31046	31046	sculk_vein 500 1000
+sculk_vein	05	31047	31047	sculk_vein 500 1500
+sculk_vein	05	31048	31048	sculk_vein 500 1000
+sculk_vein	05	31049	31049	sculk_vein 500 2000
+sculk_vein	05	31050	31050	sculk_vein 500 1500
+sculk_vein	05	31051	31051	sculk_vein 500 2000
+sculk_vein	05	31052	31053	sculk_vein 500 1500
+sculk_vein	05	31054	31054	sculk_vein 500 1000
+sculk_vein	05	31055	31055	sculk_vein 500 1500
+sculk_vein	05	31056	31056	sculk_vein 500 1000
+sculk_vein	05	31057	31057	sculk_vein 500 1500
+sculk_vein	05	31058	31058	sculk_vein 500 1000
+sculk_vein	05	31059	31059	sculk_vein 500 1500
+sculk_vein	05	31060	31061	sculk_vein 500 1000
+sculk_vein	05	31062	31062	sculk_vein 500 500
+sculk_vein	05	31063	31063	sculk_vein 500 1000
+sculk_vein	05	31064	31064	sculk_vein 500 500
+sculk_vein	05	31065	31065	sculk_vein 500 2500
+sculk_vein	05	31066	31066	sculk_vein 500 2000
+sculk_vein	05	31067	31067	sculk_vein 500 2500
+sculk_vein	05	31068	31069	sculk_vein 500 2000
+sculk_vein	05	31070	31070	sculk_vein 500 1500
+sculk_vein	05	31071	31071	sculk_vein 500 2000
+sculk_vein	05	31072	31072	sculk_vein 500 1500
+sculk_vein	05	31073	31073	sculk_vein 500 2000
+sculk_vein	05	31074	31074	sculk_vein 500 1500
+sculk_vein	05	31075	31075	sculk_vein 500 2000
+sculk_vein	05	31076	31077	sculk_vein 500 1500
+sculk_vein	05	31078	31078	sculk_vein 500 1000
+sculk_vein	05	31079	31079	sculk_vein 500 1500
+sculk_vein	05	31080	31080	sculk_vein 500 1000
+sculk_vein	05	31081	31081	sculk_vein 500 2000
+sculk_vein	05	31082	31082	sculk_vein 500 1500
+sculk_vein	05	31083	31083	sculk_vein 500 2000
+sculk_vein	05	31084	31085	sculk_vein 500 1500
+sculk_vein	05	31086	31086	sculk_vein 500 1000
+sculk_vein	05	31087	31087	sculk_vein 500 1500
+sculk_vein	05	31088	31088	sculk_vein 500 1000
+sculk_vein	05	31089	31089	sculk_vein 500 1500
+sculk_vein	05	31090	31090	sculk_vein 500 1000
+sculk_vein	05	31091	31091	sculk_vein 500 1500
+sculk_vein	05	31092	31093	sculk_vein 500 1000
+sculk_vein	05	31094	31094	sculk_vein 500 500
+sculk_vein	05	31095	31095	sculk_vein 500 1000
+sculk_vein	05	31096	31096	sculk_vein 500 500
+sculk_vein	05	31097	31097	sculk_vein 500 2000
+sculk_vein	05	31098	31098	sculk_vein 500 1500
+sculk_vein	05	31099	31099	sculk_vein 500 2000
+sculk_vein	05	31100	31101	sculk_vein 500 1500
+sculk_vein	05	31102	31102	sculk_vein 500 1000
+sculk_vein	05	31103	31103	sculk_vein 500 1500
+sculk_vein	05	31104	31104	sculk_vein 500 1000
+sculk_vein	05	31105	31105	sculk_vein 500 1500
+sculk_vein	05	31106	31106	sculk_vein 500 1000
+sculk_vein	05	31107	31107	sculk_vein 500 1500
+sculk_vein	05	31108	31109	sculk_vein 500 1000
+sculk_vein	05	31110	31110	sculk_vein 500 500
+sculk_vein	05	31111	31111	sculk_vein 500 1000
+sculk_vein	05	31112	31112	sculk_vein 500 500
+sculk_vein	05	31113	31113	sculk_vein 500 1500
+sculk_vein	05	31114	31114	sculk_vein 500 1000
+sculk_vein	05	31115	31115	sculk_vein 500 1500
+sculk_vein	05	31116	31117	sculk_vein 500 1000
+sculk_vein	05	31118	31118	sculk_vein 500 500
+sculk_vein	05	31119	31119	sculk_vein 500 1000
+sculk_vein	05	31120	31120	sculk_vein 500 500
+sculk_vein	05	31121	31121	sculk_vein 500 1000
+sculk_vein	05	31122	31122	sculk_vein 500 500
+sculk_vein	05	31123	31123	sculk_vein 500 1000
+sculk_vein	05	31124	31125	sculk_vein 500 500
+sculk_vein	05	31126	31126	
+sculk_vein	05	31127	31127	sculk_vein 500 500
+sculk_vein	05	31128	31128	
+sculk_vein	1234	31001	31128	
+sculk_catalyst	05	31129	31130	sculk_catalyst 500 500
+sculk_catalyst	1234	31129	31130	
+sculk_shrieker	05	31131	31138	sculk_shrieker 500 500
+sculk_shrieker	1234	31131	31138	
+copper_block	012345	31139	31139	copper_block 500 500
+exposed_copper	012345	31140	31140	exposed_copper 500 500
+weathered_copper	012345	31141	31141	weathered_copper 500 500
+oxidized_copper	012345	31142	31142	oxidized_copper 500 500
+waxed_copper_block	012345	31143	31143	waxed_copper_block 500 500
+waxed_exposed_copper	012345	31144	31144	waxed_exposed_copper 500 500
+waxed_weathered_copper	012345	31145	31145	waxed_weathered_copper 500 500
+waxed_oxidized_copper	012345	31146	31146	waxed_oxidized_copper 500 500
+copper_ore	05	31147	31147	copper_ore 500 500
+copper_ore	1	31147	31147	raw_copper 500 2320
+copper_ore	2	31147	31147	raw_copper 500 3029
+copper_ore	3	31147	31147	raw_copper 500 3827
+copper_ore	4	31147	31147	raw_copper 500 7169
+deepslate_copper_ore	05	31148	31148	deepslate_copper_ore 500 500
+deepslate_copper_ore	1	31148	31148	raw_copper 500 2320
+deepslate_copper_ore	2	31148	31148	raw_copper 500 3029
+deepslate_copper_ore	3	31148	31148	raw_copper 500 3827
+deepslate_copper_ore	4	31148	31148	raw_copper 500 7169
+cut_copper	012345	31149	31149	cut_copper 500 500
+exposed_cut_copper	012345	31150	31150	exposed_cut_copper 500 500
+weathered_cut_copper	012345	31151	31151	weathered_cut_copper 500 500
+oxidized_cut_copper	012345	31152	31152	oxidized_cut_copper 500 500
+waxed_cut_copper	012345	31153	31153	waxed_cut_copper 500 500
+waxed_exposed_cut_copper	012345	31154	31154	waxed_exposed_cut_copper 500 500
+waxed_weathered_cut_copper	012345	31155	31155	waxed_weathered_cut_copper 500 500
+waxed_oxidized_cut_copper	012345	31156	31156	waxed_oxidized_cut_copper 500 500
+chiseled_copper	012345	31157	31157	chiseled_copper 500 500
+exposed_chiseled_copper	012345	31158	31158	exposed_chiseled_copper 500 500
+weathered_chiseled_copper	012345	31159	31159	weathered_chiseled_copper 500 500
+oxidized_chiseled_copper	012345	31160	31160	oxidized_chiseled_copper 500 500
+waxed_chiseled_copper	012345	31161	31161	waxed_chiseled_copper 500 500
+waxed_exposed_chiseled_copper	012345	31162	31162	waxed_exposed_chiseled_copper 500 500
+waxed_weathered_chiseled_copper	012345	31163	31163	waxed_weathered_chiseled_copper 500 500
+waxed_oxidized_chiseled_copper	012345	31164	31164	waxed_oxidized_chiseled_copper 500 500
+cut_copper_stairs	012345	31165	31244	cut_copper_stairs 500 500
+exposed_cut_copper_stairs	012345	31245	31324	exposed_cut_copper_stairs 500 500
+weathered_cut_copper_stairs	012345	31325	31404	weathered_cut_copper_stairs 500 500
+oxidized_cut_copper_stairs	012345	31405	31484	oxidized_cut_copper_stairs 500 500
+waxed_cut_copper_stairs	012345	31485	31564	waxed_cut_copper_stairs 500 500
+waxed_exposed_cut_copper_stairs	012345	31565	31644	waxed_exposed_cut_copper_stairs 500 500
+waxed_weathered_cut_copper_stairs	012345	31645	31724	waxed_weathered_cut_copper_stairs 500 500
+waxed_oxidized_cut_copper_stairs	012345	31725	31804	waxed_oxidized_cut_copper_stairs 500 500
+cut_copper_slab	012345	31805	31808	cut_copper_slab 500 500
+cut_copper_slab	012345	31809	31810	cut_copper_slab 500 1000
+exposed_cut_copper_slab	012345	31811	31814	exposed_cut_copper_slab 500 500
+exposed_cut_copper_slab	012345	31815	31816	exposed_cut_copper_slab 500 1000
+weathered_cut_copper_slab	012345	31817	31820	weathered_cut_copper_slab 500 500
+weathered_cut_copper_slab	012345	31821	31822	weathered_cut_copper_slab 500 1000
+oxidized_cut_copper_slab	012345	31823	31826	oxidized_cut_copper_slab 500 500
+oxidized_cut_copper_slab	012345	31827	31828	oxidized_cut_copper_slab 500 1000
+waxed_cut_copper_slab	012345	31829	31832	waxed_cut_copper_slab 500 500
+waxed_cut_copper_slab	012345	31833	31834	waxed_cut_copper_slab 500 1000
+waxed_exposed_cut_copper_slab	012345	31835	31838	waxed_exposed_cut_copper_slab 500 500
+waxed_exposed_cut_copper_slab	012345	31839	31840	waxed_exposed_cut_copper_slab 500 1000
+waxed_weathered_cut_copper_slab	012345	31841	31844	waxed_weathered_cut_copper_slab 500 500
+waxed_weathered_cut_copper_slab	012345	31845	31846	waxed_weathered_cut_copper_slab 500 1000
+waxed_oxidized_cut_copper_slab	012345	31847	31850	waxed_oxidized_cut_copper_slab 500 500
+waxed_oxidized_cut_copper_slab	012345	31851	31852	waxed_oxidized_cut_copper_slab 500 1000
+copper_door	012345	31853	31860	
+copper_door	012345	31861	31868	copper_door 500 500
+copper_door	012345	31869	31876	
+copper_door	012345	31877	31884	copper_door 500 500
+copper_door	012345	31885	31892	
+copper_door	012345	31893	31900	copper_door 500 500
+copper_door	012345	31901	31908	
+copper_door	012345	31909	31916	copper_door 500 500
+exposed_copper_door	012345	31917	31924	
+exposed_copper_door	012345	31925	31932	exposed_copper_door 500 500
+exposed_copper_door	012345	31933	31940	
+exposed_copper_door	012345	31941	31948	exposed_copper_door 500 500
+exposed_copper_door	012345	31949	31956	
+exposed_copper_door	012345	31957	31964	exposed_copper_door 500 500
+exposed_copper_door	012345	31965	31972	
+exposed_copper_door	012345	31973	31980	exposed_copper_door 500 500
+weathered_copper_door	012345	31981	31988	
+weathered_copper_door	012345	31989	31996	weathered_copper_door 500 500
+weathered_copper_door	012345	31997	32004	
+weathered_copper_door	012345	32005	32012	weathered_copper_door 500 500
+weathered_copper_door	012345	32013	32020	
+weathered_copper_door	012345	32021	32028	weathered_copper_door 500 500
+weathered_copper_door	012345	32029	32036	
+weathered_copper_door	012345	32037	32044	weathered_copper_door 500 500
+oxidized_copper_door	012345	32045	32052	
+oxidized_copper_door	012345	32053	32060	oxidized_copper_door 500 500
+oxidized_copper_door	012345	32061	32068	
+oxidized_copper_door	012345	32069	32076	oxidized_copper_door 500 500
+oxidized_copper_door	012345	32077	32084	
+oxidized_copper_door	012345	32085	32092	oxidized_copper_door 500 500
+oxidized_copper_door	012345	32093	32100	
+oxidized_copper_door	012345	32101	32108	oxidized_copper_door 500 500
+waxed_copper_door	012345	32109	32116	
+waxed_copper_door	012345	32117	32124	waxed_copper_door 500 500
+waxed_copper_door	012345	32125	32132	
+waxed_copper_door	012345	32133	32140	waxed_copper_door 500 500
+waxed_copper_door	012345	32141	32148	
+waxed_copper_door	012345	32149	32156	waxed_copper_door 500 500
+waxed_copper_door	012345	32157	32164	
+waxed_copper_door	012345	32165	32172	waxed_copper_door 500 500
+waxed_exposed_copper_door	012345	32173	32180	
+waxed_exposed_copper_door	012345	32181	32188	waxed_exposed_copper_door 500 500
+waxed_exposed_copper_door	012345	32189	32196	
+waxed_exposed_copper_door	012345	32197	32204	waxed_exposed_copper_door 500 500
+waxed_exposed_copper_door	012345	32205	32212	
+waxed_exposed_copper_door	012345	32213	32220	waxed_exposed_copper_door 500 500
+waxed_exposed_copper_door	012345	32221	32228	
+waxed_exposed_copper_door	012345	32229	32236	waxed_exposed_copper_door 500 500
+waxed_weathered_copper_door	012345	32237	32244	
+waxed_weathered_copper_door	012345	32245	32252	waxed_weathered_copper_door 500 500
+waxed_weathered_copper_door	012345	32253	32260	
+waxed_weathered_copper_door	012345	32261	32268	waxed_weathered_copper_door 500 500
+waxed_weathered_copper_door	012345	32269	32276	
+waxed_weathered_copper_door	012345	32277	32284	waxed_weathered_copper_door 500 500
+waxed_weathered_copper_door	012345	32285	32292	
+waxed_weathered_copper_door	012345	32293	32300	waxed_weathered_copper_door 500 500
+waxed_oxidized_copper_door	012345	32301	32308	
+waxed_oxidized_copper_door	012345	32309	32316	waxed_oxidized_copper_door 500 500
+waxed_oxidized_copper_door	012345	32317	32324	
+waxed_oxidized_copper_door	012345	32325	32332	waxed_oxidized_copper_door 500 500
+waxed_oxidized_copper_door	012345	32333	32340	
+waxed_oxidized_copper_door	012345	32341	32348	waxed_oxidized_copper_door 500 500
+waxed_oxidized_copper_door	012345	32349	32356	
+waxed_oxidized_copper_door	012345	32357	32364	waxed_oxidized_copper_door 500 500
+copper_trapdoor	012345	32365	32428	copper_trapdoor 500 500
+exposed_copper_trapdoor	012345	32429	32492	exposed_copper_trapdoor 500 500
+weathered_copper_trapdoor	012345	32493	32556	weathered_copper_trapdoor 500 500
+oxidized_copper_trapdoor	012345	32557	32620	oxidized_copper_trapdoor 500 500
+waxed_copper_trapdoor	012345	32621	32684	waxed_copper_trapdoor 500 500
+waxed_exposed_copper_trapdoor	012345	32685	32748	waxed_exposed_copper_trapdoor 500 500
+waxed_weathered_copper_trapdoor	012345	32749	32812	waxed_weathered_copper_trapdoor 500 500
+waxed_oxidized_copper_trapdoor	012345	32813	32876	waxed_oxidized_copper_trapdoor 500 500
+copper_grate	012345	32877	32878	copper_grate 500 500
+exposed_copper_grate	012345	32879	32880	exposed_copper_grate 500 500
+weathered_copper_grate	012345	32881	32882	weathered_copper_grate 500 500
+oxidized_copper_grate	012345	32883	32884	oxidized_copper_grate 500 500
+waxed_copper_grate	012345	32885	32886	waxed_copper_grate 500 500
+waxed_exposed_copper_grate	012345	32887	32888	waxed_exposed_copper_grate 500 500
+waxed_weathered_copper_grate	012345	32889	32890	waxed_weathered_copper_grate 500 500
+waxed_oxidized_copper_grate	012345	32891	32892	waxed_oxidized_copper_grate 500 500
+copper_bulb	012345	32893	32896	copper_bulb 500 500
+exposed_copper_bulb	012345	32897	32900	exposed_copper_bulb 500 500
+weathered_copper_bulb	012345	32901	32904	weathered_copper_bulb 500 500
+oxidized_copper_bulb	012345	32905	32908	oxidized_copper_bulb 500 500
+waxed_copper_bulb	012345	32909	32912	waxed_copper_bulb 500 500
+waxed_exposed_copper_bulb	012345	32913	32916	waxed_exposed_copper_bulb 500 500
+waxed_weathered_copper_bulb	012345	32917	32920	waxed_weathered_copper_bulb 500 500
+waxed_oxidized_copper_bulb	012345	32921	32924	waxed_oxidized_copper_bulb 500 500
+copper_chest	012345	32925	32948	copper_chest 500 500
+exposed_copper_chest	012345	32949	32972	exposed_copper_chest 500 500
+weathered_copper_chest	012345	32973	32996	weathered_copper_chest 500 500
+oxidized_copper_chest	012345	32997	33020	oxidized_copper_chest 500 500
+waxed_copper_chest	012345	33021	33044	waxed_copper_chest 500 500
+waxed_exposed_copper_chest	012345	33045	33068	waxed_exposed_copper_chest 500 500
+waxed_weathered_copper_chest	012345	33069	33092	waxed_weathered_copper_chest 500 500
+waxed_oxidized_copper_chest	012345	33093	33116	waxed_oxidized_copper_chest 500 500
+copper_golem_statue	012345	33117	33148	copper_golem_statue 500 500
+exposed_copper_golem_statue	012345	33149	33180	exposed_copper_golem_statue 500 500
+weathered_copper_golem_statue	012345	33181	33212	weathered_copper_golem_statue 500 500
+oxidized_copper_golem_statue	012345	33213	33244	oxidized_copper_golem_statue 500 500
+waxed_copper_golem_statue	012345	33245	33276	waxed_copper_golem_statue 500 500
+waxed_exposed_copper_golem_statue	012345	33277	33308	waxed_exposed_copper_golem_statue 500 500
+waxed_weathered_copper_golem_statue	012345	33309	33340	waxed_weathered_copper_golem_statue 500 500
+waxed_oxidized_copper_golem_statue	012345	33341	33372	waxed_oxidized_copper_golem_statue 500 500
+lightning_rod	012345	33373	33396	lightning_rod 500 500
+exposed_lightning_rod	012345	33397	33420	exposed_lightning_rod 500 500
+weathered_lightning_rod	012345	33421	33444	weathered_lightning_rod 500 500
+oxidized_lightning_rod	012345	33445	33468	oxidized_lightning_rod 500 500
+waxed_lightning_rod	012345	33469	33492	waxed_lightning_rod 500 500
+waxed_exposed_lightning_rod	012345	33493	33516	waxed_exposed_lightning_rod 500 500
+waxed_weathered_lightning_rod	012345	33517	33540	waxed_weathered_lightning_rod 500 500
+waxed_oxidized_lightning_rod	012345	33541	33564	waxed_oxidized_lightning_rod 500 500
+dripstone_block	012345	33565	33565	dripstone_block 500 500
+pointed_dripstone	012345	33566	33585	pointed_dripstone 500 500
+sulfur_spike	012345	33586	33605	sulfur_spike 500 500
+cave_vines	012345	33606	33606	glow_berries 500 500
+cave_vines	012345	33607	33607	
+cave_vines	012345	33608	33608	glow_berries 500 500
+cave_vines	012345	33609	33609	
+cave_vines	012345	33610	33610	glow_berries 500 500
+cave_vines	012345	33611	33611	
+cave_vines	012345	33612	33612	glow_berries 500 500
+cave_vines	012345	33613	33613	
+cave_vines	012345	33614	33614	glow_berries 500 500
+cave_vines	012345	33615	33615	
+cave_vines	012345	33616	33616	glow_berries 500 500
+cave_vines	012345	33617	33617	
+cave_vines	012345	33618	33618	glow_berries 500 500
+cave_vines	012345	33619	33619	
+cave_vines	012345	33620	33620	glow_berries 500 500
+cave_vines	012345	33621	33621	
+cave_vines	012345	33622	33622	glow_berries 500 500
+cave_vines	012345	33623	33623	
+cave_vines	012345	33624	33624	glow_berries 500 500
+cave_vines	012345	33625	33625	
+cave_vines	012345	33626	33626	glow_berries 500 500
+cave_vines	012345	33627	33627	
+cave_vines	012345	33628	33628	glow_berries 500 500
+cave_vines	012345	33629	33629	
+cave_vines	012345	33630	33630	glow_berries 500 500
+cave_vines	012345	33631	33631	
+cave_vines	012345	33632	33632	glow_berries 500 500
+cave_vines	012345	33633	33633	
+cave_vines	012345	33634	33634	glow_berries 500 500
+cave_vines	012345	33635	33635	
+cave_vines	012345	33636	33636	glow_berries 500 500
+cave_vines	012345	33637	33637	
+cave_vines	012345	33638	33638	glow_berries 500 500
+cave_vines	012345	33639	33639	
+cave_vines	012345	33640	33640	glow_berries 500 500
+cave_vines	012345	33641	33641	
+cave_vines	012345	33642	33642	glow_berries 500 500
+cave_vines	012345	33643	33643	
+cave_vines	012345	33644	33644	glow_berries 500 500
+cave_vines	012345	33645	33645	
+cave_vines	012345	33646	33646	glow_berries 500 500
+cave_vines	012345	33647	33647	
+cave_vines	012345	33648	33648	glow_berries 500 500
+cave_vines	012345	33649	33649	
+cave_vines	012345	33650	33650	glow_berries 500 500
+cave_vines	012345	33651	33651	
+cave_vines	012345	33652	33652	glow_berries 500 500
+cave_vines	012345	33653	33653	
+cave_vines	012345	33654	33654	glow_berries 500 500
+cave_vines	012345	33655	33655	
+cave_vines	012345	33656	33656	glow_berries 500 500
+cave_vines	012345	33657	33657	
+cave_vines_plant	012345	33658	33658	glow_berries 500 500
+cave_vines_plant	012345	33659	33659	
+spore_blossom	012345	33660	33660	spore_blossom 500 500
+azalea	012345	33661	33661	azalea 500 500
+flowering_azalea	012345	33662	33662	flowering_azalea 500 500
+moss_carpet	012345	33663	33663	moss_carpet 500 500
+pink_petals	012345	33664	33664	pink_petals 500 500
+pink_petals	012345	33665	33665	pink_petals 500 1000
+pink_petals	012345	33666	33666	pink_petals 500 1500
+pink_petals	012345	33667	33667	pink_petals 500 2000
+pink_petals	012345	33668	33668	pink_petals 500 500
+pink_petals	012345	33669	33669	pink_petals 500 1000
+pink_petals	012345	33670	33670	pink_petals 500 1500
+pink_petals	012345	33671	33671	pink_petals 500 2000
+pink_petals	012345	33672	33672	pink_petals 500 500
+pink_petals	012345	33673	33673	pink_petals 500 1000
+pink_petals	012345	33674	33674	pink_petals 500 1500
+pink_petals	012345	33675	33675	pink_petals 500 2000
+pink_petals	012345	33676	33676	pink_petals 500 500
+pink_petals	012345	33677	33677	pink_petals 500 1000
+pink_petals	012345	33678	33678	pink_petals 500 1500
+pink_petals	012345	33679	33679	pink_petals 500 2000
+wildflowers	012345	33680	33680	wildflowers 500 500
+wildflowers	012345	33681	33681	wildflowers 500 1000
+wildflowers	012345	33682	33682	wildflowers 500 1500
+wildflowers	012345	33683	33683	wildflowers 500 2000
+wildflowers	012345	33684	33684	wildflowers 500 500
+wildflowers	012345	33685	33685	wildflowers 500 1000
+wildflowers	012345	33686	33686	wildflowers 500 1500
+wildflowers	012345	33687	33687	wildflowers 500 2000
+wildflowers	012345	33688	33688	wildflowers 500 500
+wildflowers	012345	33689	33689	wildflowers 500 1000
+wildflowers	012345	33690	33690	wildflowers 500 1500
+wildflowers	012345	33691	33691	wildflowers 500 2000
+wildflowers	012345	33692	33692	wildflowers 500 500
+wildflowers	012345	33693	33693	wildflowers 500 1000
+wildflowers	012345	33694	33694	wildflowers 500 1500
+wildflowers	012345	33695	33695	wildflowers 500 2000
+leaf_litter	012345	33696	33696	leaf_litter 500 500
+leaf_litter	012345	33697	33697	leaf_litter 500 1000
+leaf_litter	012345	33698	33698	leaf_litter 500 1500
+leaf_litter	012345	33699	33699	leaf_litter 500 2000
+leaf_litter	012345	33700	33700	leaf_litter 500 500
+leaf_litter	012345	33701	33701	leaf_litter 500 1000
+leaf_litter	012345	33702	33702	leaf_litter 500 1500
+leaf_litter	012345	33703	33703	leaf_litter 500 2000
+leaf_litter	012345	33704	33704	leaf_litter 500 500
+leaf_litter	012345	33705	33705	leaf_litter 500 1000
+leaf_litter	012345	33706	33706	leaf_litter 500 1500
+leaf_litter	012345	33707	33707	leaf_litter 500 2000
+leaf_litter	012345	33708	33708	leaf_litter 500 500
+leaf_litter	012345	33709	33709	leaf_litter 500 1000
+leaf_litter	012345	33710	33710	leaf_litter 500 1500
+leaf_litter	012345	33711	33711	leaf_litter 500 2000
+moss_block	012345	33712	33712	moss_block 500 500
+big_dripleaf	012345	33713	33744	big_dripleaf 500 500
+big_dripleaf_stem	012345	33745	33752	big_dripleaf 500 500
+small_dripleaf	012345	33753	33768	
+hanging_roots	012345	33769	33770	
+rooted_dirt	012345	33771	33771	rooted_dirt 500 500
+mud	012345	33772	33772	mud 500 500
+deepslate	05	33773	33775	deepslate 500 500
+deepslate	1234	33773	33775	cobbled_deepslate 500 500
+cobbled_deepslate	012345	33776	33776	cobbled_deepslate 500 500
+cobbled_deepslate_stairs	012345	33777	33856	cobbled_deepslate_stairs 500 500
+cobbled_deepslate_slab	012345	33857	33860	cobbled_deepslate_slab 500 500
+cobbled_deepslate_slab	012345	33861	33862	cobbled_deepslate_slab 500 1000
+cobbled_deepslate_wall	012345	33863	34186	cobbled_deepslate_wall 500 500
+polished_deepslate	012345	34187	34187	polished_deepslate 500 500
+polished_deepslate_stairs	012345	34188	34267	polished_deepslate_stairs 500 500
+polished_deepslate_slab	012345	34268	34271	polished_deepslate_slab 500 500
+polished_deepslate_slab	012345	34272	34273	polished_deepslate_slab 500 1000
+polished_deepslate_wall	012345	34274	34597	polished_deepslate_wall 500 500
+deepslate_tiles	012345	34598	34598	deepslate_tiles 500 500
+deepslate_tile_stairs	012345	34599	34678	deepslate_tile_stairs 500 500
+deepslate_tile_slab	012345	34679	34682	deepslate_tile_slab 500 500
+deepslate_tile_slab	012345	34683	34684	deepslate_tile_slab 500 1000
+deepslate_tile_wall	012345	34685	35008	deepslate_tile_wall 500 500
+deepslate_bricks	012345	35009	35009	deepslate_bricks 500 500
+deepslate_brick_stairs	012345	35010	35089	deepslate_brick_stairs 500 500
+deepslate_brick_slab	012345	35090	35093	deepslate_brick_slab 500 500
+deepslate_brick_slab	012345	35094	35095	deepslate_brick_slab 500 1000
+deepslate_brick_wall	012345	35096	35419	deepslate_brick_wall 500 500
+chiseled_deepslate	012345	35420	35420	chiseled_deepslate 500 500
+cracked_deepslate_bricks	012345	35421	35421	cracked_deepslate_bricks 500 500
+cracked_deepslate_tiles	012345	35422	35422	cracked_deepslate_tiles 500 500
+infested_deepslate	05	35423	35425	deepslate 500 500
+infested_deepslate	1234	35423	35425	
+smooth_basalt	012345	35426	35426	smooth_basalt 500 500
+raw_iron_block	012345	35427	35427	raw_iron_block 500 500
+raw_copper_block	012345	35428	35428	raw_copper_block 500 500
+raw_gold_block	012345	35429	35429	raw_gold_block 500 500
+potted_azalea_bush	012345	35430	35430	azalea 500 500,flower_pot 500 500
+potted_flowering_azalea_bush	012345	35431	35431	flower_pot 500 500,flowering_azalea 500 500
+ochre_froglight	012345	35432	35434	ochre_froglight 500 500
+verdant_froglight	012345	35435	35437	verdant_froglight 500 500
+pearlescent_froglight	012345	35438	35440	pearlescent_froglight 500 500
+frogspawn	012345	35441	35441	
+reinforced_deepslate	012345	35442	35442	
+decorated_pot	012345	35443	35450	
+decorated_pot	012345	35451	35458	decorated_pot 500 500
+crafter	012345	35459	35506	crafter 500 500
+trial_spawner	012345	35507	35518	
+vault	012345	35519	35550	
+heavy_core	012345	35551	35552	heavy_core 500 500
+pale_moss_block	012345	35553	35553	pale_moss_block 500 500
+pale_moss_carpet	012345	35554	35634	pale_moss_carpet 500 500
+pale_moss_carpet	012345	35635	35715	
+pale_hanging_moss	05	35716	35717	pale_hanging_moss 500 500
+pale_hanging_moss	1234	35716	35717	
+open_eyeblossom	012345	35718	35718	open_eyeblossom 500 500
+closed_eyeblossom	012345	35719	35719	closed_eyeblossom 500 500
+potted_open_eyeblossom	012345	35720	35720	flower_pot 500 500,open_eyeblossom 500 500
+potted_closed_eyeblossom	012345	35721	35721	closed_eyeblossom 500 500,flower_pot 500 500
+firefly_bush	012345	35722	35722	firefly_bush 500 500

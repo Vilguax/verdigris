@@ -112,6 +112,15 @@
   sonde ne sait pas simuler. Ils sont supposés sans expérience.
 - Chaque bloc porte une liste de tirages uniformes, bornes comprises, à additionner. Seul `spawner` en a
   plusieurs : 15, puis deux tirages de 0 à 14.
+- `unenchanted` liste les blocs dont l'expérience ignore les enchantements. Mesuré sur le jar avec Toucher
+  de soie : tous tombent à 0, sauf `spawner`. Fortune ne change rien.
+
+## Enchantements de minage (`mining_enchantments.json`)
+
+- Extrait par `datagen.py` des enchantements officiels : ceux qui touchent un attribut de minage ou
+  l'expérience des blocs. Une forme de valeur, une case ou un champ inconnu arrête l'extraction ou le
+  chargement.
+- `mining_attributes_payload` écrit `update_attributes` (0x86) pour ces seuls attributs.
 
 ## Enchantements et butin des coffres (`loot_items.json`, `enchantment_tables.rs`)
 

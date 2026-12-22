@@ -13,6 +13,7 @@ use verdigris_worldgen::xoroshiro::Xoroshiro;
 
 use crate::loot::{block_drops, block_loot};
 use crate::mining::{Stance, destroy_progress, has_correct_tool};
+use crate::mining_gear::{self, Boosts, Tool};
 use crate::placement::twin_to_break;
 use crate::player::{ActionResult, CREATIVE_REACH, PlayerState, SURVIVAL_REACH, write_tracked};
 use crate::registry::PlayerRegistry;
@@ -57,6 +58,7 @@ pub struct Digging {
     drops: Vec<(BlockPos, ItemStack)>,
     mined: u32,
     strain: i32,
+    pub(crate) shown_boosts: Boosts,
     points: Vec<(BlockPos, i32)>,
     rng: Xoroshiro,
 }
@@ -72,6 +74,7 @@ impl Default for Digging {
             drops: Vec::new(),
             mined: 0,
             strain: 0,
+            shown_boosts: Boosts::default(),
             points: Vec::new(),
             rng: Xoroshiro::from_seed(seed_rng() as i64),
         }
@@ -171,7 +174,7 @@ impl Digging {
         None
     }
 
-    fn harvest(&mut self, world: &World, pos: BlockPos, tool: Option<i32>) {
+    fn harvest(&mut self, world: &World, pos: BlockPos, tool: &Tool) {
         let Ok(loot) = block_loot() else {
             return;
         };
@@ -180,17 +183,19 @@ impl Digging {
         for stack in block_drops(loot, state, tool, &above, &mut self.rng) {
             self.drops.push((pos, stack));
         }
-        if has_correct_tool(state, tool) {
+        if has_correct_tool(state, tool.item) {
             let rng = &mut self.rng;
             let draw = |&(least, most)| least + rng.next_int_bounded(most - least + 1);
-            let points = block_experience(state).iter().map(draw).sum();
+            let drawn = block_experience(state).iter().map(draw).sum();
+            let points = tool.block_experience(state, drawn);
             self.points.push((pos, points));
         }
         let Some(twin) = twin_to_break(world, pos, state as u16) else {
             return;
         };
         let alone = |_| i32::from(AIR_STATE);
-        for stack in block_drops(loot, state_at(world, twin), None, &alone, &mut self.rng) {
+        let bare = Tool::default();
+        for stack in block_drops(loot, state_at(world, twin), &bare, &alone, &mut self.rng) {
             self.drops.push((twin, stack));
         }
     }
@@ -271,7 +276,7 @@ impl PlayerState {
             on_ground: self.digging.on_ground,
             eye_in_water: self.eye_in_water(world),
         };
-        destroy_progress(state, self.held_item(), stance)
+        destroy_progress(state, &self.mining_gear(), stance)
     }
 
     pub(crate) fn dig(&mut self, world: &World, action: PlayerAction) -> ActionResult {
@@ -351,10 +356,10 @@ impl PlayerState {
     }
 
     fn mine(&mut self, world: &World, pos: BlockPos, outcome: &mut Outcome) {
-        let tool = self.held_item();
-        self.digging.harvest(world, pos, tool);
+        let tool = self.mining_gear().tool;
+        self.digging.harvest(world, pos, &tool);
         self.digging.mined += 1;
-        self.digging.strain += cost_of_breaking(state_at(world, pos), tool);
+        self.digging.strain += cost_of_breaking(state_at(world, pos), tool.item);
         outcome.break_block(world, self.entity_id, pos);
     }
 }
@@ -397,6 +402,9 @@ pub(crate) async fn tick(
     state: State,
     session: &mut Session<'_>,
 ) -> bool {
+    if mining_gear::show(stream, framing, session).await {
+        return true;
+    }
     observe(session);
     let broken = session.player.continue_digging(session.world);
     publish(&mut session.player, &session.registry, session.uuid);
@@ -424,6 +432,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::enchants::tests::enchanted;
     use crate::player::{Inventory, ItemSlot};
     use verdigris_protocol::{
         CHANGE_DESTROY_DIRECTION, default_state_of_name, item_id_of_name, state_with,
@@ -604,6 +613,46 @@ mod tests {
         assert_eq!(state_at(&world, HERE), state("stone"));
         assert_eq!(wait(&mut player, &world, 22), Some(vec![(HERE, 0)]));
         assert_eq!(state_at(&world, HERE), 0);
+    }
+
+    fn enchant(player: &mut PlayerState, levels: &[(&str, i32)]) {
+        let held = player.inventory.slots[0].as_mut().unwrap();
+        *held = enchanted(held.item, levels);
+    }
+
+    #[test]
+    fn early_stop_waits_for_the_enchanted_time_too() {
+        let world = stone_world();
+        let mut player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+        enchant(&mut player, &[("efficiency", 3)]);
+        act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+        assert!(act(&mut player, &world, 1, STOP_DESTROY_BLOCK, HERE).is_empty());
+        assert_eq!(wait(&mut player, &world, 2), None);
+        assert_eq!(wait(&mut player, &world, 3), Some(vec![(HERE, 0)]));
+    }
+
+    #[test]
+    fn silk_touch_keeps_the_ore_and_fortune_multiplies_it() {
+        let mine = |levels: &[(&str, i32)]| {
+            let world = World::flat().unwrap();
+            put(&world, HERE, state("diamond_ore"));
+            let mut player = holding(GameMode::Survival, Some("iron_pickaxe"));
+            enchant(&mut player, levels);
+            act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+            act(&mut player, &world, 500, STOP_DESTROY_BLOCK, HERE);
+            let [(_, ItemStack::Item { item, count, .. })] = dropped(&mut player)[..] else {
+                panic!("une seule pile attendue");
+            };
+            (item, count, player.digging.points[0].1)
+        };
+        let id = |name| item_id_of_name(name).unwrap();
+        let ore = id("minecraft:diamond_ore");
+        assert_eq!(mine(&[("silk_touch", 1)]), (ore, 1, 0));
+        let lucky: Vec<_> = (0..200).map(|_| mine(&[("fortune", 3)])).collect();
+        let diamond = id("minecraft:diamond");
+        assert!(lucky.iter().all(|drop| drop.0 == diamond && drop.2 >= 3));
+        let counts: BTreeSet<i32> = lucky.iter().map(|drop| drop.1).collect();
+        assert_eq!(counts, BTreeSet::from([1, 2, 3, 4]));
     }
 
     #[test]

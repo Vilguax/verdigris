@@ -36,6 +36,7 @@ mod loot;
 mod loot_items;
 mod menu;
 mod mining;
+mod mining_gear;
 mod orb_entity;
 mod orb_physics;
 mod persistence;

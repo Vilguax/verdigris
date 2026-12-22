@@ -9,34 +9,54 @@ type Draws = Vec<(i32, i32)>;
 
 #[derive(Debug, Deserialize)]
 struct RawData {
+    unenchanted: Vec<String>,
     blocks: HashMap<String, Draws>,
 }
 
-static DATA: OnceLock<HashMap<i32, Draws>> = OnceLock::new();
+#[derive(Debug)]
+struct BlockExperience {
+    unenchanted: Vec<i32>,
+    blocks: HashMap<i32, Draws>,
+}
 
-fn data() -> &'static HashMap<i32, Draws> {
+fn block_named(name: &str) -> i32 {
+    block_id_of_name(name).unwrap_or_else(|| panic!("block_experience.json: bloc {name} inconnu"))
+}
+
+fn data() -> &'static BlockExperience {
+    static DATA: OnceLock<BlockExperience> = OnceLock::new();
     DATA.get_or_init(|| {
         let raw: RawData = serde_json::from_str(include_str!("../data/26.3/block_experience.json"))
             .expect("embedded 26.3/block_experience.json is valid");
         let resolve = |(name, draws): (String, Draws)| {
-            let block = block_id_of_name(&name)
-                .unwrap_or_else(|| panic!("block_experience.json: bloc {name} inconnu"));
             assert!(
                 draws
                     .iter()
                     .all(|&(least, most)| 0 <= least && least <= most),
                 "block_experience.json: bornes de {name} {draws:?}"
             );
-            (block, draws)
+            (block_named(&name), draws)
         };
-        raw.blocks.into_iter().map(resolve).collect()
+        BlockExperience {
+            unenchanted: raw
+                .unenchanted
+                .iter()
+                .map(|name| block_named(name))
+                .collect(),
+            blocks: raw.blocks.into_iter().map(resolve).collect(),
+        }
     })
 }
 
 pub fn block_experience(state: i32) -> &'static [(i32, i32)] {
     data()
+        .blocks
         .get(&block_of_state(state))
         .map_or(&[], Vec::as_slice)
+}
+
+pub fn experience_ignores_enchantments(state: i32) -> bool {
+    data().unenchanted.contains(&block_of_state(state))
 }
 
 #[cfg(test)]
@@ -52,7 +72,8 @@ mod tests {
 
     #[test]
     fn only_the_measured_blocks_give_experience() {
-        assert_eq!(data().len(), 18);
+        assert_eq!(data().blocks.len(), 18);
+        assert_eq!(data().unenchanted.len(), 1);
         for (name, expected) in [
             ("coal_ore", (0, 2)),
             ("deepslate_diamond_ore", (3, 7)),

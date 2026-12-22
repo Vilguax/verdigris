@@ -1,5 +1,6 @@
 {
   "game_version": "26.3",
+  "unenchanted": ["minecraft:spawner"],
   "blocks": {
     "minecraft:calibrated_sculk_sensor": [[5, 5]],
     "minecraft:coal_ore": [[0, 2]],

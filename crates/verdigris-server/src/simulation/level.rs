@@ -16,6 +16,7 @@ use verdigris_worldgen::xoroshiro::Xoroshiro;
 use super::reactions;
 use super::ticking::TickingSections;
 use crate::loot::{block_drops, block_loot};
+use crate::mining_gear::Tool;
 
 pub(crate) const NEIGHBORS: u16 = 1;
 pub(crate) const CLIENTS: u16 = 2;
@@ -322,7 +323,7 @@ impl<'a> Level<'a> {
         };
         let world = self.world;
         let above = |dy| i32::from(world.state_at(pos.x, pos.y + dy, pos.z));
-        for stack in block_drops(loot, i32::from(state), None, &above, self.loot) {
+        for stack in block_drops(loot, i32::from(state), &Tool::default(), &above, self.loot) {
             self.pop_item(pos, stack);
         }
     }

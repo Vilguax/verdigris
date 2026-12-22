@@ -1,9 +1,10 @@
 use verdigris_protocol::{destroy_speed, requires_correct_tool, tool_of};
 
+use crate::mining_gear::Gear;
+
 const HAND_SPEED: f32 = 1.0;
 const CORRECT_TOOL_DIVISOR: f32 = 30.0;
 const WRONG_TOOL_DIVISOR: f32 = 100.0;
-const SUBMERGED_FACTOR: f32 = 0.2;
 const AIRBORNE_DIVISOR: f32 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,19 +37,22 @@ pub fn has_correct_tool(state: i32, item: Option<i32>) -> bool {
     })
 }
 
-pub fn destroy_progress(state: i32, item: Option<i32>, stance: Stance) -> f32 {
+pub fn destroy_progress(state: i32, gear: &Gear, stance: Stance) -> f32 {
     let hardness = destroy_speed(state);
     if hardness < 0.0 {
         return 0.0;
     }
-    let mut speed = mining_speed(state, item);
+    let mut speed = mining_speed(state, gear.tool.item);
+    if speed > HAND_SPEED {
+        speed += gear.efficiency();
+    }
     if stance.eye_in_water {
-        speed *= SUBMERGED_FACTOR;
+        speed *= gear.submerged_speed();
     }
     if !stance.on_ground {
         speed /= AIRBORNE_DIVISOR;
     }
-    let divisor = if has_correct_tool(state, item) {
+    let divisor = if has_correct_tool(state, gear.tool.item) {
         CORRECT_TOOL_DIVISOR
     } else {
         WRONG_TOOL_DIVISOR
@@ -59,6 +63,7 @@ pub fn destroy_progress(state: i32, item: Option<i32>, stance: Stance) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::enchants::tests::enchanted;
     use verdigris_protocol::{blocks_data, default_state_of_name, item_id_of_name};
 
     const STANDING: Stance = Stance {
@@ -75,7 +80,7 @@ mod tests {
     }
 
     fn progress(block: &str, tool: &str) -> f32 {
-        destroy_progress(state(block), item(tool), STANDING)
+        destroy_progress(state(block), &item(tool).into(), STANDING)
     }
 
     fn ticks(progress: f32) -> Option<u32> {
@@ -137,11 +142,11 @@ mod tests {
     #[test]
     fn water_and_air_slow_the_player_down() {
         let stone = state("stone");
-        let pickaxe = item("wooden_pickaxe");
+        let pickaxe = item("wooden_pickaxe").into();
         let with = |on_ground, eye_in_water| {
             ticks(destroy_progress(
                 stone,
-                pickaxe,
+                &pickaxe,
                 Stance {
                     on_ground,
                     eye_in_water,
@@ -176,6 +181,50 @@ mod tests {
                 "{block} avec {tool}"
             );
         }
+    }
+
+    #[test]
+    fn enchanted_gear_agrees_with_the_vanilla_oracle() {
+        let oracle = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests-data/oracle-minage/vitesse.tsv"
+        ));
+        let mut checked = 0;
+        for line in oracle.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [name, efficiency, affinity, medium, footing, expected] = fields[..] else {
+                panic!("ligne illisible {line}");
+            };
+            let levels = |name, level: &str| match level.parse().unwrap() {
+                0 => Vec::new(),
+                level => vec![(name, level)],
+            };
+            let held = enchanted(
+                item_id_of_name(name).unwrap(),
+                &levels("efficiency", efficiency),
+            );
+            let helmet = enchanted(
+                item_id_of_name("minecraft:iron_helmet").unwrap(),
+                &levels("aqua_affinity", affinity),
+            );
+            let gear = Gear::of(Some(&held), Some(&helmet));
+            let stance = Stance {
+                on_ground: footing == "sol",
+                eye_in_water: medium == "eau",
+            };
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            for state in 0..blocks_data().state_count {
+                for byte in destroy_progress(state, &gear, stance)
+                    .to_bits()
+                    .to_le_bytes()
+                {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+            assert_eq!(format!("{hash:016x}"), expected, "{line}");
+            checked += 1;
+        }
+        assert_eq!(checked, 160);
     }
 
     #[test]

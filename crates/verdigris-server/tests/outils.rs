@@ -7,10 +7,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Duration, timeout};
 
+use verdigris_protocol::mining_enchantments::{
+    AttributeState, Operation, UPDATE_ATTRIBUTES, mining_attributes_payload,
+};
 use verdigris_protocol::{
-    BlockPos, FlatGenerator, GameMode, ItemComponents, World, decode_compressed_frame,
-    decode_frame, default_state_of_name, encode_compressed_frame, encode_frame, item_id_of_name,
-    read_var_int, write_f64, write_i64, write_string, write_u16, write_var_int,
+    BlockPos, FlatGenerator, GameMode, ItemComponents, World, component_type_id,
+    decode_compressed_frame, decode_frame, default_state_of_name, encode_compressed_frame,
+    encode_frame, item_id_of_name, network_data, read_var_int, write_f64, write_i64, write_string,
+    write_u16, write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
@@ -21,16 +25,20 @@ const THRESHOLD: usize = 256;
 const START: i32 = 0;
 const STOP: i32 = 3;
 
+const ADD_ENTITY: i32 = 0x01;
 const BLOCK_CHANGED_ACK: i32 = 0x04;
 const CONTAINER_SET_SLOT: i32 = 0x14;
 const ENTITY_EVENT: i32 = 0x22;
 const LOGIN: i32 = 0x32;
+const RESPAWN: i32 = 0x54;
+const SET_ENTITY_DATA: i32 = 0x65;
 const SET_EQUIPMENT: i32 = 0x68;
 const SYSTEM_CHAT: i32 = 0x7C;
 const TAB_LIST: i32 = 0x7D;
 
 const ON_GROUND: u8 = 0x01;
 const HAND_CASE: u16 = 36;
+const GROUND_ITEM: u8 = 72;
 const MAIN_HAND_BREAKS: u8 = 47;
 const FIRST: BlockPos = BlockPos { x: 4, y: -60, z: 0 };
 const SECOND: BlockPos = BlockPos { x: 4, y: -60, z: 1 };
@@ -91,6 +99,19 @@ fn item(name: &str) -> i32 {
 
 fn worn_out(damage: i32) -> ItemComponents {
     ItemComponents::default().with_damage(damage)
+}
+
+fn enchanted(levels: &[(&str, i32)]) -> ItemComponents {
+    let registry = network_data().registry("minecraft:enchantment").unwrap();
+    let mut value = Vec::new();
+    write_var_int(levels.len() as i32, &mut value);
+    for (name, level) in levels {
+        let id = registry.entry_id(&format!("minecraft:{name}")).unwrap();
+        write_var_int(id, &mut value);
+        write_var_int(*level, &mut value);
+    }
+    let ty = component_type_id("minecraft:enchantments").unwrap();
+    ItemComponents::default().with(ty, value).unwrap()
 }
 
 fn var_int(cursor: &mut &[u8]) -> i32 {
@@ -261,6 +282,20 @@ impl Client {
         }
     }
 
+    async fn ground_item(&mut self) -> i32 {
+        loop {
+            let entity = self.until(ADD_ENTITY).await;
+            let (_, used) = read_var_int(&entity).unwrap().unwrap();
+            if entity[used + 16] != GROUND_ITEM {
+                continue;
+            }
+            let data = self.until(SET_ENTITY_DATA).await;
+            let mut cursor = &data[used + 2..];
+            assert_eq!(var_int(&mut cursor), 1);
+            return var_int(&mut cursor);
+        }
+    }
+
     async fn hand_case(&mut self) -> Option<(i32, ItemComponents)> {
         hand_case(&self.until(CONTAINER_SET_SLOT).await)
     }
@@ -279,6 +314,19 @@ fn shown_in_hand(body: &[u8], owner: i32) -> Option<(i32, ItemComponents)> {
     assert_eq!(var_int(&mut cursor), owner);
     assert_eq!(cursor[0], 0);
     stack(&cursor[1..])
+}
+
+fn efficiency(owner: i32, bonus: Option<f64>) -> Vec<u8> {
+    let id = "minecraft:enchantment.efficiency/mainhand".to_owned();
+    let state = AttributeState {
+        attribute: "minecraft:mining_efficiency",
+        base: 0.0,
+        modifiers: bonus
+            .map(|amount| (id, amount, Operation::AddValue))
+            .into_iter()
+            .collect(),
+    };
+    mining_attributes_payload(owner, &[state])
 }
 
 fn breaking(owner: i32) -> Vec<u8> {
@@ -325,4 +373,43 @@ async fn herbe_et_mode_creatif_sans_usure() {
     alice.dig_without_wear(FIRST).await;
     alice.stand_in_survival().await;
     alice.dig_without_wear(SECOND).await;
+}
+
+#[tokio::test]
+async fn enchantements_montres_au_client_et_appliques_au_bloc() {
+    let world = world_with(&[(FIRST, "stone"), (SECOND, "coal_ore")]).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let levels = [("efficiency", 5), ("silk_touch", 1)];
+    alice.hold("iron_pickaxe", &enchanted(&levels)).await;
+    let boosted = efficiency(alice.entity_id, Some(26.0));
+    assert_eq!(alice.until(UPDATE_ATTRIBUTES).await, boosted);
+
+    alice.stand_in_survival().await;
+    alice.dig(FIRST).await;
+    assert_eq!(alice.ground_item().await, item("stone"));
+    alice.dig(SECOND).await;
+    assert_eq!(alice.ground_item().await, item("coal_ore"));
+
+    alice.send(0x36, |body| write_u16(1, body)).await;
+    let bare = efficiency(alice.entity_id, None);
+    assert_eq!(alice.until(UPDATE_ATTRIBUTES).await, bare);
+}
+
+#[tokio::test]
+async fn attributs_renvoyes_a_la_reapparition_d_un_spectateur() {
+    let world = world_with(&[]).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let levels = [("efficiency", 5)];
+    alice.hold("iron_pickaxe", &enchanted(&levels)).await;
+    let boosted = efficiency(alice.entity_id, Some(26.0));
+    assert_eq!(alice.until(UPDATE_ATTRIBUTES).await, boosted);
+
+    alice.send(0x2C, |_| {}).await;
+    for command in ["gamemode spectator", "kill"] {
+        alice.send(0x07, |body| write_string(command, body)).await;
+    }
+    alice.send(0x0C, |body| write_var_int(0, body)).await;
+    let notable = [RESPAWN, UPDATE_ATTRIBUTES];
+    assert_eq!(alice.first_of(&notable).await.0, RESPAWN);
+    assert_eq!(alice.until(UPDATE_ATTRIBUTES).await, boosted);
 }

@@ -447,6 +447,9 @@ LOOT_COMPONENTS = ["minecraft:instrument", "minecraft:ominous_bottle_amplifier",
                    "minecraft:suspicious_stew_effects", "minecraft:enchantments", "minecraft:stored_enchantments"]
 
 
+MINING_ATTRIBUTES = {"minecraft:mining_efficiency", "minecraft:submerged_mining_speed", "minecraft:block_break_speed"}
+
+
 def write_mining(generated, static, server_jar, folder):
     source = {"game_version": GAME_VERSION,
               "server_jar_sha1": hashlib.sha1(Path(server_jar).read_bytes()).hexdigest()}
@@ -471,6 +474,11 @@ def write_mining(generated, static, server_jar, folder):
                                             encoding="utf-8")
     print(f"{folder / 'loot_items.json'}: {len(treasure['enchantments'])} enchantements, "
           f"{len(treasure['enchantable'])} objets enchantables, {len(treasure['defaults'])} objets a valeur par defaut")
+    enchantments = {**source, **mining_enchantments_doc(generated)}
+    (folder / "mining_enchantments.json").write_text(
+        json.dumps(enchantments, indent=2, ensure_ascii=False) + NEWLINE, encoding="utf-8")
+    print(f"{folder / 'mining_enchantments.json'}: {len(enchantments['attributes'])} attributs de minage, "
+          f"{len(enchantments['block_experience'])} effets sur l'experience des blocs")
 
 
 def loot_items_doc(generated, static):
@@ -493,6 +501,28 @@ def loot_items_doc(generated, static):
         if kept:
             defaults[name] = kept
     return {"enchantments": enchantments, "enchantable": enchantable, "defaults": defaults}
+
+
+def mining_enchantments_doc(generated):
+    root = Path(generated) / "data" / "minecraft" / "enchantment"
+    attributes, experience = [], []
+
+    def checked(name, node, keys):
+        if set(node) != keys:
+            raise SystemExit(f"enchantement {name}: champs {sorted(node)} au lieu de {sorted(keys)}")
+        return node
+
+    for path in sorted(root.glob("*.json")):
+        name = f"minecraft:{path.stem}"
+        body = json.loads(path.read_text(encoding="utf-8"))
+        origin = {"enchantment": name, "slots": body["slots"]}
+        effects = body.get("effects", {})
+        for given in effects.get("minecraft:attributes", []):
+            if given["attribute"] in MINING_ATTRIBUTES:
+                attributes.append({**origin, **checked(name, given, {"id", "attribute", "operation", "amount"})})
+        for given in effects.get("minecraft:block_experience", []):
+            experience.append({**origin, **checked(name, given, {"effect"})})
+    return {"attributes": attributes, "block_experience": experience}
 
 
 def items_doc(generated, static):
