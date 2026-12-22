@@ -643,26 +643,19 @@ where
     F: Future<Output = ()>,
 {
     let players = Arc::new(PlayerRegistry::new(DEFAULT_MOTD, DEFAULT_MAX_PLAYERS));
-    let generator = FlatGenerator::new().map_err(std::io::Error::other)?;
-    let loader = DiskLoader::new(Arc::clone(&store));
-    let world = Arc::new(
-        World::with_loader(Box::new(generator), Box::new(loader))
-            .with_generation_limit(chunk_gen_permits()),
-    );
-    info!(monde = %store.base().display(), "monde plat partagé prêt");
-    run_core(listener, keep_alive, world, store, players, None, shutdown).await
+    run_with_registry(listener, keep_alive, store, players, shutdown).await
 }
 
 pub async fn run_with_registry<F>(
     listener: TcpListener,
     keep_alive: KeepAliveConfig,
+    store: Arc<ChunkStore>,
     players: Arc<PlayerRegistry>,
     shutdown: F,
 ) -> std::io::Result<()>
 where
     F: Future<Output = ()>,
 {
-    let store = Arc::new(ChunkStore::from_env());
     let generator = FlatGenerator::new().map_err(std::io::Error::other)?;
     let loader = DiskLoader::new(Arc::clone(&store));
     let world = Arc::new(

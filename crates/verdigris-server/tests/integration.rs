@@ -15,24 +15,19 @@ use verdigris_protocol::{
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, LoadOutcome, PlayerRegistry, REASON_CONFIG_NOT_VANILLA,
     REASON_KEEP_ALIVE_TIMEOUT, REASON_LOGIN_INVALID_NAME, apply_gamemode_change,
-    broadcast_permission_change, player_joined_message, player_left_message, run, run_with_config,
-    run_with_registry, run_with_store,
+    broadcast_permission_change, player_joined_message, player_left_message, run_with_registry,
+    run_with_store,
 };
 
 async fn spawn_server() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = run(listener).await;
-    });
-    addr
+    spawn_server_with_keep_alive(KeepAliveConfig::default()).await
 }
 
 async fn spawn_server_with_keep_alive(config: KeepAliveConfig) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        let _ = run_with_config(listener, config).await;
+        let _ = run_with_store(listener, config, fresh_store(), std::future::pending()).await;
     });
     addr
 }
@@ -44,6 +39,7 @@ async fn spawn_server_with_registry(registry: Arc<PlayerRegistry>) -> SocketAddr
         let _ = run_with_registry(
             listener,
             KeepAliveConfig::default(),
+            fresh_store(),
             registry,
             std::future::pending::<()>(),
         )
@@ -1562,6 +1558,10 @@ fn unique_world_dir() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("verdigris-it-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
+}
+
+fn fresh_store() -> Arc<ChunkStore> {
+    Arc::new(ChunkStore::new(unique_world_dir()))
 }
 
 async fn consume_world_only(client: &mut TcpStream, buf: &mut Vec<u8>) {
@@ -3870,17 +3870,7 @@ async fn permission_change_reemits_commands_then_entity_event() {
         0,
     ));
     let registry_handle = Arc::clone(&registry);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = run_with_registry(
-            listener,
-            KeepAliveConfig::default(),
-            registry,
-            std::future::pending::<()>(),
-        )
-        .await;
-    });
+    let addr = spawn_server_with_registry(registry).await;
 
     let mut client = TcpStream::connect(addr).await.unwrap();
     let mut buf = Vec::new();
