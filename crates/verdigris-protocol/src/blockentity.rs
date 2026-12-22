@@ -16,8 +16,8 @@ const CONTAINER_BLOCKS: [&str; 3] = [
 
 fn storable_stack(stack: ItemStack) -> Option<ItemStack> {
     match stack {
-        ItemStack::Item { count, item } if count > 0 => {
-            is_storable(item, count).then_some(ItemStack::Item { count, item })
+        ItemStack::Item { count, item, .. } if count > 0 => {
+            is_storable(item, count).then_some(stack)
         }
         _ => Some(ItemStack::Empty),
     }
@@ -37,7 +37,7 @@ impl BlockEntity {
     pub fn empty(kind: i32) -> Self {
         BlockEntity {
             kind,
-            slots: [ItemStack::Empty; CONTAINER_SLOTS],
+            slots: [const { ItemStack::Empty }; CONTAINER_SLOTS],
         }
     }
 
@@ -46,11 +46,11 @@ impl BlockEntity {
     }
 
     pub fn slot(&self, index: usize) -> ItemStack {
-        self.slots.get(index).copied().unwrap_or(ItemStack::Empty)
+        self.slots.get(index).cloned().unwrap_or(ItemStack::Empty)
     }
 
     pub fn slots(&self) -> [ItemStack; CONTAINER_SLOTS] {
-        self.slots
+        self.slots.clone()
     }
 
     pub fn set_slot(&mut self, index: usize, stack: ItemStack) -> bool {
@@ -68,7 +68,7 @@ impl BlockEntity {
             .iter()
             .enumerate()
             .filter(|(_, stack)| !matches!(stack, ItemStack::Empty))
-            .map(|(index, &stack)| (index, stack))
+            .map(|(index, stack)| (index, stack.clone()))
     }
 }
 
@@ -163,25 +163,25 @@ mod tests {
     #[test]
     fn slots_normalise_non_positive_counts() {
         let mut be = BlockEntity::empty(1);
-        assert!(be.set_slot(0, ItemStack::Item { count: 64, item: 1 }));
-        assert!(be.set_slot(1, ItemStack::Item { count: 0, item: 5 }));
-        assert!(be.set_slot(2, ItemStack::Item { count: -3, item: 5 }));
-        assert!(!be.set_slot(27, ItemStack::Item { count: 1, item: 1 }));
-        assert_eq!(be.slot(0), ItemStack::Item { count: 64, item: 1 });
+        assert!(be.set_slot(0, ItemStack::new(1, 64)));
+        assert!(be.set_slot(1, ItemStack::new(5, 0)));
+        assert!(be.set_slot(2, ItemStack::new(5, -3)));
+        assert!(!be.set_slot(27, ItemStack::new(1, 1)));
+        assert_eq!(be.slot(0), ItemStack::new(1, 64));
         assert_eq!(be.slot(1), ItemStack::Empty);
         assert_eq!(be.slot(2), ItemStack::Empty);
         assert_eq!(be.slot(27), ItemStack::Empty);
         let non_empty: Vec<(usize, ItemStack)> = be.non_empty_slots().collect();
-        assert_eq!(non_empty, vec![(0, ItemStack::Item { count: 64, item: 1 })]);
+        assert_eq!(non_empty, vec![(0, ItemStack::new(1, 64))]);
     }
 
     #[test]
     fn slots_refuse_stacks_the_disk_format_rejects() {
         let mut be = BlockEntity::empty(1);
-        let kept = ItemStack::Item { count: 99, item: 1 };
-        assert!(be.set_slot(0, kept));
+        let kept = ItemStack::new(1, 99);
+        assert!(be.set_slot(0, kept.clone()));
         for (count, item) in [(100, 1), (1, 0), (1, -1), (1, 1658)] {
-            assert!(!be.set_slot(0, ItemStack::Item { count, item }));
+            assert!(!be.set_slot(0, ItemStack::new(item, count)));
             assert_eq!(be.slot(0), kept);
         }
     }

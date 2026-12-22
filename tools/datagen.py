@@ -454,6 +454,8 @@ def blocks_doc(generated, static, server_jar):
         body = json.loads((components / f"{item.split(':', 1)[1]}.json").read_text(encoding="utf-8"))["components"]
         item_props[item] = {"max_stack_size": body["minecraft:max_stack_size"],
                             "equip_slot": body.get("minecraft:equippable", {}).get("slot")}
+        if "minecraft:max_damage" in body:
+            item_props[item]["max_damage"] = body["minecraft:max_damage"]
     return {"game_version": GAME_VERSION, "server_jar_sha1": hashlib.sha1(Path(server_jar).read_bytes()).hexdigest(),
             "state_count": total, "blocks": blocks, "fluid_states": sorted(fluid_states), "items": items,
             "item_ids": dict(sorted(item_ids.items(), key=lambda kv: kv[1])), "item_props": item_props}

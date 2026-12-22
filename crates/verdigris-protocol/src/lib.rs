@@ -6,6 +6,8 @@ pub mod chunkfile;
 pub mod clientbound;
 pub mod collision;
 pub mod commands;
+pub mod component_shape;
+pub mod components;
 pub mod config;
 pub mod container;
 pub mod entitydata;
@@ -16,6 +18,7 @@ pub mod interaction_tables;
 pub mod light;
 pub mod login;
 pub mod mth;
+pub mod nbt_scan;
 pub mod network;
 pub mod packets;
 pub mod placement_tables;
@@ -57,7 +60,8 @@ pub use blocks::{
     Block, BlocksData, EquipSlot, ItemProps, ItemState, Property, block_has_property,
     block_id_of_name, block_item_of_state, block_of_state, block_states_of_name, blocks_data,
     default_state_of_name, equip_slot, is_air, is_fluid, item_id_of_name, item_places_block,
-    item_to_placed_state, max_stack_size, property_of, state_to_block, state_with, with_property,
+    item_to_placed_state, max_damage, max_stack_size, property_of, state_to_block, state_with,
+    with_property,
 };
 pub use bucket_tables::{
     BucketIds, bucket_ids, is_liquid_block, is_source_fluid, is_waterloggable, lava_source_state,
@@ -91,6 +95,8 @@ pub use commands::{
     parse_resource_location, parse_time, parse_vec3, root_command_names, suggest_completions,
     unknown_command_components,
 };
+pub use component_shape::{component_name, component_type_id};
+pub use components::{ComponentIds, ItemComponents, component_ids};
 pub use config::{
     MAX_KNOWN_PACKS, client_has_core, decode_known_packs, known_packs_payload, packet_ids,
     registry_data_payload, server_known_pack, update_tags_payload,
@@ -152,7 +158,7 @@ pub use play::{
     overworld_dimension_type_id, plains_biome_id, player_abilities_payload, player_chat_tail,
     player_position_payload, set_chunk_cache_center_payload, set_equipment_payload,
     set_held_slot_payload, set_time_full, set_time_overworld_only, set_time_payload,
-    swing_animation_payload, validate_chat_content, write_item_stack_no_components,
+    swing_animation_payload, validate_chat_content, write_item_stack,
 };
 pub use playerlist::{
     ListedPlayer, player_info_remove_payload, player_info_update_gamemode_payload,

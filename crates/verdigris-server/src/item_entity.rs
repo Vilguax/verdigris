@@ -5,8 +5,8 @@ use tracing::debug;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::{
     Aabb, BlockPos, EntityAppearance, EntitySnapshot, ItemStack, TrackedState, World, chunk_coord,
-    frame_entity_pass, item_entity_data_payload, max_stack_size, quantize_velocity,
-    remove_entities_payload, set_entity_motion_payload, take_item_entity_payload,
+    frame_entity_pass, item_entity_data_payload, quantize_velocity, remove_entities_payload,
+    set_entity_motion_payload, take_item_entity_payload,
 };
 
 use crate::item_physics::{Body, ITEM_SIZE, cell, step};
@@ -75,22 +75,15 @@ fn count_of(stack: &ItemStack) -> i32 {
 
 fn with_count(stack: ItemStack, count: i32) -> ItemStack {
     match stack {
-        ItemStack::Item { item, .. } if count > 0 => ItemStack::Item { item, count },
+        ItemStack::Item {
+            item, components, ..
+        } if count > 0 => ItemStack::with_components(item, count, components),
         _ => ItemStack::Empty,
     }
 }
 
 fn mergeable(a: &ItemStack, b: &ItemStack) -> bool {
-    match (a, b) {
-        (
-            ItemStack::Item { item, count },
-            ItemStack::Item {
-                item: other_item,
-                count: other_count,
-            },
-        ) => item == other_item && count + other_count <= i32::from(max_stack_size(*item)),
-        _ => false,
-    }
+    count_of(a) + count_of(b) <= stack_limit(a) && with_count(a.clone(), count_of(b)) == *b
 }
 
 fn throw_velocity(yaw: f32, pitch: f32, rng: &mut u64) -> [f64; 3] {
@@ -339,7 +332,7 @@ impl Store {
                 (other, id)
             };
             if let Some(kept_item) = self.items.get_mut(&kept) {
-                kept_item.stack = with_count(kept_item.stack, total);
+                kept_item.stack = with_count(kept_item.stack.clone(), total);
                 kept_item.pickup_delay = delay;
                 kept_item.age = age;
                 let frame = kept_item.data_frame(kept);
@@ -385,7 +378,9 @@ impl Store {
 fn stack_limit(stack: &ItemStack) -> i32 {
     match stack {
         ItemStack::Empty => 0,
-        ItemStack::Item { item, .. } => i32::from(max_stack_size(*item)),
+        ItemStack::Item {
+            item, components, ..
+        } => components.max_stack_size(*item),
     }
 }
 
@@ -429,7 +424,7 @@ impl ItemEntities {
             left -= part;
             let mut spread = || SCATTER_SPREAD * (unit(&mut store.rng) - unit(&mut store.rng));
             let velocity = [spread(), 0.2 + spread(), spread()];
-            store.insert(pos, velocity, with_count(stack, part), 0);
+            store.insert(pos, velocity, with_count(stack.clone(), part), 0);
         }
     }
 
@@ -468,8 +463,9 @@ impl ItemEntities {
         let mut store = self.lock();
         let item = store.items.get_mut(&id)?;
         let amount = count_of(&item.stack);
-        let left = keep(item.stack);
-        if count_of(&left) >= amount {
+        let left = keep(item.stack.clone());
+        let remains = count_of(&left);
+        if remains >= amount {
             return None;
         }
         item.stack = left;
@@ -486,7 +482,7 @@ impl ItemEntities {
                 &take_item_entity_payload(id, collector, amount),
             ),
         );
-        let aftermath = if count_of(&left) > 0 {
+        let aftermath = if remains > 0 {
             item.data_frame(id)
         } else {
             store.items.remove(&id);
@@ -508,14 +504,14 @@ mod tests {
     use std::collections::HashSet;
 
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-    use verdigris_protocol::{decode_compressed_frame, read_var_int};
+    use verdigris_protocol::{ItemComponents, decode_compressed_frame, read_var_int};
 
     use super::*;
 
     const STONE: i32 = 1;
 
     fn stone(count: i32) -> ItemStack {
-        ItemStack::Item { item: STONE, count }
+        ItemStack::new(STONE, count)
     }
 
     fn scene(viewers: i32) -> (PlayerRegistry, World, Vec<UnboundedReceiver<Outbound>>) {
@@ -654,13 +650,26 @@ mod tests {
     fn different_items_never_merge() {
         let (registry, world, _channels) = scene(1);
         put(&registry, [0.5, -60.0, 3.5], stone(1));
-        put(
-            &registry,
-            [0.5, -60.0, 3.5],
-            ItemStack::Item { item: 2, count: 1 },
-        );
+        put(&registry, [0.5, -60.0, 3.5], ItemStack::new(2, 1));
         run(&registry, &world, 45);
         assert_eq!(counts(&registry), [1, 1]);
+    }
+
+    #[test]
+    fn only_identical_components_merge_and_they_stay_with_the_stack() {
+        let (registry, world, _channels) = scene(1);
+        let named = |count, letter| {
+            let name = ItemComponents::EMPTY.with(6, vec![8, 0, 1, letter]);
+            ItemStack::with_components(STONE, count, name.unwrap())
+        };
+        for stack in [named(3, b'a'), named(4, b'b'), stone(5), named(6, b'a')] {
+            put(&registry, [0.5, -60.0, 3.5], stack);
+        }
+        run(&registry, &world, 45);
+        let store = registry.items.lock();
+        let mut left: Vec<ItemStack> = store.items.values().map(|i| i.stack.clone()).collect();
+        left.sort_by_key(count_of);
+        assert_eq!(left, [named(4, b'b'), stone(5), named(9, b'a')]);
     }
 
     #[test]

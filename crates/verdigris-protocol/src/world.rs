@@ -292,12 +292,12 @@ impl World {
         let (result, changed) = {
             let mut column = column.lock().unwrap();
             let before = column.block_entity(lx, y, lz)?.slots();
-            let mut slots = before;
+            let mut slots = before.clone();
             let result = edit(&mut slots);
             let mut changed = false;
-            for (index, (&old, &new)) in before.iter().zip(&slots).enumerate() {
+            for (index, (old, new)) in before.iter().zip(&slots).enumerate() {
                 if old != new {
-                    changed |= column.set_block_entity_slot(lx, y, lz, index, new);
+                    changed |= column.set_block_entity_slot(lx, y, lz, index, new.clone());
                 }
             }
             (result, changed)
@@ -701,7 +701,7 @@ mod tests {
     }
 
     fn item(count: i32, item: i32) -> ItemStack {
-        ItemStack::Item { count, item }
+        ItemStack::new(item, count)
     }
 
     fn be_kind(world: &World, x: i32, y: i32, z: i32) -> Option<i32> {
@@ -759,8 +759,8 @@ mod tests {
         world.set_state(0, -60, 0, chest);
         let s64 = item(64, 1);
         let e1 = item(1, item_id_of_name("minecraft:ender_eye").unwrap());
-        world.set_block_entity_slot(0, -60, 0, 26, e1);
-        world.set_block_entity_slot(0, -60, 0, 0, s64);
+        world.set_block_entity_slot(0, -60, 0, 26, e1.clone());
+        world.set_block_entity_slot(0, -60, 0, 0, s64.clone());
         let lost = world.set_state(0, -60, 0, trapped);
         assert_eq!(lost, vec![s64, e1]);
         assert_eq!(be_kind(&world, 0, -60, 0), Some(2));
@@ -783,7 +783,7 @@ mod tests {
         assert_eq!(world.block_entity_slots(0, -60, 0).unwrap()[0], item(64, 1));
 
         assert!(!world.set_block_entity_slot(0, -60, 0, 27, item(1, 1)));
-        assert!(world.set_block_entity_slot(0, -60, 0, 0, ItemStack::Item { count: 0, item: 1 }));
+        assert!(world.set_block_entity_slot(0, -60, 0, 0, ItemStack::new(1, 0)));
         assert_eq!(
             world.block_entity_slots(0, -60, 0).unwrap()[0],
             ItemStack::Empty
@@ -900,7 +900,7 @@ mod tests {
         world.set_state(-1, -60, -1, first_state("minecraft:barrel"));
         world.take_dirty();
         assert_eq!(
-            world.with_container(-1, -60, -1, |slots| slots[3]),
+            world.with_container(-1, -60, -1, |slots| slots[3].clone()),
             Some(ItemStack::Empty)
         );
         assert_eq!(world.dirty_len(), 0);

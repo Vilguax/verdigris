@@ -32,6 +32,8 @@ pub struct ItemProps {
     pub max_stack_size: Option<u8>,
     #[serde(default)]
     pub equip_slot: Option<String>,
+    #[serde(default)]
+    pub max_damage: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +66,7 @@ pub struct Blocks {
     items: HashMap<i32, i32>,
     steps: Vec<Vec<i32>>,
     max_stack: Vec<u8>,
+    max_damage: Vec<i32>,
     equip: Vec<Option<EquipSlot>>,
     placing_items: HashSet<i32>,
 }
@@ -110,6 +113,7 @@ fn blocks() -> &'static Blocks {
             .collect();
         let steps = data.blocks.iter().map(mixed_radix_steps).collect();
         let max_stack = build_max_stack(&data);
+        let max_damage = build_max_damage(&data);
         let equip = build_equip_slots(&data);
         let placing_items = data.items.iter().map(|entry| entry.item).collect();
 
@@ -120,6 +124,7 @@ fn blocks() -> &'static Blocks {
             items,
             steps,
             max_stack,
+            max_damage,
             equip,
             placing_items,
         }
@@ -162,6 +167,17 @@ fn build_max_stack(data: &BlocksData) -> Vec<u8> {
                 panic!("item_props.{name}.max_stack_size absent pour l'objet {name} (id {id})")
             });
         table[id as usize] = size;
+    }
+    table
+}
+
+fn build_max_damage(data: &BlocksData) -> Vec<i32> {
+    let highest = data.item_ids.values().copied().max().unwrap_or(-1);
+    let mut table = vec![0; (highest + 1).max(0) as usize];
+    for (name, &id) in &data.item_ids {
+        if let Some(props) = data.item_props.get(name) {
+            table[id as usize] = props.max_damage;
+        }
     }
     table
 }
@@ -299,6 +315,17 @@ pub fn max_stack_size(item_id: i32) -> u8 {
     table.get(item_id as usize).copied().unwrap_or(0)
 }
 
+pub fn max_damage(item_id: i32) -> i32 {
+    usize::try_from(item_id)
+        .ok()
+        .and_then(|index| blocks().max_damage.get(index).copied())
+        .unwrap_or(0)
+}
+
+pub fn item_count() -> i32 {
+    blocks().max_stack.len() as i32
+}
+
 pub fn equip_slot(item_id: i32) -> Option<EquipSlot> {
     if item_id < 0 {
         return None;
@@ -398,6 +425,23 @@ mod tests {
                 "taille de pile inattendue {size} pour {name}"
             );
         }
+    }
+
+    #[test]
+    fn max_damage_valeurs_connues() {
+        let durability = |name: &str| max_damage(item_id_of_name(name).unwrap());
+        assert_eq!(durability("minecraft:wooden_pickaxe"), 59);
+        assert_eq!(durability("minecraft:diamond_pickaxe"), 1561);
+        assert_eq!(durability("minecraft:shield"), 336);
+        assert_eq!(durability("minecraft:elytra"), 432);
+        assert_eq!(durability("minecraft:stick"), 0);
+        assert_eq!(max_damage(-1), 0);
+        assert_eq!(max_damage(100_000), 0);
+        assert!((1..item_count()).all(|id| max_damage(id) == 0 || max_stack_size(id) == 1));
+        assert_eq!(
+            (1..item_count()).filter(|&id| max_damage(id) > 0).count(),
+            84
+        );
     }
 
     #[test]

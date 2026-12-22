@@ -19,6 +19,12 @@ pub enum ProtocolError {
     CompressedTrailingBytes,
     PrefixedArrayLengthNegative,
     PrefixedArrayTooLong,
+    InvalidNbt,
+    NbtTooLarge,
+    NestingTooDeep,
+    UnknownComponentType(i32),
+    InvalidComponentValue,
+    InvalidItemId(i32),
     UnknownPacketId { state: State, id: i32 },
 }
 
@@ -50,6 +56,12 @@ impl core::fmt::Display for ProtocolError {
                 write!(f, "prefixed array length negative")
             }
             ProtocolError::PrefixedArrayTooLong => write!(f, "prefixed array too long"),
+            ProtocolError::InvalidNbt => write!(f, "invalid nbt"),
+            ProtocolError::NbtTooLarge => write!(f, "nbt too large"),
+            ProtocolError::NestingTooDeep => write!(f, "nesting too deep"),
+            ProtocolError::UnknownComponentType(id) => write!(f, "unknown component type {id}"),
+            ProtocolError::InvalidComponentValue => write!(f, "invalid component value"),
+            ProtocolError::InvalidItemId(id) => write!(f, "invalid item id {id}"),
             ProtocolError::UnknownPacketId { state, id } => {
                 write!(f, "unknown packet id {id} in state {state:?}")
             }

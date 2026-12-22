@@ -6,9 +6,10 @@ use verdigris_protocol::{
     static_registry_id,
 };
 
-use crate::menu::{ClickOutcome, MenuKind, OpenMenu, slot_of, stack_of};
+use crate::item_slot::{slot_of, stack_of};
+use crate::menu::{ClickOutcome, MenuKind, OpenMenu};
 use crate::player::{CREATIVE_REACH, PlayerState, SURVIVAL_REACH};
-use crate::{Cause, Loss, slot_stack};
+use crate::{Cause, Loss};
 
 const REACH_MARGIN: f64 = 4.0;
 const WINDOW_ID_CYCLE: i32 = 100;
@@ -58,7 +59,7 @@ impl MenuFrame {
                 cursor,
             } => (
                 play_cb::CONTAINER_SET_CONTENT,
-                container_set_content_payload(*window_id, *state_id, stacks, *cursor),
+                container_set_content_payload(*window_id, *state_id, stacks, cursor.clone()),
             ),
             MenuFrame::Slot {
                 window_id,
@@ -67,11 +68,12 @@ impl MenuFrame {
                 stack,
             } => (
                 play_cb::CONTAINER_SET_SLOT,
-                container_set_slot_payload(*window_id, *state_id, *slot, *stack),
+                container_set_slot_payload(*window_id, *state_id, *slot, stack.clone()),
             ),
-            MenuFrame::Cursor { stack } => {
-                (play_cb::SET_CURSOR_ITEM, set_cursor_item_payload(*stack))
-            }
+            MenuFrame::Cursor { stack } => (
+                play_cb::SET_CURSOR_ITEM,
+                set_cursor_item_payload(stack.clone()),
+            ),
             MenuFrame::Close { window_id } => (
                 play_cb::CONTAINER_CLOSE,
                 container_close_payload(*window_id),
@@ -119,11 +121,11 @@ pub(crate) fn menu_of_state(state: i32) -> Option<BlockMenu> {
 }
 
 fn load_cells(open: &mut OpenMenu, slots: &[ItemStack]) {
-    open.cells = slots.iter().map(|&stack| slot_of(stack)).collect();
+    open.cells = slots.iter().cloned().map(slot_of).collect();
 }
 
 fn remember_cells(open: &mut OpenMenu) {
-    open.known = open.cells.iter().map(|&cell| stack_of(cell)).collect();
+    open.known = open.cells.iter().cloned().map(stack_of).collect();
 }
 
 fn full_content(player: &mut PlayerState) -> Vec<MenuFrame> {
@@ -154,7 +156,7 @@ pub(crate) fn open(player: &mut PlayerState, world: &World, pos: BlockPos) -> Ve
         let Some(slots) = world.block_entity_slots(pos.x, pos.y, pos.z) else {
             return Vec::new();
         };
-        cells = slots.iter().map(|&stack| slot_of(stack)).collect();
+        cells = slots.iter().cloned().map(slot_of).collect();
     }
     let window_id = player.menu.last_window_id % WINDOW_ID_CYCLE + 1;
     player.menu.last_window_id = window_id;
@@ -222,8 +224,8 @@ fn apply_click(player: &mut PlayerState, world: &World, packet: &ContainerClick)
             }
             let outcome = run(player);
             if let Some(open) = player.menu.open.as_ref() {
-                for (slot, &cell) in slots.iter_mut().zip(&open.cells) {
-                    *slot = stack_of(cell);
+                for (slot, cell) in slots.iter_mut().zip(&open.cells) {
+                    *slot = stack_of(cell.clone());
                 }
             }
             outcome
@@ -254,8 +256,8 @@ pub(crate) fn click(
     let losses = outcome
         .dropped
         .iter()
-        .map(|&stack| Loss {
-            stack: slot_stack(stack),
+        .map(|stack| Loss {
+            stack: stack.clone().into(),
             cause: Cause::Click(packet.mode),
         })
         .collect();
@@ -287,13 +289,13 @@ fn corrections(
             .find(|(changed, _)| *changed == slot)
             .map(|(_, hashed)| hashed);
         let mismatch = match predicted {
-            Some(hashed) => !hashed.matches(stack),
+            Some(hashed) => !hashed.matches(&stack),
             None => {
                 let known = usize::try_from(slot - first_cell)
                     .ok()
                     .and_then(|index| open.known.get(index));
                 match known {
-                    Some(&known) => known != stack,
+                    Some(known) => *known != stack,
                     None => outcome.changed.contains(&slot),
                 }
             }
@@ -308,7 +310,7 @@ fn corrections(
         }
     }
     remember_cells(open);
-    if !packet.carried.matches(cursor) {
+    if !packet.carried.matches(&cursor) {
         frames.push(MenuFrame::Cursor { stack: cursor });
     }
     frames
@@ -332,13 +334,13 @@ pub(crate) fn sync(player: &mut PlayerState, world: &World) -> MenuSync {
         return MenuSync::Current(Vec::new());
     };
     let mut frames = Vec::new();
-    for (slot, &stack) in (0i16..).zip(&slots) {
-        if open.known[slot as usize] != stack {
+    for (slot, stack) in (0i16..).zip(&slots) {
+        if open.known[slot as usize] != *stack {
             frames.push(MenuFrame::Slot {
                 window_id,
                 state_id: open.next_state_id(),
                 slot,
-                stack,
+                stack: stack.clone(),
             });
         }
     }
@@ -357,11 +359,11 @@ mod tests {
     const STONE: i32 = 1;
 
     fn stack(count: i32) -> ItemStack {
-        ItemStack::Item { item: STONE, count }
+        ItemStack::new(STONE, count)
     }
 
     fn cell(count: i32) -> Option<ItemSlot> {
-        Some(ItemSlot { item: STONE, count })
+        Some(ItemSlot::new(STONE, count))
     }
 
     fn world_with(name: &str) -> World {

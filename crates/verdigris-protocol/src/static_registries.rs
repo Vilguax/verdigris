@@ -2,6 +2,12 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+pub const ATTRIBUTE_REGISTRY: &str = "minecraft:attribute";
+pub const COMPONENT_PREDICATE_TYPE_REGISTRY: &str = "minecraft:data_component_predicate_type";
+pub const COMPONENT_TYPE_REGISTRY: &str = "minecraft:data_component_type";
+pub const MOB_EFFECT_REGISTRY: &str = "minecraft:mob_effect";
+pub const POTION_REGISTRY: &str = "minecraft:potion";
+pub const VILLAGER_TYPE_REGISTRY: &str = "minecraft:villager_type";
 pub const MENU_REGISTRY: &str = "minecraft:menu";
 pub const BLOCK_ENTITY_TYPE_REGISTRY: &str = "minecraft:block_entity_type";
 pub const SOUND_EVENT_REGISTRY: &str = "minecraft:sound_event";
@@ -115,12 +121,27 @@ mod tests {
         assert_eq!(static_registry_len(BLOCK_ENTITY_TYPE_REGISTRY), Some(49));
         assert_eq!(static_registry_len(SOUND_EVENT_REGISTRY), Some(1991));
         assert_eq!(static_registry_len(ENTITY_TYPE_REGISTRY), Some(161));
+        assert_eq!(static_registry_len(ATTRIBUTE_REGISTRY), Some(40));
+        assert_eq!(
+            static_registry_len(COMPONENT_PREDICATE_TYPE_REGISTRY),
+            Some(15)
+        );
+        assert_eq!(static_registry_len(COMPONENT_TYPE_REGISTRY), Some(122));
+        assert_eq!(static_registry_len(MOB_EFFECT_REGISTRY), Some(40));
+        assert_eq!(static_registry_len(POTION_REGISTRY), Some(46));
+        assert_eq!(static_registry_len(VILLAGER_TYPE_REGISTRY), Some(7));
         assert_eq!(static_registry_len("minecraft:absent"), None);
     }
 
     #[test]
     fn ids_contigus() {
         for registry in [
+            ATTRIBUTE_REGISTRY,
+            COMPONENT_PREDICATE_TYPE_REGISTRY,
+            COMPONENT_TYPE_REGISTRY,
+            MOB_EFFECT_REGISTRY,
+            POTION_REGISTRY,
+            VILLAGER_TYPE_REGISTRY,
             MENU_REGISTRY,
             BLOCK_ENTITY_TYPE_REGISTRY,
             SOUND_EVENT_REGISTRY,

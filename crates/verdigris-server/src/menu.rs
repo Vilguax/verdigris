@@ -1,8 +1,6 @@
-use verdigris_protocol::{
-    BlockPos, CONTAINER_SLOTS, ClickType, EquipSlot, GameMode, ItemStack, equip_slot,
-    max_stack_size,
-};
+use verdigris_protocol::{BlockPos, CONTAINER_SLOTS, ClickType, EquipSlot, GameMode, ItemStack};
 
+use crate::item_slot::{slot_of, stack_of};
 use crate::player::{ItemSlot, PlayerState};
 
 pub type DroppedStack = ItemSlot;
@@ -38,14 +36,6 @@ pub struct CloseOutcome {
     pub cursor_changed: bool,
     pub dropped: Vec<DroppedStack>,
     pub returned: Vec<(u8, ItemSlot)>,
-}
-
-fn same_item(a: ItemSlot, b: ItemSlot) -> bool {
-    a.item == b.item
-}
-
-fn stackable(item: i32) -> bool {
-    max_stack_size(item) > 1
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,16 +118,16 @@ impl Place {
         }
     }
 
-    fn cap(self, item: i32) -> i32 {
+    fn cap(self, stack: &ItemSlot) -> i32 {
         let limit = if matches!(self, Place::Armor(_)) {
             1
         } else {
             99
         };
-        limit.min(max_stack_size(item) as i32)
+        limit.min(stack.max_stack())
     }
 
-    fn accepts(self, item: i32) -> bool {
+    fn accepts(self, stack: &ItemSlot) -> bool {
         match self {
             Place::Nowhere | Place::Result => false,
             Place::Armor(index) => {
@@ -147,24 +137,10 @@ impl Place {
                     EquipSlot::Legs,
                     EquipSlot::Feet,
                 ][index];
-                equip_slot(item) == Some(want)
+                stack.equip_slot() == Some(want)
             }
             _ => true,
         }
-    }
-}
-
-pub(crate) fn stack_of(slot: Option<ItemSlot>) -> ItemStack {
-    match slot {
-        Some(ItemSlot { item, count }) => ItemStack::Item { item, count },
-        None => ItemStack::Empty,
-    }
-}
-
-pub(crate) fn slot_of(stack: ItemStack) -> Option<ItemSlot> {
-    match stack {
-        ItemStack::Empty => None,
-        ItemStack::Item { item, count } => Some(ItemSlot { item, count }),
     }
 }
 
@@ -176,11 +152,11 @@ impl PlayerState {
     }
 
     pub(crate) fn cursor(&self) -> ItemStack {
-        stack_of(self.menu.cursor)
+        stack_of(self.menu.cursor.clone())
     }
 
     pub(crate) fn window_contents(&self) -> [ItemStack; 46] {
-        let mut out = [ItemStack::Empty; 46];
+        let mut out = [const { ItemStack::Empty }; 46];
         for (index, cell) in out.iter_mut().enumerate() {
             *cell = self.window_slot(index as i16);
         }
@@ -190,11 +166,15 @@ impl PlayerState {
     fn place_get(&self, place: Place) -> Option<ItemSlot> {
         match place {
             Place::Nowhere | Place::Result => None,
-            Place::Crafting(index) => self.menu.crafting[index],
-            Place::Armor(index) => self.menu.armor[index],
-            Place::Offhand => self.menu.offhand,
-            Place::Inventory(index) => self.inventory.slots[index],
-            Place::Cell(index) => self.menu.open.as_ref().and_then(|open| open.cells[index]),
+            Place::Crafting(index) => self.menu.crafting[index].clone(),
+            Place::Armor(index) => self.menu.armor[index].clone(),
+            Place::Offhand => self.menu.offhand.clone(),
+            Place::Inventory(index) => self.inventory.slots[index].clone(),
+            Place::Cell(index) => self
+                .menu
+                .open
+                .as_ref()
+                .and_then(|open| open.cells[index].clone()),
         }
     }
 
@@ -260,41 +240,31 @@ impl PlayerState {
 
     pub(crate) fn take_from_main(&mut self, all: bool) -> ItemStack {
         let selected = self.inventory.selected;
-        let Some(current) = self.inventory.slots[selected] else {
+        let Some(current) = self.inventory.slots[selected].take() else {
             return ItemStack::Empty;
         };
         if all {
-            self.inventory.slots[selected] = None;
-            ItemStack::Item {
-                item: current.item,
-                count: current.count,
-            }
+            current.into()
         } else {
             let left = current.count - 1;
-            self.inventory.slots[selected] = (left > 0).then_some(ItemSlot {
-                item: current.item,
-                count: left,
-            });
-            ItemStack::Item {
-                item: current.item,
-                count: 1,
-            }
+            self.inventory.slots[selected] = (left > 0).then_some(current.with_count(left));
+            current.with_count(1).into()
         }
     }
 
     pub(crate) fn swap_main_offhand(&mut self) -> (ItemStack, ItemStack) {
         let selected = self.inventory.selected;
-        let before_main = stack_of(self.inventory.slots[selected]);
-        let before_offhand = stack_of(self.menu.offhand);
+        let before_main = stack_of(self.inventory.slots[selected].clone());
+        let before_offhand = stack_of(self.menu.offhand.clone());
         std::mem::swap(&mut self.inventory.slots[selected], &mut self.menu.offhand);
         (before_main, before_offhand)
     }
 
     fn inv_get(&self, index: usize) -> Option<ItemSlot> {
         if index == 40 {
-            self.menu.offhand
+            self.menu.offhand.clone()
         } else {
-            self.inventory.slots[index]
+            self.inventory.slots[index].clone()
         }
     }
 
@@ -310,7 +280,7 @@ impl PlayerState {
         let slots = (0..self.menu_kind().slot_count())
             .map(|slot| self.menu_get(slot))
             .collect();
-        (slots, self.menu.cursor)
+        (slots, self.menu.cursor.clone())
     }
 
     fn menu_normalize(&mut self) {
@@ -321,12 +291,20 @@ impl PlayerState {
                 self.menu_set(slot, None);
             }
         }
-        if let Some(cursor) = self.menu.cursor
-            && cursor.count <= 0
+        if self
+            .menu
+            .cursor
+            .as_ref()
+            .is_some_and(|stack| stack.count <= 0)
         {
             self.menu.cursor = None;
         }
-        if self.menu.offhand.is_some_and(|stack| stack.count <= 0) {
+        if self
+            .menu
+            .offhand
+            .as_ref()
+            .is_some_and(|stack| stack.count <= 0)
+        {
             self.menu.offhand = None;
         }
     }
@@ -341,14 +319,14 @@ impl PlayerState {
         (changed, self.menu.cursor != before.1)
     }
 
-    fn add_to_inventory(&mut self, selected: usize, stack: ItemSlot) -> (i32, Vec<(u8, ItemSlot)>) {
-        let item = stack.item;
-        let max = max_stack_size(item) as i32;
+    fn add_to_inventory(
+        &mut self,
+        selected: usize,
+        stack: &ItemSlot,
+    ) -> (i32, Vec<(u8, ItemSlot)>) {
+        let max = stack.max_stack();
         let mut remaining = stack.count;
         let mut deposits = Vec::new();
-        if max <= 0 {
-            return (remaining, deposits);
-        }
         let mut order = vec![selected, 40];
         order.extend(0usize..=35);
         loop {
@@ -356,17 +334,17 @@ impl PlayerState {
                 break;
             }
             let mut landed = false;
-            if stackable(item) {
+            if stack.is_stackable() {
                 for &idx in &order {
                     if let Some(cur) = self.inv_get(idx)
-                        && cur.item == item
+                        && cur.same_kind(stack)
                         && cur.count < max
                     {
                         let add = (max - cur.count).min(remaining);
                         let total = cur.count + add;
-                        self.inv_set(idx, Some(ItemSlot { item, count: total }));
+                        self.inv_set(idx, Some(stack.with_count(total)));
                         remaining -= add;
-                        deposits.push((idx as u8, ItemSlot { item, count: total }));
+                        deposits.push((idx as u8, stack.with_count(total)));
                         landed = true;
                         break;
                     }
@@ -378,9 +356,9 @@ impl PlayerState {
             match (0usize..=35).find(|&i| self.inventory.slots[i].is_none()) {
                 Some(idx) => {
                     let add = remaining.min(max);
-                    self.inventory.slots[idx] = Some(ItemSlot { item, count: add });
+                    self.inventory.slots[idx] = Some(stack.with_count(add));
                     remaining -= add;
-                    deposits.push((idx as u8, ItemSlot { item, count: add }));
+                    deposits.push((idx as u8, stack.with_count(add)));
                 }
                 None => break,
             }
@@ -389,21 +367,14 @@ impl PlayerState {
     }
 
     fn drop_cursor(&mut self, button: i8, dropped: &mut Vec<DroppedStack>) {
-        let Some(cursor) = self.menu.cursor else {
+        let Some(cursor) = self.menu.cursor.take() else {
             return;
         };
         if button == 0 {
             dropped.push(cursor);
-            self.menu.cursor = None;
         } else {
-            dropped.push(ItemSlot {
-                item: cursor.item,
-                count: 1,
-            });
-            self.menu.cursor = Some(ItemSlot {
-                item: cursor.item,
-                count: cursor.count - 1,
-            });
+            dropped.push(cursor.with_count(1));
+            self.menu.cursor = Some(cursor.with_count(cursor.count - 1));
         }
     }
 
@@ -447,13 +418,10 @@ impl PlayerState {
         let mut returned = Vec::new();
         let selected = self.inventory.selected;
         if let Some(cursor) = self.menu.cursor.take() {
-            let (leftover, deposits) = self.add_to_inventory(selected, cursor);
+            let (leftover, deposits) = self.add_to_inventory(selected, &cursor);
             returned.extend(deposits);
             if leftover > 0 {
-                dropped.push(ItemSlot {
-                    item: cursor.item,
-                    count: leftover,
-                });
+                dropped.push(cursor.with_count(leftover));
             }
         }
         let piles: Vec<ItemSlot> = self
@@ -465,13 +433,10 @@ impl PlayerState {
             .flatten()
             .collect();
         for pile in piles {
-            let (leftover, deposits) = self.add_to_inventory(selected, pile);
+            let (leftover, deposits) = self.add_to_inventory(selected, &pile);
             returned.extend(deposits);
             if leftover > 0 {
-                dropped.push(ItemSlot {
-                    item: pile.item,
-                    count: leftover,
-                });
+                dropped.push(pile.with_count(leftover));
             }
         }
         self.menu_normalize();
@@ -496,25 +461,16 @@ impl PlayerState {
             return;
         }
         let cell = self.menu_get(slot);
-        let cursor = self.menu.cursor;
+        let cursor = self.menu.cursor.clone();
         match (cell, cursor) {
             (None, None) => {}
             (None, Some(c)) => {
-                if self.menu_place(slot).accepts(c.item) {
+                if self.menu_place(slot).accepts(&c) {
                     let wanted = if button == 0 { c.count } else { 1 };
-                    let take = wanted.min(self.menu_place(slot).cap(c.item));
+                    let take = wanted.min(self.menu_place(slot).cap(&c));
                     if take > 0 {
-                        self.menu_set(
-                            slot,
-                            Some(ItemSlot {
-                                item: c.item,
-                                count: take,
-                            }),
-                        );
-                        self.menu.cursor = Some(ItemSlot {
-                            item: c.item,
-                            count: c.count - take,
-                        });
+                        self.menu_set(slot, Some(c.with_count(take)));
+                        self.menu.cursor = Some(c.with_count(c.count - take));
                     }
                 }
             }
@@ -524,39 +480,21 @@ impl PlayerState {
                 } else {
                     (s.count + 1) / 2
                 };
-                self.menu.cursor = Some(ItemSlot {
-                    item: s.item,
-                    count: take,
-                });
-                self.menu_set(
-                    slot,
-                    Some(ItemSlot {
-                        item: s.item,
-                        count: s.count - take,
-                    }),
-                );
+                self.menu.cursor = Some(s.with_count(take));
+                self.menu_set(slot, Some(s.with_count(s.count - take)));
             }
             (Some(s), Some(c)) => {
-                if !self.menu_place(slot).accepts(c.item) {
+                if !self.menu_place(slot).accepts(&c) {
                     return;
                 }
-                if same_item(s, c) {
+                if s.same_kind(&c) {
                     let wanted = if button == 0 { c.count } else { 1 };
-                    let take = wanted.min(self.menu_place(slot).cap(s.item) - s.count);
+                    let take = wanted.min(self.menu_place(slot).cap(&s) - s.count);
                     if take > 0 {
-                        self.menu_set(
-                            slot,
-                            Some(ItemSlot {
-                                item: s.item,
-                                count: s.count + take,
-                            }),
-                        );
-                        self.menu.cursor = Some(ItemSlot {
-                            item: c.item,
-                            count: c.count - take,
-                        });
+                        self.menu_set(slot, Some(s.with_count(s.count + take)));
+                        self.menu.cursor = Some(c.with_count(c.count - take));
                     }
-                } else if c.count <= self.menu_place(slot).cap(c.item) {
+                } else if c.count <= self.menu_place(slot).cap(&c) {
                     self.menu_set(slot, Some(c));
                     self.menu.cursor = Some(s);
                 }
@@ -578,22 +516,21 @@ impl PlayerState {
         let Some(source) = self.menu_get(slot) else {
             return;
         };
-        let item = source.item;
         loop {
-            let ranges = self.quick_move_ranges(slot, item);
+            let ranges = self.quick_move_ranges(slot, &source);
             if !ranges.iter().any(|range| self.move_to_range(slot, range)) {
                 break;
             }
             match self.menu_get(slot) {
-                Some(cell) if cell.item == item => continue,
+                Some(cell) if cell.same_kind(&source) => continue,
                 _ => break,
             }
         }
     }
 
-    fn quick_move_ranges(&self, slot: i16, item: i32) -> Vec<Vec<i16>> {
+    fn quick_move_ranges(&self, slot: i16, stack: &ItemSlot) -> Vec<Vec<i16>> {
         match (self.menu_kind(), slot) {
-            (MenuKind::Inventory, _) => self.rule_r(slot, item).into_iter().collect(),
+            (MenuKind::Inventory, _) => self.rule_r(slot, stack).into_iter().collect(),
             (MenuKind::Container, 0..=26) => vec![(27..=62).rev().collect()],
             (MenuKind::Container, _) => vec![(0..=26).collect()],
             (MenuKind::CraftingTable, 0) => Vec::new(),
@@ -605,11 +542,11 @@ impl PlayerState {
         }
     }
 
-    fn rule_r(&self, slot: i16, item: i32) -> Option<Vec<i16>> {
+    fn rule_r(&self, slot: i16, stack: &ItemSlot) -> Option<Vec<i16>> {
         if (1..=8).contains(&slot) {
             return Some((9i16..=44).collect());
         }
-        if let Some(equip) = equip_slot(item) {
+        if let Some(equip) = stack.equip_slot() {
             let armor = match equip {
                 EquipSlot::Head => Some(5),
                 EquipSlot::Chest => Some(6),
@@ -642,27 +579,20 @@ impl PlayerState {
         let Some(source) = self.menu_get(src) else {
             return false;
         };
-        let item = source.item;
         let mut remaining = source.count;
         let mut moved = false;
-        if stackable(item) {
+        if source.is_stackable() {
             for &target in range {
                 if remaining <= 0 {
                     break;
                 }
                 if let Some(dst) = self.menu_get(target)
-                    && dst.item == item
-                    && self.menu_place(target).accepts(item)
+                    && dst.same_kind(&source)
+                    && self.menu_place(target).accepts(&source)
                 {
-                    let add = (self.menu_place(target).cap(item) - dst.count).min(remaining);
+                    let add = (self.menu_place(target).cap(&source) - dst.count).min(remaining);
                     if add > 0 {
-                        self.menu_set(
-                            target,
-                            Some(ItemSlot {
-                                item,
-                                count: dst.count + add,
-                            }),
-                        );
+                        self.menu_set(target, Some(source.with_count(dst.count + add)));
                         remaining -= add;
                         moved = true;
                     }
@@ -671,10 +601,10 @@ impl PlayerState {
         }
         if remaining > 0 {
             for &target in range {
-                if self.menu_get(target).is_none() && self.menu_place(target).accepts(item) {
-                    let add = remaining.min(self.menu_place(target).cap(item));
+                if self.menu_get(target).is_none() && self.menu_place(target).accepts(&source) {
+                    let add = remaining.min(self.menu_place(target).cap(&source));
                     if add > 0 {
-                        self.menu_set(target, Some(ItemSlot { item, count: add }));
+                        self.menu_set(target, Some(source.with_count(add)));
                         remaining -= add;
                         moved = true;
                     }
@@ -683,10 +613,7 @@ impl PlayerState {
             }
         }
         if moved {
-            let rest = (remaining > 0).then_some(ItemSlot {
-                item,
-                count: remaining,
-            });
+            let rest = (remaining > 0).then(|| source.with_count(remaining));
             self.menu_set(src, rest);
         }
         moved
@@ -709,54 +636,27 @@ impl PlayerState {
                 self.menu_set(slot, None);
             }
             (Some(s), None) => {
-                if self.menu_place(slot).accepts(s.item) {
-                    let take = s.count.min(self.menu_place(slot).cap(s.item));
-                    self.menu_set(
-                        slot,
-                        Some(ItemSlot {
-                            item: s.item,
-                            count: take,
-                        }),
-                    );
-                    self.inv_set(
-                        source,
-                        Some(ItemSlot {
-                            item: s.item,
-                            count: s.count - take,
-                        }),
-                    );
+                if self.menu_place(slot).accepts(&s) {
+                    let take = s.count.min(self.menu_place(slot).cap(&s));
+                    self.menu_set(slot, Some(s.with_count(take)));
+                    self.inv_set(source, Some(s.with_count(s.count - take)));
                 }
             }
             (Some(s), Some(k)) => {
-                if !self.menu_place(slot).accepts(s.item) {
+                if !self.menu_place(slot).accepts(&s) {
                     return;
                 }
-                let cap = self.menu_place(slot).cap(s.item);
+                let cap = self.menu_place(slot).cap(&s);
                 if s.count <= cap {
                     self.menu_set(slot, Some(s));
                     self.inv_set(source, Some(k));
                 } else {
-                    self.menu_set(
-                        slot,
-                        Some(ItemSlot {
-                            item: s.item,
-                            count: cap,
-                        }),
-                    );
-                    self.inv_set(
-                        source,
-                        Some(ItemSlot {
-                            item: s.item,
-                            count: s.count - cap,
-                        }),
-                    );
+                    self.menu_set(slot, Some(s.with_count(cap)));
+                    self.inv_set(source, Some(s.with_count(s.count - cap)));
                     let selected = self.inventory.selected;
-                    let (leftover, _) = self.add_to_inventory(selected, k);
+                    let (leftover, _) = self.add_to_inventory(selected, &k);
                     if leftover > 0 && self.mode != GameMode::Creative {
-                        dropped.push(ItemSlot {
-                            item: k.item,
-                            count: leftover,
-                        });
+                        dropped.push(k.with_count(leftover));
                     }
                 }
             }
@@ -774,10 +674,7 @@ impl PlayerState {
             return;
         }
         if let Some(cell) = self.menu_get(slot) {
-            self.menu.cursor = Some(ItemSlot {
-                item: cell.item,
-                count: max_stack_size(cell.item) as i32,
-            });
+            self.menu.cursor = Some(cell.with_count(cell.max_stack()));
         }
     }
 
@@ -790,17 +687,8 @@ impl PlayerState {
         }
         if let Some(cell) = self.menu_get(slot) {
             if button == 0 {
-                dropped.push(ItemSlot {
-                    item: cell.item,
-                    count: 1,
-                });
-                self.menu_set(
-                    slot,
-                    Some(ItemSlot {
-                        item: cell.item,
-                        count: cell.count - 1,
-                    }),
-                );
+                dropped.push(cell.with_count(1));
+                self.menu_set(slot, Some(cell.with_count(cell.count - 1)));
             } else {
                 dropped.push(cell);
                 self.menu_set(slot, None);
@@ -817,7 +705,7 @@ impl PlayerState {
             self.menu.drag = Drag::default();
             return;
         }
-        let Some(cursor) = self.menu.cursor else {
+        let Some(cursor) = self.menu.cursor.clone() else {
             self.menu.drag = Drag::default();
             return;
         };
@@ -837,13 +725,13 @@ impl PlayerState {
                 if self.menu_has(slot) {
                     let cell_ok = match self.menu_get(slot) {
                         None => true,
-                        Some(c) => same_item(c, cursor),
+                        Some(c) => c.same_kind(&cursor),
                     };
                     let drag_kind = self.menu.drag.kind;
                     let count_ok =
                         drag_kind == 2 || cursor.count > self.menu.drag.slots.len() as i32;
                     if cell_ok
-                        && self.menu_place(slot).accepts(cursor.item)
+                        && self.menu_place(slot).accepts(&cursor)
                         && count_ok
                         && !self.menu.drag.slots.contains(&slot)
                     {
@@ -859,39 +747,32 @@ impl PlayerState {
                     0 => {}
                     1 => self.menu_pickup(slots[0], kind, dropped),
                     n => {
-                        let item = cursor.item;
                         let part = match kind {
                             1 => 1,
-                            2 => max_stack_size(item) as i32,
+                            2 => cursor.max_stack(),
                             _ => cursor.count / n as i32,
                         };
                         let mut reste = cursor.count;
                         for &k in &slots {
                             let existant = match self.menu_get(k) {
                                 None => 0,
-                                Some(c) if same_item(c, cursor) => c.count,
+                                Some(c) if c.same_kind(&cursor) => c.count,
                                 Some(_) => continue,
                             };
-                            if !self.menu_place(k).accepts(item) {
+                            if !self.menu_place(k).accepts(&cursor) {
                                 continue;
                             }
                             if !(kind == 2 || cursor.count >= n as i32) {
                                 continue;
                             }
-                            let nouveau = (part + existant).min(self.menu_place(k).cap(item));
+                            let nouveau = (part + existant).min(self.menu_place(k).cap(&cursor));
                             if nouveau <= existant {
                                 continue;
                             }
-                            self.menu_set(
-                                k,
-                                Some(ItemSlot {
-                                    item,
-                                    count: nouveau,
-                                }),
-                            );
+                            self.menu_set(k, Some(cursor.with_count(nouveau)));
                             reste -= nouveau - existant;
                         }
-                        self.menu.cursor = Some(ItemSlot { item, count: reste });
+                        self.menu.cursor = Some(cursor.with_count(reste));
                     }
                 }
             }
@@ -902,14 +783,13 @@ impl PlayerState {
         if !self.menu_has(slot) {
             return;
         }
-        let Some(cursor) = self.menu.cursor else {
+        let Some(cursor) = self.menu.cursor.clone() else {
             return;
         };
         if self.menu_get(slot).is_some() {
             return;
         }
-        let item = cursor.item;
-        let max = max_stack_size(item) as i32;
+        let max = cursor.max_stack();
         let order: Vec<i16> = if button == 0 {
             (0..self.menu_kind().slot_count()).collect()
         } else {
@@ -927,7 +807,7 @@ impl PlayerState {
                 let Some(cell) = self.menu_get(k) else {
                     continue;
                 };
-                if cell.item != item {
+                if !cell.same_kind(&cursor) {
                     continue;
                 }
                 if pass == 0 && cell.count >= max {
@@ -938,16 +818,10 @@ impl PlayerState {
                     continue;
                 }
                 count += prise;
-                self.menu_set(
-                    k,
-                    Some(ItemSlot {
-                        item,
-                        count: cell.count - prise,
-                    }),
-                );
+                self.menu_set(k, Some(cell.with_count(cell.count - prise)));
             }
         }
-        self.menu.cursor = Some(ItemSlot { item, count });
+        self.menu.cursor = Some(cursor.with_count(count));
     }
 }
 
@@ -985,7 +859,7 @@ mod tests {
     }
 
     fn item(item: i32, count: i32) -> Option<ItemSlot> {
-        Some(ItemSlot { item, count })
+        Some(ItemSlot::new(item, count))
     }
 
     fn new_player(mode: GameMode) -> PlayerState {
@@ -1003,8 +877,8 @@ mod tests {
             assert_eq!(player.window_get(slot), None, "case {slot}");
         }
         assert_eq!(player.menu.cursor, None);
-        assert_eq!(player.menu.crafting, [None; 4]);
-        assert_eq!(player.menu.armor, [None; 4]);
+        assert_eq!(player.menu.crafting, [const { None }; 4]);
+        assert_eq!(player.menu.armor, [const { None }; 4]);
         assert_eq!(player.menu.offhand, None);
     }
 
@@ -1149,23 +1023,11 @@ mod tests {
         let mut player = new_player(GameMode::Survival);
         player.menu.cursor = item(dirt(), 5);
         let out = player.container_click(-999, 1, ClickType::Pickup);
-        assert_eq!(
-            out.dropped,
-            vec![ItemSlot {
-                item: dirt(),
-                count: 1
-            }]
-        );
+        assert_eq!(out.dropped, vec![ItemSlot::new(dirt(), 1)]);
         assert_eq!(player.menu.cursor, item(dirt(), 4));
 
         let out = player.container_click(-999, 0, ClickType::Pickup);
-        assert_eq!(
-            out.dropped,
-            vec![ItemSlot {
-                item: dirt(),
-                count: 4
-            }]
-        );
+        assert_eq!(out.dropped, vec![ItemSlot::new(dirt(), 4)]);
         assert_eq!(player.menu.cursor, None);
     }
 
@@ -1286,13 +1148,7 @@ mod tests {
         let out = player.container_click(5, 0, ClickType::Swap);
         assert_eq!(player.window_get(5), item(pumpkin(), 1));
         assert_eq!(player.window_get(36), item(pumpkin(), 63));
-        assert_eq!(
-            out.dropped,
-            vec![ItemSlot {
-                item: helmet(),
-                count: 1
-            }]
-        );
+        assert_eq!(out.dropped, vec![ItemSlot::new(helmet(), 1)]);
     }
 
     #[test]
@@ -1310,23 +1166,11 @@ mod tests {
             let mut player = new_player(mode);
             set_window(&mut player, 9, item(dirt(), 10));
             let out = player.container_click(9, 0, ClickType::Throw);
-            assert_eq!(
-                out.dropped,
-                vec![ItemSlot {
-                    item: dirt(),
-                    count: 1
-                }]
-            );
+            assert_eq!(out.dropped, vec![ItemSlot::new(dirt(), 1)]);
             assert_eq!(player.window_get(9), item(dirt(), 9));
 
             let out = player.container_click(9, 1, ClickType::Throw);
-            assert_eq!(
-                out.dropped,
-                vec![ItemSlot {
-                    item: dirt(),
-                    count: 9
-                }]
-            );
+            assert_eq!(out.dropped, vec![ItemSlot::new(dirt(), 9)]);
             assert_eq!(player.window_get(9), None);
         }
     }
@@ -1595,7 +1439,7 @@ mod tests {
                     for game in [GameMode::Survival, GameMode::Creative] {
                         let before = fixture(game);
                         let base = totals(&before, &[]);
-                        let mut snapshot = [None; 46];
+                        let mut snapshot = [const { None }; 46];
                         for (s, cell) in snapshot.iter_mut().enumerate() {
                             *cell = before.window_get(s as i16);
                         }
@@ -1609,13 +1453,13 @@ mod tests {
                             if let Some(cell) = player.window_get(s) {
                                 assert!(cell.count >= 1, "case {s} count<=0");
                                 assert!(
-                                    cell.count <= max_stack_size(cell.item) as i32,
+                                    cell.count <= cell.max_stack(),
                                     "case {s} au-dela de la pile"
                                 );
                                 if (5..=8).contains(&s) {
                                     assert!(cell.count <= 1, "armure {s} > 1");
                                     assert!(
-                                        Place::of(MenuKind::Inventory, s).accepts(cell.item),
+                                        Place::of(MenuKind::Inventory, s).accepts(&cell),
                                         "armure {s} mauvais type"
                                     );
                                 }
@@ -1673,13 +1517,7 @@ mod tests {
         }
         player.menu.cursor = item(dirt(), 5);
         let out = player.container_close();
-        assert_eq!(
-            out.dropped,
-            vec![ItemSlot {
-                item: dirt(),
-                count: 5
-            }]
-        );
+        assert_eq!(out.dropped, vec![ItemSlot::new(dirt(), 5)]);
         assert!(out.returned.is_empty());
         assert_eq!(player.menu.cursor, None);
     }
@@ -1730,7 +1568,7 @@ mod tests {
                 *map.entry(cell.item).or_insert(0) += cell.count;
             }
         }
-        if let Some(cell) = player.menu.cursor {
+        if let Some(cell) = &player.menu.cursor {
             *map.entry(cell.item).or_insert(0) += cell.count;
         }
         for cell in dropped {
@@ -1778,7 +1616,7 @@ mod tests {
                     for game in [GameMode::Survival, GameMode::Creative] {
                         let before = fixture(game);
                         let base = totals(&before, &[]);
-                        let mut snapshot = [None; 46];
+                        let mut snapshot = [const { None }; 46];
                         for (s, cell) in snapshot.iter_mut().enumerate() {
                             *cell = before.window_get(s as i16);
                         }
@@ -1792,13 +1630,13 @@ mod tests {
                             if let Some(cell) = player.window_get(s) {
                                 assert!(cell.count >= 1, "case {s} count<=0");
                                 assert!(
-                                    cell.count <= max_stack_size(cell.item) as i32,
+                                    cell.count <= cell.max_stack(),
                                     "case {s} au-dela de la pile"
                                 );
                                 if (5..=8).contains(&s) {
                                     assert!(cell.count <= 1, "armure {s} > 1");
                                     assert!(
-                                        Place::of(MenuKind::Inventory, s).accepts(cell.item),
+                                        Place::of(MenuKind::Inventory, s).accepts(&cell),
                                         "armure {s} mauvais type"
                                     );
                                 }

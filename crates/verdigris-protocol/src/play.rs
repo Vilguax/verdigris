@@ -1,4 +1,6 @@
+use crate::blocks::item_count;
 use crate::chunk::{ChunkColumn, write_chunk_payload};
+use crate::components::ItemComponents;
 use crate::error::ProtocolError;
 use crate::network::network_data;
 use crate::primitives::{
@@ -95,6 +97,7 @@ pub const SWING_WHACK: i32 = 1;
 pub const SWING_DURATION: i32 = 6;
 
 pub const AIR_STATE: u16 = 0;
+const AIR_ITEM: i32 = 0;
 
 pub const START_DESTROY_BLOCK: i32 = 0;
 pub const CHANGE_DESTROY_DIRECTION: i32 = 1;
@@ -381,7 +384,7 @@ pub(crate) fn take_var_int(cursor: &mut &[u8]) -> Result<i32, ProtocolError> {
     }
 }
 
-fn take_f32(cursor: &mut &[u8]) -> Result<f32, ProtocolError> {
+pub(crate) fn take_f32(cursor: &mut &[u8]) -> Result<f32, ProtocolError> {
     match read_f32(cursor)? {
         Some((value, consumed)) => {
             *cursor = &cursor[consumed..];
@@ -391,7 +394,7 @@ fn take_f32(cursor: &mut &[u8]) -> Result<f32, ProtocolError> {
     }
 }
 
-fn take_f64(cursor: &mut &[u8]) -> Result<f64, ProtocolError> {
+pub(crate) fn take_f64(cursor: &mut &[u8]) -> Result<f64, ProtocolError> {
     match read_f64(cursor)? {
         Some((value, consumed)) => {
             *cursor = &cursor[consumed..];
@@ -401,7 +404,7 @@ fn take_f64(cursor: &mut &[u8]) -> Result<f64, ProtocolError> {
     }
 }
 
-fn take_i64(cursor: &mut &[u8]) -> Result<i64, ProtocolError> {
+pub(crate) fn take_i64(cursor: &mut &[u8]) -> Result<i64, ProtocolError> {
     match read_i64(cursor)? {
         Some((value, consumed)) => {
             *cursor = &cursor[consumed..];
@@ -670,10 +673,28 @@ impl BlockPos {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemStack {
     Empty,
-    Item { count: i32, item: i32 },
+    Item {
+        count: i32,
+        item: i32,
+        components: ItemComponents,
+    },
+}
+
+impl ItemStack {
+    pub fn new(item: i32, count: i32) -> Self {
+        Self::with_components(item, count, ItemComponents::EMPTY)
+    }
+
+    pub fn with_components(item: i32, count: i32, components: ItemComponents) -> Self {
+        Self::Item {
+            count,
+            item,
+            components,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -708,7 +729,7 @@ pub struct SetCarriedItem {
     pub slot: i16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetCreativeModeSlot {
     pub slot: i16,
     pub stack: ItemStack,
@@ -734,7 +755,7 @@ pub(crate) fn take_bool(cursor: &mut &[u8]) -> Result<bool, ProtocolError> {
     Ok(take_u8(cursor)? != 0)
 }
 
-fn take_string(cursor: &mut &[u8], max_len: usize) -> Result<String, ProtocolError> {
+pub(crate) fn take_string(cursor: &mut &[u8], max_len: usize) -> Result<String, ProtocolError> {
     match read_string(cursor, max_len)? {
         Some((value, consumed)) => {
             *cursor = &cursor[consumed..];
@@ -758,23 +779,14 @@ fn decode_item_stack(cursor: &mut &[u8]) -> Result<ItemStack, ProtocolError> {
         return Ok(ItemStack::Empty);
     }
     let item = take_var_int(cursor)?;
-    let added_count = take_var_int(cursor)?;
-    let removed_count = take_var_int(cursor)?;
-    if added_count < 0 || removed_count < 0 {
-        return Err(ProtocolError::PrefixedArrayLengthNegative);
+    if !(0..item_count()).contains(&item) {
+        return Err(ProtocolError::InvalidItemId(item));
     }
-    for _ in 0..added_count {
-        let _type = take_var_int(cursor)?;
-        let len = take_var_int(cursor)?;
-        if len < 0 {
-            return Err(ProtocolError::PrefixedArrayLengthNegative);
-        }
-        skip_bytes(cursor, len as usize)?;
+    let components = ItemComponents::read_delimited(cursor)?;
+    if item == AIR_ITEM {
+        return Ok(ItemStack::Empty);
     }
-    for _ in 0..removed_count {
-        let _type = take_var_int(cursor)?;
-    }
-    Ok(ItemStack::Item { count, item })
+    Ok(ItemStack::with_components(item, count, components))
 }
 
 pub fn decode_player_action(body: &[u8]) -> Result<PlayerAction, ProtocolError> {
@@ -853,13 +865,16 @@ pub fn decode_pick_item_from_block(body: &[u8]) -> Result<PickItemFromBlock, Pro
     Ok(PickItemFromBlock { pos, include_data })
 }
 
-pub fn write_item_stack_no_components(stack: ItemStack, out: &mut Vec<u8>) {
+pub fn write_item_stack(stack: &ItemStack, out: &mut Vec<u8>) {
     match stack {
-        ItemStack::Item { count, item } if count > 0 => {
-            write_var_int(count, out);
-            write_var_int(item, out);
-            write_var_int(0, out);
-            write_var_int(0, out);
+        ItemStack::Item {
+            count,
+            item,
+            components,
+        } if *count > 0 => {
+            write_var_int(*count, out);
+            write_var_int(*item, out);
+            components.write(out);
         }
         _ => write_var_int(0, out),
     }
@@ -875,7 +890,7 @@ pub fn container_set_slot_payload(
     write_var_int(window_id, &mut payload);
     write_var_int(state_id, &mut payload);
     crate::primitives::write_u16(slot as u16, &mut payload);
-    write_item_stack_no_components(stack, &mut payload);
+    write_item_stack(&stack, &mut payload);
     payload
 }
 
@@ -895,14 +910,14 @@ pub fn set_equipment_payload(entity_id: i32, entries: &[(i8, ItemStack)]) -> Vec
     );
     let mut payload = Vec::new();
     write_var_int(entity_id, &mut payload);
-    for (index, &(slot, stack)) in entries.iter().enumerate() {
+    for (index, (slot, stack)) in entries.iter().enumerate() {
         let marker = if index + 1 == entries.len() {
-            slot as u8
+            *slot as u8
         } else {
-            (slot as u8) | 0x80
+            (*slot as u8) | 0x80
         };
         payload.push(marker);
-        write_item_stack_no_components(stack, &mut payload);
+        write_item_stack(stack, &mut payload);
     }
     payload
 }
@@ -1426,7 +1441,7 @@ mod tests {
 
     #[test]
     fn container_set_slot_payload_with_item() {
-        let payload = container_set_slot_payload(0, 7, 36, ItemStack::Item { count: 1, item: 54 });
+        let payload = container_set_slot_payload(0, 7, 36, ItemStack::new(54, 1));
         let mut cursor = &payload[..];
         let (window, c) = read_var_int(cursor).unwrap().unwrap();
         assert_eq!(window, 0);
@@ -1797,26 +1812,61 @@ mod tests {
     }
 
     #[test]
-    fn decode_set_creative_mode_slot_skips_components() {
+    fn decode_set_creative_mode_slot_keeps_components() {
         let mut body = Vec::new();
         write_u16(36u16, &mut body);
         write_var_int(1, &mut body);
         write_var_int(55, &mut body);
         write_var_int(2, &mut body);
         write_var_int(1, &mut body);
-        write_var_int(7, &mut body);
+        write_var_int(6, &mut body);
+        write_var_int(6, &mut body);
+        body.extend_from_slice(&[0x08, 0x00, 0x03, b'B', b'o', b'b']);
         write_var_int(3, &mut body);
-        body.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
-        write_var_int(8, &mut body);
         write_var_int(1, &mut body);
-        body.extend_from_slice(&[0xDD]);
+        body.push(12);
         write_var_int(9, &mut body);
+        let SetCreativeModeSlot { slot, stack } = decode_set_creative_mode_slot(&body).unwrap();
+        assert_eq!(slot, 36);
+        let mut sent = Vec::new();
+        write_item_stack(&stack, &mut sent);
         assert_eq!(
-            decode_set_creative_mode_slot(&body).unwrap(),
-            SetCreativeModeSlot {
-                slot: 36,
-                stack: ItemStack::Item { count: 1, item: 55 },
-            }
+            sent,
+            [1, 55, 2, 1, 3, 12, 6, 0x08, 0x00, 0x03, b'B', b'o', b'b', 9]
+        );
+    }
+
+    #[test]
+    fn decode_set_creative_mode_slot_refuses_malformed_components() {
+        let decode = |tail: &[u8]| {
+            let mut body = vec![0, 36, 1, 55];
+            body.extend_from_slice(tail);
+            decode_set_creative_mode_slot(&body)
+        };
+        let unknown = [0xFA, 0x00];
+        assert_eq!(
+            decode(&[1, 0, unknown[0], unknown[1], 0]),
+            Err(ProtocolError::UnknownComponentType(122))
+        );
+        assert_eq!(
+            decode(&[0, 1, unknown[0], unknown[1]]),
+            Err(ProtocolError::UnknownComponentType(122))
+        );
+        assert_eq!(
+            decode(&[1, 0, 3, 2, 12, 0]),
+            Err(ProtocolError::TrailingBytes)
+        );
+        assert_eq!(
+            decode(&[1, 0, 1, 1, 100]),
+            Err(ProtocolError::InvalidComponentValue)
+        );
+        assert_eq!(
+            decode(&[0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0]),
+            Err(ProtocolError::UnexpectedEof)
+        );
+        assert_eq!(
+            decode(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0]),
+            Err(ProtocolError::PrefixedArrayLengthNegative)
         );
     }
 
@@ -2448,7 +2498,7 @@ mod tests {
 
     #[test]
     fn set_equipment_single_entry_bytes() {
-        let payload = set_equipment_payload(7, &[(0, ItemStack::Item { count: 1, item: 55 })]);
+        let payload = set_equipment_payload(7, &[(0, ItemStack::new(55, 1))]);
         let (entity_id, consumed) = read_var_int(&payload).unwrap().unwrap();
         assert_eq!(entity_id, 7);
         assert_eq!(&payload[consumed..], &[0x00, 0x01, 0x37, 0x00, 0x00]);
@@ -2456,13 +2506,8 @@ mod tests {
 
     #[test]
     fn set_equipment_two_entries_set_continuation_bit() {
-        let payload = set_equipment_payload(
-            1,
-            &[
-                (0, ItemStack::Item { count: 1, item: 55 }),
-                (1, ItemStack::Item { count: 2, item: 54 }),
-            ],
-        );
+        let payload =
+            set_equipment_payload(1, &[(0, ItemStack::new(55, 1)), (1, ItemStack::new(54, 2))]);
         let (_entity_id, consumed) = read_var_int(&payload).unwrap().unwrap();
         assert_eq!(
             &payload[consumed..],

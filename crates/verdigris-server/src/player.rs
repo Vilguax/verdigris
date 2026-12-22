@@ -1,14 +1,15 @@
 use tracing::warn;
 use verdigris_protocol::{
-    AIR_STATE, Aabb, BlockPos, BucketIds, Direction, GameMode, ItemStack, PickItemFromBlock,
-    PlayerAction, START_DESTROY_BLOCK, STOP_DESTROY_BLOCK, UseItem, UseItemOn, World,
-    block_item_of_state, bucket_ids, horizontal_direction, is_air, is_filled_frame,
-    is_liquid_block, is_source_fluid, is_waterloggable, lava_source_state, max_stack_size,
-    property_of, state_in_replaceable, state_to_block, water_source_state, with_property,
+    AIR_STATE, Aabb, BlockPos, BucketIds, Direction, GameMode, ItemComponents, ItemStack,
+    PickItemFromBlock, PlayerAction, START_DESTROY_BLOCK, STOP_DESTROY_BLOCK, UseItem, UseItemOn,
+    World, block_item_of_state, bucket_ids, horizontal_direction, is_air, is_filled_frame,
+    is_liquid_block, is_source_fluid, is_waterloggable, lava_source_state, property_of,
+    state_in_replaceable, state_to_block, water_source_state, with_property,
 };
 
 use crate::container_menu;
 use crate::interaction::resolve_interaction;
+use crate::item_slot::{slot_of, stack_of};
 use crate::menu::MenuSlots;
 use crate::placement::{
     PlaceContext, Placement, SmallPositions, offset, resolve_placement, twin_to_break,
@@ -85,10 +86,11 @@ pub fn resolve_permission(name: &str, ops: Option<&str>, default: Option<&str>) 
 
 pub const SPAWN: (f64, f64, f64) = (0.5, -60.0, 0.5);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemSlot {
     pub item: i32,
     pub count: i32,
+    pub components: ItemComponents,
 }
 
 pub fn menu_slot_to_index(menu: i16) -> Option<usize> {
@@ -109,15 +111,8 @@ pub fn index_to_menu_slot(index: usize) -> i16 {
     }
 }
 
-fn slot_has_item(slot: Option<ItemSlot>, item: i32) -> bool {
-    matches!(slot, Some(s) if s.item == item)
-}
-
-fn slot_to_stack(slot: Option<ItemSlot>) -> ItemStack {
-    match slot {
-        Some(ItemSlot { item, count }) => ItemStack::Item { item, count },
-        None => ItemStack::Empty,
-    }
+fn slot_has_item(slot: &Option<ItemSlot>, item: i32) -> bool {
+    matches!(slot, Some(s) if s.item == item && s.components.is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,7 +124,7 @@ pub struct Inventory {
 impl Default for Inventory {
     fn default() -> Self {
         Inventory {
-            slots: [None; INVENTORY_SLOTS],
+            slots: [const { None }; INVENTORY_SLOTS],
             selected: 0,
         }
     }
@@ -151,15 +146,12 @@ impl Inventory {
             return;
         }
         if let Some(index) = menu_slot_to_index(slot) {
-            self.slots[index] = match stack {
-                ItemStack::Empty => None,
-                ItemStack::Item { item, count } => Some(ItemSlot { item, count }),
-            };
+            self.slots[index] = slot_of(stack);
         }
     }
 
     pub fn selected_item(&self) -> Option<ItemSlot> {
-        self.slots[self.selected]
+        self.slots[self.selected].clone()
     }
 
     pub fn consume_one(&mut self, index: usize) {
@@ -182,7 +174,7 @@ impl Inventory {
     }
 
     pub fn pick_block_item(&mut self, mode: GameMode, item: i32) -> Vec<usize> {
-        if let Some(found) = (0..INVENTORY_SLOTS).find(|&i| slot_has_item(self.slots[i], item)) {
+        if let Some(found) = (0..INVENTORY_SLOTS).find(|&i| slot_has_item(&self.slots[i], item)) {
             if found < HOTBAR_SLOTS {
                 self.selected = found;
                 return Vec::new();
@@ -208,7 +200,7 @@ impl Inventory {
                 changed.push(empty);
             }
         }
-        self.slots[target] = Some(ItemSlot { item, count: 1 });
+        self.slots[target] = Some(ItemSlot::new(item, 1));
         self.selected = target;
         changed.push(target);
         changed.sort_unstable();
@@ -224,16 +216,13 @@ impl Inventory {
             if self
                 .slots
                 .iter()
-                .any(|slot| slot_has_item(*slot, filled_item))
+                .any(|slot| slot_has_item(slot, filled_item))
             {
                 return Vec::new();
             }
             return match self.first_empty() {
                 Some(empty) => {
-                    self.slots[empty] = Some(ItemSlot {
-                        item: filled_item,
-                        count: 1,
-                    });
+                    self.slots[empty] = Some(ItemSlot::new(filled_item, 1));
                     vec![empty]
                 }
                 None => Vec::new(),
@@ -241,12 +230,9 @@ impl Inventory {
         }
 
         let sel = self.selected;
-        let count = self.slots[sel].map(|slot| slot.count).unwrap_or(1);
+        let count = self.slots[sel].as_ref().map(|slot| slot.count).unwrap_or(1);
         if count <= 1 {
-            self.slots[sel] = Some(ItemSlot {
-                item: filled_item,
-                count: 1,
-            });
+            self.slots[sel] = Some(ItemSlot::new(filled_item, 1));
             return vec![sel];
         }
 
@@ -255,10 +241,7 @@ impl Inventory {
         }
         match self.first_empty() {
             Some(empty) => {
-                self.slots[empty] = Some(ItemSlot {
-                    item: filled_item,
-                    count: 1,
-                });
+                self.slots[empty] = Some(ItemSlot::new(filled_item, 1));
                 let mut changed = vec![sel, empty];
                 changed.sort_unstable();
                 changed
@@ -272,21 +255,19 @@ impl Inventory {
             return Vec::new();
         }
         let sel = self.selected;
-        let count = self.slots[sel].map(|slot| slot.count).unwrap_or(1);
-        self.slots[sel] = Some(ItemSlot {
-            item: empty_item,
-            count,
-        });
+        let count = self.slots[sel].as_ref().map(|slot| slot.count).unwrap_or(1);
+        self.slots[sel] = Some(ItemSlot::new(empty_item, count));
         vec![sel]
     }
 
     fn mergeable_slot(&self, item: i32, max_stack: i32) -> Option<usize> {
-        let sel = self.selected;
-        if matches!(self.slots[sel], Some(s) if s.item == item && s.count < max_stack) {
-            return Some(sel);
-        }
-        (0..INVENTORY_SLOTS)
-            .find(|&i| matches!(self.slots[i], Some(s) if s.item == item && s.count < max_stack))
+        let mergeable = |index: &usize| {
+            let slot = &self.slots[*index];
+            slot_has_item(slot, item) && slot.as_ref().is_some_and(|s| s.count < max_stack)
+        };
+        Some(self.selected)
+            .filter(mergeable)
+            .or_else(|| (0..INVENTORY_SLOTS).find(mergeable))
     }
 
     fn insert_stack(&mut self, item: i32, mut pile: i32, max_stack: i32, touched: &mut Vec<usize>) {
@@ -304,7 +285,7 @@ impl Inventory {
             match (0..INVENTORY_SLOTS).find(|&i| self.slots[i].is_none()) {
                 Some(index) => {
                     let added = max_stack.min(pile);
-                    self.slots[index] = Some(ItemSlot { item, count: added });
+                    self.slots[index] = Some(ItemSlot::new(item, added));
                     pile -= added;
                     push_unique(touched, index);
                 }
@@ -496,7 +477,7 @@ impl PlayerState {
             .into_iter()
             .map(|index| SlotUpdate {
                 menu_slot: index_to_menu_slot(index),
-                stack: slot_to_stack(self.inventory.slots[index]),
+                stack: stack_of(self.inventory.slots[index].clone()),
             })
             .collect();
         updates.sort_by_key(|update| update.menu_slot);
@@ -504,13 +485,14 @@ impl PlayerState {
     }
 
     pub fn pick_up(&mut self, stack: ItemStack) -> (ItemStack, Vec<SlotUpdate>) {
-        let ItemStack::Item { item, count } = stack else {
+        let Some(slot) = slot_of(stack) else {
             return (ItemStack::Empty, Vec::new());
         };
-        let limit = i32::from(max_stack_size(item));
+        let limit = slot.max_stack();
+        let stackable = slot.is_stackable();
         let selected = index_to_menu_slot(self.inventory.selected);
         let storage: Vec<i16> = (0..INVENTORY_SLOTS).map(index_to_menu_slot).collect();
-        let mut left = count;
+        let mut left = slot.count;
         let mut touched = Vec::new();
         for case in [selected, OFFHAND_CASE]
             .into_iter()
@@ -519,22 +501,14 @@ impl PlayerState {
             if left == 0 {
                 break;
             }
-            if let ItemStack::Item {
-                item: held,
-                count: present,
-            } = self.window_slot(case)
-                && held == item
-                && present < limit
+            if stackable
+                && let Some(held) = slot_of(self.window_slot(case))
+                && held.same_kind(&slot)
+                && held.count < limit
             {
-                let added = left.min(limit - present);
+                let added = left.min(limit - held.count);
                 left -= added;
-                self.set_window_slot(
-                    case,
-                    ItemStack::Item {
-                        item,
-                        count: present + added,
-                    },
-                );
+                self.set_window_slot(case, held.with_count(held.count + added).into());
                 touched.push(case);
             }
         }
@@ -545,15 +519,15 @@ impl PlayerState {
             if self.window_slot(case) == ItemStack::Empty {
                 let added = left.min(limit);
                 left -= added;
-                self.set_window_slot(case, ItemStack::Item { item, count: added });
+                self.set_window_slot(case, slot.with_count(added).into());
                 touched.push(case);
             }
         }
-        if left == count && self.mode == GameMode::Creative {
+        if left == slot.count && self.mode == GameMode::Creative {
             left = 0;
         }
         let rest = if left > 0 {
-            ItemStack::Item { item, count: left }
+            slot.with_count(left).into()
         } else {
             ItemStack::Empty
         };
@@ -812,7 +786,7 @@ impl PlayerState {
             .into_iter()
             .map(|index| SlotUpdate {
                 menu_slot: index_to_menu_slot(index),
-                stack: slot_to_stack(self.inventory.slots[index]),
+                stack: stack_of(self.inventory.slots[index].clone()),
             })
             .collect();
         PickResult::Respond {
@@ -835,7 +809,7 @@ impl PlayerState {
             .into_iter()
             .map(|index| SlotUpdate {
                 menu_slot: index_to_menu_slot(index),
-                stack: slot_to_stack(self.inventory.slots[index]),
+                stack: stack_of(self.inventory.slots[index].clone()),
             })
             .collect()
     }
@@ -1050,10 +1024,7 @@ mod tests {
 
     fn dirt_inventory() -> Inventory {
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: DIRT_ITEM,
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(DIRT_ITEM, 1));
         inventory
     }
 
@@ -1062,7 +1033,7 @@ mod tests {
     }
 
     fn slot(item: i32) -> Option<ItemSlot> {
-        Some(ItemSlot { item, count: 1 })
+        Some(ItemSlot::new(item, 1))
     }
 
     fn action(action: i32, pos: BlockPos, sequence: i32) -> PlayerAction {
@@ -1134,10 +1105,7 @@ mod tests {
         let door_item = block_item_of_state(default_state_of_name("minecraft:oak_door").unwrap())
             .expect("objet porte");
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: door_item,
-            count: 2,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(door_item, 2));
         let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, inventory);
         let ground = BlockPos { x: 0, y: -61, z: 0 };
         let changed = changed_of(player.handle_use_item_on(&world, use_item(ground, 1, 1)));
@@ -1193,10 +1161,7 @@ mod tests {
         }
 
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: eye,
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(eye, 1));
         let mut player = PlayerState::with_inventory(GameMode::Creative, SPAWN, inventory);
         let changed = changed_of(player.handle_use_item_on(&world, use_item(clicked, 1, 1)));
         assert_eq!(changed.len(), 10, "cadre complete puis neuf cellules");
@@ -1347,10 +1312,7 @@ mod tests {
         assert_eq!(world.state_at(0, -60, 0), DIRT_STATE as u16);
         assert_eq!(
             player.inventory.selected_item(),
-            Some(ItemSlot {
-                item: DIRT_ITEM,
-                count: 1
-            }),
+            Some(ItemSlot::new(DIRT_ITEM, 1)),
             "le créatif ne consomme pas"
         );
     }
@@ -1452,43 +1414,16 @@ mod tests {
         inventory.set_carried(-1);
         assert_eq!(inventory.selected, 8);
 
-        inventory.set_creative_slot(
-            GameMode::Creative,
-            36,
-            ItemStack::Item {
-                item: DIRT_ITEM,
-                count: 1,
-            },
-        );
-        assert_eq!(
-            inventory.slots[0],
-            Some(ItemSlot {
-                item: DIRT_ITEM,
-                count: 1
-            })
-        );
+        inventory.set_creative_slot(GameMode::Creative, 36, ItemStack::new(DIRT_ITEM, 1));
+        assert_eq!(inventory.slots[0], Some(ItemSlot::new(DIRT_ITEM, 1)));
 
         inventory.set_creative_slot(GameMode::Creative, 36, ItemStack::Empty);
         assert_eq!(inventory.slots[0], None);
 
-        inventory.set_creative_slot(
-            GameMode::Survival,
-            37,
-            ItemStack::Item {
-                item: DIRT_ITEM,
-                count: 1,
-            },
-        );
+        inventory.set_creative_slot(GameMode::Survival, 37, ItemStack::new(DIRT_ITEM, 1));
         assert_eq!(inventory.slots[1], None, "hors créatif ignoré");
 
-        inventory.set_creative_slot(
-            GameMode::Creative,
-            45,
-            ItemStack::Item {
-                item: DIRT_ITEM,
-                count: 1,
-            },
-        );
+        inventory.set_creative_slot(GameMode::Creative, 45, ItemStack::new(DIRT_ITEM, 1));
         assert!(
             inventory.slots.iter().filter(|slot| slot.is_some()).count() == 0,
             "slot hors 9..=44 ignoré"
@@ -1498,32 +1433,11 @@ mod tests {
     #[test]
     fn creative_slot_fills_reserve_cases() {
         let mut inventory = Inventory::new();
-        inventory.set_creative_slot(
-            GameMode::Creative,
-            9,
-            ItemStack::Item {
-                item: DIRT_ITEM,
-                count: 1,
-            },
-        );
-        inventory.set_creative_slot(
-            GameMode::Creative,
-            35,
-            ItemStack::Item {
-                item: GRASS_ITEM,
-                count: 1,
-            },
-        );
+        inventory.set_creative_slot(GameMode::Creative, 9, ItemStack::new(DIRT_ITEM, 1));
+        inventory.set_creative_slot(GameMode::Creative, 35, ItemStack::new(GRASS_ITEM, 1));
         assert_eq!(inventory.slots[9], slot(DIRT_ITEM));
         assert_eq!(inventory.slots[35], slot(GRASS_ITEM));
-        inventory.set_creative_slot(
-            GameMode::Creative,
-            8,
-            ItemStack::Item {
-                item: DIRT_ITEM,
-                count: 1,
-            },
-        );
+        inventory.set_creative_slot(GameMode::Creative, 8, ItemStack::new(DIRT_ITEM, 1));
         assert!(
             inventory.slots.iter().filter(|s| s.is_some()).count() == 2,
             "slot menu 8 hors de la plage 9..=44"
@@ -1622,10 +1536,7 @@ mod tests {
             vec![
                 SlotUpdate {
                     menu_slot: 37,
-                    stack: ItemStack::Item {
-                        item: GRASS_ITEM,
-                        count: 1
-                    },
+                    stack: ItemStack::new(GRASS_ITEM, 1),
                 },
                 SlotUpdate {
                     menu_slot: 20,
@@ -1652,10 +1563,7 @@ mod tests {
             slots,
             vec![SlotUpdate {
                 menu_slot: 37,
-                stack: ItemStack::Item {
-                    item: GRASS_ITEM,
-                    count: 1
-                },
+                stack: ItemStack::new(GRASS_ITEM, 1),
             }]
         );
         assert_eq!(player.inventory.slots[0], slot(DIRT_ITEM));
@@ -1679,17 +1587,11 @@ mod tests {
             vec![
                 SlotUpdate {
                     menu_slot: 36,
-                    stack: ItemStack::Item {
-                        item: GRASS_ITEM,
-                        count: 1
-                    },
+                    stack: ItemStack::new(GRASS_ITEM, 1),
                 },
                 SlotUpdate {
                     menu_slot: 9,
-                    stack: ItemStack::Item {
-                        item: DIRT_ITEM,
-                        count: 1
-                    },
+                    stack: ItemStack::new(DIRT_ITEM, 1),
                 },
             ],
             "déplacement: herbe en index 0, terre en première vide (index 9)"
@@ -1714,10 +1616,7 @@ mod tests {
             slots,
             vec![SlotUpdate {
                 menu_slot: 38,
-                stack: ItemStack::Item {
-                    item: GRASS_ITEM,
-                    count: 1
-                },
+                stack: ItemStack::new(GRASS_ITEM, 1),
             }],
             "inventaire plein: écrasement d'une seule case"
         );
@@ -1741,7 +1640,7 @@ mod tests {
     const GIVE_ITEM: i32 = 1000;
 
     fn item_slot(item: i32, count: i32) -> Option<ItemSlot> {
-        Some(ItemSlot { item, count })
+        Some(ItemSlot::new(item, count))
     }
 
     #[test]
@@ -1979,20 +1878,14 @@ mod tests {
         let door_item = block_item_of_state(default_state_of_name("minecraft:oak_door").unwrap())
             .expect("objet porte");
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: door_item,
-            count: 2,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(door_item, 2));
         let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, inventory);
         let ground = BlockPos { x: 0, y: -61, z: 0 };
         let (updates, _) = respond(player.handle_use_item_on(&world, use_item(ground, 1, 1)));
         assert_eq!(updates.len(), 2, "deux block_update pour les deux moities");
         assert_eq!(
             player.inventory.selected_item(),
-            Some(ItemSlot {
-                item: door_item,
-                count: 1
-            }),
+            Some(ItemSlot::new(door_item, 1)),
             "une paire consomme exactement un objet"
         );
         assert_eq!(state_to_block(world.state_at(0, -60, 0) as i32).id, door);
@@ -2121,7 +2014,7 @@ mod tests {
 
     fn holding(mode: GameMode, item: i32, count: i32) -> PlayerState {
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot { item, count });
+        inventory.slots[0] = Some(ItemSlot::new(item, count));
         PlayerState::with_inventory(mode, SPAWN, inventory)
     }
 
@@ -2144,65 +2037,32 @@ mod tests {
     #[test]
     fn fill_bucket_survival_rules() {
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: bucket(),
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(bucket(), 1));
         assert_eq!(
             inventory.fill_bucket(GameMode::Survival, water_bucket()),
             vec![0]
         );
-        assert_eq!(
-            inventory.slots[0],
-            Some(ItemSlot {
-                item: water_bucket(),
-                count: 1
-            })
-        );
+        assert_eq!(inventory.slots[0], Some(ItemSlot::new(water_bucket(), 1)));
 
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: bucket(),
-            count: 2,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(bucket(), 2));
         assert_eq!(
             inventory.fill_bucket(GameMode::Survival, water_bucket()),
             vec![0, 1]
         );
-        assert_eq!(
-            inventory.slots[0],
-            Some(ItemSlot {
-                item: bucket(),
-                count: 1
-            })
-        );
-        assert_eq!(
-            inventory.slots[1],
-            Some(ItemSlot {
-                item: water_bucket(),
-                count: 1
-            })
-        );
+        assert_eq!(inventory.slots[0], Some(ItemSlot::new(bucket(), 1)));
+        assert_eq!(inventory.slots[1], Some(ItemSlot::new(water_bucket(), 1)));
 
         let mut inventory = Inventory::new();
         for cell in inventory.slots.iter_mut() {
-            *cell = Some(ItemSlot { item: 55, count: 1 });
+            *cell = Some(ItemSlot::new(55, 1));
         }
-        inventory.slots[0] = Some(ItemSlot {
-            item: bucket(),
-            count: 2,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(bucket(), 2));
         assert_eq!(
             inventory.fill_bucket(GameMode::Survival, water_bucket()),
             vec![0]
         );
-        assert_eq!(
-            inventory.slots[0],
-            Some(ItemSlot {
-                item: bucket(),
-                count: 1
-            })
-        );
+        assert_eq!(inventory.slots[0], Some(ItemSlot::new(bucket(), 1)));
         assert!(
             inventory
                 .slots
@@ -2215,29 +2075,17 @@ mod tests {
     #[test]
     fn fill_bucket_creative_rules() {
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: bucket(),
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(bucket(), 1));
         assert_eq!(
             inventory.fill_bucket(GameMode::Creative, water_bucket()),
             vec![1]
         );
         assert_eq!(
             inventory.slots[0],
-            Some(ItemSlot {
-                item: bucket(),
-                count: 1
-            }),
+            Some(ItemSlot::new(bucket(), 1)),
             "le seau tenu reste inchangé en créatif"
         );
-        assert_eq!(
-            inventory.slots[1],
-            Some(ItemSlot {
-                item: water_bucket(),
-                count: 1
-            })
-        );
+        assert_eq!(inventory.slots[1], Some(ItemSlot::new(water_bucket(), 1)));
         assert!(
             inventory
                 .fill_bucket(GameMode::Creative, water_bucket())
@@ -2247,7 +2095,7 @@ mod tests {
 
         let mut inventory = Inventory::new();
         for cell in inventory.slots.iter_mut() {
-            *cell = Some(ItemSlot { item: 55, count: 1 });
+            *cell = Some(ItemSlot::new(55, 1));
         }
         assert!(
             inventory
@@ -2260,40 +2108,22 @@ mod tests {
     #[test]
     fn empty_bucket_inventory_rules() {
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: water_bucket(),
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(water_bucket(), 1));
         assert_eq!(
             inventory.empty_bucket(GameMode::Survival, bucket()),
             vec![0]
         );
-        assert_eq!(
-            inventory.slots[0],
-            Some(ItemSlot {
-                item: bucket(),
-                count: 1
-            })
-        );
+        assert_eq!(inventory.slots[0], Some(ItemSlot::new(bucket(), 1)));
 
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: water_bucket(),
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(water_bucket(), 1));
         assert!(
             inventory
                 .empty_bucket(GameMode::Creative, bucket())
                 .is_empty(),
             "créatif: pas de mutation d'inventaire"
         );
-        assert_eq!(
-            inventory.slots[0],
-            Some(ItemSlot {
-                item: water_bucket(),
-                count: 1
-            })
-        );
+        assert_eq!(inventory.slots[0], Some(ItemSlot::new(water_bucket(), 1)));
     }
 
     #[test]
@@ -2307,19 +2137,13 @@ mod tests {
         assert_eq!(world.state_at(0, -61, 0), 0);
         assert_eq!(
             player.inventory.slots[0],
-            Some(ItemSlot {
-                item: water_bucket(),
-                count: 1
-            })
+            Some(ItemSlot::new(water_bucket(), 1))
         );
         assert_eq!(
             response.slots,
             vec![SlotUpdate {
                 menu_slot: 36,
-                stack: ItemStack::Item {
-                    item: water_bucket(),
-                    count: 1
-                }
+                stack: ItemStack::new(water_bucket(), 1)
             }]
         );
     }
@@ -2334,10 +2158,7 @@ mod tests {
         assert_eq!(world.state_at(0, -61, 0), 0);
         assert_eq!(
             player.inventory.slots[0],
-            Some(ItemSlot {
-                item: lava_bucket(),
-                count: 1
-            })
+            Some(ItemSlot::new(lava_bucket(), 1))
         );
     }
 
@@ -2348,19 +2169,10 @@ mod tests {
         let mut player = holding(GameMode::Creative, bucket(), 1);
         let response = use_respond(player.handle_use_item(&world, ui(2, 0.0, DOWN)));
         assert_eq!(world.state_at(0, -61, 0), 0);
-        assert_eq!(
-            player.inventory.slots[0],
-            Some(ItemSlot {
-                item: bucket(),
-                count: 1
-            })
-        );
+        assert_eq!(player.inventory.slots[0], Some(ItemSlot::new(bucket(), 1)));
         assert_eq!(
             player.inventory.slots[1],
-            Some(ItemSlot {
-                item: water_bucket(),
-                count: 1
-            })
+            Some(ItemSlot::new(water_bucket(), 1))
         );
         assert_eq!(response.ack, 2);
     }
@@ -2376,10 +2188,7 @@ mod tests {
         assert_eq!(property_of(state, "waterlogged"), Some("false"));
         assert_eq!(
             player.inventory.slots[0],
-            Some(ItemSlot {
-                item: water_bucket(),
-                count: 1
-            })
+            Some(ItemSlot::new(water_bucket(), 1))
         );
     }
 
@@ -2410,13 +2219,7 @@ mod tests {
         let response = use_respond(player.handle_use_item(&world, ui(7, 0.0, UP)));
         assert!(response.updates.is_empty() && response.slots.is_empty());
         assert_eq!(response.ack, 7);
-        assert_eq!(
-            player.inventory.slots[0],
-            Some(ItemSlot {
-                item: bucket(),
-                count: 1
-            })
-        );
+        assert_eq!(player.inventory.slots[0], Some(ItemSlot::new(bucket(), 1)));
     }
 
     #[test]
@@ -2478,21 +2281,12 @@ mod tests {
         let (pos, state) = response.updates[0];
         assert_eq!(pos, BlockPos { x: 0, y: -60, z: 0 });
         assert_eq!(state, water_src());
-        assert_eq!(
-            player.inventory.slots[0],
-            Some(ItemSlot {
-                item: bucket(),
-                count: 1
-            })
-        );
+        assert_eq!(player.inventory.slots[0], Some(ItemSlot::new(bucket(), 1)));
         assert_eq!(
             response.slots,
             vec![SlotUpdate {
                 menu_slot: 36,
-                stack: ItemStack::Item {
-                    item: bucket(),
-                    count: 1
-                }
+                stack: ItemStack::new(bucket(), 1)
             }]
         );
     }
@@ -2505,10 +2299,7 @@ mod tests {
         assert!(response.updates.is_empty() && response.slots.is_empty());
         assert_eq!(
             player.inventory.slots[0],
-            Some(ItemSlot {
-                item: water_bucket(),
-                count: 1
-            }),
+            Some(ItemSlot::new(water_bucket(), 1)),
             "échec: le seau reste plein"
         );
     }
@@ -2527,10 +2318,7 @@ mod tests {
         assert!(response.updates.is_empty() && response.slots.is_empty());
         assert_eq!(
             player.inventory.slots[0],
-            Some(ItemSlot {
-                item: water_bucket(),
-                count: 1
-            })
+            Some(ItemSlot::new(water_bucket(), 1))
         );
         assert_eq!(
             world.state_at(0, -59, 0),
@@ -2590,10 +2378,7 @@ mod tests {
         let world = World::flat().unwrap();
         world.set_state(5, -59, 0, water_src() as u16);
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: bucket(),
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(bucket(), 1));
         let mut survival = PlayerState::with_inventory(GameMode::Survival, origin, inventory);
         let response = use_respond(survival.handle_use_item(&world, ui(1, -90.0, 0.0)));
         assert!(
@@ -2605,10 +2390,7 @@ mod tests {
         let world = World::flat().unwrap();
         world.set_state(5, -59, 0, water_src() as u16);
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: bucket(),
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(bucket(), 1));
         let mut creative = PlayerState::with_inventory(GameMode::Creative, origin, inventory);
         let response = use_respond(creative.handle_use_item(&world, ui(1, -90.0, 0.0)));
         assert_eq!(
@@ -2649,16 +2431,10 @@ mod tests {
         let world = World::flat().unwrap();
         let chest = default_state_of_name("minecraft:chest").unwrap() as u16;
         world.set_state(0, -60, 0, chest);
-        let s64 = ItemStack::Item {
-            count: 64,
-            item: item_id_of_name("minecraft:stone").unwrap(),
-        };
-        let e1 = ItemStack::Item {
-            count: 1,
-            item: item_id_of_name("minecraft:ender_eye").unwrap(),
-        };
-        world.set_block_entity_slot(0, -60, 0, 26, e1);
-        world.set_block_entity_slot(0, -60, 0, 0, s64);
+        let s64 = ItemStack::new(item_id_of_name("minecraft:stone").unwrap(), 64);
+        let e1 = ItemStack::new(item_id_of_name("minecraft:ender_eye").unwrap(), 1);
+        world.set_block_entity_slot(0, -60, 0, 26, e1.clone());
+        world.set_block_entity_slot(0, -60, 0, 0, s64.clone());
         (world, s64, e1)
     }
 
@@ -2669,10 +2445,7 @@ mod tests {
 
         let world = World::flat().unwrap();
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: chest_item(),
-            count: 64,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(chest_item(), 64));
         let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, inventory);
         let changed = changed_of(player.handle_use_item_on(&world, use_item(ground, 1, 1)));
         assert_eq!(changed, vec![placed]);
@@ -2682,10 +2455,7 @@ mod tests {
         let table_state = default_state_of_name("minecraft:crafting_table").unwrap();
         let table = block_item_of_state(table_state).unwrap();
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: table,
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(table, 1));
         let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, inventory);
         player.handle_use_item_on(&world, use_item(ground, 1, 1));
         assert_eq!(world_be_kind(&world, placed), None);
@@ -2693,10 +2463,7 @@ mod tests {
         let world = World::flat().unwrap();
         world.set_state(placed.x, placed.y, placed.z, water_source_state() as u16);
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: chest_item(),
-            count: 64,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(chest_item(), 64));
         let mut player = PlayerState::with_inventory(GameMode::Survival, SPAWN, inventory);
         let lost = lost_of(player.handle_use_item_on(&world, use_item(ground, 1, 1)));
         assert!(lost.is_empty());
@@ -2790,11 +2557,8 @@ mod tests {
         )
         .unwrap() as u16;
         world.set_state(0, -60, 0, chest);
-        let s64 = ItemStack::Item {
-            count: 64,
-            item: item_id_of_name("minecraft:stone").unwrap(),
-        };
-        world.set_block_entity_slot(0, -60, 0, 0, s64);
+        let s64 = ItemStack::new(item_id_of_name("minecraft:stone").unwrap(), 64);
+        world.set_block_entity_slot(0, -60, 0, 0, s64.clone());
 
         let mut player = holding(GameMode::Creative, water_bucket(), 1);
         let response = use_respond(player.handle_use_item(&world, ui(1, 0.0, DOWN)));
@@ -2842,17 +2606,11 @@ mod tests {
             target.z,
             default_state_of_name("minecraft:chest").unwrap() as u16,
         );
-        let s64 = ItemStack::Item {
-            count: 64,
-            item: item_id_of_name("minecraft:stone").unwrap(),
-        };
-        world.set_block_entity_slot(target.x, target.y, target.z, 0, s64);
+        let s64 = ItemStack::new(item_id_of_name("minecraft:stone").unwrap(), 64);
+        world.set_block_entity_slot(target.x, target.y, target.z, 0, s64.clone());
 
         let mut inventory = Inventory::new();
-        inventory.slots[0] = Some(ItemSlot {
-            item: eye,
-            count: 1,
-        });
+        inventory.slots[0] = Some(ItemSlot::new(eye, 1));
         let mut player = PlayerState::with_inventory(GameMode::Creative, SPAWN, inventory);
         let lost = lost_of(player.handle_use_item_on(&world, use_item(clicked, 1, 1)));
         assert_eq!(lost, vec![s64]);
@@ -2864,7 +2622,7 @@ mod tests {
     }
 
     fn stone(count: i32) -> ItemStack {
-        ItemStack::Item { item: 1, count }
+        ItemStack::new(1, count)
     }
 
     #[test]
@@ -2876,7 +2634,10 @@ mod tests {
         player.set_window_slot(36, stone(62));
         let (left, updates) = player.pick_up(stone(64));
         assert_eq!(left, ItemStack::Empty);
-        let cases: Vec<(i16, ItemStack)> = updates.iter().map(|u| (u.menu_slot, u.stack)).collect();
+        let cases: Vec<(i16, ItemStack)> = updates
+            .into_iter()
+            .map(|u| (u.menu_slot, u.stack))
+            .collect();
         assert_eq!(
             cases,
             [
@@ -2889,11 +2650,31 @@ mod tests {
     }
 
     #[test]
+    fn pick_up_keeps_components_apart() {
+        let mut player = PlayerState::with_mode("Alice", GameMode::Survival);
+        let name = ItemComponents::EMPTY.with(6, vec![8, 0, 1, b'a']).unwrap();
+        let named = |count| ItemStack::with_components(1, count, name.clone());
+        player.set_window_slot(36, stone(10));
+        player.set_window_slot(37, named(10));
+        assert_eq!(player.pick_up(named(60)).0, ItemStack::Empty);
+        assert_eq!(player.window_slot(36), stone(10));
+        assert_eq!(player.window_slot(37), named(64));
+        assert_eq!(player.window_slot(38), named(6));
+
+        let sword = item_id_of_name("minecraft:diamond_sword").unwrap();
+        let worn = ItemStack::with_components(sword, 1, ItemComponents::EMPTY.with_damage(9));
+        for case in [39, 40] {
+            assert_eq!(player.pick_up(worn.clone()).0, ItemStack::Empty);
+            assert_eq!(player.window_slot(case), worn);
+        }
+    }
+
+    #[test]
     fn pick_up_leaves_what_does_not_fit_except_in_creative() {
         for mode in [GameMode::Survival, GameMode::Creative] {
             let mut player = PlayerState::with_mode("Alice", mode);
             for case in 9..45 {
-                player.set_window_slot(case, ItemStack::Item { item: 2, count: 64 });
+                player.set_window_slot(case, ItemStack::new(2, 64));
             }
             let kept = if mode == GameMode::Creative {
                 ItemStack::Empty

@@ -241,8 +241,11 @@ pleine sans toucher la case. Le glisser à la molette n'agit lui aussi qu'en Cr�
 
 `give` range dans `Inventory.slots` et perd silencieusement le surplus ; le moteur de clic jette le
 surplus via `dropped` plutôt que de le perdre, mais les deux partagent le même stockage et les mêmes
-tailles de pile issues de `blocks.json`. Faute de composants d'objet, deux piles sont du même objet
-si leur identifiant d'objet est égal ; les métadonnées ne sont pas comparées.
+tailles de pile issues de `blocks.json`. Deux piles sont du même objet si leur identifiant et leurs
+composants sont égaux (`ItemSlot::same_kind`). `ItemSlot::with_count` est la seule façon de scinder une
+pile : elle garde les composants. Un objet entamé ne s'empile jamais, et `max_stack_size` ou
+`equippable` portés par la pile l'emportent sur ceux de l'objet. `give`, le clic molette sur un bloc et
+les seaux ne reconnaissent que les piles nues.
 
 ### Glisser et double-clic
 
@@ -299,7 +302,8 @@ case créative) est déjà émis par son propre chemin ou prédit par le client,
 part que là où la prédiction du client diverge de l'état serveur. Quand le state du clic ne concorde
 pas, un unique `container_set_content` post-clic resynchronise toute la fenêtre. Quand il concorde,
 seules les cases dont la pile prédite ne correspond pas à l'état obtenu reçoivent un `container_set_slot`,
-et le curseur un `set_cursor_item` si le curseur prédit diffère. Les cases hors `0..=45` annoncées par
+et le curseur un `set_cursor_item` si le curseur prédit diffère. Le client n'envoie que des empreintes
+de composants : une pile à composants ne concorde donc jamais et repart toujours dans une trame. Les cases hors `0..=45` annoncées par
 le client sont ignorées. La case 0 n'apparaît jamais tant qu'aucune recette ne la change (D11).
 
 ### Identifiant de state (D3, D4)
@@ -352,10 +356,11 @@ rendu par tick, comme sur vanilla.
 
 ### Écarts assumés
 
-Comme pour le moteur (D11, D12, D14), la case 0 n'est jamais poussée, les métadonnées d'objet ne sont
-pas comparées, et la pose de blocs en Survie consomme l'objet sans émettre de `container_set_slot`
-(le client prédit déjà la décrémentation). Les raccourcis de jet n'animent pas le bras, et une case créative portant un objet inconnu est ignorée là où vanilla coupe la
-connexion.
+Comme pour le moteur (D11, D14), la case 0 n'est jamais poussée, et la pose de blocs en Survie consomme
+l'objet sans émettre de `container_set_slot` (le client prédit déjà la décrémentation). Les raccourcis
+de jet n'animent pas le bras. Une case créative portant un objet inconnu ou un composant mal formé coupe
+la connexion, comme vanilla. Poser un bloc ne reporte pas encore les composants de l'objet (nom, contenu)
+sur la block entity.
 
 ## Conteneurs (D5, D11, D12)
 
@@ -412,6 +417,8 @@ plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont ém
 - Une entité n'avance et ne vieillit que si un joueur a son chunk. Elle disparaît à 6 000 ticks.
 - Un conteneur cassé éclate chaque pile en paquets de 10 à 30, tous au même point, ramassables tout de
   suite : mesuré sur le serveur officiel.
+- Les composants suivent la pile du jet au ramassage. Deux piles ne fusionnent, au sol ou en main, que si
+  leurs composants sont égaux.
 - Le ramassage se fait dans la session du joueur, sous le verrou des entités : deux joueurs ne peuvent
   pas prendre la même unité. Un objet n'est ramassable qu'un tick après avoir été montré.
 - Manquent : la destruction dans la lave, le feu et les cactus, les colonnes de bulles, le courant de

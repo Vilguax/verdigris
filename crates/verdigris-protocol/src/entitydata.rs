@@ -1,4 +1,4 @@
-use crate::play::{ItemStack, write_item_stack_no_components};
+use crate::play::{ItemStack, write_item_stack};
 use crate::varint::write_var_int;
 
 pub const ENTITY_DATA_TERMINATOR: u8 = 0xFF;
@@ -86,7 +86,7 @@ pub fn item_entity_data_payload(entity_id: i32, stack: &ItemStack) -> Vec<u8> {
     write_var_int(entity_id, &mut payload);
     payload.push(ITEM_ENTITY_STACK_INDEX);
     payload.push(SERIALIZER_ITEM_STACK);
-    write_item_stack_no_components(*stack, &mut payload);
+    write_item_stack(stack, &mut payload);
     payload.push(ENTITY_DATA_TERMINATOR);
     payload
 }
@@ -94,6 +94,7 @@ pub fn item_entity_data_payload(entity_id: i32, stack: &ItemStack) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::ItemComponents;
 
     fn value_bytes(value: EntityDataValue) -> Vec<u8> {
         let mut buf = Vec::new();
@@ -214,8 +215,17 @@ mod tests {
     #[test]
     fn item_entity_data_matches_capture() {
         assert_eq!(
-            item_entity_data_payload(0x7D, &ItemStack::Item { count: 1, item: 1 }),
+            item_entity_data_payload(0x7D, &ItemStack::new(1, 1)),
             vec![0x7D, 0x08, 0x07, 0x01, 0x01, 0x00, 0x00, 0xFF]
+        );
+    }
+
+    #[test]
+    fn item_entity_data_carries_components() {
+        let worn = ItemStack::with_components(1, 1, ItemComponents::EMPTY.with_damage(5));
+        assert_eq!(
+            item_entity_data_payload(0x7D, &worn),
+            vec![0x7D, 0x08, 0x07, 0x01, 0x01, 0x01, 0x00, 0x03, 0x05, 0xFF]
         );
     }
 }

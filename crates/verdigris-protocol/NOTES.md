@@ -29,6 +29,30 @@
   (objet vs vide => false, composants non vides => false) suit le modèle vanilla
   mais devra être recroisée si un oracle devient disponible.
 
+## Composants d'objets
+
+- `ItemStack::Item` porte un `ItemComponents` : la différence avec les composants par défaut de
+  l'objet, valeurs ajoutées et types retirés, triés par identifiant de type. Une pile sans différence
+  ne coûte qu'un pointeur nul, une pile avec différence partage un `Arc`. `ItemStack::new` construit une
+  pile nue, `ItemStack::with_components` une pile complète.
+- Une valeur reste la suite d'octets reçue, conservée telle quelle : les 122 types de la 26.3 passent
+  donc sur le réseau et sur le disque sans être interprétés. Seuls `damage`, `max_damage`,
+  `max_stack_size` et `unbreakable` ont un accès typé.
+- Le paquet créatif préfixe chaque valeur de sa longueur (`read_delimited`), les paquets sortants non
+  (`write`). Une valeur mal formée décalerait la lecture chez tous les autres joueurs :
+  `component_shape.rs` décrit donc la forme exacte des 122 types et refuse tout écart à l'entrée.
+  L'erreur remonte en `ProtocolError` et ferme la connexion fautive. Aucune allocation ne dépend d'une
+  longueur annoncée, l'imbrication est limitée à 512 niveaux et le NBT au quota vanilla de 2 Mio.
+- `tests/data/components-26.3.txt` : 5020 cas jugés par le `server.jar` à travers
+  `tools/ComponentProbe.java`, un par ligne (`type verdict longueur hexa`). `y` accepté, `n` refusé, `s`
+  forme NBT valide mais contenu refusé par vanilla, `r` accepté par vanilla et refusé ici (texte qui
+  n'est pas de l'UTF-8 valide). Le verdict et la longueur lue doivent être identiques des deux côtés.
+- Limite : le contenu d'un texte, d'un verrou ou d'un prédicat n'est vérifié que par son étiquette NBT
+  racine (cas `s`). Une identité répétée dans une table d'enchantements est refusée si une seule de ses
+  valeurs est hors bornes, là où vanilla ne garde que la dernière.
+- L'égalité compare les octets : deux tables d'enchantements dans un ordre différent sont différentes.
+- Plus de 16 couches de bannière et la génération 3 d'un livre sont acceptées, comme par vanilla.
+
 ## Équipement (`equip_slot`)
 
 - `equip_slot(item_id)` lit `item_props.<nom>.equip_slot` dans `blocks.json`
@@ -42,6 +66,10 @@
 
 ## Registres statiques (`static_registries.json`)
 
+- `minecraft:data_component_type` (122), `minecraft:data_component_predicate_type` (15),
+  `minecraft:attribute` (40), `minecraft:mob_effect` (40), `minecraft:potion` (46) et
+  `minecraft:villager_type` (7) bornent les identifiants lus dans les composants ; ils viennent du même
+  rapport.
 - Les quatre registres `minecraft:menu` (25), `minecraft:block_entity_type`
   (49), `minecraft:entity_type` (161) et `minecraft:sound_event` (1991) ont été
   extraits manuellement de `target/reports/registries.json` le 2026-11-06, pour
@@ -56,13 +84,17 @@
 
 ## Fichier de chunk (block entities, D6/D9/D10)
 
-- Le format disque passe en version 2. Après les 24 sections, le corps porte la
+- Le format disque est en version 3 : la version 2 décrite ci-dessous, plus la différence de composants
+  de chaque pile après sa quantité, au format du paquet créatif (longueurs comprises). Une pile nue
+  ajoute deux octets nuls. Des composants mal formés donnent `Corrupt`. Le corps décompressé est limité
+  à 256 Mio, parce que des piles créatives peuvent peser plusieurs mégaoctets chacune.
+- Version 2. Après les 24 sections, le corps porte la
   liste des block entities de conteneur : `VarInt` du nombre, puis par entrée un
   octet `(x & 15) << 4 | (z & 15)`, le `y` absolu en `i16` gros-boutiste, le type
   en `VarInt`, un `VarInt` du nombre de cases non vides, puis chaque case non vide
   en ordre croissant sous la forme case `u8`, objet `VarInt`, quantité `VarInt`.
   Les cases vides sont omises. L'ordre des entrées suit la clé locale x, z, puis y.
-- `decode_chunk` lit toujours les versions 1 et 2. Une version 1 rend une colonne
+- `decode_chunk` lit toujours les versions 1, 2 et 3. Une version 1 rend une colonne
   sans aucune block entity, même si un état conteneur est présent : c'est le monde
   qui recrée la block entity en mémoire au chargement (D6). Toute autre version
   rend `WrongFormatVersion { found }`.
@@ -74,7 +106,7 @@
   `Corrupt` ; un corps coupé donne `Truncated` ou `Corrupt`. Un état conteneur
   sans entrée n'est pas une erreur, la réparation au chargement s'en charge.
 - Pas de migration sur disque : un fichier v1 propre est lu tel quel et n'est
-  jamais réécrit par la seule lecture. Il ne repasse en v2 que lorsqu'une écriture
+  jamais réécrit par la seule lecture. Il ne passe en v3 que lorsqu'une écriture
   d'état ou de contenu resalit le chunk, puis via `flush_dirty`.
 
 ## Titre de l'écran (`open_screen_payload`)

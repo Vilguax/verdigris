@@ -795,7 +795,7 @@ mod tests {
             ]
         );
 
-        six.set_block_entity_slot(0, -60, 0, 3, ItemStack::Item { count: 5, item: 1 });
+        six.set_block_entity_slot(0, -60, 0, 3, ItemStack::new(1, 5));
         let mut after_content = Vec::new();
         write_chunk_payload(0, 0, &six, &mut after_content);
         assert_eq!(block_entity_list(&after_content), list);

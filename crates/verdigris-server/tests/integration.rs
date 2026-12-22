@@ -5395,11 +5395,8 @@ async fn filled_container_survives_restart_and_scatters_when_broken_over_tcp() {
     let entity = column.block_entity(2, -60, 0).unwrap();
     assert_eq!(entity.kind(), 1);
     assert_eq!(entity.non_empty_slots().count(), 0);
-    let stone = ItemStack::Item { count: 64, item: 1 };
-    let sword = ItemStack::Item {
-        count: 1,
-        item: item_id_of_name("minecraft:diamond_sword").unwrap(),
-    };
+    let stone = ItemStack::new(1, 64);
+    let sword = ItemStack::new(item_id_of_name("minecraft:diamond_sword").unwrap(), 1);
     assert!(column.set_block_entity_slot(2, -60, 0, 0, stone));
     assert!(column.set_block_entity_slot(2, -60, 0, 26, sword));
     store.save_chunk(0, 0, &column).unwrap();

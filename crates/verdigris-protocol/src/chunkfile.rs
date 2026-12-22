@@ -12,15 +12,18 @@ use crate::chunk::{
     BIOMES_PER_SECTION, BLOCKS_PER_SECTION, ChunkColumn, MIN_Y, SECTION_COUNT, Section,
     WORLD_HEIGHT, bits_for, pack_longs, unpack_longs,
 };
+use crate::components::ItemComponents;
+use crate::error::ProtocolError;
 use crate::play::ItemStack;
 use crate::primitives::{write_i16, write_i64};
 use crate::varint::write_var_int;
 
 pub const MAGIC: [u8; 4] = *b"VRDG";
-pub const FORMAT_VERSION: u16 = 2;
+pub const FORMAT_VERSION: u16 = 3;
+pub const PLAIN_STACKS_FORMAT_VERSION: u16 = 2;
 pub const LEGACY_FORMAT_VERSION: u16 = 1;
 
-const MAX_BODY_LEN: usize = 32 * 1024 * 1024;
+const MAX_BODY_LEN: usize = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChunkFileError {
@@ -71,9 +74,15 @@ pub fn encode_chunk(column: &ChunkColumn) -> Vec<u8> {
         write_var_int(cases.len() as i32, &mut body);
         for (slot, stack) in cases {
             body.push(slot as u8);
-            if let ItemStack::Item { count, item } = stack {
+            if let ItemStack::Item {
+                count,
+                item,
+                components,
+            } = stack
+            {
                 write_var_int(item, &mut body);
                 write_var_int(count, &mut body);
+                components.write_delimited(&mut body);
             }
         }
     }
@@ -97,7 +106,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
     }
 
     let version = reader.read_u16()?;
-    if version != FORMAT_VERSION && version != LEGACY_FORMAT_VERSION {
+    if !(LEGACY_FORMAT_VERSION..=FORMAT_VERSION).contains(&version) {
         return Err(ChunkFileError::WrongFormatVersion { found: version });
     }
 
@@ -133,8 +142,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
     }
 
     let mut column = ChunkColumn::from_sections(sections);
-    if version == FORMAT_VERSION {
-        read_block_entities(&mut body_reader, &mut column)?;
+    if version >= PLAIN_STACKS_FORMAT_VERSION {
+        read_block_entities(&mut body_reader, &mut column, version == FORMAT_VERSION)?;
     }
     Ok(column)
 }
@@ -142,6 +151,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
 fn read_block_entities(
     reader: &mut Reader,
     column: &mut ChunkColumn,
+    with_components: bool,
 ) -> Result<(), ChunkFileError> {
     let max_y = MIN_Y + WORLD_HEIGHT as i32 - 1;
     let count = reader.read_var_int()?;
@@ -202,12 +212,14 @@ fn read_block_entities(
                     "pile invalide: objet {item}, quantité {quantity}"
                 )));
             }
+            let components = if with_components {
+                reader.read_components()?
+            } else {
+                ItemComponents::EMPTY
+            };
             entity.set_slot(
                 case as usize,
-                ItemStack::Item {
-                    count: quantity,
-                    item,
-                },
+                ItemStack::with_components(item, quantity, components),
             );
         }
         column.insert_block_entity(x, y, z, entity);
@@ -364,6 +376,17 @@ impl<'a> Reader<'a> {
         Ok(slice)
     }
 
+    fn read_components(&mut self) -> Result<ItemComponents, ChunkFileError> {
+        let mut cursor = &self.data[self.pos..];
+        let components =
+            ItemComponents::read_delimited(&mut cursor).map_err(|error| match error {
+                ProtocolError::UnexpectedEof => ChunkFileError::Truncated,
+                other => ChunkFileError::Corrupt(format!("composants invalides: {other}")),
+            })?;
+        self.pos = self.data.len() - cursor.len();
+        Ok(components)
+    }
+
     fn read_u8(&mut self) -> Result<u8, ChunkFileError> {
         Ok(self.read_bytes(1)?[0])
     }
@@ -513,10 +536,10 @@ mod tests {
         encoder.finish().unwrap()
     }
 
-    fn wrap_body(body: &[u8]) -> Vec<u8> {
+    fn wrap_body(version: u16, body: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&MAGIC);
-        out.extend_from_slice(&FORMAT_VERSION.to_be_bytes());
+        out.extend_from_slice(&version.to_be_bytes());
         let game = crate::GAME_VERSION.as_bytes();
         write_var_int(game.len() as i32, &mut out);
         out.extend_from_slice(game);
@@ -532,14 +555,14 @@ mod tests {
         full[..full.len() - 1].to_vec()
     }
 
-    fn decode_tail(tail: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
+    fn decode_tail(version: u16, tail: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
         let mut body = sections_only();
         body.extend_from_slice(tail);
-        decode_chunk(&wrap_body(&body))
+        decode_chunk(&wrap_body(version, &body))
     }
 
     #[test]
-    fn u7_round_trips_block_entities_and_writes_version_two() {
+    fn u7_round_trips_block_entities_and_writes_version_three() {
         let chest = block_states_of_name("minecraft:chest").unwrap().start as u16;
         let stone = item_id_of_name("minecraft:stone").unwrap();
         let eye = item_id_of_name("minecraft:ender_eye").unwrap();
@@ -547,34 +570,22 @@ mod tests {
         let mut column = ChunkColumn::empty(4);
         column.sections[0].states[block_index(2, 4, 0)] = chest;
         let mut entity = BlockEntity::empty(1);
-        entity.set_slot(
-            0,
-            ItemStack::Item {
-                count: 64,
-                item: stone,
-            },
-        );
-        entity.set_slot(
-            26,
-            ItemStack::Item {
-                count: 1,
-                item: eye,
-            },
-        );
+        entity.set_slot(0, ItemStack::new(stone, 64));
+        entity.set_slot(26, ItemStack::new(eye, 1));
         column.insert_block_entity(2, -60, 0, entity);
 
         let encoded = encode_chunk(&column);
         assert_eq!(encoded[4], 0x00);
-        assert_eq!(encoded[5], 0x02);
+        assert_eq!(encoded[5], 0x03);
         assert_eq!(decode_chunk(&encoded).unwrap(), column);
 
         let body = inflate_body(&encoded);
         let mut expected = vec![0x01, 0x20, 0xff, 0xc4, 0x01, 0x02, 0x00];
         write_var_int(stone, &mut expected);
         write_var_int(64, &mut expected);
-        expected.push(26);
+        expected.extend([0, 0, 26]);
         write_var_int(eye, &mut expected);
-        write_var_int(1, &mut expected);
+        expected.extend([1, 0, 0]);
         assert!(body.ends_with(&expected), "corps = {body:02x?}");
     }
 
@@ -589,7 +600,7 @@ mod tests {
         let mut full = BlockEntity::empty(26);
         for slot in 0..CONTAINER_SLOTS {
             let count = slot as i32 + 1;
-            assert!(full.set_slot(slot, ItemStack::Item { count, item: 1 }));
+            assert!(full.set_slot(slot, ItemStack::new(1, count)));
         }
         column.insert_block_entity(2, -60, 0, BlockEntity::empty(1));
         column.insert_block_entity(2, -59, 0, BlockEntity::empty(1));
@@ -609,22 +620,98 @@ mod tests {
         assert_eq!(decoded.block_entities().count(), 0);
         assert_eq!(decoded.state_at(0, 0, 0), chest);
 
-        let mut v3 = encode_chunk(&column);
-        v3[5] = 0x03;
-        assert_eq!(
-            decode_chunk(&v3),
-            Err(ChunkFileError::WrongFormatVersion { found: 3 })
-        );
+        for found in [0, 4] {
+            let mut unknown = encode_chunk(&column);
+            unknown[5] = found as u8;
+            assert_eq!(
+                decode_chunk(&unknown),
+                Err(ChunkFileError::WrongFormatVersion { found })
+            );
+        }
+    }
+
+    #[test]
+    fn version_two_stacks_are_still_read() {
+        let stone = item_id_of_name("minecraft:stone").unwrap();
+        let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x02, 0x03];
+        write_var_int(stone, &mut tail);
+        tail.extend([64, 26]);
+        write_var_int(stone, &mut tail);
+        tail.push(1);
+        let column = decode_tail(PLAIN_STACKS_FORMAT_VERSION, &tail).unwrap();
+        let entity = column.block_entity(0, -64, 0).unwrap();
+        assert_eq!(entity.slot(3), ItemStack::new(stone, 64));
+        assert_eq!(entity.slot(26), ItemStack::new(stone, 1));
+        assert_eq!(entity.non_empty_slots().count(), 2);
+        assert_eq!(decode_chunk(&encode_chunk(&column)).unwrap(), column);
+    }
+
+    #[test]
+    fn components_survive_the_disk_byte_for_byte() {
+        let barrel = block_states_of_name("minecraft:barrel").unwrap().start as u16;
+        let stone = item_id_of_name("minecraft:stone").unwrap();
+        let mut column = ChunkColumn::empty(4);
+        column.sections[0].states[block_index(1, 0, 1)] = barrel;
+        let mut entity = BlockEntity::empty(26);
+        let named = ItemComponents::EMPTY
+            .with(6, vec![0x08, 0x00, 0x03, b'B', b'o', b'b'])
+            .unwrap()
+            .with(3, vec![12])
+            .unwrap()
+            .excluding(10)
+            .unwrap();
+        let stack = ItemStack::with_components(stone, 5, named);
+        assert!(entity.set_slot(7, stack.clone()));
+        column.insert_block_entity(1, -64, 1, entity);
+        let decoded = decode_chunk(&encode_chunk(&column)).unwrap();
+        assert_eq!(decoded.block_entity(1, -64, 1).unwrap().slot(7), stack);
+        assert_eq!(decoded, column);
+    }
+
+    #[test]
+    fn malformed_components_are_corrupt_or_truncated() {
+        let decode = |patch: &[u8]| {
+            let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x01, 0x00, 0x01, 0x01];
+            tail.extend_from_slice(patch);
+            decode_tail(FORMAT_VERSION, &tail)
+        };
+        assert!(decode(&[1, 0, 3, 1, 12]).is_ok());
+        for patch in [
+            &[1, 0, 1, 1, 100][..],
+            &[1, 0, 3, 2, 12, 0],
+            &[1, 0, 122, 0],
+            &[0, 1, 122],
+            &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0],
+        ] {
+            assert!(
+                matches!(decode(patch), Err(ChunkFileError::Corrupt(_))),
+                "{patch:02x?}"
+            );
+        }
+        for patch in [&[][..], &[1], &[1, 0, 3, 5, 12], &[2, 0, 3, 1, 12]] {
+            assert_eq!(
+                decode(patch),
+                Err(ChunkFileError::Truncated),
+                "{patch:02x?}"
+            );
+        }
     }
 
     #[test]
     fn u9_rejects_every_malformed_block_entity() {
+        reject_malformed_block_entities(PLAIN_STACKS_FORMAT_VERSION, &[]);
+        reject_malformed_block_entities(FORMAT_VERSION, &[0, 0]);
+    }
+
+    fn reject_malformed_block_entities(version: u16, patch: &[u8]) {
+        let decode_tail = |tail: &[u8]| decode_tail(version, tail);
         let stone = item_id_of_name("minecraft:stone").unwrap();
 
         let case = |slot: u8, item: i32, count: i32| {
             let mut bytes = vec![slot];
             write_var_int(item, &mut bytes);
             write_var_int(count, &mut bytes);
+            bytes.extend_from_slice(patch);
             bytes
         };
 

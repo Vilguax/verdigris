@@ -5,6 +5,7 @@ mod give;
 mod interaction;
 mod item_entity;
 mod item_physics;
+mod item_slot;
 mod level;
 mod menu;
 mod placement;
@@ -309,11 +310,11 @@ fn spawn_bundle(spawn: &EntitySpawn) -> Vec<Arc<[u8]>> {
     if let Some(frame) = frame_arc(play_cb::SET_ENTITY_DATA, &spawn.meta_payload) {
         frames.push(frame);
     }
-    if let ItemStack::Item { count, .. } = spawn.mainhand
-        && count > 0
+    if let ItemStack::Item { count, .. } = &spawn.mainhand
+        && *count > 0
         && let Some(frame) = frame_arc(
             play_cb::SET_EQUIPMENT,
-            &set_equipment_payload(spawn.entity_id, &[(0, spawn.mainhand)]),
+            &set_equipment_payload(spawn.entity_id, &[(0, spawn.mainhand.clone())]),
         )
     {
         frames.push(frame);
@@ -1487,7 +1488,7 @@ async fn enter_play(
     }
 
     let content_state = player.next_container_state_id();
-    let empties = [ItemStack::Empty; 46];
+    let empties = [const { ItemStack::Empty }; 46];
     if write_packet(
         stream,
         framing,
@@ -2935,7 +2936,7 @@ async fn emit_slot_writes(
             framing,
             state,
             play_cb::CONTAINER_SET_SLOT,
-            &container_set_slot_payload(0, write.state, write.case, write.stack),
+            &container_set_slot_payload(0, write.state, write.case, write.stack.clone()),
         )
         .await
         .is_err()
@@ -2987,13 +2988,13 @@ enum Cause {
     CreativeDrop,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Loss {
     stack: ItemStack,
     cause: Cause,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SlotWrite {
     state: i32,
     case: i16,
@@ -3042,9 +3043,13 @@ impl PlayerState {
         if self.mode != GameMode::Creative {
             return Vec::new();
         }
-        let valid = match stack {
+        let valid = match &stack {
             ItemStack::Empty => true,
-            ItemStack::Item { item, count } => count <= max_stack_size(item) as i32,
+            ItemStack::Item {
+                item,
+                count,
+                components,
+            } => *count <= components.max_stack_size(*item),
         };
         if !valid {
             return Vec::new();
@@ -3083,13 +3088,6 @@ struct CloseResponse {
     losses: Vec<Loss>,
 }
 
-fn slot_stack(slot: player::ItemSlot) -> ItemStack {
-    ItemStack::Item {
-        item: slot.item,
-        count: slot.count,
-    }
-}
-
 fn click_response(player: &mut PlayerState, packet: &ContainerClick) -> ClickResponse {
     if packet.container_id != 0 {
         return ClickResponse::default();
@@ -3115,8 +3113,8 @@ fn click_response(player: &mut PlayerState, packet: &ContainerClick) -> ClickRes
     let losses: Vec<Loss> = outcome
         .dropped
         .iter()
-        .map(|&stack| Loss {
-            stack: slot_stack(stack),
+        .map(|stack| Loss {
+            stack: stack.clone().into(),
             cause: Cause::Click(packet.mode),
         })
         .collect();
@@ -3148,7 +3146,7 @@ fn plan_applied_click(
             .map(|(_, hashed)| hashed);
         let after = player.window_slot(k);
         let mismatch = match predicted {
-            Some(hashed) => !hashed.matches(after),
+            Some(hashed) => !hashed.matches(&after),
             None => outcome.changed.contains(&k),
         };
         if mismatch {
@@ -3160,7 +3158,7 @@ fn plan_applied_click(
             });
         }
     }
-    if !packet.carried.matches(player.cursor()) {
+    if !packet.carried.matches(&player.cursor()) {
         frames.push(ClickFrame::Cursor {
             stack: player.cursor(),
         });
@@ -3171,10 +3169,10 @@ fn plan_applied_click(
 fn close_response(player: &mut PlayerState) -> CloseResponse {
     let outcome = player.container_close();
     let mut frames = Vec::new();
-    for &(index, stack) in &outcome.returned {
+    for (index, stack) in outcome.returned {
         frames.push(CloseFrame::PlayerInventory {
             index: index as i32,
-            stack: slot_stack(stack),
+            stack: stack.into(),
         });
     }
     for k in 1i16..=4 {
@@ -3195,8 +3193,8 @@ fn close_response(player: &mut PlayerState) -> CloseResponse {
     let losses = outcome
         .dropped
         .iter()
-        .map(|&stack| Loss {
-            stack: slot_stack(stack),
+        .map(|stack| Loss {
+            stack: stack.clone().into(),
             cause: Cause::Close,
         })
         .collect();
@@ -3206,9 +3204,12 @@ fn close_response(player: &mut PlayerState) -> CloseResponse {
 fn throw_losses(registry: &PlayerRegistry, player: &PlayerState, losses: &[Loss]) {
     for loss in losses {
         debug!(player = %player.name, cause = ?loss.cause, "objet jeté");
-        registry
-            .items
-            .throw(player.bucket_eye(), player.yaw, player.pitch, loss.stack);
+        registry.items.throw(
+            player.bucket_eye(),
+            player.yaw,
+            player.pitch,
+            loss.stack.clone(),
+        );
     }
 }
 
@@ -3231,7 +3232,7 @@ fn give_or_drop(
             session.player.bucket_eye(),
             session.player.yaw,
             session.player.pitch,
-            ItemStack::Item { item, count: part },
+            ItemStack::new(item, part),
         );
     }
     updates
@@ -3294,7 +3295,7 @@ async fn emit_click_frames(
                 stack,
             } => (
                 play_cb::CONTAINER_SET_SLOT,
-                container_set_slot_payload(0, *state_id, *slot, *stack),
+                container_set_slot_payload(0, *state_id, *slot, stack.clone()),
             ),
             ClickFrame::Content {
                 state_id,
@@ -3302,11 +3303,12 @@ async fn emit_click_frames(
                 cursor,
             } => (
                 play_cb::CONTAINER_SET_CONTENT,
-                container_set_content_payload(0, *state_id, &stacks[..], *cursor),
+                container_set_content_payload(0, *state_id, &stacks[..], cursor.clone()),
             ),
-            ClickFrame::Cursor { stack } => {
-                (play_cb::SET_CURSOR_ITEM, set_cursor_item_payload(*stack))
-            }
+            ClickFrame::Cursor { stack } => (
+                play_cb::SET_CURSOR_ITEM,
+                set_cursor_item_payload(stack.clone()),
+            ),
         };
         if write_packet(stream, framing, state, id, &payload)
             .await
@@ -3328,7 +3330,7 @@ async fn emit_close_frames(
         let (id, payload) = match frame {
             CloseFrame::PlayerInventory { index, stack } => (
                 play_cb::SET_PLAYER_INVENTORY,
-                set_player_inventory_payload(*index, *stack),
+                set_player_inventory_payload(*index, stack.clone()),
             ),
             CloseFrame::Slot {
                 state_id,
@@ -3336,11 +3338,12 @@ async fn emit_close_frames(
                 stack,
             } => (
                 play_cb::CONTAINER_SET_SLOT,
-                container_set_slot_payload(0, *state_id, *slot, *stack),
+                container_set_slot_payload(0, *state_id, *slot, stack.clone()),
             ),
-            CloseFrame::Cursor { stack } => {
-                (play_cb::SET_CURSOR_ITEM, set_cursor_item_payload(*stack))
-            }
+            CloseFrame::Cursor { stack } => (
+                play_cb::SET_CURSOR_ITEM,
+                set_cursor_item_payload(stack.clone()),
+            ),
         };
         if write_packet(stream, framing, state, id, &payload)
             .await
@@ -3612,13 +3615,7 @@ fn publish_orientation(session: &Session<'_>) {
 }
 
 fn mainhand_stack(player: &PlayerState) -> ItemStack {
-    match player.inventory.selected_item() {
-        Some(slot) => ItemStack::Item {
-            item: slot.item,
-            count: slot.count,
-        },
-        None => ItemStack::Empty,
-    }
+    item_slot::stack_of(player.inventory.selected_item())
 }
 
 fn broadcast_swing(session: &Session<'_>) {
@@ -3638,7 +3635,8 @@ fn broadcast_swing(session: &Session<'_>) {
 
 fn sync_equipment(session: &Session<'_>) {
     let item = mainhand_stack(&session.player);
-    let Some((entity_id, senders)) = session.registry.update_mainhand(session.uuid, item) else {
+    let Some((entity_id, senders)) = session.registry.update_mainhand(session.uuid, item.clone())
+    else {
         return;
     };
     if senders.is_empty() {
@@ -3990,8 +3988,8 @@ async fn sync_menu(
 
 fn scatter_containers(registry: &PlayerRegistry, result: &player::ActionResult) {
     if let player::ActionResult::Respond { lost, .. } = result {
-        for &(pos, stack) in lost {
-            registry.items.scatter(pos, stack);
+        for (pos, stack) in lost {
+            registry.items.scatter(*pos, stack.clone());
         }
     }
 }
@@ -4491,10 +4489,10 @@ mod tests {
         }
 
         fn cell(item: i32, count: i32) -> Option<ItemSlot> {
-            Some(ItemSlot { item, count })
+            Some(ItemSlot::new(item, count))
         }
         fn stack(item: i32, count: i32) -> ItemStack {
-            ItemStack::Item { item, count }
+            ItemStack::new(item, count)
         }
         fn hashed(item: i32, count: i32) -> HashedStack {
             HashedStack::Item {
@@ -4961,7 +4959,7 @@ mod tests {
                 response.frames,
                 vec![ClickFrame::Content {
                     state_id: 6,
-                    stacks: Box::new([ItemStack::Empty; 46]),
+                    stacks: Box::new([const { ItemStack::Empty }; 46]),
                     cursor: stack(dirt(), 10),
                 }]
             );

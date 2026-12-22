@@ -1,4 +1,4 @@
-use crate::framing::{encode_compressed_frame, encode_frame};
+use crate::framing::{MAX_UNCOMPRESSED_LEN, encode_compressed_frame, encode_frame};
 use crate::primitives::{write_f32, write_f64, write_i16, write_string, write_u16};
 use crate::text::{Component, write_nbt};
 use crate::varint::{read_var_int, write_var_int};
@@ -273,10 +273,14 @@ pub fn build_compressed_packet(
     let mut body = Vec::with_capacity(payload.len() + 5);
     write_var_int(id, &mut body);
     body.extend_from_slice(payload);
-    if body.len() > MAX_OUTBOUND_PACKET_LEN {
+    if body.len() > MAX_UNCOMPRESSED_LEN {
         return Err(EncodeError::PacketTooLarge);
     }
-    Ok(encode_compressed_frame(&body, threshold))
+    let framed = encode_compressed_frame(&body, threshold);
+    if framed.len() > MAX_OUTBOUND_PACKET_LEN {
+        return Err(EncodeError::PacketTooLarge);
+    }
+    Ok(framed)
 }
 
 pub fn write_command_suggestions(

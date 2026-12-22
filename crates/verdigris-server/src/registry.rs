@@ -290,7 +290,7 @@ fn entity_spawn_of(
         yaw_byte: slot.tracked.base_yaw_byte(),
         pitch_byte: slot.tracked.base_pitch_byte(),
         meta_payload,
-        mainhand: slot.mainhand,
+        mainhand: slot.mainhand.clone(),
     }
 }
 
@@ -1575,8 +1575,10 @@ mod tests {
         reg.activate(2);
         reg.tick(256);
 
-        let item = ItemStack::Item { count: 1, item: 55 };
-        let (entity_id, senders) = reg.update_mainhand(2, item).expect("changement détecté");
+        let item = ItemStack::new(55, 1);
+        let (entity_id, senders) = reg
+            .update_mainhand(2, item.clone())
+            .expect("changement détecté");
         assert_eq!(entity_id, 11);
         assert_eq!(senders.len(), 1);
         assert!(

@@ -292,13 +292,7 @@ mod tests {
         let mut column = ChunkColumn::empty(4);
         column.sections[0].states[block_index(0, 0, 0)] = chest;
         let mut entity = BlockEntity::empty(1);
-        entity.set_slot(
-            0,
-            ItemStack::Item {
-                count: 64,
-                item: stone,
-            },
-        );
+        entity.set_slot(0, ItemStack::new(stone, 64));
         column.insert_block_entity(0, -64, 0, entity);
         column
     }
@@ -320,16 +314,7 @@ mod tests {
         let chest = block_states_of_name("minecraft:chest").unwrap().start as u16;
         let stone = verdigris_protocol::item_id_of_name("minecraft:stone").unwrap();
         world.set_state(0, -60, 0, chest);
-        world.set_block_entity_slot(
-            0,
-            -60,
-            0,
-            0,
-            ItemStack::Item {
-                count: 64,
-                item: stone,
-            },
-        );
+        world.set_block_entity_slot(0, -60, 0, 0, ItemStack::new(stone, 64));
         assert_eq!(crate::flush_dirty(&world, &store), 1);
         assert_eq!(world.dirty_len(), 0);
 
@@ -338,22 +323,10 @@ mod tests {
         assert_eq!(restarted.state_at(0, -60, 0), chest);
         assert_eq!(
             restarted.block_entity_slots(0, -60, 0).unwrap()[0],
-            ItemStack::Item {
-                count: 64,
-                item: stone
-            }
+            ItemStack::new(stone, 64)
         );
 
-        restarted.set_block_entity_slot(
-            0,
-            -60,
-            0,
-            1,
-            ItemStack::Item {
-                count: 1,
-                item: stone,
-            },
-        );
+        restarted.set_block_entity_slot(0, -60, 0, 1, ItemStack::new(stone, 1));
         assert_eq!(crate::flush_dirty(&restarted, &reopened), 1);
 
         let store = ChunkStore::new(temp_base("container-bad"));

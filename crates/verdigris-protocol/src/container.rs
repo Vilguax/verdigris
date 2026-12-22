@@ -1,7 +1,6 @@
 use crate::error::ProtocolError;
 use crate::play::{
-    ItemStack, ensure_consumed, take_bool, take_i16, take_u8, take_var_int,
-    write_item_stack_no_components,
+    ItemStack, ensure_consumed, take_bool, take_i16, take_u8, take_var_int, write_item_stack,
 };
 use crate::primitives::read_i32;
 use crate::text::{Component, write_nbt};
@@ -59,9 +58,13 @@ pub enum HashedStack {
 }
 
 impl HashedStack {
-    pub fn matches(&self, stack: ItemStack) -> bool {
+    pub fn matches(&self, stack: &ItemStack) -> bool {
         let normalized = match stack {
-            ItemStack::Item { count, item } if count > 0 => Some((item, count)),
+            ItemStack::Item {
+                count,
+                item,
+                components,
+            } if *count > 0 => Some((item, count, components)),
             _ => None,
         };
         match self {
@@ -76,7 +79,7 @@ impl HashedStack {
                     return false;
                 }
                 match normalized {
-                    Some((i, c)) => *item == i && *count == c,
+                    Some((i, c, components)) => item == i && count == c && components.is_empty(),
                     None => false,
                 }
             }
@@ -193,23 +196,23 @@ pub fn container_set_content_payload(
     write_var_int(window_id, &mut payload);
     write_var_int(state_id, &mut payload);
     write_var_int(items.len() as i32, &mut payload);
-    for &item in items {
-        write_item_stack_no_components(item, &mut payload);
+    for item in items {
+        write_item_stack(item, &mut payload);
     }
-    write_item_stack_no_components(carried, &mut payload);
+    write_item_stack(&carried, &mut payload);
     payload
 }
 
 pub fn set_cursor_item_payload(stack: ItemStack) -> Vec<u8> {
     let mut payload = Vec::new();
-    write_item_stack_no_components(stack, &mut payload);
+    write_item_stack(&stack, &mut payload);
     payload
 }
 
 pub fn set_player_inventory_payload(slot: i32, stack: ItemStack) -> Vec<u8> {
     let mut payload = Vec::new();
     write_var_int(slot, &mut payload);
-    write_item_stack_no_components(stack, &mut payload);
+    write_item_stack(&stack, &mut payload);
     payload
 }
 
@@ -377,20 +380,20 @@ mod tests {
 
     #[test]
     fn matches_empty_against_stacks() {
-        assert!(HashedStack::Empty.matches(ItemStack::Empty));
-        assert!(HashedStack::Empty.matches(ItemStack::Item { count: 0, item: 1 }));
-        assert!(HashedStack::Empty.matches(ItemStack::Item { count: -3, item: 1 }));
-        assert!(!HashedStack::Empty.matches(ItemStack::Item { count: 1, item: 1 }));
+        assert!(HashedStack::Empty.matches(&ItemStack::Empty));
+        assert!(HashedStack::Empty.matches(&ItemStack::new(1, 0)));
+        assert!(HashedStack::Empty.matches(&ItemStack::new(1, -3)));
+        assert!(!HashedStack::Empty.matches(&ItemStack::new(1, 1)));
     }
 
     #[test]
     fn matches_item_rules() {
         let stack = hashed_item(1, 1);
-        assert!(stack.matches(ItemStack::Item { count: 1, item: 1 }));
-        assert!(!stack.matches(ItemStack::Item { count: 2, item: 1 }));
-        assert!(!stack.matches(ItemStack::Item { count: 1, item: 2 }));
-        assert!(!stack.matches(ItemStack::Empty));
-        assert!(!stack.matches(ItemStack::Item { count: 0, item: 1 }));
+        assert!(stack.matches(&ItemStack::new(1, 1)));
+        assert!(!stack.matches(&ItemStack::new(1, 2)));
+        assert!(!stack.matches(&ItemStack::new(2, 1)));
+        assert!(!stack.matches(&ItemStack::Empty));
+        assert!(!stack.matches(&ItemStack::new(1, 0)));
 
         let with_components = HashedStack::Item {
             item: 1,
@@ -398,7 +401,7 @@ mod tests {
             added: vec![(3, 0x1234)],
             removed: Vec::new(),
         };
-        assert!(!with_components.matches(ItemStack::Item { count: 1, item: 1 }));
+        assert!(!with_components.matches(&ItemStack::new(1, 1)));
     }
 
     #[test]
@@ -410,7 +413,7 @@ mod tests {
     fn encode_set_cursor_item_byte_exact() {
         assert_eq!(set_cursor_item_payload(ItemStack::Empty), vec![0x00]);
         assert_eq!(
-            set_cursor_item_payload(ItemStack::Item { count: 1, item: 1 }),
+            set_cursor_item_payload(ItemStack::new(1, 1)),
             vec![0x01, 0x01, 0x00, 0x00]
         );
     }
@@ -418,15 +421,15 @@ mod tests {
     #[test]
     fn encode_set_player_inventory_byte_exact() {
         assert_eq!(
-            set_player_inventory_payload(9, ItemStack::Item { count: 64, item: 1 }),
+            set_player_inventory_payload(9, ItemStack::new(1, 64)),
             vec![0x09, 0x40, 0x01, 0x00, 0x00]
         );
     }
 
     #[test]
     fn encode_container_set_content_byte_exact() {
-        let items = [ItemStack::Empty, ItemStack::Item { count: 1, item: 1 }];
-        let carried = ItemStack::Item { count: 5, item: 3 };
+        let items = [ItemStack::Empty, ItemStack::new(1, 1)];
+        let carried = ItemStack::new(3, 5);
         let payload = container_set_content_payload(1, 2, &items, carried);
         let mut expected = vec![0x01, 0x02, 0x02];
         expected.extend_from_slice(&[0x00, 0x01, 0x01, 0x00, 0x00, 0x05, 0x03, 0x00, 0x00]);

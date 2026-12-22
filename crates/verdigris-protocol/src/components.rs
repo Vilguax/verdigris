@@ -1,0 +1,421 @@
+use std::sync::{Arc, LazyLock};
+
+use crate::blocks;
+use crate::component_shape::{check_component, component_type_id};
+use crate::error::ProtocolError;
+use crate::play::take_var_int;
+use crate::varint::{read_var_int, write_var_int};
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Patch {
+    added: Vec<(i32, Box<[u8]>)>,
+    removed: Vec<i32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemComponents(Option<Arc<Patch>>);
+
+pub struct ComponentIds {
+    pub max_stack_size: i32,
+    pub max_damage: i32,
+    pub damage: i32,
+    pub unbreakable: i32,
+}
+
+pub fn component_ids() -> &'static ComponentIds {
+    static IDS: LazyLock<ComponentIds> = LazyLock::new(|| {
+        let id = |name: &str| {
+            component_type_id(name).unwrap_or_else(|| panic!("type de composant {name} absent"))
+        };
+        ComponentIds {
+            max_stack_size: id("minecraft:max_stack_size"),
+            max_damage: id("minecraft:max_damage"),
+            damage: id("minecraft:damage"),
+            unbreakable: id("minecraft:unbreakable"),
+        }
+    });
+    &IDS
+}
+
+fn checked_value(ty: i32, value: &[u8]) -> Result<(), ProtocolError> {
+    let mut rest = value;
+    check_component(ty, &mut rest)?;
+    if rest.is_empty() {
+        Ok(())
+    } else {
+        Err(ProtocolError::TrailingBytes)
+    }
+}
+
+fn take_count(cursor: &mut &[u8]) -> Result<usize, ProtocolError> {
+    usize::try_from(take_var_int(cursor)?).map_err(|_| ProtocolError::PrefixedArrayLengthNegative)
+}
+
+impl Patch {
+    fn insert(&mut self, ty: i32, value: Box<[u8]>) {
+        self.clear(ty);
+        let index = self.added.partition_point(|(other, _)| *other < ty);
+        self.added.insert(index, (ty, value));
+    }
+
+    fn exclude(&mut self, ty: i32) {
+        self.clear(ty);
+        let index = self.removed.partition_point(|other| *other < ty);
+        self.removed.insert(index, ty);
+    }
+
+    fn clear(&mut self, ty: i32) {
+        self.added.retain(|(other, _)| *other != ty);
+        self.removed.retain(|other| *other != ty);
+    }
+}
+
+impl ItemComponents {
+    pub const EMPTY: Self = Self(None);
+
+    fn from_patch(patch: Patch) -> Self {
+        if patch.added.is_empty() && patch.removed.is_empty() {
+            Self::EMPTY
+        } else {
+            Self(Some(Arc::new(patch)))
+        }
+    }
+
+    fn edited(&self, edit: impl FnOnce(&mut Patch)) -> Self {
+        let mut patch = self
+            .0
+            .as_deref()
+            .map_or_else(Patch::default, |patch| Patch {
+                added: patch.added.clone(),
+                removed: patch.removed.clone(),
+            });
+        edit(&mut patch);
+        Self::from_patch(patch)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub fn added(&self) -> impl Iterator<Item = (i32, &[u8])> {
+        self.0
+            .iter()
+            .flat_map(|patch| patch.added.iter().map(|(ty, value)| (*ty, &**value)))
+    }
+
+    pub fn removed(&self) -> &[i32] {
+        self.0.as_deref().map_or(&[], |patch| &patch.removed)
+    }
+
+    pub fn get(&self, ty: i32) -> Option<&[u8]> {
+        let added = &self.0.as_deref()?.added;
+        let index = added.binary_search_by_key(&ty, |(other, _)| *other).ok()?;
+        Some(&added[index].1)
+    }
+
+    pub fn is_removed(&self, ty: i32) -> bool {
+        self.removed().binary_search(&ty).is_ok()
+    }
+
+    pub fn with(&self, ty: i32, value: Vec<u8>) -> Result<Self, ProtocolError> {
+        checked_value(ty, &value)?;
+        Ok(self.edited(|patch| patch.insert(ty, value.into_boxed_slice())))
+    }
+
+    pub fn excluding(&self, ty: i32) -> Result<Self, ProtocolError> {
+        if component_known(ty) {
+            Ok(self.edited(|patch| patch.exclude(ty)))
+        } else {
+            Err(ProtocolError::UnknownComponentType(ty))
+        }
+    }
+
+    pub fn restored(&self, ty: i32) -> Self {
+        self.edited(|patch| patch.clear(ty))
+    }
+
+    fn number(&self, ty: i32, default: i32) -> i32 {
+        if self.is_removed(ty) {
+            return 0;
+        }
+        self.get(ty)
+            .and_then(|value| read_var_int(value).ok().flatten())
+            .map_or(default, |(value, _)| value)
+    }
+
+    pub fn damage(&self) -> i32 {
+        self.number(component_ids().damage, 0)
+    }
+
+    pub fn max_damage(&self, item: i32) -> i32 {
+        self.number(component_ids().max_damage, blocks::max_damage(item))
+    }
+
+    pub fn is_damageable(&self, item: i32) -> bool {
+        let ids = component_ids();
+        let tracks_damage = blocks::max_damage(item) > 0 && !self.is_removed(ids.damage)
+            || self.get(ids.damage).is_some();
+        tracks_damage && self.max_damage(item) > 0 && self.get(ids.unbreakable).is_none()
+    }
+
+    pub fn with_damage(&self, damage: i32) -> Self {
+        let ty = component_ids().damage;
+        if damage <= 0 {
+            return self.restored(ty);
+        }
+        let mut value = Vec::with_capacity(5);
+        write_var_int(damage, &mut value);
+        self.edited(|patch| patch.insert(ty, value.into_boxed_slice()))
+    }
+
+    pub fn max_stack_size(&self, item: i32) -> i32 {
+        self.number(
+            component_ids().max_stack_size,
+            blocks::max_stack_size(item).into(),
+        )
+        .max(1)
+    }
+
+    fn write_counts(&self, out: &mut Vec<u8>) {
+        let added = self.0.as_deref().map_or(0, |patch| patch.added.len());
+        write_var_int(added as i32, out);
+        write_var_int(self.removed().len() as i32, out);
+    }
+
+    pub fn write(&self, out: &mut Vec<u8>) {
+        self.write_counts(out);
+        for (ty, value) in self.added() {
+            write_var_int(ty, out);
+            out.extend_from_slice(value);
+        }
+        for &ty in self.removed() {
+            write_var_int(ty, out);
+        }
+    }
+
+    pub fn write_delimited(&self, out: &mut Vec<u8>) {
+        self.write_counts(out);
+        for (ty, value) in self.added() {
+            write_var_int(ty, out);
+            write_var_int(value.len() as i32, out);
+            out.extend_from_slice(value);
+        }
+        for &ty in self.removed() {
+            write_var_int(ty, out);
+        }
+    }
+
+    pub fn read(cursor: &mut &[u8]) -> Result<Self, ProtocolError> {
+        Self::read_with(cursor, |ty, cursor| {
+            let start = *cursor;
+            check_component(ty, cursor)?;
+            Ok(&start[..start.len() - cursor.len()])
+        })
+    }
+
+    pub fn read_delimited(cursor: &mut &[u8]) -> Result<Self, ProtocolError> {
+        Self::read_with(cursor, |ty, cursor| {
+            let len = take_count(cursor)?;
+            let (value, rest) = cursor
+                .split_at_checked(len)
+                .ok_or(ProtocolError::UnexpectedEof)?;
+            *cursor = rest;
+            checked_value(ty, value)?;
+            Ok(value)
+        })
+    }
+
+    fn read_with<'a>(
+        cursor: &mut &'a [u8],
+        take_value: impl Fn(i32, &mut &'a [u8]) -> Result<&'a [u8], ProtocolError>,
+    ) -> Result<Self, ProtocolError> {
+        let added = take_count(cursor)?;
+        let removed = take_count(cursor)?;
+        let mut patch = Patch::default();
+        for _ in 0..added {
+            let ty = take_var_int(cursor)?;
+            let value = take_value(ty, cursor)?;
+            patch.insert(ty, value.into());
+        }
+        for _ in 0..removed {
+            let ty = take_var_int(cursor)?;
+            if !component_known(ty) {
+                return Err(ProtocolError::UnknownComponentType(ty));
+            }
+            patch.exclude(ty);
+        }
+        Ok(Self::from_patch(patch))
+    }
+}
+
+fn component_known(ty: i32) -> bool {
+    crate::component_shape::component_name(ty).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blocks::item_id_of_name;
+    use crate::play::{ItemStack, write_item_stack};
+
+    const CORPUS: &str = include_str!("../tests/data/components-26.3.txt");
+    const TYPE_COUNT: i32 = 122;
+
+    fn accepted_values() -> Vec<(i32, Vec<u8>)> {
+        CORPUS
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split(' ').collect();
+                let consumed: usize = fields[2].parse().unwrap();
+                let bytes: Vec<u8> = (0..consumed)
+                    .map(|index| {
+                        u8::from_str_radix(&fields[3][2 * index..2 * index + 2], 16).unwrap()
+                    })
+                    .collect();
+                (fields[1] == "y").then(|| (fields[0].parse().unwrap(), bytes))
+            })
+            .collect()
+    }
+
+    fn one_of_each() -> ItemComponents {
+        let mut patch = ItemComponents::EMPTY;
+        for (ty, value) in accepted_values() {
+            patch = patch.with(ty, value).unwrap();
+        }
+        assert_eq!(patch.added().count(), TYPE_COUNT as usize);
+        patch
+    }
+
+    fn written(components: &ItemComponents, delimited: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        if delimited {
+            components.write_delimited(&mut out);
+        } else {
+            components.write(&mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn every_type_round_trips_on_both_wires() {
+        for (ty, value) in accepted_values() {
+            let components = ItemComponents::EMPTY.with(ty, value.clone()).unwrap();
+            for delimited in [false, true] {
+                let mut bytes = written(&components, delimited);
+                bytes.push(0x5A);
+                let mut cursor = bytes.as_slice();
+                let read = if delimited {
+                    ItemComponents::read_delimited(&mut cursor)
+                } else {
+                    ItemComponents::read(&mut cursor)
+                };
+                assert_eq!(read, Ok(components.clone()), "type {ty}: {value:02x?}");
+                assert_eq!(cursor, [0x5A]);
+                assert_eq!(components.get(ty), Some(value.as_slice()));
+            }
+        }
+    }
+
+    #[test]
+    fn all_types_travel_together_byte_for_byte() {
+        let components = one_of_each();
+        for delimited in [false, true] {
+            let bytes = written(&components, delimited);
+            let mut cursor = bytes.as_slice();
+            let read = if delimited {
+                ItemComponents::read_delimited(&mut cursor)
+            } else {
+                ItemComponents::read(&mut cursor)
+            }
+            .unwrap();
+            assert!(cursor.is_empty());
+            assert_eq!(read, components);
+            assert_eq!(written(&read, delimited), bytes);
+        }
+    }
+
+    #[test]
+    fn every_truncation_is_refused_without_panicking() {
+        let bytes = written(&one_of_each(), true);
+        for len in 0..bytes.len() {
+            assert!(ItemComponents::read_delimited(&mut &bytes[..len]).is_err());
+        }
+        let bytes = written(&one_of_each(), false);
+        for len in 0..bytes.len() {
+            assert!(ItemComponents::read(&mut &bytes[..len]).is_err());
+        }
+    }
+
+    #[test]
+    fn removed_types_are_kept_and_win_over_added_ones() {
+        let mut bytes = vec![2, 2, 3, 1, 5, 6, 3, 8, 0, 0, 10, 3];
+        let components = ItemComponents::read_delimited(&mut bytes.as_slice()).unwrap();
+        assert_eq!(components.removed(), [3, 10]);
+        assert_eq!(
+            components.added().collect::<Vec<_>>(),
+            [(6, &[8, 0, 0][..])]
+        );
+        assert_eq!(written(&components, true), [1, 2, 6, 3, 8, 0, 0, 3, 10]);
+        bytes[2] = 122;
+        assert_eq!(
+            ItemComponents::read_delimited(&mut bytes.as_slice()),
+            Err(ProtocolError::UnknownComponentType(122))
+        );
+    }
+
+    #[test]
+    fn equality_ignores_the_order_of_arrival() {
+        let one = ItemComponents::read_delimited(&mut &[2, 0, 3, 1, 5, 19, 1, 7][..]).unwrap();
+        let two = ItemComponents::read_delimited(&mut &[2, 0, 19, 1, 7, 3, 1, 5][..]).unwrap();
+        assert_eq!(one, two);
+        assert_ne!(one, one.with_damage(6));
+        assert_ne!(one, ItemComponents::EMPTY);
+        assert_eq!(
+            ItemComponents::read_delimited(&mut &[0, 0][..]).unwrap(),
+            ItemComponents::EMPTY
+        );
+    }
+
+    #[test]
+    fn damage_follows_the_item_and_its_patch() {
+        let pickaxe = item_id_of_name("minecraft:iron_pickaxe").unwrap();
+        let stick = item_id_of_name("minecraft:stick").unwrap();
+        let ids = component_ids();
+        let plain = ItemComponents::EMPTY;
+        assert_eq!(plain.damage(), 0);
+        assert_eq!(plain.max_damage(pickaxe), 250);
+        assert!(plain.is_damageable(pickaxe));
+        assert!(!plain.is_damageable(stick));
+        let worn = plain.with_damage(300);
+        assert_eq!(worn.damage(), 300);
+        assert_eq!(worn.get(ids.damage), Some(&[0xAC, 0x02][..]));
+        assert_eq!(worn.with_damage(0), plain);
+        let unbreakable = plain.with(ids.unbreakable, Vec::new()).unwrap();
+        assert!(!unbreakable.is_damageable(pickaxe));
+        assert!(!plain.excluding(ids.damage).unwrap().is_damageable(pickaxe));
+        let short = plain.with(ids.max_damage, vec![7]).unwrap();
+        assert_eq!(short.max_damage(pickaxe), 7);
+        assert!(!short.is_damageable(stick));
+        assert!(short.with_damage(1).is_damageable(stick));
+    }
+
+    #[test]
+    fn stack_size_follows_the_patch() {
+        let stone = item_id_of_name("minecraft:stone").unwrap();
+        let ids = component_ids();
+        let plain = ItemComponents::EMPTY;
+        assert_eq!(plain.max_stack_size(stone), 64);
+        let small = plain.with(ids.max_stack_size, vec![5]).unwrap();
+        assert_eq!(small.max_stack_size(stone), 5);
+        let without = plain.excluding(ids.max_stack_size).unwrap();
+        assert_eq!(without.max_stack_size(stone), 1);
+    }
+
+    #[test]
+    fn stacks_carry_their_patch_on_the_wire() {
+        let components = ItemComponents::EMPTY.with_damage(12);
+        let mut out = Vec::new();
+        write_item_stack(&ItemStack::with_components(55, 1, components), &mut out);
+        assert_eq!(out, [1, 55, 1, 0, 3, 12]);
+    }
+}
