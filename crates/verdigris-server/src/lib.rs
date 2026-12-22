@@ -12,9 +12,11 @@ mod current;
 mod dates;
 mod death;
 mod decoration;
+mod dice;
 mod difficulty;
 mod digging;
 mod eating;
+mod enchants;
 mod english;
 mod experience;
 mod fall;
@@ -59,6 +61,7 @@ mod tick_clock;
 mod time;
 mod transport;
 mod vitals;
+mod wear;
 mod weather;
 
 use std::collections::HashSet;
@@ -70,7 +73,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub use access::{AccessLists, BANNED_IPS_FILE, BANNED_PLAYERS_FILE, USERCACHE_FILE};
 use admin::CoreRequest;
 pub use chest_loot::{ChestLoot, chest_loot};
+pub use dice::{Dice, Luck};
 pub use difficulty::{Difficulty, DifficultyState};
+pub use enchants::{Enchant, Enchants};
 pub use generator::{
     DEFAULT_SEED, GENERATOR_ENV, GENERATOR_FLAT, GENERATOR_NOISE, GenMetrics, GeneratorKind,
     GeneratorSetup, NoiseGenerator, SEED_ENV, parse_generator_kind, parse_seed,
@@ -100,6 +105,7 @@ pub use storage::{
 use tick_clock::TickClock;
 use transport::ClientStream as TcpStream;
 pub use vitals::{Attacker, DamageSource};
+pub use wear::{Worn, wear};
 
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};

@@ -809,6 +809,18 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   tick suivant), et un STOP après ABORT peut encore casser. Il renvoie aussi le bloc sur un START en
   aventure ou en spectateur, et rien sur un STOP de bedrock.
 
+## Usure et enchantements (`wear.rs`, `enchants.rs`, `dice.rs`)
+
+- `wear(case, points, dé)` est le seul endroit qui use un objet : arme, armure, bouclier ou outil.
+  L'appelant donne les points (`damage_per_block` pour un bloc cassé, `item_damage_per_attack` pour un
+  coup) et n'appelle pas en créatif. `Broken` : la case est vidée, il reste à envoyer l'`entity_event`.
+- Solidité tire un flottant par point, aucun sans l'enchantement : `n / (n + 1)` d'épargner le point,
+  `2n / (5n + 5)` pour les objets du tag `enchantable/armor`.
+- `Enchants::of(pile).level(Enchant::Efficiency)` lit un niveau sans passer par le combat. Un enchantement
+  absent de `NAMES` est ignoré, une valeur illisible donne une pile sans enchantement.
+- `Dice` sépare les règles de leur hasard : `Luck` sur la graine de la session, une suite écrite d'avance
+  dans les tests.
+
 ## Vie, faim et dégâts
 
 - `vitals.rs` est le modèle pur (aucune entrée-sortie) : jauges, filtre et recharge
