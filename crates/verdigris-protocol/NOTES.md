@@ -180,3 +180,24 @@
   `0a 08 0009 "translate" 000f "container.chest" 00`, conforme au vecteur de
   référence. Les cinq encodeurs n'écrivent jamais l'identifiant de paquet : ils
   rendent uniquement la charge utile, comme `container_set_slot_payload`.
+
+## Survie (`survival.rs`, `damage.rs`, `food.rs`)
+
+- `login` et `respawn` écrivent le même bloc, `SpawnInfo`. Le mode de jeu
+  précédent y vaut 0 quand il est absent et n + 1 pour le mode n ; l'ancien -1
+  était lu par le client comme « mode -2 ».
+- Dans `damage_event` et `sound`, les ids d'entité et de son sont décalés de 1
+  par les encodeurs : l'appelant passe l'id du registre, 0 est réservé à
+  « aucun ». Les coordonnées d'un son sont multipliées par 8 puis tronquées vers
+  zéro.
+- `damage.rs` lit les 51 types de dégâts de `gameplay.json`. L'id est le rang
+  alphabétique, vérifié par test contre l'ordre de `network.json`, celui que le
+  client reçoit en configuration. Les étiquettes imbriquées (`#...`) sont résolues
+  au chargement.
+- `food.rs` lit les 44 aliments de `gameplay.json`. Les quatre seaux de poisson
+  ont une valeur nutritive mais pas de composant `consumable` : ils ne se mangent
+  pas. La saturation est déjà la quantité ajoutée, gardée en `f32` sans arrondi.
+  Les effets des aliments sont portés tels quels et ne sont pas encore appliqués.
+- `player_combat_kill` : les champs du composant NBT ne sortent pas dans le même
+  ordre que chez vanilla. Le test compare la taille (248 octets) et le contenu,
+  pas l'ordre des clés, que le client ignore.

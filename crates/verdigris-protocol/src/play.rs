@@ -7,6 +7,7 @@ use crate::primitives::{
     read_f32, read_f64, read_i64, read_string, read_u16, write_f32, write_f64, write_i32,
     write_i64, write_string,
 };
+use crate::survival::SpawnInfo;
 use crate::varint::{read_var_int, write_var_int, write_var_long};
 
 pub const MAX_CLIENT_LOCALE_LEN: usize = 16;
@@ -15,7 +16,7 @@ pub const SECTION_COUNT: usize = 24;
 pub const EMPTY_CHUNK_DATA_LEN: usize = SECTION_COUNT * 8;
 pub const MAX_CHUNK_DATA_LEN: usize = 2 * 1024 * 1024;
 pub const DEFAULT_SEA_LEVEL: i32 = 63;
-pub const PREVIOUS_GAME_TYPE_NONE: i32 = -1;
+pub const PREVIOUS_GAME_TYPE_NONE: i32 = 0;
 pub const GAME_EVENT_WAIT_FOR_CHUNKS: u8 = 13;
 
 pub const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
@@ -185,19 +186,6 @@ pub fn level_chunk_with_light_payload(x: i32, z: i32) -> Result<Vec<u8>, PlayErr
     Ok(payload)
 }
 
-fn write_common_player_spawn_info(game_type: i32, dimension_type_id: i32, out: &mut Vec<u8>) {
-    write_var_int(dimension_type_id, out);
-    write_string(OVERWORLD, out);
-    write_i64(0, out);
-    write_var_int(game_type, out);
-    write_var_int(PREVIOUS_GAME_TYPE_NONE, out);
-    write_bool(false, out);
-    write_bool(false, out);
-    write_bool(false, out);
-    write_var_int(0, out);
-    write_var_int(DEFAULT_SEA_LEVEL, out);
-}
-
 pub fn login_play_payload(
     player_id: i32,
     chunk_radius: i32,
@@ -205,7 +193,7 @@ pub fn login_play_payload(
     game_type: i32,
     max_players: i32,
 ) -> Result<Vec<u8>, PlayError> {
-    let dimension_type_id = overworld_dimension_type_id()?;
+    let spawn_info = SpawnInfo::overworld(game_type)?;
 
     let mut payload = Vec::new();
     write_i32(player_id, &mut payload);
@@ -221,7 +209,7 @@ pub fn login_play_payload(
     write_bool(true, &mut payload);
     write_bool(false, &mut payload);
 
-    write_common_player_spawn_info(game_type, dimension_type_id, &mut payload);
+    spawn_info.write(&mut payload);
 
     write_bool(false, &mut payload);
     write_bool(false, &mut payload);
@@ -2106,7 +2094,7 @@ mod tests {
         cursor = &cursor[c..];
 
         let (previous_game_type, c) = read_var_int(cursor).unwrap().unwrap();
-        assert_eq!(previous_game_type, -1);
+        assert_eq!(previous_game_type, 0);
         cursor = &cursor[c..];
 
         assert_eq!(cursor[0], 0x00);
