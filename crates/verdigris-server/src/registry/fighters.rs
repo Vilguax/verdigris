@@ -9,6 +9,7 @@ use super::{
     ControlMsg, Outbound, OutboundSender, PlayerRegistry, Slot, is_spectator, observer_senders,
 };
 use crate::assault::Assault;
+use crate::feud::Foe;
 use crate::player::{CROUCHING_HEIGHT, HALF_WIDTH, STANDING_HEIGHT};
 use crate::smash::Wave;
 use crate::vitals::DamageSource;
@@ -82,6 +83,22 @@ impl PlayerRegistry {
             .iter()
             .find(|(_, slot)| slot.ready && slot.entity_id == entity_id)
             .map(|(&uuid, slot)| Target::of(uuid, slot))
+    }
+
+    pub(crate) fn foe(&self, entity_id: i32) -> Option<Foe> {
+        let slots = self.slots.lock().unwrap();
+        slots
+            .iter()
+            .find(|(_, slot)| slot.entity_id == entity_id)
+            .map(|(&uuid, slot)| Foe {
+                uuid,
+                name: slot.name.clone(),
+            })
+    }
+
+    pub(crate) fn mainhand_of(&self, uuid: u128) -> Option<ItemStack> {
+        let slots = self.slots.lock().unwrap();
+        slots.get(&uuid).map(|slot| slot.mainhand.clone())
     }
 
     pub(crate) fn targets(&self) -> Vec<Target> {

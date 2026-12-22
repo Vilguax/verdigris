@@ -895,6 +895,17 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   mouvement connu de chaque joueur, pour la vitesse relative de la charge.
 - Hypothèse : une charge coûte à l'attaquant le même épuisement qu'un estoc.
 
+### Suivi de combat (`feud.rs`)
+
+- `Feud` garde les blessures d'un joueur, son combat en cours et le dernier joueur qui l'a frappé.
+  `survival::show_blow` les note, `death::die` en tire l'`Epitaph`, donc la clé et le tueur.
+- Le calme (100 ticks, 300 en combat) n'est vérifié que tous les 20 ticks, comme vanilla : une fin de
+  combat tombe entre 301 et 320 ticks après le dernier coup. Le crédit de mort tient 100 ticks.
+- Une chute mortelle est racontée depuis la plus longue chute du suivi, et par la blessure d'avant.
+- L'arme n'est montrée que si elle porte un nom. `Component::from_nbt` relit ce nom et n'en garde que
+  ce qu'un client sait lire : le message part à tout le monde, un nom falsifié les déconnecterait.
+- Écart : l'infobulle de l'arme ne montre que son nom, ses enchantements, son usure et son éclat.
+
 ## Vie, faim et dégâts
 
 - `vitals.rs` est le modèle pur (aucune entrée-sortie) : jauges, filtre et recharge

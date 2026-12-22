@@ -2,20 +2,21 @@ use std::sync::Arc;
 
 use tracing::{debug, info};
 
-use verdigris_protocol::damage::{FALL, GENERIC_KILL, damage_type};
+use verdigris_protocol::damage::GENERIC_KILL;
 use verdigris_protocol::survival::{
     DeathLocation, ENTITY_EVENT_DEATH, ENTITY_EVENT_POOF, OVERWORLD, entity_event_payload,
     packet_ids, player_combat_kill_payload,
 };
 use verdigris_protocol::{
-    Arg, BlockPos, Component, GameMode, ItemStack, container_set_slot_payload, player_display_name,
-    remove_entities_payload, set_cursor_item_payload, system_chat_payload,
+    Arg, BlockPos, Component, GameMode, ItemStack, container_set_slot_payload,
+    named_item_component, player_display_name, remove_entities_payload, set_cursor_item_payload,
+    system_chat_payload,
 };
 
 use crate::container_menu::MenuFrame;
 use crate::craft_menu::RESULT_SLOT;
 use crate::experience;
-use crate::fall::FallPlace;
+use crate::feud::{Epitaph, Foe};
 use crate::player::PlayerState;
 use crate::registry::{PlayerHandle, PlayerRegistry};
 use crate::survival::{self, send, send_and_show, send_to_all};
@@ -91,16 +92,32 @@ pub(crate) fn block_of((x, y, z): (f64, f64, f64)) -> BlockPos {
     }
 }
 
-fn death_key(source: &DamageSource, accident: Option<FallPlace>) -> String {
-    match (accident, damage_type(source.kind)) {
-        (Some(place), _) if source.kind == FALL => place.death_message_key().to_owned(),
-        (_, Some(kind)) => kind.death_message_key(),
-        (_, None) => "death.attack.generic".to_owned(),
+fn death_message(epitaph: &Epitaph, victim: &Foe, weapon: Option<Component>) -> Component {
+    let named = |foe: &Foe| Arg::Comp(Box::new(player_display_name(&foe.name, foe.uuid)));
+    let weapon = weapon.filter(|_| epitaph.shows_weapon);
+    let key = match weapon {
+        Some(_) => format!("{}.item", epitaph.key),
+        None => epitaph.key.clone(),
+    };
+    let mut message = Component::translate(key).with(named(victim));
+    if let Some(killer) = &epitaph.killer {
+        message = message.with(named(killer));
+    }
+    match weapon {
+        Some(weapon) => message.with(Arg::Comp(Box::new(weapon))),
+        None => message,
     }
 }
 
-fn death_message(key: String, name: &str, uuid: u128) -> Component {
-    Component::translate(key).with(Arg::Comp(Box::new(player_display_name(name, uuid))))
+fn weapon_of(registry: &PlayerRegistry, killer: Option<&Foe>) -> Option<Component> {
+    match registry.mainhand_of(killer?.uuid)? {
+        ItemStack::Empty => None,
+        ItemStack::Item {
+            count,
+            item,
+            components,
+        } => named_item_component(item, count, &components),
+    }
 }
 
 fn dig_grave(player: &mut PlayerState) {
@@ -129,8 +146,13 @@ pub(crate) async fn die(
     losses: &Losses,
 ) -> bool {
     let entity_id = session.entity_id;
-    let key = death_key(source, session.player.survival.fall.accident());
-    let message = death_message(key, &session.player.name, session.uuid);
+    let epitaph = session.player.fighter.feud.epitaph();
+    let victim = Foe {
+        uuid: session.uuid,
+        name: session.player.name.clone(),
+    };
+    let weapon = weapon_of(&session.registry, epitaph.killer.as_ref());
+    let message = death_message(&epitaph, &victim, weapon);
     info!(player = %session.player.name, degats = source.kind, "mort du joueur");
     let screen = player_combat_kill_payload(entity_id, &message);
     let id = packet_ids::clientbound::PLAYER_COMBAT_KILL;
@@ -145,8 +167,15 @@ pub(crate) async fn die(
     sync_equipment(session);
     let collapse = entity_event_payload(entity_id, ENTITY_EVENT_DEATH);
     let id = packet_ids::clientbound::ENTITY_EVENT;
-    send_and_show(stream, framing, session, id, &collapse).await
-        || survival::publish_data(stream, framing, session).await
+    if send_and_show(stream, framing, session, id, &collapse).await {
+        return true;
+    }
+    if let Some(duration) = session.player.fighter.feud.close()
+        && survival::send_combat_end(stream, framing, duration).await
+    {
+        return true;
+    }
+    survival::publish_data(stream, framing, session).await
         || survival::send_gauges(stream, framing, session).await
 }
 
@@ -301,12 +330,14 @@ mod tests {
 
     use super::*;
     use crate::condition::Condition;
+    use crate::fall::FallPlace;
+    use crate::feud::{Feud, Wound};
     use crate::player::ItemSlot;
     use crate::survival::Survival;
     use crate::{CREATIVE_DROP_THRESHOLD, PlayerView, TickThrottler, container_menu, respawn};
     use tokio::net::{TcpListener, TcpStream as Socket};
     use tokio::sync::mpsc::unbounded_channel;
-    use verdigris_protocol::damage::OUT_OF_WORLD;
+    use verdigris_protocol::damage::{FALL, OUT_OF_WORLD};
     use verdigris_protocol::survival::CLIENT_COMMAND_PERFORM_RESPAWN;
     use verdigris_protocol::{Content, World, default_state_of_name, item_id_of_name};
 
@@ -472,10 +503,20 @@ mod tests {
         assert!(player.menu.results.is_empty(), "aucune trame en retard");
     }
 
+    fn told(kind: i32, fall: Option<(f64, FallPlace)>) -> Component {
+        let mut feud = Feud::default();
+        let foe = None;
+        feud.record(Wound { kind, foe, fall });
+        let alice = Foe {
+            uuid: 7,
+            name: "Alice".to_owned(),
+        };
+        death_message(&feud.epitaph(), &alice, None)
+    }
+
     #[test]
     fn message_avec_le_nom_cliquable() {
-        let source = DamageSource::environment(OUT_OF_WORLD);
-        let message = death_message(death_key(&source, None), "Alice", 7);
+        let message = told(OUT_OF_WORLD, None);
         let Content::Translatable { key, args } = message.content else {
             panic!("message traduisible attendu");
         };
@@ -485,7 +526,13 @@ mod tests {
 
     #[test]
     fn longue_chute_nomme_le_lieu() {
-        let key = |kind, place| death_key(&DamageSource::environment(kind), place);
+        let key = |kind, place: Option<FallPlace>| {
+            let message = told(kind, place.map(|place| (9.0, place)));
+            let Content::Translatable { key, .. } = message.content else {
+                panic!("message traduisible attendu");
+            };
+            key
+        };
         assert_eq!(key(FALL, None), "death.attack.fall");
         assert_eq!(
             key(FALL, Some(FallPlace::Ladder)),

@@ -26,6 +26,7 @@ mod enchants;
 mod english;
 mod experience;
 mod fall;
+mod feud;
 mod fighter;
 mod furnaces;
 mod generator;

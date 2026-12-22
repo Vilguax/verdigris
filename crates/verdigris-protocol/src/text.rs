@@ -1,4 +1,10 @@
+use crate::blocks::item_name_of_id;
 use crate::clientbound::write_nbt_network_string;
+use crate::combat_tables::combat_traits;
+use crate::component_nbt::component_to_nbt;
+use crate::component_shape::{component_name, component_type_id};
+use crate::components::ItemComponents;
+use crate::nbtfile::{Compound, Tag, decode_network_nbt, encode_network_nbt};
 use crate::primitives::write_i32;
 
 pub use crate::play::packet_ids::clientbound::SYSTEM_CHAT;
@@ -10,6 +16,35 @@ const TAG_STRING: u8 = 0x08;
 const TAG_LIST: u8 = 0x09;
 const TAG_COMPOUND: u8 = 0x0A;
 const TAG_INT_ARRAY: u8 = 0x0B;
+
+const MAX_TEXT_DEPTH: usize = 16;
+const CUSTOM_NAME: &str = "minecraft:custom_name";
+const ENCHANTMENTS: &str = "minecraft:enchantments";
+const SHOWN: [&str; 5] = [
+    "minecraft:damage",
+    "minecraft:enchantment_glint_override",
+    ENCHANTMENTS,
+    "minecraft:max_damage",
+    "minecraft:unbreakable",
+];
+const COLORS: [&str; 16] = [
+    "black",
+    "dark_blue",
+    "dark_green",
+    "dark_aqua",
+    "dark_red",
+    "dark_purple",
+    "gold",
+    "gray",
+    "dark_gray",
+    "blue",
+    "green",
+    "aqua",
+    "red",
+    "light_purple",
+    "yellow",
+    "white",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
@@ -41,6 +76,7 @@ pub enum HoverEvent {
     ShowItem {
         id: String,
         count: Option<i32>,
+        components: Compound,
     },
 }
 
@@ -101,6 +137,16 @@ impl Component {
     pub fn color(mut self, color: impl Into<String>) -> Self {
         self.style.color = Some(color.into());
         self
+    }
+
+    pub fn from_nbt(tag: &Tag) -> Option<Self> {
+        read_component(tag, MAX_TEXT_DEPTH)
+    }
+
+    fn to_nbt(&self) -> Option<Tag> {
+        let mut bytes = Vec::new();
+        write_nbt(&mut bytes, self);
+        decode_network_nbt(&mut bytes.as_slice()).ok()
     }
 
     pub fn with(mut self, arg: Arg) -> Self {
@@ -198,11 +244,113 @@ pub fn item_component(name: &str, count: i32) -> Component {
             hover: Some(HoverEvent::ShowItem {
                 id: name.to_owned(),
                 count: if count == 1 { None } else { Some(count) },
+                components: Compound::new(),
             }),
             ..Style::default()
         },
         extra: Vec::new(),
     }
+}
+
+pub fn named_item_component(
+    item: i32,
+    count: i32,
+    components: &ItemComponents,
+) -> Option<Component> {
+    let value = |name: &str| components.get(component_type_id(name)?);
+    let name = component_to_nbt(component_type_id(CUSTOM_NAME)?, value(CUSTOM_NAME)?)?;
+    let name = Component::from_nbt(&name)?;
+    let mut shown = Compound::new();
+    for (ty, bytes) in components.added() {
+        let kept = component_name(ty).filter(|name| SHOWN.contains(name));
+        if let Some((name, tag)) = kept.zip(component_to_nbt(ty, bytes)) {
+            shown.set(name, tag);
+        }
+    }
+    shown.set(CUSTOM_NAME, name.to_nbt()?);
+    let rarity = combat_traits(item, components).rarity;
+    let enchanted = value(ENCHANTMENTS).is_some_and(|levels| levels.first() != Some(&0));
+    let rarity = if enchanted {
+        rarity.enchanted()
+    } else {
+        rarity
+    };
+    let label = Component {
+        content: Content::Text(String::new()),
+        style: Style {
+            italic: Some(true),
+            ..Style::default()
+        },
+        extra: vec![name],
+    };
+    let mut brackets = Component::translate("chat.square_brackets")
+        .color(rarity.color())
+        .with(Arg::Comp(Box::new(label)));
+    brackets.style.hover = Some(HoverEvent::ShowItem {
+        id: item_name_of_id(item)?.to_owned(),
+        count: (count != 1).then_some(count),
+        components: shown,
+    });
+    Some(brackets)
+}
+
+fn is_color(name: &str) -> bool {
+    let digits = name.strip_prefix('#');
+    COLORS.contains(&name)
+        || digits.is_some_and(|digits| {
+            digits.len() == 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit())
+        })
+}
+
+fn read_all(tags: &[Tag], depth: usize) -> Option<Vec<Component>> {
+    tags.iter().map(|tag| read_component(tag, depth)).collect()
+}
+
+fn read_component(tag: &Tag, depth: usize) -> Option<Component> {
+    let depth = depth.checked_sub(1)?;
+    if let Some(text) = tag.as_text() {
+        return Some(Component::text(text));
+    }
+    if let Some(parts) = tag.as_list() {
+        let mut parts = read_all(parts, depth)?.into_iter();
+        let mut first = parts.next()?;
+        first.extra.extend(parts);
+        return Some(first);
+    }
+    let fields = tag.as_compound()?;
+    if let Some(inner) = fields.get("") {
+        return read_component(inner, depth);
+    }
+    let text = |name: &str| fields.get(name).and_then(Tag::as_text);
+    let list = |name: &str| {
+        let tags = fields.get(name).map_or(Some(&[][..]), Tag::as_list)?;
+        read_all(tags, depth)
+    };
+    let flag = |name: &str| fields.get(name).and_then(Tag::as_i32).map(|set| set != 0);
+    let content = match (text("text"), text("translate")) {
+        (Some(value), _) => Content::Text(value),
+        (None, Some(key)) => Content::Translatable {
+            key,
+            args: list("with")?
+                .into_iter()
+                .map(|arg| Arg::Comp(Box::new(arg)))
+                .collect(),
+        },
+        (None, None) => return None,
+    };
+    Some(Component {
+        content,
+        style: Style {
+            color: text("color").filter(|name| is_color(name)),
+            bold: flag("bold"),
+            italic: flag("italic"),
+            underlined: flag("underlined"),
+            strikethrough: flag("strikethrough"),
+            obfuscated: flag("obfuscated"),
+            ..Style::default()
+        },
+        extra: list("extra")?,
+    })
 }
 
 fn write_component_payload(buf: &mut Vec<u8>, component: &Component) {
@@ -283,16 +431,33 @@ fn write_hover_event(buf: &mut Vec<u8>, hover: &HoverEvent) {
             write_entry_header(buf, root_tag_type(name), "name");
             write_component_payload(buf, name);
         }
-        HoverEvent::ShowItem { id, count } => {
+        HoverEvent::ShowItem {
+            id,
+            count,
+            components,
+        } => {
             write_string_entry(buf, "action", "show_item");
             write_string_entry(buf, "id", id);
             if let Some(count) = count {
                 write_entry_header(buf, TAG_INT, "count");
                 write_i32(*count, buf);
             }
+            write_components(buf, components);
         }
     }
     buf.push(TAG_END);
+}
+
+fn write_components(buf: &mut Vec<u8>, components: &Compound) {
+    if components.is_empty() {
+        return;
+    }
+    let mut encoded = Vec::new();
+    let tag = Tag::Compound(components.clone());
+    if encode_network_nbt(&tag, MAX_TEXT_DEPTH, &mut encoded).is_ok() {
+        write_entry_header(buf, TAG_COMPOUND, "components");
+        buf.extend_from_slice(&encoded[1..]);
+    }
 }
 
 fn write_uuid_int_array(buf: &mut Vec<u8>, uuid: u128) {
@@ -389,6 +554,9 @@ fn write_bool_flag(buf: &mut Vec<u8>, name: &str, flag: Option<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::item_id_of_name;
+    use crate::component_nbt::components_from_nbt;
+    use crate::nbtfile::TagList;
 
     fn nbt(component: &Component) -> Vec<u8> {
         let mut buf = Vec::new();
@@ -659,7 +827,7 @@ mod tests {
             other => panic!("contenu inattendu {other:?}"),
         }
         match component.style.hover.as_ref().unwrap() {
-            HoverEvent::ShowItem { id, count } => {
+            HoverEvent::ShowItem { id, count, .. } => {
                 assert_eq!(id, "minecraft:diamond");
                 assert_eq!(*count, Some(5));
             }
@@ -709,5 +877,87 @@ mod tests {
                 0x00, 0x03, 0x00, 0x00, 0x00, 0x04,
             ]
         );
+    }
+
+    const NAMED_SWORD: &str = "\
+        090004776974680a000000010900056578747261080000000100044c616d650800047465787400000100\
+        066974616c69630100080005636f6c6f720004617175610a000b686f7665725f6576656e740a000a636f\
+        6d706f6e656e74730a00166d696e6563726166743a656e6368616e746d656e74730300136d696e656372\
+        6166743a73686172706e65737300000003000300106d696e6563726166743a64616d6167650000000208\
+        00156d696e6563726166743a637573746f6d5f6e616d6500044c616d6500080006616374696f6e000973\
+        686f775f6974656d080002696400176d696e6563726166743a6469616d6f6e645f73776f726400080009\
+        7472616e736c6174650014636861742e7371756172655f627261636b65747300";
+
+    fn unhex(text: &str) -> Vec<u8> {
+        let digits = text.as_bytes().chunks(2);
+        digits
+            .map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    }
+
+    fn ordered(tag: &Tag) -> String {
+        let Some(fields) = tag.as_compound() else {
+            return match tag.as_list() {
+                Some(items) => format!("{:?}", items.iter().map(ordered).collect::<Vec<_>>()),
+                None => format!("{tag:?}"),
+            };
+        };
+        let mut fields: Vec<String> = fields
+            .iter()
+            .map(|(name, value)| format!("{:?} {}", name.to_text(), ordered(value)))
+            .collect();
+        fields.sort();
+        format!("{fields:?}")
+    }
+
+    fn sword(name: &Tag) -> ItemComponents {
+        let mut stored = Compound::new();
+        stored.set(CUSTOM_NAME, name.clone());
+        let mut levels = Compound::new();
+        levels.set("minecraft:sharpness", Tag::Int(3));
+        stored.set(ENCHANTMENTS, Tag::Compound(levels));
+        stored.set("minecraft:damage", Tag::Int(2));
+        stored.set("minecraft:repair_cost", Tag::Int(2));
+        let (components, rest) = components_from_nbt(&stored);
+        assert!(rest.is_empty());
+        components
+    }
+
+    #[test]
+    fn objet_nomme_comme_le_serveur_officiel() {
+        let id = item_id_of_name("minecraft:diamond_sword").unwrap();
+        let shown = named_item_component(id, 1, &sword(&Tag::text("Lame"))).unwrap();
+        let mut wanted = unhex(NAMED_SWORD);
+        wanted.insert(0, TAG_COMPOUND);
+        let wanted = decode_network_nbt(&mut wanted.as_slice()).unwrap();
+        assert_eq!(ordered(&shown.to_nbt().unwrap()), ordered(&wanted));
+        assert_eq!(named_item_component(id, 1, &ItemComponents::EMPTY), None);
+    }
+
+    #[test]
+    fn nom_relu_sans_ce_qu_un_client_ne_saurait_lire() {
+        let read = |fields: &[(&str, Tag)]| {
+            let mut compound = Compound::new();
+            for (name, value) in fields {
+                compound.set(name, value.clone());
+            }
+            Component::from_nbt(&Tag::Compound(compound))
+        };
+        let text = ("text", Tag::text("Lame"));
+        let red = read(&[text.clone(), ("color", Tag::text("red"))]).unwrap();
+        assert_eq!(red.style.color.as_deref(), Some("red"));
+        for forged in ["rouge", "#12345", "#12345\u{e9}", ""] {
+            let plain = read(&[text.clone(), ("color", Tag::text(forged))]).unwrap();
+            assert_eq!(plain, Component::text("Lame"), "{forged}");
+        }
+        assert_eq!(read(&[("score", Tag::Int(1))]), None);
+        assert_eq!(read(&[text, ("extra", Tag::Int(1))]), None);
+        let mut deep = Tag::text("fond");
+        for _ in 0..MAX_TEXT_DEPTH {
+            deep = Tag::List(TagList::new(vec![deep]).unwrap());
+        }
+        assert_eq!(Component::from_nbt(&deep), None);
+        let id = item_id_of_name("minecraft:diamond_sword").unwrap();
+        assert_eq!(named_item_component(id, 1, &sword(&deep)), None);
     }
 }

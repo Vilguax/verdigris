@@ -225,9 +225,9 @@ pub use status::{
 };
 pub use text::{
     Arg, ClickEvent, Component, Content, HoverEvent, SYSTEM_CHAT, Style, item_component,
-    item_name_translation_key, player_display_name, root_tag_type, system_chat_payload,
-    time_already_at_marker_message, time_set_absolute_message, time_set_marker_message,
-    weather_set_message, write_nbt,
+    item_name_translation_key, named_item_component, player_display_name, root_tag_type,
+    system_chat_payload, time_already_at_marker_message, time_set_absolute_message,
+    time_set_marker_message, weather_set_message, write_nbt,
 };
 pub use tracking::{
     EntitySnapshot, FORCE_SYNC_TICKS, MAX_TELEPORT_DELAY, POSITION_EPSILON_SQ, TrackedState,

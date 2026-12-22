@@ -1,8 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use verdigris_protocol::combat::{hurt_animation_payload, packet_ids::clientbound as combat_ids};
-use verdigris_protocol::damage::{DamageEffects, THORNS, damage_type};
+use verdigris_protocol::combat::{
+    hurt_animation_payload, packet_ids::clientbound as combat_ids, player_combat_end_payload,
+};
+use verdigris_protocol::damage::{DamageEffects, TAG_IS_FALL, THORNS, damage_type, has_damage_tag};
 use verdigris_protocol::survival::{
     DeathLocation, ENTITY_EVENT_DROWN_PARTICLES, LIVING_FLAG_USING_ITEM, SOUND_SOURCE_PLAYERS,
     SoundAt, damage_event_payload, entity_event_payload, packet_ids, set_health_payload,
@@ -22,6 +24,7 @@ use crate::dice::Luck;
 use crate::eating::{self, Hand, Meal};
 use crate::experience;
 use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
+use crate::feud::Wound;
 use crate::fighter::mark_worn;
 use crate::guard::{Clang, Gear, Report, Shield, Threat};
 use crate::registry::{OutboundSender, PublicVitals};
@@ -461,6 +464,11 @@ pub(crate) async fn tick(
         &around,
         session.player.flying,
     );
+    if let Some(duration) = session.player.fighter.feud.tick()
+        && send_combat_end(stream, framing, duration).await
+    {
+        return true;
+    }
     let env = Env {
         y: stance.feet[1],
         submerged: around.water == Immersion::Submerged,
@@ -520,6 +528,15 @@ pub(crate) async fn tick(
         }
     }
     publish(stream, framing, session).await
+}
+
+pub(crate) async fn send_combat_end(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    duration: i32,
+) -> bool {
+    let payload = player_combat_end_payload(duration);
+    send(stream, framing, combat_ids::PLAYER_COMBAT_END, &payload).await
 }
 
 fn settle(fall: &mut Fall, around: &Surroundings, flying: bool) {
@@ -768,6 +785,11 @@ async fn show_blow(
     blow: Blow,
     after: &Aftermath,
 ) -> bool {
+    if remember(session, source, blow)
+        && send(stream, framing, combat_ids::PLAYER_COMBAT_ENTER, &[]).await
+    {
+        return true;
+    }
     if blow.full {
         let closed = match &after.clang {
             Some(clang) => ring(stream, framing, session, clang, 1.0).await,
@@ -781,6 +803,24 @@ async fn show_blow(
         play_sound_to_others(session, hurt_noise(effects, blow.died));
     }
     blow.died && death::die(stream, framing, session, source, &after.losses).await
+}
+
+fn remember(session: &mut Session<'_>, source: &DamageSource, blow: Blow) -> bool {
+    let author = source.cause.filter(|attacker| attacker.is_player);
+    let foe = author.and_then(|attacker| session.registry.foe(attacker.entity_id));
+    let player = &mut session.player;
+    let feud = &mut player.fighter.feud;
+    if let Some(foe) = &foe {
+        feud.blame(foe.clone());
+    }
+    let fallen = has_damage_tag(source.kind, TAG_IS_FALL);
+    let fall = player.survival.fall.accident().filter(|_| fallen);
+    let wound = Wound {
+        kind: source.kind,
+        foe,
+        fall,
+    };
+    blow.wounded && feud.record(wound)
 }
 
 async fn show_wound(

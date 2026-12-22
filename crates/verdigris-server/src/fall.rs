@@ -130,7 +130,7 @@ fn is_stalagmite_tip(state: i32) -> bool {
 pub struct Fall {
     distance: f64,
     climbed: Option<FallPlace>,
-    long: Option<FallPlace>,
+    long: Option<(f64, FallPlace)>,
 }
 
 impl Fall {
@@ -175,12 +175,12 @@ impl Fall {
     }
 
     pub fn land(&mut self, distance: f64) {
-        self.long =
-            (distance > LONG_FALL).then(|| self.climbed.take().unwrap_or(FallPlace::Generic));
+        let place = self.climbed.unwrap_or(FallPlace::Generic);
+        self.long = (distance > LONG_FALL).then_some((distance, place));
         self.climbed = None;
     }
 
-    pub fn accident(&self) -> Option<FallPlace> {
+    pub fn accident(&self) -> Option<(f64, FallPlace)> {
         self.long
     }
 }
@@ -260,16 +260,16 @@ mod tests {
         fall.land(5.0);
         assert_eq!(fall.accident(), None);
         fall.land(5.1);
-        assert_eq!(fall.accident(), Some(FallPlace::Generic));
+        assert_eq!(fall.accident(), Some((5.1, FallPlace::Generic)));
         fall.hold(FallPlace::Ladder);
         fall.land(40.0);
-        assert_eq!(fall.accident(), Some(FallPlace::Ladder));
+        assert_eq!(fall.accident(), Some((40.0, FallPlace::Ladder)));
         fall.land(40.0);
-        assert_eq!(fall.accident(), Some(FallPlace::Generic));
+        assert_eq!(fall.accident(), Some((40.0, FallPlace::Generic)));
         fall.hold(FallPlace::Vines);
         fall.rest();
         fall.land(40.0);
-        assert_eq!(fall.accident(), Some(FallPlace::Generic));
+        assert_eq!(fall.accident(), Some((40.0, FallPlace::Generic)));
         fall.land(1.0);
         assert_eq!(fall.accident(), None);
     }

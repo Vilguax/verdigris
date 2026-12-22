@@ -93,6 +93,7 @@ impl Rules {
 pub struct Blow {
     pub full: bool,
     pub died: bool,
+    pub wounded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -314,7 +315,8 @@ impl Vitals {
             amount
         };
         self.last_hurt = amount;
-        if self.lose_health(guard.soften(source, applied)) {
+        let wounded = self.lose_health(guard.soften(source, applied));
+        if wounded {
             self.exhaust(kind.exhaustion, rules);
         }
         if !guarded {
@@ -323,6 +325,7 @@ impl Vitals {
         Some(Blow {
             full: !guarded,
             died: self.is_dead(),
+            wounded,
         })
     }
 
@@ -731,7 +734,8 @@ pub(crate) mod tests {
                 source: DamageSource::environment(OUT_OF_WORLD),
                 blow: Blow {
                     full: true,
-                    died: false
+                    died: false,
+                    wounded: true
                 }
             }]
         );
@@ -749,7 +753,8 @@ pub(crate) mod tests {
                 blow,
                 Some(Blow {
                     full: true,
-                    died: true
+                    died: true,
+                    wounded: true
                 })
             );
             assert_eq!(vitals.health(), 0.0);
@@ -767,7 +772,8 @@ pub(crate) mod tests {
             hurt(&mut vitals, FALL, 7.0, survival()),
             Some(Blow {
                 full: false,
-                died: false
+                died: false,
+                wounded: true
             })
         );
         assert_eq!(vitals.health(), 13.0);
@@ -787,7 +793,8 @@ pub(crate) mod tests {
             hurt(&mut vitals, GENERIC_KILL, f32::MAX, survival()),
             Some(Blow {
                 full: false,
-                died: true
+                died: true,
+                wounded: true
             })
         );
     }
@@ -1050,6 +1057,7 @@ pub(crate) mod tests {
             blow: Blow {
                 full: true,
                 died: false,
+                wounded: true,
             },
         };
         assert_eq!(

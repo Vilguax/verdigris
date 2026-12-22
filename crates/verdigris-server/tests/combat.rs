@@ -373,6 +373,26 @@ fn of(frames: &[Frame], id: i32) -> Vec<&Frame> {
     frames.iter().filter(|frame| frame.id == id).collect()
 }
 
+fn renamed(stack: ItemStack, name: &str) -> ItemStack {
+    let ItemStack::Item {
+        count,
+        item,
+        components,
+    } = stack
+    else {
+        panic!("un objet est attendu");
+    };
+    let mut value = vec![0x08];
+    write_u16(name.len() as u16, &mut value);
+    value.extend(name.as_bytes());
+    let ty = component_type_id("minecraft:custom_name").unwrap();
+    ItemStack::Item {
+        count,
+        item,
+        components: components.with(ty, value).unwrap(),
+    }
+}
+
 fn item(name: &str, damage: i32, levels: &[(&str, i32)]) -> ItemStack {
     let id = item_id_of_name(&format!("minecraft:{name}")).expect(name);
     let mut components = ItemComponents::EMPTY;
@@ -1212,4 +1232,68 @@ async fn charge_selon_la_vitesse() {
     ring.alice.move_to([0.5, FLOOR, 0.0]).await;
     let [own, _, _] = ring.settle().await;
     assert_eq!(blows(&own), Vec::<String>::new(), "lance baissée");
+}
+
+fn says(frame: &Frame, words: &[&str]) -> bool {
+    let text = String::from_utf8_lossy(&frame.body).into_owned();
+    words.iter().all(|word| text.contains(word))
+}
+
+#[tokio::test]
+async fn mort_par_une_arme_nommee() {
+    let addr = start(&[]).await;
+    let sword = item("netherite_sword", 0, &[("sharpness", 60)]);
+    let mut ring = Ring::new(addr, renamed(sword, "Lame"), &[]).await;
+    let [own, hurt, seen] = ring.strike().await;
+    let order: Vec<i32> = hurt.iter().map(|frame| frame.id).collect();
+    let expected = [
+        fight::PLAYER_COMBAT_ENTER,
+        life::DAMAGE_EVENT,
+        fight::HURT_ANIMATION,
+        life::PLAYER_COMBAT_KILL,
+        cb::SYSTEM_CHAT,
+        life::ENTITY_EVENT,
+        fight::PLAYER_COMBAT_END,
+        cb::SET_ENTITY_MOTION,
+    ];
+    let known = order.into_iter().filter(|id| expected.contains(id));
+    let first: Vec<i32> = known.take(expected.len()).collect();
+    assert_eq!(first, expected);
+    let words = ["death.attack.player.item", "Alice", "Bob", "Lame"];
+    assert!(says(of(&hurt, life::PLAYER_COMBAT_KILL)[0], &words));
+    for frames in [&own, &hurt, &seen] {
+        let said = of(frames, cb::SYSTEM_CHAT);
+        assert_eq!(said.len(), 1, "un seul message par joueur");
+        assert!(says(said[0], &words));
+    }
+    let alien = [fight::PLAYER_COMBAT_ENTER, fight::PLAYER_COMBAT_END];
+    let alien = |frame: &&Frame| alien.contains(&frame.id);
+    assert_eq!(own.iter().chain(&seen).filter(alien).count(), 0);
+}
+
+#[tokio::test]
+async fn mort_creditee_au_dernier_joueur() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("stick", 0, &[]), &[]).await;
+    ring.alice.hit(ring.bob.entity_id).await;
+    ring.bob.wait_for(life::DAMAGE_EVENT).await;
+    ring.alice.command("kill Bob").await;
+    let screen = ring.bob.wait_for(life::PLAYER_COMBAT_KILL).await;
+    let words = ["death.attack.genericKill.player", "Alice", "Bob"];
+    assert!(says(&screen, &words), "{screen:?}");
+}
+
+#[tokio::test]
+async fn chute_apres_un_coup() {
+    let addr = start(&[]).await;
+    let stick = renamed(item("stick", 0, &[]), "Baton");
+    let mut ring = Ring::new(addr, stick, &[]).await;
+    ring.alice.hit(ring.bob.entity_id).await;
+    ring.bob.wait_for(life::DAMAGE_EVENT).await;
+    let [x, _, z] = FRONT;
+    ring.bob.step([x, FLOOR + 40.0, z], false).await;
+    ring.bob.step([x, FLOOR, z], true).await;
+    let screen = ring.bob.wait_for(life::PLAYER_COMBAT_KILL).await;
+    let words = ["death.fell.assist.item", "Alice", "Bob", "Baton"];
+    assert!(says(&screen, &words), "{screen:?}");
 }
