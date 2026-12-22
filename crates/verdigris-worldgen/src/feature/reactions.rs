@@ -107,6 +107,7 @@ impl<R: Region> Settling<'_, R> {
         let spike = |other: u32, direction: usize| {
             block_name(other) == block_name(state) && tip_of(other) == direction
         };
+        let along = |other: u32| property(other, "vertical_direction") == Some(DIRECTIONS[tip]);
         let behind = self.beside(at, root)?;
         let rooted = spike(behind, tip) || physics_of_state(behind).sturdy_full(DIRECTIONS[tip]);
         if from == root && !rooted {
@@ -121,11 +122,11 @@ impl<R: Region> Settling<'_, R> {
             } else {
                 "tip"
             }
-        } else if !spike(ahead, tip) {
+        } else if !along(ahead) {
             "tip"
         } else if matches!(thickness(ahead), "tip" | "tip_merge") {
             "frustum"
-        } else if spike(behind, tip) {
+        } else if along(behind) {
             "middle"
         } else {
             "base"
@@ -220,4 +221,60 @@ pub(crate) fn settle<R: Region>(region: &mut R, placed: &[Pos]) -> Result<(), Fe
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::palette::default_state_id;
+    use crate::feature::region::TestRegion;
+
+    const THICKNESSES: [&str; 5] = ["tip_merge", "tip", "frustum", "middle", "base"];
+    const SPECIES: [&str; 2] = ["pointed_dripstone", "sulfur_spike"];
+    const HELD_BY_STONE: usize = 0;
+    const MEASURED: [(usize, usize, [&str; 2]); 4] = [
+        (0, UP, ["20214141412121414141", "20213131312121313131"]),
+        (0, DOWN, ["02121414141212141414", "02121313131212131313"]),
+        (1, UP, ["21214141412021414141", "21213131312021313131"]),
+        (1, DOWN, ["12121414140212141414", "12121313130212131313"]),
+    ];
+
+    fn spike(species: usize, thickness: &str, tip: usize) -> u32 {
+        let first = default_state_id(SPECIES[species]).unwrap();
+        let thick = with_property(first, "thickness", thickness).unwrap();
+        with_property(thick, "vertical_direction", DIRECTIONS[tip]).unwrap()
+    }
+
+    #[test]
+    fn spikes_of_both_species_shape_each_other() {
+        let at = (0, 64, 0);
+        for (species, tip, rows) in MEASURED {
+            for held in 0..3 {
+                let behind = match held {
+                    HELD_BY_STONE => 1,
+                    other => spike(other - 1, "base", tip),
+                };
+                let row = rows[held.min(1)];
+                let mut region = TestRegion::new((0, 0));
+                put(&mut region, at, spike(species, "tip", tip)).unwrap();
+                put(&mut region, step(at, opposite(tip)), behind).unwrap();
+                for (index, expected) in row.bytes().enumerate() {
+                    let ahead = spike(
+                        index / 10,
+                        THICKNESSES[index % 10 / 2],
+                        [UP, DOWN][index % 2],
+                    );
+                    put(&mut region, step(at, tip), ahead).unwrap();
+                    let mut settling = Settling {
+                        region: &mut region,
+                        table: reactive().unwrap(),
+                        ticking: BTreeSet::new(),
+                    };
+                    let after = settling.react(spike(species, "tip", tip), at, tip).unwrap();
+                    let wanted = spike(species, THICKNESSES[usize::from(expected - b'0')], tip);
+                    assert_eq!(after, wanted, "{species} {tip} {held} {index}");
+                }
+            }
+        }
+    }
 }

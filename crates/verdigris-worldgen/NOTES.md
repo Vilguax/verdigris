@@ -996,7 +996,9 @@ exécute une feature par son nom sans placement, ce que feront aussi les structu
 `stamp.rs` pose un gabarit : processeurs sur tous les blocs, poses, engorgement, réactions.
 `reactions.rs` porte les réactions de forme au contour puis à l'intérieur. Il ne définit que
 pointes, soufre, lichen, veines de sculk et améthyste ; tout autre bloc suit la règle de
-`tree/shape.rs`, qui laisse immobiles coraux, bambous et grandes feuilles. Une réaction qui
+`tree/shape.rs`, qui laisse immobiles coraux, varech, bambous et grandes feuilles (vanilla les
+fait réagir). Une pointe et un pic de soufre tiennent seulement sur leur propre espèce, mais
+comptent l'autre pour leur épaisseur, sauf face à face. Une réaction qui
 programme un tick n'est retenue que le temps d'un gabarit : vanilla la garde dans le chunk, ce
 qui ne compterait que si deux gabarits touchaient la même stalactite.
 `Region::note_entity` garde la table et la graine de butin d'un coffre ou d'un sable suspect et
