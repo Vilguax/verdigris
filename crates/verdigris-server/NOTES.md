@@ -1,5 +1,22 @@
 # Notes du serveur Verdigris
 
+## Configuration (`server.properties`)
+
+- `ServerConfig::load` lit le fichier, complète les clés absentes et journalise chaque
+  valeur avec sa source. Priorité : variable `VERDIGRIS_*`, fichier, défaut.
+- Écart voulu avec vanilla : le fichier est modifié ligne par ligne, donc les
+  commentaires et l'ordre survivent (vanilla 26.3 garde les clés inconnues mais trie
+  tout et perd les commentaires, observé sur le jar).
+- `white-list=true` et `gamemode=survival` quand la clé manque. Une valeur booléenne
+  illisible garde le défaut : `white-list=flase` n'ouvre pas le serveur, alors que
+  vanilla lit tout ce qui n'est pas `true` comme `false`.
+- Les fonctions `run`, `run_with_config`, `run_with_store` et `run_with_registry` ne
+  lisent pas `server.properties` : elles servent aux tests et aux bots, sans liste
+  blanche. Un test qui a besoin du créatif ou d'un niveau de permission le demande par
+  `PlayerRegistry::with_permissions(..).with_gamemode(..)`.
+- Le seuil de compression est global au processus (`compression.rs`) parce que les
+  trames diffusées sont construites une fois pour tous les joueurs.
+
 ## Commande /give
 
 - Le surplus d'un don qui ne tient pas dans les 36 cases tombe au sol devant le joueur.

@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc::UnboundedSender;
 use verdigris_protocol::{
-    BlockPos, EntityDataValue, EntitySnapshot, HumanoidArm, ItemStack, ListedPlayer, Pose,
-    TrackedState, chunk_coord, frame_entity_pass, set_entity_data_payload,
+    BlockPos, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack, ListedPlayer,
+    Pose, TrackedState, chunk_coord, frame_entity_pass, set_entity_data_payload,
 };
 
 use crate::item_entity::ItemEntities;
@@ -319,6 +319,8 @@ pub struct PlayerRegistry {
     max_players: i32,
     ops: Vec<String>,
     default_permission: u8,
+    op_level: u8,
+    default_gamemode: GameMode,
     tick_counter: AtomicU64,
     clock: Mutex<ClockState>,
 }
@@ -357,9 +359,25 @@ impl PlayerRegistry {
             max_players,
             ops,
             default_permission,
+            op_level: crate::player::OP_PERMISSION_LEVEL,
+            default_gamemode: crate::player::read_gamemode(),
             tick_counter: AtomicU64::new(0),
             clock: Mutex::new(ClockState::new()),
         }
+    }
+
+    pub fn with_gamemode(mut self, mode: GameMode) -> Self {
+        self.default_gamemode = mode;
+        self
+    }
+
+    pub fn with_op_level(mut self, level: u8) -> Self {
+        self.op_level = level;
+        self
+    }
+
+    pub fn default_gamemode(&self) -> GameMode {
+        self.default_gamemode
     }
 
     pub fn permission_for(&self, name: &str) -> u8 {
@@ -368,7 +386,7 @@ impl PlayerRegistry {
             .iter()
             .any(|entry| entry.eq_ignore_ascii_case(name))
         {
-            crate::player::OP_PERMISSION_LEVEL
+            self.op_level
         } else {
             self.default_permission
         }
@@ -1063,6 +1081,10 @@ impl PlayerRegistry {
             .collect();
         names.sort();
         names
+    }
+
+    pub fn motd(&self) -> &str {
+        &self.motd
     }
 
     pub fn max_players(&self) -> i32 {

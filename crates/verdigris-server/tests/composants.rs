@@ -10,11 +10,11 @@ use tokio::time::{Duration, timeout};
 
 use verdigris_protocol::play::packet_ids::{clientbound, serverbound};
 use verdigris_protocol::{
-    BlockPos, ItemComponents, ItemStack, MOVE_ENTITY_POS_ID, WORLD_MIN_Y, build_compressed_packet,
-    build_packet, container_set_slot_payload, decode_compressed_frame, decode_frame,
-    item_entity_data_payload, item_id_of_name, network_data, read_var_int, set_cursor_item_payload,
-    set_equipment_payload, write_f32, write_f64, write_i64, write_item_stack, write_string,
-    write_u16, write_var_int,
+    BlockPos, GameMode, ItemComponents, ItemStack, MOVE_ENTITY_POS_ID, WORLD_MIN_Y,
+    build_compressed_packet, build_packet, container_set_slot_payload, decode_compressed_frame,
+    decode_frame, item_entity_data_payload, item_id_of_name, network_data, read_var_int,
+    set_cursor_item_payload, set_equipment_payload, write_f32, write_f64, write_i64,
+    write_item_stack, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, LoadOutcome, PlayerRegistry, run_with_registry,
@@ -59,8 +59,9 @@ impl Server {
         let store = Arc::new(ChunkStore::new(&dir));
         let (stop, stopped) = oneshot::channel::<()>();
         let served = Arc::clone(&store);
+        let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
+            .with_gamemode(GameMode::Creative);
         let handle = tokio::spawn(async move {
-            let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4);
             let _ = run_with_registry(
                 listener,
                 KeepAliveConfig::default(),

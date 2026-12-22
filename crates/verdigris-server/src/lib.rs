@@ -1,3 +1,4 @@
+mod compression;
 mod container_menu;
 mod craft_menu;
 mod decoration;
@@ -15,8 +16,10 @@ mod mining;
 mod placement;
 mod player;
 mod portal;
+mod properties;
 mod raycast;
 mod registry;
+mod server_config;
 mod storage;
 mod teleport;
 mod tick_clock;
@@ -25,6 +28,7 @@ mod weather;
 
 use std::collections::HashSet;
 use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -43,6 +47,7 @@ use registry::{
     ControlMsg, EntitySpawn, GamemodeDecision, ObserverActions, Outbound, OutboundSender,
     PlayerHandle, allocate_entity_id,
 };
+pub use server_config::{PROPERTIES_FILE, Secret, ServerConfig};
 pub use storage::{
     CHUNKS_SUBDIR, ChunkStore, DEFAULT_WORLD_DIR, DiskLoader, LoadOutcome, REJECTED_SUFFIX,
     WORLD_ENV, world_dir,
@@ -59,32 +64,31 @@ use tracing_subscriber::EnvFilter;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::{
     Arg, CHAT_TYPE_CHAT_HOLDER, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
-    CHAT_TYPE_SAY_HOLDER, COMPRESSION_THRESHOLD, Chat, Component, Content, EncodeError,
-    FlatGenerator, GAME_EVENT_WAIT_FOR_CHUNKS, GameMode, HumanoidArm, Intent, ItemStack,
-    ListedPlayer, MAIN_HAND_LEFT, MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP,
-    MAX_SUGGESTIONS, MovePlayerPos, MovePlayerPosRot, MovePlayerRot, MovePlayerStatus,
-    PLAYER_ENTITY_TYPE, PROTOCOL_VERSION, SET_COMPRESSION_ID, SWING_DURATION, SWING_WHACK,
-    Serverbound, State, StatusInfo, Style, TickThrottler, World, add_entity_payload,
-    argument_error_component, block_changed_ack_payload, block_update_payload,
-    build_compressed_packet, build_packet, bundle_delimiter_payload, chunk_batch_finished_payload,
-    chunk_batch_start_payload, chunk_coord, chunks_to_forget, chunks_to_load, client_has_core,
-    command_usage, command_usages, command_visible, commands_payload, config_disconnect_payload,
-    container_set_slot_payload, decode_client_information, decode_compressed_frame, decode_frame,
-    decode_known_packs, decode_serverbound, entity_event_permission_payload,
-    forget_level_chunk_payload, game_event_payload, keep_alive_payload, known_packs_payload,
-    login_disconnect_payload, login_play_payload, login_success_payload, max_stack_size,
-    network_data, normalize_chat, offline_uuid, packet_ids, parse_gamemode, parse_time,
-    player_abilities_payload, player_chat_tail, player_info_remove_payload,
-    player_info_update_gamemode_payload, player_info_update_init_payload,
-    player_info_update_latency_payload, player_position_payload, pong_payload, random_session_id,
-    read_var_int, registry_data_payload, remove_entities_payload, server_known_pack,
-    set_chunk_cache_center_payload, set_compression_payload, set_equipment_payload,
-    set_held_slot_payload, set_time_full, set_time_overworld_only, set_time_payload, status_json,
-    status_response_payload, suggest_completions, swing_animation_payload, system_chat_payload,
-    tab_list_payload, take_item_entity_payload, time_already_at_marker_message,
-    time_set_absolute_message, time_set_marker_message, unknown_command_components,
-    update_tags_payload, validate_chat_content, validate_name, weather_set_message,
-    write_chunk_payload, write_command_suggestions, write_nbt, write_var_int,
+    CHAT_TYPE_SAY_HOLDER, Chat, Component, Content, EncodeError, FlatGenerator,
+    GAME_EVENT_WAIT_FOR_CHUNKS, GameMode, HumanoidArm, Intent, ItemStack, ListedPlayer,
+    MAIN_HAND_LEFT, MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP, MAX_SUGGESTIONS,
+    MovePlayerPos, MovePlayerPosRot, MovePlayerRot, MovePlayerStatus, PLAYER_ENTITY_TYPE,
+    PROTOCOL_VERSION, SET_COMPRESSION_ID, SWING_DURATION, SWING_WHACK, Serverbound, State,
+    StatusInfo, Style, TickThrottler, World, add_entity_payload, argument_error_component,
+    block_changed_ack_payload, block_update_payload, build_compressed_packet, build_packet,
+    bundle_delimiter_payload, chunk_batch_finished_payload, chunk_batch_start_payload, chunk_coord,
+    chunks_to_forget, chunks_to_load, client_has_core, command_usage, command_usages,
+    command_visible, commands_payload, config_disconnect_payload, container_set_slot_payload,
+    decode_client_information, decode_compressed_frame, decode_frame, decode_known_packs,
+    decode_serverbound, entity_event_permission_payload, forget_level_chunk_payload,
+    game_event_payload, keep_alive_payload, known_packs_payload, login_disconnect_payload,
+    login_play_payload, login_success_payload, max_stack_size, network_data, normalize_chat,
+    offline_uuid, packet_ids, parse_gamemode, parse_time, player_abilities_payload,
+    player_chat_tail, player_info_remove_payload, player_info_update_gamemode_payload,
+    player_info_update_init_payload, player_info_update_latency_payload, player_position_payload,
+    pong_payload, random_session_id, read_var_int, registry_data_payload, remove_entities_payload,
+    server_known_pack, set_chunk_cache_center_payload, set_compression_payload,
+    set_equipment_payload, set_held_slot_payload, set_time_full, set_time_overworld_only,
+    set_time_payload, status_json, status_response_payload, suggest_completions,
+    swing_animation_payload, system_chat_payload, tab_list_payload, take_item_entity_payload,
+    time_already_at_marker_message, time_set_absolute_message, time_set_marker_message,
+    unknown_command_components, update_tags_payload, validate_chat_content, validate_name,
+    weather_set_message, write_chunk_payload, write_command_suggestions, write_nbt, write_var_int,
 };
 use verdigris_protocol::{
     BlockPos, ClickType, ContainerClick, GAME_VERSION, WORLD_MAX_Y, WORLD_MIN_Y,
@@ -109,7 +113,6 @@ const LOGIN_SUCCESS_ID: i32 = 0x02;
 
 const PLAY_CHUNK_RADIUS: i32 = 8;
 const PLAY_SIMULATION_DISTANCE: i32 = 8;
-const PLAY_MAX_PLAYERS: i32 = 20;
 const PLAY_TELEPORT_ID: i32 = 1;
 const PLAY_SPAWN_XZ: f64 = 0.5;
 const PLAY_SPAWN_FALLBACK: [f64; 3] = [PLAY_SPAWN_XZ, 0.0, PLAY_SPAWN_XZ];
@@ -158,7 +161,6 @@ const CONFIG_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 const FLUSH_INTERVAL: Duration = Duration::from_secs(30);
 const LATENCY_BROADCAST_INTERVAL: Duration = Duration::from_secs(30);
 const GEN_METRICS_INTERVAL: Duration = Duration::from_secs(30);
-const PLAY_THRESHOLD: usize = COMPRESSION_THRESHOLD as usize;
 const READ_CHUNK: usize = 4096;
 const CLOSE_BUDGET: Duration = Duration::from_secs(1);
 const DRAIN_LIMIT: usize = 64 * 1024;
@@ -263,7 +265,7 @@ fn latency_ms_from(elapsed: Duration) -> i32 {
 }
 
 fn frame_arc(id: i32, payload: &[u8]) -> Option<Arc<[u8]>> {
-    match build_compressed_packet(id, payload, PLAY_THRESHOLD) {
+    match build_compressed_packet(id, payload, compression::threshold()) {
         Ok(frame) => Some(Arc::from(frame.into_boxed_slice())),
         Err(err) => {
             warn!("diffusion impossible: {err}");
@@ -577,11 +579,30 @@ fn set_state(state: &mut State, next: State) {
     info!(status = ?next, "transition d'état");
 }
 
-pub async fn serve(bind: &str) -> std::io::Result<()> {
-    let listener = TcpListener::bind(bind).await?;
-    let store = Arc::new(ChunkStore::from_env());
-    let kind = read_generator_kind().map_err(std::io::Error::other)?;
-    let seed = read_seed().map_err(std::io::Error::other)?;
+pub async fn serve(bind: Option<&str>) -> std::io::Result<()> {
+    let config = ServerConfig::load(Path::new(""))?;
+    let address = bind.map_or_else(|| config.bind_address(), str::to_owned);
+    let listener = TcpListener::bind(&address).await?;
+    info!("Verdigris, Minecraft {GAME_VERSION} (protocole {PROTOCOL_VERSION}) sur {address}");
+    run_configured(listener, PRODUCTION_KEEP_ALIVE, config, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await
+}
+
+pub async fn run_configured<F>(
+    listener: TcpListener,
+    keep_alive: KeepAliveConfig,
+    config: ServerConfig,
+    shutdown: F,
+) -> std::io::Result<()>
+where
+    F: Future<Output = ()>,
+{
+    let store = Arc::new(ChunkStore::new(config.world_dir.clone()));
+    let (kind, seed) = (config.generator, config.seed);
+    compression::configure(config.network_compression_threshold);
+    server_config::announce_whitelist(&config);
 
     let requested = LevelConfig {
         generator: kind.as_str().to_owned(),
@@ -604,16 +625,17 @@ pub async fn serve(bind: &str) -> std::io::Result<()> {
         "monde partagé prêt"
     );
 
+    let players = PlayerRegistry::new(&config.motd, config.max_players)
+        .with_gamemode(config.gamemode)
+        .with_op_level(config.op_permission_level);
     run_core(
         listener,
-        PRODUCTION_KEEP_ALIVE,
+        keep_alive,
         world,
         store,
-        Arc::new(PlayerRegistry::new(DEFAULT_MOTD, DEFAULT_MAX_PLAYERS)),
+        Arc::new(players),
         metrics,
-        async {
-            let _ = tokio::signal::ctrl_c().await;
-        },
+        shutdown,
     )
     .await
 }
@@ -762,7 +784,7 @@ where
             }
             _ = entity_ticker.tick() => {
                 run_time_tick(&players);
-                run_entity_tick(&players, PLAY_THRESHOLD);
+                run_entity_tick(&players, compression::threshold());
                 players.items.tick(&players, &world);
             }
             _ = &mut shutdown => break,
@@ -842,6 +864,7 @@ async fn serve_connection(
                 &mut framing,
                 &mut awaiting_ack,
                 &mut player,
+                &players,
                 &body,
             )
             .await
@@ -922,6 +945,7 @@ async fn dispatch(
     framing: &mut Framing,
     awaiting_ack: &mut bool,
     player: &mut Option<PlayerState>,
+    registry: &PlayerRegistry,
     body: &[u8],
 ) -> Next {
     if *awaiting_ack {
@@ -962,8 +986,9 @@ async fn dispatch(
         }
         Serverbound::StatusRequest => {
             let info = StatusInfo {
-                motd: DEFAULT_MOTD,
-                max_players: DEFAULT_MAX_PLAYERS,
+                motd: registry.motd(),
+                max_players: registry.max_players(),
+                online_players: registry.count() as i32,
                 ..StatusInfo::default()
             };
             let json = status_json(&info);
@@ -980,7 +1005,16 @@ async fn dispatch(
             Next::Terminate(String::new())
         }
         Serverbound::LoginStart { name, .. } => {
-            begin_login(stream, framing, *state, awaiting_ack, player, &name).await
+            begin_login(
+                stream,
+                framing,
+                *state,
+                awaiting_ack,
+                player,
+                registry,
+                &name,
+            )
+            .await
         }
         Serverbound::LoginAcknowledged => {
             Next::Terminate(REASON_LOGIN_UNEXPECTED_PACKET.to_owned())
@@ -1024,27 +1058,29 @@ async fn begin_login(
     state: State,
     awaiting_ack: &mut bool,
     player: &mut Option<PlayerState>,
+    registry: &PlayerRegistry,
     name: &str,
 ) -> Next {
     info!(player = name, "login start");
     if validate_name(name).is_err() {
         return Next::Terminate(REASON_LOGIN_INVALID_NAME.to_owned());
     }
-    let set_compression = set_compression_payload(COMPRESSION_THRESHOLD);
+    let threshold = compression::threshold();
+    let set_compression = set_compression_payload(compression::announced());
     if write_packet(stream, framing, state, SET_COMPRESSION_ID, &set_compression)
         .await
         .is_err()
     {
         return Next::Terminate(String::new());
     }
-    *framing = Framing::Compressed(COMPRESSION_THRESHOLD as usize);
-    info!(threshold = COMPRESSION_THRESHOLD, "compression activée");
+    *framing = Framing::Compressed(threshold);
+    info!(threshold, "compression activée");
     let uuid = offline_uuid(name);
     let session_id = random_session_id();
     let payload = login_success_payload(uuid, name, session_id);
     match write_packet(stream, framing, state, LOGIN_SUCCESS_ID, &payload).await {
         Ok(()) => {
-            *player = Some(PlayerState::connect(name));
+            *player = Some(PlayerState::with_mode(name, registry.default_gamemode()));
             *awaiting_ack = true;
             Next::Continue
         }
@@ -1395,7 +1431,7 @@ async fn enter_play(
         PLAY_CHUNK_RADIUS,
         PLAY_SIMULATION_DISTANCE,
         player.mode.game_type(),
-        PLAY_MAX_PLAYERS,
+        registry.max_players(),
     ) {
         Ok(payload) => payload,
         Err(err) => {
@@ -4299,9 +4335,9 @@ async fn drain(stream: &mut TcpStream, deadline: Instant) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Arc, Outbound, PLAY_THRESHOLD, PlayerHandle, PlayerRegistry, SuggestState, World,
-        apply_gamemode_change, broadcast_gamemode_change, broadcast_latency, build_env_filter,
-        record_suggestion, select_players, spawn_position,
+        Arc, Outbound, PlayerHandle, PlayerRegistry, SuggestState, World, apply_gamemode_change,
+        broadcast_gamemode_change, broadcast_latency, build_env_filter, record_suggestion,
+        select_players, spawn_position,
     };
     use tokio::sync::mpsc::unbounded_channel;
     use verdigris_protocol::{
@@ -4329,7 +4365,7 @@ mod tests {
 
     fn action_byte(outbound: Outbound) -> (i32, u8) {
         let frame = frame_bytes(outbound);
-        let (body, _) = decode_compressed_frame(&frame[..], PLAY_THRESHOLD)
+        let (body, _) = decode_compressed_frame(&frame[..], super::compression::threshold())
             .unwrap()
             .unwrap();
         let (id, header) = read_var_int(&body).unwrap().unwrap();

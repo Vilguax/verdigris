@@ -19,7 +19,7 @@ use crate::raycast::{cast_ray, look_direction};
 pub const GAMEMODE_ENV: &str = "VERDIGRIS_GAMEMODE";
 pub const OPS_ENV: &str = "VERDIGRIS_OPS";
 pub const DEFAULT_PERMISSION_ENV: &str = "VERDIGRIS_DEFAULT_PERMISSION";
-pub const DEFAULT_PERMISSION_LEVEL: u8 = 4;
+pub const DEFAULT_PERMISSION_LEVEL: u8 = 0;
 pub const OP_PERMISSION_LEVEL: u8 = 4;
 
 pub const EYE_HEIGHT: f64 = 1.62;
@@ -38,15 +38,15 @@ pub const HOTBAR_SLOTS: usize = 9;
 
 pub fn resolve_gamemode(value: Option<&str>) -> GameMode {
     match value {
-        None => GameMode::Creative,
+        None => GameMode::Survival,
         Some(raw) => match GameMode::parse(raw) {
             Some(mode) => mode,
             None => {
                 warn!(
                     value = raw,
-                    "VERDIGRIS_GAMEMODE inconnu, repli sur creative"
+                    "VERDIGRIS_GAMEMODE inconnu, repli sur survival"
                 );
-                GameMode::Creative
+                GameMode::Survival
             }
         },
     }
@@ -73,7 +73,7 @@ pub fn resolve_permission(name: &str, ops: Option<&str>, default: Option<&str>) 
             _ => {
                 warn!(
                     value = raw,
-                    "VERDIGRIS_DEFAULT_PERMISSION invalide, repli sur 4"
+                    "VERDIGRIS_DEFAULT_PERMISSION invalide, repli sur 0"
                 );
                 DEFAULT_PERMISSION_LEVEL
             }
@@ -429,10 +429,6 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
-    pub fn connect(name: &str) -> Self {
-        PlayerState::with_mode(name, read_gamemode())
-    }
-
     pub fn with_mode(name: &str, mode: GameMode) -> Self {
         let flying = (mode.abilities_flags() & 0x02) != 0;
         PlayerState {
@@ -944,15 +940,15 @@ mod tests {
 
     #[test]
     fn permission_default_used_without_ops() {
-        assert_eq!(resolve_permission("Any", None, None), 4);
+        assert_eq!(resolve_permission("Any", None, None), 0);
         assert_eq!(resolve_permission("Any", None, Some("2")), 2);
-        assert_eq!(resolve_permission("Any", None, Some("9")), 4);
-        assert_eq!(resolve_permission("Any", None, Some("x")), 4);
+        assert_eq!(resolve_permission("Any", None, Some("9")), 0);
+        assert_eq!(resolve_permission("Any", None, Some("x")), 0);
     }
 
     #[test]
-    fn absent_env_is_creative() {
-        assert_eq!(resolve_gamemode(None), GameMode::Creative);
+    fn absent_env_is_survival() {
+        assert_eq!(resolve_gamemode(None), GameMode::Survival);
     }
 
     #[test]
@@ -964,9 +960,9 @@ mod tests {
     }
 
     #[test]
-    fn unknown_value_falls_back_to_creative() {
-        assert_eq!(resolve_gamemode(Some("xxx")), GameMode::Creative);
-        assert_eq!(resolve_gamemode(Some("")), GameMode::Creative);
+    fn unknown_value_falls_back_to_survival() {
+        assert_eq!(resolve_gamemode(Some("xxx")), GameMode::Survival);
+        assert_eq!(resolve_gamemode(Some("")), GameMode::Survival);
     }
 
     #[test]

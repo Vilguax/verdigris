@@ -12,7 +12,7 @@ use verdigris_protocol::{
 use crate::item_physics::{Body, ITEM_SIZE, cell, step};
 use crate::registry::{Outbound, OutboundSender, PlayerRegistry, Watcher, allocate_entity_id};
 use crate::teleport::{next_rand, seed_rng};
-use crate::{PLAY_THRESHOLD, frame_arc, push_bundle, push_frame};
+use crate::{compression, frame_arc, push_bundle, push_frame};
 
 pub const ITEM_ENTITY_TYPE: i32 = 72;
 const LIFETIME: i32 = 6000;
@@ -225,7 +225,7 @@ impl ItemEntity {
         self.tracked.advance(due, &snapshot, &mut raw);
         if !raw.is_empty() {
             self.sent_pos = self.body.pos;
-            let framed = frame_entity_pass(&raw, PLAY_THRESHOLD);
+            let framed = frame_entity_pass(&raw, compression::threshold());
             self.broadcast(Some(Arc::from(framed.into_boxed_slice())));
         }
         self.needs_sync = false;
@@ -577,7 +577,9 @@ mod tests {
                 continue;
             };
             let mut rest = &bytes[..];
-            while let Some((body, used)) = decode_compressed_frame(rest, PLAY_THRESHOLD).unwrap() {
+            while let Some((body, used)) =
+                decode_compressed_frame(rest, compression::threshold()).unwrap()
+            {
                 rest = &rest[used..];
                 let (id, read) = read_var_int(&body).unwrap().unwrap();
                 found.push((id, body[read..].to_vec()));

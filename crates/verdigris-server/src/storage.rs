@@ -55,21 +55,7 @@ impl ChunkStore {
     pub fn save_chunk(&self, x: i32, z: i32, column: &ChunkColumn) -> io::Result<()> {
         let dir = self.chunks_dir();
         fs::create_dir_all(&dir)?;
-        let bytes = encode_chunk(column);
-        let nonce = TMP_NONCE.fetch_add(1, Ordering::Relaxed);
-        let tmp = dir.join(format!("{x}.{z}.bin.tmp.{}-{}", std::process::id(), nonce));
-
-        if let Err(err) = write_all_synced(&tmp, &bytes) {
-            let _ = fs::remove_file(&tmp);
-            return Err(err);
-        }
-
-        let final_path = dir.join(format!("{x}.{z}.bin"));
-        if let Err(err) = fs::rename(&tmp, &final_path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(err);
-        }
-        Ok(())
+        replace_file(&self.chunk_path(x, z), &encode_chunk(column))
     }
 
     pub fn load_chunk(&self, x: i32, z: i32) -> LoadOutcome {
@@ -99,6 +85,18 @@ impl ChunkStore {
             error!(erreur = %err, chemin = %path.display(), "renommage en .rejete impossible");
         }
     }
+}
+
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let nonce = TMP_NONCE.fetch_add(1, Ordering::Relaxed);
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".tmp.{}-{nonce}", std::process::id()));
+    let tmp = PathBuf::from(name);
+    let written = write_all_synced(&tmp, bytes).and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 fn write_all_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {

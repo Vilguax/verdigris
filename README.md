@@ -29,6 +29,8 @@ cargo run --release
 
 Le serveur écoute sur `0.0.0.0:25565`. Dans le client, ajoutez le serveur `127.0.0.1` (préférez l'IPv4 à `localhost`).
 
+L'adresse d'écoute vient de `server.properties` ; un argument la remplace : `cargo run --release -- 127.0.0.1:25580`.
+
 Les logs se règlent avec `VERDIGRIS_LOG`, en syntaxe `EnvFilter` de `tracing` :
 
 ```sh
@@ -37,9 +39,33 @@ VERDIGRIS_LOG=debug cargo run --release
 
 Le niveau par défaut est `info`. `debug` liste chaque paquet reçu et émis.
 
+## Configuration
+
+**La liste blanche est active par défaut** : sans la clé `white-list=false` dans `server.properties`, seuls les joueurs de `whitelist.json` et les opérateurs sont attendus. Sur un serveur neuf, `VERDIGRIS_OPS=MonPseudo` désigne le premier opérateur. **Le mode de jeu par défaut est la survie** (`gamemode=creative` pour le créatif).
+
+Au premier démarrage, le serveur crée `server.properties` dans le répertoire courant, au format vanilla. Aux démarrages suivants il ajoute les clés manquantes et laisse le reste intact : clés inconnues, ordre et commentaires. Une valeur illisible donne un avertissement et la valeur par défaut. Le journal de démarrage liste chaque valeur effective et sa source (environnement, fichier ou défaut) ; le mot de passe RCON y est masqué.
+
+| Clé | Défaut | Effet |
+|---|---|---|
+| `server-ip`, `server-port` | vide, `25565` | Adresse d'écoute |
+| `motd`, `max-players` | `A Minecraft Server`, `20` | Liste multijoueur et liste Tab |
+| `gamemode` | `survival` | Mode d'un nouveau joueur |
+| `level-name` | `world` | Dossier du monde |
+| `level-seed` | vide (`20261029`) | Graine ; un texte est converti comme en vanilla |
+| `level-type` | `minecraft:normal` | `minecraft:normal` (relief vanilla) ou `minecraft:flat` ; autre valeur refusée |
+| `white-list`, `enforce-whitelist` | `true`, `false` | Liste blanche |
+| `op-permission-level` | `4` | Niveau donné aux opérateurs |
+| `network-compression-threshold` | `256` | Seuil de compression ; une valeur négative la désactive de fait |
+| `enable-rcon`, `rcon.port`, `rcon.password`, `broadcast-rcon-to-ops` | `false`, `25575`, vide, `true` | Administration à distance |
+| `online-mode`, `prevent-proxy-connections`, `session-server-url`, `profile-server-url`, `verdigris-encrypt-offline`, `enforce-secure-profile` | | Lues et journalisées, sans effet pour l'instant |
+
+`online-mode=true` n'est pas encore pris en charge : le serveur le signale au démarrage et fonctionne hors ligne, sans vérifier les identités. N'ouvrez pas le serveur sur Internet dans cet état.
+
+Les variables d'environnement `VERDIGRIS_GAMEMODE`, `VERDIGRIS_WORLD`, `VERDIGRIS_SEED` et `VERDIGRIS_GENERATOR` priment sur `gamemode`, `level-name`, `level-seed` et `level-type`. `VERDIGRIS_OPS` (pseudos séparés par des virgules) et `VERDIGRIS_DEFAULT_PERMISSION` (niveau des autres joueurs, `0` par défaut) n'ont pas d'équivalent dans le fichier.
+
 ## Génération du monde
 
-Deux générateurs sont disponibles, choisis au démarrage par variables d'environnement :
+Deux générateurs sont disponibles, choisis au démarrage par `level-type` et `level-seed`, ou par variables d'environnement :
 
 - `VERDIGRIS_GENERATOR` : `noise` (défaut) pour le relief vanilla 26.3, ou `flat` pour l'ancien monde plat historique. Toute autre valeur refuse le démarrage.
 - `VERDIGRIS_SEED` : graine entière i64 (défaut `20261029`). Une valeur non entière refuse le démarrage.
@@ -56,7 +82,7 @@ Au premier démarrage d'un dossier de monde, un fichier `level.json` (`{ generat
 
 Les chunks modifiés (blocs posés ou cassés) sont sauvegardés sur disque dans un format maison versionné, puis rechargés à l'identique au redémarrage.
 
-- Répertoire du monde : variable `VERDIGRIS_WORLD` (défaut `world`). Les chunks vivent dans `VERDIGRIS_WORLD/chunks/<x>.<z>.bin`.
+- Répertoire du monde : clé `level-name` ou variable `VERDIGRIS_WORLD` (défaut `world`). Les chunks vivent dans `<monde>/chunks/<x>.<z>.bin`.
 - Au premier besoin d'un chunk, le serveur le charge depuis son fichier s'il existe, sinon il le génère.
 - Seuls les chunks effectivement modifiés sont écrits. L'écriture a lieu au plus tard toutes les 30 secondes, et systématiquement lors d'un arrêt propre (`Ctrl+C`) avant la fin du processus. Chaque passage journalise le nombre de chunks écrits.
 - Chaque écriture remplace le fichier cible de façon atomique (fichier temporaire puis renommage) et ne laisse aucun fichier temporaire après succès.
@@ -208,6 +234,8 @@ Options :
 La fenêtre de mesure démarre après la montée en charge : `measure_deadline = fin de la montée + duration`. À cette échéance l'arrêt global est déclenché ; `Ctrl+C` le déclenche aussi immédiatement, et tous les bots se terminent proprement. Un bot encore en jeu à l'arrêt est compté « en jeu » (ce n'est pas un échec).
 
 Délais par défaut (en dur) qui produisent la cause d'échec `Timeout` : connexion TCP 10 s, login 15 s, configuration 15 s, première position en jeu 20 s, silence réseau en jeu 30 s.
+
+Contre Verdigris, le serveur visé doit accepter les bots : `white-list=false` et `max-players` au moins égal au nombre de bots.
 
 Toutes les 5 secondes, un rapport intermédiaire affiche les bots en jeu, les échecs, les chunks par seconde et le débit. Le rapport final (texte et JSON) donne les bots demandés, en jeu et en échec ventilés par cause, les raisons de déconnexion lisibles, les percentiles p50/p95/p99 et le maximum (avec leur taille d'échantillon `n`) des durées jusqu'au login terminé, à l'entrée en jeu et au premier chunk, ainsi que les chunks et octets reçus.
 

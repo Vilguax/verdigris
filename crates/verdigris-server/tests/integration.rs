@@ -6,28 +6,41 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Duration, sleep, timeout};
 
 use verdigris_protocol::{
-    BlockPos, ItemStack, MAX_STRING_LEN, MAX_USERNAME_LEN, WORLD_MIN_Y, block_item_of_state,
-    decode_compressed_frame, decode_frame, default_state_of_name, encode_compressed_frame,
-    encode_frame, item_id_of_name, offline_uuid, property_of, read_f64, read_i64, read_string,
-    read_var_int, read_var_long, system_chat_payload, write_f32, write_f64, write_i64,
-    write_string, write_u16, write_var_int,
+    BlockPos, GameMode, ItemStack, MAX_STRING_LEN, MAX_USERNAME_LEN, WORLD_MIN_Y,
+    block_item_of_state, decode_compressed_frame, decode_frame, default_state_of_name,
+    encode_compressed_frame, encode_frame, item_id_of_name, offline_uuid, property_of, read_f64,
+    read_i64, read_string, read_var_int, read_var_long, system_chat_payload, write_f32, write_f64,
+    write_i64, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, LoadOutcome, PlayerRegistry, REASON_CONFIG_NOT_VANILLA,
     REASON_KEEP_ALIVE_TIMEOUT, REASON_LOGIN_INVALID_NAME, apply_gamemode_change,
     broadcast_permission_change, player_joined_message, player_left_message, run_with_registry,
-    run_with_store,
 };
 
+fn creative_registry(level: u8) -> Arc<PlayerRegistry> {
+    Arc::new(
+        PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), level)
+            .with_gamemode(GameMode::Creative),
+    )
+}
+
 async fn spawn_server() -> SocketAddr {
-    spawn_server_with_keep_alive(KeepAliveConfig::default()).await
+    spawn_server_with_registry(creative_registry(4)).await
 }
 
 async fn spawn_server_with_keep_alive(config: KeepAliveConfig) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        let _ = run_with_store(listener, config, fresh_store(), std::future::pending()).await;
+        let _ = run_with_registry(
+            listener,
+            config,
+            fresh_store(),
+            creative_registry(4),
+            std::future::pending::<()>(),
+        )
+        .await;
     });
     addr
 }
@@ -2194,7 +2207,7 @@ async fn read_gamemode_update(client: &mut TcpStream, buf: &mut Vec<u8>) {
 
 #[tokio::test]
 async fn spectator_mode_hides_and_restores_entity_over_tcp() {
-    let registry = Arc::new(PlayerRegistry::new("Verdigris", 20));
+    let registry = creative_registry(4);
     let addr = spawn_server_with_registry(Arc::clone(&registry)).await;
 
     let mut alice = TcpStream::connect(addr).await.unwrap();
@@ -2691,10 +2704,11 @@ async fn placed_block_persists_across_restart() {
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let server_store = std::sync::Arc::clone(&store);
     let handle = tokio::spawn(async move {
-        let _ = run_with_store(
+        let _ = run_with_registry(
             listener,
             KeepAliveConfig::default(),
             server_store,
+            creative_registry(4),
             async move {
                 let _ = shutdown_rx.await;
             },
@@ -2784,7 +2798,7 @@ async fn wait_for_orientation(registry: &PlayerRegistry, uuid: u128, expected: (
 
 #[tokio::test]
 async fn rotation_and_sneak_are_tracked_server_side() {
-    let registry = Arc::new(PlayerRegistry::new("Verdigris", 20));
+    let registry = creative_registry(4);
     let addr = spawn_server_with_registry(Arc::clone(&registry)).await;
     let mut client = TcpStream::connect(addr).await.unwrap();
 
@@ -3137,13 +3151,7 @@ async fn read_skipping_until_id(stream: &mut TcpStream, buf: &mut Vec<u8>, want:
 }
 
 async fn spawn_server_with_permission(level: u8) -> SocketAddr {
-    let registry = Arc::new(PlayerRegistry::with_permissions(
-        "Verdigris",
-        20,
-        Vec::new(),
-        level,
-    ));
-    spawn_server_with_registry(registry).await
+    spawn_server_with_registry(creative_registry(level)).await
 }
 
 async fn two_players_in_play() -> (SocketAddr, TcpStream, Vec<u8>, TcpStream, Vec<u8>) {
@@ -3863,12 +3871,7 @@ async fn commands_packet_precedes_entity_event_and_filters_for_level_zero() {
 
 #[tokio::test]
 async fn permission_change_reemits_commands_then_entity_event() {
-    let registry = Arc::new(PlayerRegistry::with_permissions(
-        "Verdigris",
-        20,
-        Vec::new(),
-        0,
-    ));
+    let registry = creative_registry(0);
     let registry_handle = Arc::clone(&registry);
     let addr = spawn_server_with_registry(registry).await;
 
@@ -5258,10 +5261,11 @@ async fn start_stored_server(
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server_store = Arc::clone(store);
     let handle = tokio::spawn(async move {
-        let _ = run_with_store(
+        let _ = run_with_registry(
             listener,
             KeepAliveConfig::default(),
             server_store,
+            creative_registry(4),
             async move {
                 let _ = stopped.await;
             },

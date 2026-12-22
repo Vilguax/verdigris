@@ -7,11 +7,13 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Duration, Instant, sleep, timeout};
 
 use verdigris_protocol::{
-    BlockPos, FlatGenerator, World, decode_compressed_frame, decode_frame, default_state_of_name,
-    encode_compressed_frame, encode_frame, item_id_of_name, read_i64, read_var_int, write_f64,
-    write_i64, write_string, write_u16, write_var_int,
+    BlockPos, FlatGenerator, GameMode, World, decode_compressed_frame, decode_frame,
+    default_state_of_name, encode_compressed_frame, encode_frame, item_id_of_name, read_i64,
+    read_var_int, write_f64, write_i64, write_string, write_u16, write_var_int,
 };
-use verdigris_server::{ChunkStore, KeepAliveConfig, flush_dirty, run_with_store};
+use verdigris_server::{
+    ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
+};
 
 const THRESHOLD: usize = 256;
 const START: i32 = 0;
@@ -64,10 +66,13 @@ async fn world_with(block: &str) -> TestWorld {
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(run_with_store(
+    let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
+        .with_gamemode(GameMode::Creative);
+    tokio::spawn(run_with_registry(
         listener,
         KeepAliveConfig::default(),
         store,
+        Arc::new(players),
         std::future::pending::<()>(),
     ));
     TestWorld { addr, base }
