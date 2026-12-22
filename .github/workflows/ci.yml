@@ -26,4 +26,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --exclude verdigris-worldgen
+
+  worldgen:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [features, terrain]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: worldgen
+      - if: matrix.part == 'features'
+        run: cargo test -p verdigris-worldgen --test oracle_features
+      - if: matrix.part == 'terrain'
+        run: |
+          targets=$(ls crates/verdigris-worldgen/tests | sed 's/\.rs$//' | grep -vx oracle_features | sed 's/^/--test /')
+          cargo test -p verdigris-worldgen --lib $targets
+          cargo test -p verdigris-worldgen --doc
