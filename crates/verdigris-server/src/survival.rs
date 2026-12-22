@@ -198,7 +198,9 @@ pub(crate) async fn moved(
     let Some(mut movement) = step.to_view(&session.view, session.player.survival.sprinting) else {
         return false;
     };
-    session.player.fighter.motion.walk(movement.delta);
+    let motion = &mut session.player.fighter.motion;
+    motion.walk(movement.delta);
+    session.registry.update_drift(session.uuid, motion.known());
     let stance = stance(session);
     if !(surroundings::is_reachable(step.from) && stance.is_reachable()) {
         session.player.survival.fall.stop();

@@ -6,7 +6,8 @@ use verdigris_protocol::{GameMode, UseItem, item_name_of_id};
 
 use crate::eating::Hand;
 use crate::player::PlayerState;
-use crate::survival::{self, send};
+use crate::spear;
+use crate::survival::{self, Noise, play_sound_to_others, send};
 use crate::transport::ClientStream as TcpStream;
 use crate::{Framing, Session};
 
@@ -22,7 +23,7 @@ impl Raised {
         let held = hand.held(player)?;
         let traits = combat_traits(held.item, &held.components);
         let ready = player.mode != GameMode::Spectator
-            && traits.blocking.is_some()
+            && (traits.blocking.is_some() || traits.kinetic.is_some())
             && !player.fighter.cooldowns.holds(held.item);
         ready.then_some(Raised {
             hand,
@@ -63,6 +64,11 @@ impl Cooldowns {
     }
 }
 
+fn war_cry(player: &PlayerState, hand: Hand) -> Option<String> {
+    let held = hand.held(player)?;
+    combat_traits(held.item, &held.components).kinetic?.sound
+}
+
 pub(crate) async fn start(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -80,6 +86,10 @@ pub(crate) async fn start(
     debug!(player = %session.player.name, objet = raised.item, "objet levé");
     session.player.survival.using_item = raised.hand.flags();
     session.player.survival.raised = Some(raised);
+    session.player.fighter.engagements.contacts.clear();
+    if let Some(event) = war_cry(&session.player, raised.hand) {
+        play_sound_to_others(session, Noise::of_player(&event));
+    }
     survival::publish_data(stream, framing, session).await
 }
 
@@ -90,6 +100,9 @@ pub(crate) async fn advance(
 ) -> bool {
     if let Some(raised) = session.player.survival.raised {
         if raised.is_held(&session.player) {
+            if spear::ram(stream, framing, session, raised).await {
+                return true;
+            }
             session.player.survival.raised = Some(Raised {
                 ticks: raised.ticks.saturating_add(1),
                 ..raised
@@ -150,7 +163,11 @@ mod tests {
         assert_eq!(Raised::begin(&player, Hand::Off), None);
         player.set_window_slot(45, ItemStack::Empty);
         assert!(!raised.is_held(&player));
+        player.set_window_slot(36, ItemStack::new(id("iron_spear"), 1));
+        assert!(Raised::begin(&player, Hand::Main).is_some(), "lance levée");
+        assert!(war_cry(&player, Hand::Main).is_some());
         player.mode = GameMode::Spectator;
+        assert_eq!(Raised::begin(&player, Hand::Main), None);
         player.set_window_slot(45, ItemStack::new(id("shield"), 1));
         assert!(!raised.is_held(&player));
     }

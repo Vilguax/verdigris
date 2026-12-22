@@ -136,6 +136,10 @@ impl Attribute {
             .unwrap_or(&SPECS[0])
     }
 
+    pub(crate) fn base(self) -> f64 {
+        self.spec().base
+    }
+
     fn id(self) -> i32 {
         SPECS
             .iter()

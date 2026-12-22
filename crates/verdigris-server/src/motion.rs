@@ -12,6 +12,7 @@ const JUMP: f64 = 0.42f32 as f64;
 const SPRINT_LEAP: f64 = 0.2f32 as f64;
 const SAME: f64 = 1.0e-7;
 const BRAKED: f64 = 0.6;
+const LONGEST_STEP: f64 = 100.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Medium {
@@ -43,17 +44,20 @@ impl Motion {
 
     pub(crate) fn walk(&mut self, delta: [f64; 3]) {
         self.walked = true;
-        self.known = if delta.iter().all(|value| value.is_finite()) {
+        let length: f64 = delta.iter().map(|value| value * value).sum();
+        self.known = if length <= LONGEST_STEP {
             delta
         } else {
             [0.0; 3]
         };
     }
 
-    pub(crate) fn end_client_tick(&mut self) {
-        if !std::mem::take(&mut self.walked) {
+    pub(crate) fn end_client_tick(&mut self) -> bool {
+        let stopped = !std::mem::take(&mut self.walked) && self.known != [0.0; 3];
+        if stopped {
             self.known = [0.0; 3];
         }
+        stopped
     }
 
     pub(crate) fn jump(&mut self, yaw: f32, sprinting: bool) {
@@ -162,12 +166,14 @@ mod tests {
     fn mouvement_connu_oublie_au_tick_immobile() {
         let mut motion = Motion::default();
         motion.walk([0.2, 0.0, 0.1]);
-        motion.end_client_tick();
+        assert!(!motion.end_client_tick());
         assert_eq!(motion.known(), [0.2, 0.0, 0.1]);
-        motion.end_client_tick();
+        assert!(motion.end_client_tick());
         assert_eq!(motion.known(), [0.0; 3]);
-        motion.walk([f64::NAN, 0.0, 0.0]);
-        assert_eq!(motion.known(), [0.0; 3]);
+        for forged in [[f64::NAN, 0.0, 0.0], [0.0, 10.1, 0.0], [f64::MAX; 3]] {
+            motion.walk(forged);
+            assert_eq!(motion.known(), [0.0; 3]);
+        }
     }
 
     #[test]

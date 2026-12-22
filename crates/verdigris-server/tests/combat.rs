@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -25,10 +26,14 @@ use verdigris_server::{
 const THRESHOLD: usize = 256;
 const CLIENT_TICK_END: i32 = 0x0D;
 const PLAYER_ATTACK: u8 = 34;
+const SPEAR: u8 = 37;
 const THORNS: u8 = 44;
+const STAB: u8 = 8;
+const RELEASE: u8 = 6;
 const RECHARGED: Duration = Duration::from_millis(1500);
 const DEADLINE: Duration = Duration::from_secs(30);
-const QUIET: Duration = Duration::from_millis(400);
+const QUIET_TURN: Duration = Duration::from_millis(50);
+const QUIET_TURNS: usize = 8;
 const FLOOR: f64 = -60.0;
 const SPAWN: [f64; 3] = [0.5, FLOOR, 0.5];
 const FEET: i16 = 8;
@@ -142,6 +147,7 @@ fn var_int(value: i32) -> Vec<u8> {
 struct Client {
     stream: OwnedWriteHalf,
     frames: UnboundedReceiver<Frame>,
+    early: VecDeque<Frame>,
     entity_id: i32,
 }
 
@@ -168,6 +174,7 @@ impl Client {
         let mut client = Client {
             stream: writer,
             frames: rx,
+            early: VecDeque::new(),
             entity_id: 0,
         };
         client.wait_for(0x02).await;
@@ -190,7 +197,16 @@ impl Client {
         accept.extend_from_slice(&[0; 8]);
         client.send(sb::ACCEPT_TELEPORTATION, &accept).await;
         client.send(sb::PLAYER_LOADED, &[]).await;
-        client.wait_for(fight::UPDATE_ATTRIBUTES).await;
+        let mut early = VecDeque::new();
+        loop {
+            let frame = client.next().await;
+            let own = frame.id == fight::UPDATE_ATTRIBUTES && frame.leading() == client.entity_id;
+            early.push_back(frame);
+            if own {
+                break;
+            }
+        }
+        client.early = early;
         client.move_to(at).await;
         client
     }
@@ -202,8 +218,15 @@ impl Client {
         self.stream.write_all(&frame).await.unwrap();
     }
 
+    async fn receive(&mut self) -> Option<Frame> {
+        match self.early.pop_front() {
+            Some(frame) => Some(frame),
+            None => self.frames.recv().await,
+        }
+    }
+
     async fn next(&mut self) -> Frame {
-        timeout(DEADLINE, self.frames.recv())
+        timeout(DEADLINE, self.receive())
             .await
             .expect("trame attendue")
             .expect("connexion ouverte")
@@ -225,19 +248,38 @@ impl Client {
         }
     }
 
+    async fn up_to(&mut self, label: &str) -> Vec<Frame> {
+        let deadline = Instant::now() + DEADLINE;
+        let mut frames = Vec::new();
+        loop {
+            let frame = timeout_at(deadline, self.next()).await;
+            let frame = frame.unwrap_or_else(|_| panic!("{label} attendu"));
+            let last = frame.label() == label;
+            if !frame.is_background() {
+                frames.push(frame);
+            }
+            if last {
+                return frames;
+            }
+        }
+    }
+
     async fn calm(&mut self) -> Vec<Frame> {
         let deadline = Instant::now() + DEADLINE;
         let mut frames = Vec::new();
-        let mut quiet = Instant::now() + QUIET;
+        let mut quiet = 0;
         while Instant::now() < deadline {
-            match timeout_at(quiet, self.frames.recv()).await {
-                Err(_) => return frames,
+            match timeout(QUIET_TURN, self.receive()).await {
+                Err(_) => quiet += 1,
                 Ok(None) => panic!("connexion fermée"),
                 Ok(Some(frame)) if frame.is_background() => {}
                 Ok(Some(frame)) => {
                     frames.push(frame);
-                    quiet = Instant::now() + QUIET;
+                    quiet = 0;
                 }
+            }
+            if quiet == QUIET_TURNS {
+                return frames;
             }
         }
         panic!("le calme ne revient pas : {:?}", labels(&frames));
@@ -904,7 +946,7 @@ async fn epee_arretee_par_le_bouclier() {
     ring.rest().await;
     let [own, _, _] = ring.strike().await;
     assert!(is_struck(&own, bob), "frappé dans le dos");
-    ring.bob.act(6).await;
+    ring.bob.act(RELEASE).await;
     let [_, hurt, _] = ring.settle().await;
     assert_eq!(using(&hurt, bob), Some(2), "bouclier baissé");
     ring.bob.look(180.0).await;
@@ -1012,4 +1054,162 @@ async fn masse_en_chute_et_son_onde() {
     ring.alice.move_to(SPAWN).await;
     let own = ring.alice.calm().await;
     assert_eq!(lowest(&own), None, "la chute repart de zéro");
+}
+
+impl Ring {
+    async fn stab(&mut self) -> [Vec<Frame>; 3] {
+        self.alice.act(STAB).await;
+        self.settle().await
+    }
+
+    async fn ram(&mut self, from: f64, to: f64) -> [Vec<Frame>; 3] {
+        let [x, y, _] = SPAWN;
+        self.alice.move_to([x, y, from]).await;
+        self.alice.send(CLIENT_TICK_END, &[]).await;
+        self.settle().await;
+        self.alice.move_to([x, y, to]).await;
+        let mut own = self.alice.up_to("evenement 2").await;
+        self.alice.send(CLIENT_TICK_END, &[]).await;
+        let [rest, hurt, seen] = self.settle().await;
+        own.extend(rest);
+        [own, hurt, seen]
+    }
+}
+
+const LANCED: [&str; 3] = ["son item.spear.hit", "son item.spear.attack", "balancement"];
+
+#[tokio::test]
+async fn estoc_vu_par_les_trois() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("iron_spear", 0, &[]), &[]).await;
+    let (alice, bob) = (ring.alice.entity_id, ring.bob.entity_id);
+    let [own, hurt, seen] = ring.stab().await;
+    let struck = ["coup recu", "son entity.player.hurt", "particules 14"];
+    assert_eq!(blows(&own), [&struck[..], &LANCED[..1]].concat());
+    assert_eq!(blows(&seen), [&struck[..], &LANCED].concat());
+    let felt = ["coup recu", "particules 14"];
+    assert_eq!(blows(&hurt), [&felt[..], &LANCED].concat());
+    assert_eq!(of(&hurt, life::DAMAGE_EVENT)[0].tail()[0], SPEAR);
+    assert_eq!(lowest(&hurt), Some(17.0));
+    let thrown = quantize_velocity([0.0, 0.36080000519752503, 0.4000000059604645]);
+    assert_eq!(motions(&hurt, bob), [thrown]);
+    let swing = of(&seen, cb::SWING_ANIMATION)[0];
+    assert_eq!((swing.leading(), swing.tail()), (alice, &[0, 2, 19][..]));
+    assert_eq!(of(&own, cb::CONTAINER_SET_SLOT).len(), 1, "lance usée");
+
+    ring.rest().await;
+    ring.alice.act(STAB).await;
+    ring.alice.act(STAB).await;
+    let [own, _, seen] = ring.settle().await;
+    let blows_of = |frames| of(frames, life::DAMAGE_EVENT).len();
+    assert_eq!((blows_of(&own), blows_of(&seen)), (1, 1), "trop tôt");
+}
+
+#[tokio::test]
+async fn estoc_sur_deux_cibles_puis_un_mur() {
+    let addr = start(&[([4, -59, 2], "stone")]).await;
+    let lance = item("iron_spear", 0, &[]);
+    let mut ring = Ring::new(addr, lance, &[]).await;
+    let (bob, carol) = (ring.bob.entity_id, ring.carol.entity_id);
+    ring.carol.move_to([0.5, FLOOR, 4.2]).await;
+    ring.settle().await;
+    let [own, _, _] = ring.stab().await;
+    let struck = of(&own, life::DAMAGE_EVENT);
+    let struck: Vec<i32> = struck.iter().map(|frame| frame.leading()).collect();
+    assert_eq!(struck, [bob, carol], "la plus proche d'abord");
+    let heard = blows(&own);
+    assert_eq!(heard.last().unwrap(), LANCED[0], "un seul son de touche");
+    assert_eq!(of(&own, cb::CONTAINER_SET_SLOT).len(), 1);
+
+    ring.alice.move_to([4.5, FLOOR, 0.5]).await;
+    ring.bob.move_to([4.5, FLOOR, 3.5]).await;
+    ring.rest().await;
+    let [own, hurt, _] = ring.stab().await;
+    assert_eq!(blows(&own), Vec::<String>::new(), "le mur protège");
+    assert_eq!(blows(&hurt), LANCED[1..]);
+}
+
+#[tokio::test]
+async fn estoc_sur_une_cible_intouchable() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("iron_spear", 0, &[]), &[]).await;
+    let bob = ring.bob.entity_id;
+    ring.alice.command("gamemode creative Bob").await;
+    ring.rest().await;
+    let [own, hurt, seen] = ring.stab().await;
+    assert_eq!(blows(&own), LANCED[..1]);
+    assert_eq!(blows(&hurt), LANCED);
+    assert!(motions(&hurt, bob).is_empty());
+    let lifted = quantize_velocity([0.0, 0.36080000519752503, 0.4000000059604645]);
+    assert_eq!(motions(&seen, bob)[0], lifted, "poussée malgré le refus");
+    assert_eq!(of(&own, cb::CONTAINER_SET_SLOT).len(), 1, "usée quand même");
+
+    ring.alice.command("gamemode spectator Bob").await;
+    ring.rest().await;
+    let [own, hurt, _] = ring.stab().await;
+    assert_eq!(blows(&own), Vec::<String>::new());
+    assert_eq!(blows(&hurt), LANCED[1..]);
+    ring.alice.hold(1).await;
+    ring.rest().await;
+    let [own, hurt, _] = ring.stab().await;
+    assert_eq!((blows(&own), blows(&hurt)), (Vec::new(), Vec::new()));
+}
+
+#[tokio::test]
+async fn estoc_interdit_par_la_regle() {
+    let addr = start_with(&[], false).await;
+    let mut ring = Ring::new(addr, item("iron_spear", 0, &[]), &[]).await;
+    let [own, hurt, _] = ring.stab().await;
+    assert_eq!(blows(&own), Vec::<String>::new());
+    assert_eq!(blows(&hurt), LANCED[1..]);
+}
+
+#[tokio::test]
+async fn charge_selon_la_vitesse() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("iron_spear", 0, &[]), &[]).await;
+    let (alice, bob) = (ring.alice.entity_id, ring.bob.entity_id);
+    ring.bob.send(CLIENT_TICK_END, &[]).await;
+    ring.alice.raise(0, 0.0).await;
+    let [own, hurt, _] = ring.settle().await;
+    assert_eq!(blows(&own), Vec::<String>::new());
+    assert_eq!(blows(&hurt), ["son item.spear.use"]);
+    assert_eq!(
+        (using(&own, alice), using(&hurt, alice)),
+        (Some(1), Some(1))
+    );
+
+    ring.alice.move_to([0.5, FLOOR, 0.7]).await;
+    let [own, _, _] = ring.settle().await;
+    assert_eq!(blows(&own), Vec::<String>::new(), "trop lent");
+
+    let [own, hurt, seen] = ring.ram(-0.8, -0.5).await;
+    let struck = [
+        "coup recu",
+        "son entity.player.hurt",
+        "particules 14",
+        "evenement 2",
+    ];
+    assert_eq!(blows(&own)[..4], struck);
+    assert_eq!(blows(&seen)[..4], struck);
+    assert_eq!(blows(&hurt)[..3], [struck[0], struck[2], struck[3]]);
+    let first = of(&hurt, life::SET_HEALTH)[0];
+    let left = f32::from_be_bytes(first.body[..4].try_into().unwrap());
+    assert_eq!(left, 20.0 - (1.0 + 5.0));
+    assert!(!of(&own, cb::CONTAINER_SET_SLOT).is_empty(), "lance usée");
+
+    ring.alice.act(RELEASE).await;
+    ring.alice.raise(0, 0.0).await;
+    ring.bob.move_to([0.5, FLOOR, 3.3]).await;
+    let [own, _, seen] = ring.ram(-0.8, -0.5).await;
+    assert_eq!(blows(&own)[0], struck[3]);
+    assert!(!is_struck(&own, bob), "la cible fuit : aucun dégât");
+    assert!(!motions(&seen, bob).is_empty(), "mais elle est poussée");
+
+    ring.alice.act(RELEASE).await;
+    let [_, hurt, _] = ring.settle().await;
+    assert_eq!(using(&hurt, alice), Some(0));
+    ring.alice.move_to([0.5, FLOOR, 0.0]).await;
+    let [own, _, _] = ring.settle().await;
+    assert_eq!(blows(&own), Vec::<String>::new(), "lance baissée");
 }

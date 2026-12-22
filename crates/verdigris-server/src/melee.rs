@@ -9,7 +9,8 @@ use verdigris_protocol::combat::{
     PARTICLE_SWEEP_ATTACK, ParticleBurst, animate_payload, level_event_payload,
     level_particles_payload, packet_ids::clientbound as ids,
 };
-use verdigris_protocol::combat_tables::{CombatTraits, WornSlot, combat_traits, is_sword};
+use verdigris_protocol::combat_tables::{CombatTraits, combat_traits, is_sword};
+use verdigris_protocol::damage::PLAYER_ATTACK;
 use verdigris_protocol::survival::{entity_event_payload, packet_ids};
 use verdigris_protocol::{
     Component, GameMode, PLAYER_ENTITY_TYPE, item_id_of_name, set_entity_motion_payload,
@@ -19,11 +20,13 @@ use crate::assault::{Assault, Manner, Reply, Verdict};
 use crate::attributes::Attribute;
 use crate::death::block_of;
 use crate::dice::Luck;
+use crate::eating::{Hand, OFFHAND_CASE};
 use crate::enchants::Enchants;
 use crate::knockback::{cosine, sine};
 use crate::player::{ItemSlot, PlayerState, index_to_menu_slot};
 use crate::registry::Target;
 use crate::smash::{self, REBOUND, Wave};
+use crate::spear::{self, Lunge};
 use crate::strike::{Attack, Stroke, charge};
 use crate::surroundings;
 use crate::survival::{self, Noise, play_sound_to_all, rules, send, send_and_show};
@@ -37,9 +40,9 @@ const REFUSED: &str = "minecraft:entity.player.attack.nodamage";
 const SPRINT_HIT: &str = "minecraft:entity.player.attack.knockback";
 const SWEEP: &str = "minecraft:entity.player.attack.sweep";
 const REACH_SLACK: f64 = 3.0;
-const HALF_TICK: f32 = 0.5;
-const CHARGE_LEAD: f32 = 5.0;
-const PATIENCE: i32 = 5;
+pub(crate) const HALF_TICK: f32 = 0.5;
+pub(crate) const CHARGE_LEAD: f32 = 5.0;
+pub(crate) const PATIENCE: i32 = 5;
 const PARTICLE_RANGE: f64 = 32.0;
 const SWEEP_AREA: [f64; 3] = [1.0, 0.25, 1.0];
 const SWEEP_RANGE: f64 = 9.0;
@@ -47,16 +50,17 @@ const EVENT_RANGE: f64 = 64.0;
 const SMASH_DUST: i32 = 750;
 const UNDERFOOT: f64 = 1.0e-5;
 const FELT_DAMAGE: f32 = 2.0;
-const ATTACK_COST: f32 = 0.1;
+pub(crate) const ATTACK_COST: f32 = 0.1;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Reach {
-    min: f64,
-    max: f64,
+pub(crate) struct Span {
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    pub(crate) margin: f64,
 }
 
-impl Reach {
-    fn of(player: &PlayerState, traits: &CombatTraits) -> Self {
+impl Span {
+    pub(crate) fn of(player: &PlayerState, traits: &CombatTraits) -> Self {
         let (min, max, margin) = match traits.range {
             None => {
                 let max = player.fighter.attributes.value(Attribute::EntityRange);
@@ -67,10 +71,27 @@ impl Reach {
             }
             Some(range) => (range.min, range.max, range.margin),
         };
-        let slack = f64::from(margin) + REACH_SLACK;
+        Span {
+            min: f64::from(min),
+            max: f64::from(max),
+            margin: f64::from(margin),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Reach {
+    min: f64,
+    max: f64,
+}
+
+impl Reach {
+    fn of(player: &PlayerState, traits: &CombatTraits) -> Self {
+        let span = Span::of(player, traits);
+        let slack = span.margin + REACH_SLACK;
         Reach {
-            min: f64::from(min) - slack,
-            max: f64::from(max) + slack,
+            min: span.min - slack,
+            max: span.max + slack,
         }
     }
 
@@ -85,37 +106,92 @@ impl Reach {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Grip {
+    pub(crate) hand: Hand,
+    pub(crate) index: usize,
+    pub(crate) item: ItemSlot,
+}
+
+impl Grip {
+    pub(crate) fn of(player: &PlayerState, hand: Hand) -> Option<Self> {
+        Some(Grip {
+            hand,
+            index: player.inventory.selected,
+            item: hand.held(player)?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Arms {
+    pub(crate) source: DamageSource,
+    pub(crate) enchants: Enchants,
+    pub(crate) disables_shield: f32,
+    pub(crate) grip: Option<Grip>,
+}
+
+impl Arms {
+    pub(crate) fn of(session: &Session<'_>, grip: Option<Grip>, traits: &CombatTraits) -> Self {
+        Arms {
+            source: DamageSource {
+                kind: traits.damage_type.unwrap_or(PLAYER_ATTACK),
+                cause: Some(Attacker {
+                    entity_id: session.entity_id,
+                    is_player: true,
+                }),
+                direct: Some(session.entity_id),
+                position: None,
+            },
+            enchants: Enchants::of(grip.as_ref().map(|grip| &grip.item)),
+            disables_shield: traits.weapon.map_or(0.0, |weapon| weapon.disables_shield),
+            grip,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Engagement {
     awaited: Vec<u64>,
     patience: i32,
     begun: bool,
     stroke: Stroke,
-    source: DamageSource,
-    enchants: Enchants,
-    disables_shield: f32,
+    arms: Arms,
     knocked_back: bool,
     sweep_ratio: f64,
     target: Target,
-    weapon: Option<(usize, ItemSlot)>,
     lost: f32,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Engagements {
     current: Vec<Engagement>,
+    pub(crate) lunges: Vec<Lunge>,
+    pub(crate) contacts: Vec<(u128, i32)>,
     last_ticket: u64,
 }
 
 impl Engagements {
     pub(crate) fn is_waiting(&self) -> bool {
         self.current.iter().any(|entry| entry.patience > 0)
+            || self.lunges.iter().any(|lunge| lunge.patience > 0)
     }
 
     pub(crate) fn tick(&mut self) {
         for entry in &mut self.current {
             entry.patience -= 1;
         }
+        for lunge in &mut self.lunges {
+            lunge.patience -= 1;
+        }
+    }
+
+    fn take_lunge(&mut self, ticket: u64) -> Option<Lunge> {
+        let index = self
+            .lunges
+            .iter()
+            .position(|lunge| lunge.ticket == ticket)?;
+        Some(self.lunges.swap_remove(index))
     }
 
     fn ticket(&mut self) -> u64 {
@@ -148,10 +224,10 @@ pub(crate) async fn attack(
     if player.mode == GameMode::Spectator || player.survival.vitals.is_loading() {
         return false;
     }
-    let held = player.inventory.selected_item();
-    let traits = held
+    let grip = Grip::of(player, Hand::Main);
+    let traits = grip
         .as_ref()
-        .map(|item| combat_traits(item.item, &item.components))
+        .map(|grip| combat_traits(grip.item.item, &grip.item.components))
         .unwrap_or_default();
     let target = session.registry.target(entity_id);
     let dropped = session.registry.items.bounds_of(entity_id);
@@ -176,8 +252,8 @@ pub(crate) async fn attack(
     if traits.min_charge > 0.0 && charge(ticks, CHARGE_LEAD, speed) < traits.min_charge {
         return false;
     }
-    let enchants = Enchants::of(held.as_ref());
-    let stroke = aim(session, held.as_ref(), &traits, &enchants).stroke();
+    let mut arms = Arms::of(session, grip, &traits);
+    let stroke = aim(session, &traits, &arms).stroke();
     session.player.fighter.strength = 0;
     let Some(stroke) = stroke else {
         return false;
@@ -187,23 +263,18 @@ pub(crate) async fn attack(
     {
         return true;
     }
-    let weapon = held.map(|item| (session.player.inventory.selected, item));
-    engage(session, target, stroke, enchants, weapon);
+    arms.source.kind = stroke.kind;
+    engage(session, target, stroke, arms);
     false
 }
 
-fn aim<'a>(
-    session: &Session<'_>,
-    held: Option<&ItemSlot>,
-    traits: &CombatTraits,
-    enchants: &'a Enchants,
-) -> Attack<'a> {
+fn aim<'a>(session: &Session<'_>, traits: &CombatTraits, arms: &'a Arms) -> Attack<'a> {
     let player = &session.player;
     let attributes = &player.fighter.attributes;
     let stance = survival::stance(session);
     let states = surroundings::loaded_states(session.world);
     let around = surroundings::survey(&stance, &states);
-    let held = held.map(|item| item.item);
+    let held = arms.grip.as_ref().map(|grip| grip.item.item);
     Attack {
         damage: attributes.value(Attribute::AttackDamage) as f32,
         charge: charge(
@@ -212,7 +283,7 @@ fn aim<'a>(
             attributes.value(Attribute::AttackSpeed),
         ),
         kind: traits.damage_type,
-        enchants,
+        enchants: &arms.enchants,
         target: PLAYER_ENTITY_TYPE,
         sprinting: player.survival.sprinting,
         on_ground: on_ground_flag(session.view.flags),
@@ -227,77 +298,59 @@ fn aim<'a>(
     }
 }
 
-fn engage(
-    session: &mut Session<'_>,
-    target: Target,
-    stroke: Stroke,
-    enchants: Enchants,
-    weapon: Option<(usize, ItemSlot)>,
-) {
+fn engage(session: &mut Session<'_>, target: Target, stroke: Stroke, arms: Arms) {
     let attributes = &session.player.fighter.attributes;
-    let knockback = attributes.value(Attribute::AttackKnockback) as f32 + enchants.knockback();
+    let knockback = attributes.value(Attribute::AttackKnockback) as f32 + arms.enchants.knockback();
     let shove = stroke.shove(knockback);
     let sweep_ratio = attributes.value(Attribute::SweepingRatio);
-    let source = DamageSource {
-        kind: stroke.kind,
-        cause: Some(Attacker {
-            entity_id: session.entity_id,
-            is_player: true,
-        }),
-        direct: Some(session.entity_id),
-        position: None,
-    };
-    let disables_shield = weapon.as_ref().map_or(0.0, |(_, item)| {
-        let weapon = combat_traits(item.item, &item.components).weapon;
-        weapon.map_or(0.0, |weapon| weapon.disables_shield)
-    });
     let mut engagement = Engagement {
         awaited: Vec::new(),
         patience: PATIENCE,
         begun: false,
         stroke,
-        source,
-        enchants,
-        disables_shield,
+        arms,
         knocked_back: shove > 0.0,
         sweep_ratio,
-        target: target.clone(),
-        weapon,
+        target,
         lost: 0.0,
     };
     let manner = Manner::Strike { shove };
-    launch(session, &mut engagement, &target, stroke.total(), manner);
+    let ticket = launch(
+        session,
+        &engagement.arms,
+        engagement.target.uuid,
+        stroke.total(),
+        manner,
+    );
+    engagement.awaited.extend(ticket);
     session.player.fighter.engagements.current.push(engagement);
 }
 
-fn launch(
+pub(crate) fn launch(
     session: &mut Session<'_>,
-    engagement: &mut Engagement,
-    target: &Target,
+    arms: &Arms,
+    target: u128,
     amount: f32,
     manner: Manner,
-) {
-    let Some((_, sender)) = session.registry.session_of(session.uuid) else {
-        return;
-    };
+) -> Option<u64> {
+    let (_, sender) = session.registry.session_of(session.uuid)?;
     let ticket = session.player.fighter.engagements.ticket();
-    engagement.awaited.push(ticket);
     let (x, y, z) = session.player.pos;
     let assault = Arc::new(Assault {
         author: session.uuid,
         origin: [x, y, z],
         yaw: session.player.yaw,
         manner,
-        breach: engagement.enchants.breach(),
-        disables_shield: engagement.disables_shield,
-        ignition: engagement.enchants.ignition_ticks(),
+        breach: arms.enchants.breach(),
+        disables_shield: arms.disables_shield,
+        ignition: arms.enchants.ignition_ticks(),
         reply: Some(Reply { sender, ticket }),
         answered: AtomicBool::new(false),
     });
-    let source = engagement.source;
     session
         .registry
-        .assault(target.uuid, source, amount, assault);
+        .assault(target, arms.source, amount, assault);
+    Some(ticket)
 }
 
 pub(crate) async fn settle(
@@ -307,7 +360,11 @@ pub(crate) async fn settle(
     ticket: u64,
     verdict: Verdict,
 ) -> bool {
-    let Some(mut engagement) = session.player.fighter.engagements.take(ticket) else {
+    let engagements = &mut session.player.fighter.engagements;
+    if let Some(lunge) = engagements.take_lunge(ticket) {
+        return spear::settle(stream, framing, session, lunge, verdict).await;
+    }
+    let Some(mut engagement) = engagements.take(ticket) else {
         return false;
     };
     if !engagement.begun {
@@ -344,7 +401,7 @@ fn sweep(session: &mut Session<'_>, engagement: &mut Engagement) {
     let stroke = engagement.stroke;
     let amount = stroke.swept(
         engagement.sweep_ratio,
-        &engagement.enchants,
+        &engagement.arms.enchants,
         PLAYER_ENTITY_TYPE,
     );
     let area = engagement.target.bounds().inflate(SWEEP_AREA);
@@ -362,7 +419,14 @@ fn sweep(session: &mut Session<'_>, engagement: &mut Engagement) {
             && area.intersects(&target.bounds())
     });
     for target in &others {
-        launch(session, engagement, target, amount, Manner::Sweep);
+        let ticket = launch(
+            session,
+            &engagement.arms,
+            target.uuid,
+            amount,
+            Manner::Sweep,
+        );
+        engagement.awaited.extend(ticket);
     }
 }
 
@@ -384,19 +448,36 @@ async fn finish(
     if stroke.critical && animate(stream, framing, session, ANIMATE_CRITICAL).await
         || stroke.bonus > 0.0 && animate(stream, framing, session, ANIMATE_MAGIC_CRITICAL).await
         || smash(stream, framing, session, &engagement).await
-        || wear_weapon(stream, framing, session, engagement.weapon.as_ref()).await
+        || wear_weapon(stream, framing, session, engagement.arms.grip.as_ref()).await
     {
         return true;
     }
     let rules = rules(session);
     session.player.survival.vitals.exhaust(ATTACK_COST, rules);
-    if engagement.lost <= FELT_DAMAGE {
+    show_hearts(
+        stream,
+        framing,
+        session,
+        &engagement.target,
+        engagement.lost,
+    )
+    .await
+}
+
+pub(crate) async fn show_hearts(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &Session<'_>,
+    target: &Target,
+    lost: f32,
+) -> bool {
+    if lost <= FELT_DAMAGE {
         return false;
     }
-    let count = (engagement.lost * 0.5) as i32;
+    let count = (lost * 0.5) as i32;
     let hearts = ParticleBurst {
         particle: PARTICLE_DAMAGE_INDICATOR,
-        pos: engagement.target.middle(),
+        pos: target.middle(),
         spread: [0.1, 0.0, 0.1],
         speed: 0.2,
         count,
@@ -488,7 +569,7 @@ fn sweep_arc(player: &PlayerState) -> ParticleBurst {
     }
 }
 
-async fn animate(
+pub(crate) async fn animate(
     stream: &mut TcpStream,
     framing: &Framing,
     session: &Session<'_>,
@@ -517,18 +598,24 @@ async fn burst(
     send(stream, framing, ids::LEVEL_PARTICLES, &payload).await
 }
 
-async fn wear_weapon(
+pub(crate) async fn wear_weapon(
     stream: &mut TcpStream,
     framing: &Framing,
     session: &mut Session<'_>,
-    weapon: Option<&(usize, ItemSlot)>,
+    grip: Option<&Grip>,
 ) -> bool {
-    let Some((index, item)) = weapon else {
+    let Some(Grip { hand, index, item }) = grip else {
         return false;
     };
     let player = &mut session.player;
     let traits = combat_traits(item.item, &item.components);
-    let slot = &mut player.inventory.slots[*index];
+    let (slot, case) = match hand {
+        Hand::Main => (
+            &mut player.inventory.slots[*index],
+            index_to_menu_slot(*index),
+        ),
+        Hand::Off => (&mut player.menu.offhand, OFFHAND_CASE),
+    };
     let kept = slot.as_ref().is_some_and(|now| now.item == item.item);
     let Some(weapon) = traits
         .weapon
@@ -540,14 +627,15 @@ async fn wear_weapon(
     if worn == Worn::Untouched {
         return false;
     }
-    player.fighter.scuff(index_to_menu_slot(*index));
+    player.fighter.scuff(case);
     if worn != Worn::Broken {
         return false;
     }
-    if *index == player.inventory.selected {
-        player.fighter.attributes.strip(WornSlot::MainHand);
+    let worn = hand.worn();
+    if *hand == Hand::Off || *index == player.inventory.selected {
+        player.fighter.attributes.strip(worn);
     }
-    let snap = entity_event_payload(session.entity_id, WornSlot::MainHand.break_event());
+    let snap = entity_event_payload(session.entity_id, worn.break_event());
     let id = packet_ids::clientbound::ENTITY_EVENT;
     send_and_show(stream, framing, session, id, &snap).await
 }

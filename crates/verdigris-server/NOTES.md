@@ -883,6 +883,18 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   Chaque voisin calcule sa poussée depuis sa propre position et sa résistance au recul.
 - Écart : Bourrasque n'a aucun effet.
 
+### Lances (`spear.rs`)
+
+- L'estoc arrive par `player_action` 8, la charge par l'usage de l'objet (`Raised`). Les deux passent
+  par un `Lunge` : une file de cibles frappées l'une après l'autre, la suivante partant à la réponse
+  de la précédente, ce qui garde l'ordre des paquets de vanilla.
+- Les cibles sont les joueurs vivants dont la boîte coupe le segment du regard, arrêté par le premier
+  bloc à collision. Le mouvement connu de l'attaquant l'allonge ; plus de 10 blocs en un paquet
+  compte pour zéro, sinon un client falsifié choisirait sa portée et ses dégâts.
+- La victime est poussée même si elle refuse les dégâts (`Manner::Thrust`). `Slot::drift` porte le
+  mouvement connu de chaque joueur, pour la vitesse relative de la charge.
+- Hypothèse : une charge coûte à l'attaquant le même épuisement qu'un estoc.
+
 ## Vie, faim et dégâts
 
 - `vitals.rs` est le modèle pur (aucune entrée-sortie) : jauges, filtre et recharge

@@ -16,7 +16,7 @@ use crate::vitals::MAX_FOOD;
 use crate::{Framing, Session, play_cb, sync_equipment};
 
 const BURP: &str = "minecraft:entity.player.burp";
-const OFFHAND_CASE: i16 = 45;
+pub(crate) const OFFHAND_CASE: i16 = 45;
 const CHEW_DELAY: f32 = 0.21875;
 const CHEW_PERIOD: i32 = 4;
 

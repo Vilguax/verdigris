@@ -1,6 +1,9 @@
+use std::sync::atomic::AtomicBool;
+
 use serde_json::Value;
 
 use verdigris_protocol::combat_tables::{WornSlot, combat_traits, is_sword};
+use verdigris_protocol::damage::damage_type_id;
 use verdigris_protocol::{
     ENTITY_TYPE_REGISTRY, GameMode, ItemComponents, item_id_of_name, static_registry_id,
 };
@@ -481,4 +484,58 @@ fn recharge_de_chaque_objet() {
     }
     let empty = combat_traits(0, &ItemComponents::EMPTY);
     assert_eq!(empty.weapon.map(|weapon| weapon.wear), None);
+}
+
+#[test]
+fn estoc_pousse_meme_refuse() {
+    let rest = [0.0, -0.0784000015258789, 0.0];
+    let feet = serde_json::json!([0.5, -60.0, 3.0]);
+    let source = DamageSource {
+        kind: damage_type_id("minecraft:spear").unwrap(),
+        cause: None,
+        direct: None,
+        position: None,
+    };
+    let thrust = |health: f32, amount: f32, lifts: bool, shove: f32| {
+        let assault = Assault {
+            author: 0,
+            origin: [0.5, -60.0, 0.5],
+            yaw: 0.0,
+            manner: Manner::Thrust { lifts, shove },
+            breach: 0.0,
+            disables_shield: 0.0,
+            ignition: 0,
+            reply: None,
+            answered: AtomicBool::new(false),
+        };
+        let shot = Shot {
+            source: &source,
+            amount,
+            assault: &assault,
+            difficulty: Difficulty::Normal,
+        };
+        let mut victim = Victim {
+            velocity: rest,
+            is_player: true,
+            ..Victim::animal(health)
+        };
+        let body = (&feet, 180.0, true);
+        let (mut level, mut own) = (Script::default(), Script::default());
+        let effects = Effects::default();
+        let reception = victim.take(&shot, body, effects, &mut level, &mut own);
+        (reception, victim.velocity)
+    };
+    let lifted = [0.0, 0.36080000519752503, 0.4000000059604645];
+    let (hit, kept) = thrust(20.0, 3.0, true, 0.0);
+    assert_eq!((hit.thrown, kept), (Some(lifted), rest));
+    assert_eq!((hit.verdict.lost, hit.tilt), (3.0, None));
+    let (hit, kept) = thrust(20.0, 3.0, true, 1.0);
+    assert_eq!((hit.thrown, kept), (Some(lifted), [0.0, 0.4, 1.0]));
+    let (refused, kept) = thrust(20.0, 0.0, true, 0.0);
+    assert_eq!((refused.thrown, kept), (None, lifted));
+    assert!(refused.pushed && !refused.verdict.accepted);
+    let (hit, kept) = thrust(20.0, 3.0, false, 1.0);
+    assert_eq!((hit.thrown, hit.bumped, kept), (None, true, rest));
+    let (dead, kept) = thrust(0.0, 3.0, true, 1.0);
+    assert_eq!((dead.verdict.accepted, kept), (false, rest));
 }

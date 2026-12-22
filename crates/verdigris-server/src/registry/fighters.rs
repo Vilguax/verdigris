@@ -20,7 +20,9 @@ pub(crate) struct Target {
     pub(crate) uuid: u128,
     pub(crate) feet: [f64; 3],
     pub(crate) on_ground: bool,
+    pub(crate) drift: [f64; 3],
     height: f64,
+    alive: bool,
     game_mode: i32,
 }
 
@@ -35,7 +37,9 @@ impl Target {
             uuid,
             feet: [slot.x, slot.y, slot.z],
             on_ground: slot.on_ground,
+            drift: slot.drift,
             height,
+            alive: slot.meta.vitals.health > 0.0,
             game_mode: slot.game_mode,
         }
     }
@@ -51,6 +55,10 @@ impl Target {
     pub(crate) fn middle(&self) -> [f64; 3] {
         let [x, y, z] = self.feet;
         [x, y + self.height * 0.5, z]
+    }
+
+    pub(crate) fn is_alive(&self) -> bool {
+        self.alive
     }
 
     pub(crate) fn is_spectator(&self) -> bool {
@@ -83,6 +91,12 @@ impl PlayerRegistry {
             .filter(|(_, slot)| slot.ready)
             .map(|(&uuid, slot)| Target::of(uuid, slot))
             .collect()
+    }
+
+    pub(crate) fn update_drift(&self, uuid: u128, drift: [f64; 3]) {
+        if let Some(slot) = self.slots.lock().unwrap().get_mut(&uuid) {
+            slot.drift = drift;
+        }
     }
 
     pub(crate) fn shove(&self, uuid: u128, wave: Wave) {

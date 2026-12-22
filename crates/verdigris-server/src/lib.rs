@@ -66,6 +66,7 @@ mod respawn;
 mod server_config;
 mod simulation;
 mod smash;
+mod spear;
 mod storage;
 mod strike;
 mod surroundings;
@@ -4190,6 +4191,7 @@ async fn handle_play_packet(
                 false
             }
             RELEASE_USE_ITEM => eating::stop(stream, framing, session).await,
+            spear::STAB => spear::thrust(stream, framing, session).await,
             7 => {
                 let writes = session.player.swap_offhand();
                 emit_slot_writes(stream, framing, state, &writes).await
@@ -4303,7 +4305,10 @@ async fn handle_play_packet(
             melee::attack(stream, framing, session, entity_id).await
         }
         Serverbound::PlayClientTickEnd => {
-            session.player.fighter.motion.end_client_tick();
+            let motion = &mut session.player.fighter.motion;
+            if motion.end_client_tick() {
+                session.registry.update_drift(session.uuid, motion.known());
+            }
             false
         }
         Serverbound::ContainerClick(click) if session.player.menu.open.is_some() => {

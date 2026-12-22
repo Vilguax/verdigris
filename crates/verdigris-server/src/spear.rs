@@ -1,0 +1,427 @@
+use std::collections::VecDeque;
+
+use verdigris_protocol::collision::{Aabb, collision_boxes};
+use verdigris_protocol::combat::ANIMATE_MAGIC_CRITICAL;
+use verdigris_protocol::combat_tables::{ChargeCondition, CombatTraits, combat_traits};
+use verdigris_protocol::survival::{entity_event_payload, packet_ids};
+use verdigris_protocol::{BlockPos, GameMode, PLAYER_ENTITY_TYPE};
+
+use crate::assault::{Manner, Verdict};
+use crate::attributes::Attribute;
+use crate::brandish::Raised;
+use crate::eating::Hand;
+use crate::knockback::{cosine, sine};
+use crate::melee::{self, Arms, Grip, PATIENCE, Span};
+use crate::raycast::cast_ray;
+use crate::registry::Target;
+use crate::strike::{charge, tempered};
+use crate::surroundings;
+use crate::survival::{self, Noise, play_sound_to_all, play_sound_to_others, rules, send_and_show};
+use crate::transport::ClientStream as TcpStream;
+use crate::{Framing, Session, broadcast_swing};
+
+pub(crate) const STAB: i32 = 8;
+
+const ENTITY_EVENT_LANCED: i8 = 2;
+const TICKS_PER_SECOND: f64 = 20.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Ray {
+    from: [f64; 3],
+    to: [f64; 3],
+}
+
+impl Ray {
+    fn along(eye: [f64; 3], gaze: [f64; 3], near: f64, far: f64) -> Self {
+        let at = |distance: f64| [0, 1, 2].map(|axis| eye[axis] + gaze[axis] * distance);
+        Ray {
+            from: at(near),
+            to: at(far),
+        }
+    }
+
+    fn entry(&self, body: &Aabb) -> Option<f64> {
+        let (mut enter, mut leave) = (0.0f64, 1.0f64);
+        for axis in 0..3 {
+            let start = self.from[axis];
+            let step = self.to[axis] - start;
+            if step == 0.0 {
+                if start < body.min[axis] || start > body.max[axis] {
+                    return None;
+                }
+                continue;
+            }
+            let near = (body.min[axis] - start) / step;
+            let far = (body.max[axis] - start) / step;
+            enter = enter.max(near.min(far));
+            leave = leave.min(near.max(far));
+        }
+        (enter <= leave).then_some(enter)
+    }
+}
+
+fn gaze(yaw: f32, pitch: f32) -> [f64; 3] {
+    let [sin_yaw, cos_yaw, sin_pitch, cos_pitch] =
+        [sine(yaw), cosine(yaw), sine(pitch), cosine(pitch)].map(|value| value as f32);
+    [-sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch].map(f64::from)
+}
+
+fn along(movement: [f64; 3], gaze: [f64; 3]) -> f64 {
+    (0..3).map(|axis| movement[axis] * gaze[axis]).sum()
+}
+
+fn open_length(eye: [f64; 3], gaze: [f64; 3], far: f64, state: &impl Fn([i32; 3]) -> i32) -> f64 {
+    let ray = Ray::along(eye, gaze, 0.0, far);
+    let met = |pos: BlockPos| {
+        let at = [pos.x, pos.y, pos.z];
+        let corner = at.map(f64::from);
+        collision_boxes(state(at))
+            .iter()
+            .filter_map(|part| ray.entry(&part.offset(corner)))
+            .min_by(f64::total_cmp)
+    };
+    let read = |pos| i32::from(met(pos).is_some());
+    cast_ray(eye, gaze, far, read, |found| found != 0)
+        .and_then(|hit| met(hit.pos))
+        .map_or(far, |share| share * far)
+}
+
+fn crossed(ray: &Ray, margin: f64, mut targets: Vec<Target>) -> Vec<Target> {
+    let entry = |target: &Target| ray.entry(&target.bounds().inflate([margin; 3]));
+    targets.retain(|target| entry(target).is_some());
+    targets.sort_by(|a, b| {
+        entry(a)
+            .unwrap_or_default()
+            .total_cmp(&entry(b).unwrap_or_default())
+    });
+    targets
+}
+
+fn skewered(session: &Session<'_>, traits: &CombatTraits, gaze: [f64; 3]) -> Vec<Target> {
+    let stance = survival::stance(session);
+    if !session.registry.pvp() || !stance.is_reachable() {
+        return Vec::new();
+    }
+    let player = &session.player;
+    let span = Span::of(player, traits);
+    let far = span.max + along(player.fighter.motion.known(), gaze).max(0.0);
+    let eye = stance.eye();
+    let states = surroundings::loaded_states(session.world);
+    let far = open_length(eye, gaze, far, &states);
+    if far < span.min {
+        return Vec::new();
+    }
+    let mut targets = session.registry.targets();
+    targets.retain(|target| {
+        target.uuid != session.uuid && target.is_alive() && !target.is_spectator()
+    });
+    crossed(&Ray::along(eye, gaze, span.min, far), span.margin, targets)
+}
+
+#[derive(Debug, Clone)]
+struct Jab {
+    target: Target,
+    base: f32,
+    bonus: f32,
+    lifts: bool,
+}
+
+#[derive(Debug)]
+enum Style {
+    Thrust {
+        sound: Option<String>,
+        hit_sound: Option<String>,
+    },
+    Charge,
+}
+
+#[derive(Debug)]
+pub(crate) struct Lunge {
+    pub(crate) ticket: u64,
+    pub(crate) patience: i32,
+    arms: Arms,
+    style: Style,
+    struck: Option<Jab>,
+    queue: VecDeque<Jab>,
+    touched: bool,
+}
+
+impl Lunge {
+    fn new(arms: Arms, style: Style, queue: VecDeque<Jab>) -> Self {
+        Lunge {
+            ticket: 0,
+            patience: 0,
+            arms,
+            style,
+            struck: None,
+            queue,
+            touched: false,
+        }
+    }
+}
+
+pub(crate) async fn thrust(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+) -> bool {
+    let player = &session.player;
+    if player.mode == GameMode::Spectator || player.survival.vitals.is_loading() {
+        return false;
+    }
+    let Some(grip) = Grip::of(player, Hand::Main) else {
+        return false;
+    };
+    let traits = combat_traits(grip.item.item, &grip.item.components);
+    let Some(piercing) = &traits.piercing else {
+        return false;
+    };
+    let attributes = &player.fighter.attributes;
+    let speed = attributes.value(Attribute::AttackSpeed);
+    let ticks = player.fighter.strength;
+    if charge(ticks, melee::CHARGE_LEAD, speed) < traits.min_charge {
+        return false;
+    }
+    let share = charge(ticks, melee::HALF_TICK, speed);
+    let damage = attributes.value(Attribute::AttackDamage) as f32;
+    let arms = Arms::of(session, Some(grip), &traits);
+    let jab = |target| Jab {
+        target,
+        base: damage * tempered(share),
+        bonus: share * (arms.enchants.sharpen(damage, PLAYER_ENTITY_TYPE) - damage),
+        lifts: piercing.knocks_back,
+    };
+    let gaze = gaze(player.yaw, player.pitch);
+    let queue = skewered(session, &traits, gaze).into_iter().map(jab);
+    let queue = queue.collect();
+    let style = Style::Thrust {
+        sound: piercing.sound.clone(),
+        hit_sound: piercing.hit_sound.clone(),
+    };
+    session.player.fighter.strength = 0;
+    press_on(stream, framing, session, Lunge::new(arms, style, queue)).await
+}
+
+fn meets(condition: Option<ChargeCondition>, ticks: i32, speed: f64, relative: f64) -> bool {
+    condition.is_some_and(|wanted| {
+        ticks <= wanted.max_ticks
+            && speed >= f64::from(wanted.min_speed)
+            && relative >= f64::from(wanted.min_relative_speed)
+    })
+}
+
+pub(crate) async fn ram(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    raised: Raised,
+) -> bool {
+    let player = &session.player;
+    let Some(grip) = Grip::of(player, raised.hand) else {
+        return false;
+    };
+    let traits = combat_traits(grip.item.item, &grip.item.components);
+    let Some(kinetic) = traits
+        .kinetic
+        .as_ref()
+        .filter(|kinetic| raised.ticks >= kinetic.delay)
+    else {
+        return false;
+    };
+    let ticks = raised.ticks - kinetic.delay;
+    let gaze = gaze(player.yaw, player.pitch);
+    let pace = |movement| along(movement, gaze) * TICKS_PER_SECOND;
+    let speed = pace(player.fighter.motion.known());
+    let arms = Arms::of(session, Some(grip), &traits);
+    let targets = skewered(session, &traits, gaze);
+    let contacts = &mut session.player.fighter.engagements.contacts;
+    contacts.retain(|&(_, since)| raised.ticks - since < kinetic.contact_cooldown);
+    let mut queue = VecDeque::new();
+    for target in targets {
+        if contacts.iter().any(|&(uuid, _)| uuid == target.uuid) {
+            continue;
+        }
+        let relative = (speed - pace(target.drift)).max(0.0);
+        let lifts = meets(kinetic.knockback, ticks, speed, relative);
+        let hurts = meets(kinetic.damage, ticks, speed, relative);
+        if !lifts && !hurts {
+            continue;
+        }
+        contacts.push((target.uuid, raised.ticks));
+        let (base, bonus) = if hurts {
+            let base = Attribute::AttackDamage.base() as f32
+                + (relative * f64::from(kinetic.multiplier)).floor() as f32;
+            (base, arms.enchants.sharpen(base, PLAYER_ENTITY_TYPE) - base)
+        } else {
+            (0.0, 0.0)
+        };
+        queue.push_back(Jab {
+            target,
+            base,
+            bonus,
+            lifts,
+        });
+    }
+    if queue.is_empty() {
+        return false;
+    }
+    press_on(
+        stream,
+        framing,
+        session,
+        Lunge::new(arms, Style::Charge, queue),
+    )
+    .await
+}
+
+async fn press_on(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    mut lunge: Lunge,
+) -> bool {
+    let Some(jab) = lunge.queue.pop_front() else {
+        return conclude(stream, framing, session, &lunge).await;
+    };
+    let knockback = session
+        .player
+        .fighter
+        .attributes
+        .value(Attribute::AttackKnockback) as f32
+        + lunge.arms.enchants.knockback();
+    let manner = Manner::Thrust {
+        lifts: jab.lifts,
+        shove: knockback / 2.0,
+    };
+    let amount = jab.base + jab.bonus;
+    let Some(ticket) = melee::launch(session, &lunge.arms, jab.target.uuid, amount, manner) else {
+        return false;
+    };
+    lunge.ticket = ticket;
+    lunge.patience = PATIENCE;
+    lunge.struck = Some(jab);
+    session.player.fighter.engagements.lunges.push(lunge);
+    false
+}
+
+pub(crate) async fn settle(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    mut lunge: Lunge,
+    verdict: Verdict,
+) -> bool {
+    let Some(jab) = lunge.struck.take() else {
+        return false;
+    };
+    if jab.lifts {
+        session.player.fighter.motion.brake();
+        melee::set_sprinting(session, false);
+    }
+    lunge.touched |= verdict.accepted || jab.lifts;
+    if verdict.accepted
+        && jab.bonus > 0.0
+        && melee::animate(stream, framing, session, ANIMATE_MAGIC_CRITICAL).await
+        || melee::show_hearts(stream, framing, session, &jab.target, verdict.lost).await
+        || melee::wear_weapon(stream, framing, session, lunge.arms.grip.as_ref()).await
+    {
+        return true;
+    }
+    let rules = rules(session);
+    let vitals = &mut session.player.survival.vitals;
+    vitals.exhaust(melee::ATTACK_COST, rules);
+    press_on(stream, framing, session, lunge).await
+}
+
+async fn conclude(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    lunge: &Lunge,
+) -> bool {
+    match &lunge.style {
+        Style::Thrust { sound, hit_sound } => {
+            if lunge.touched
+                && let Some(event) = hit_sound
+                && play_sound_to_all(stream, framing, session, Noise::of_player(event)).await
+            {
+                return true;
+            }
+            if let Some(event) = sound {
+                play_sound_to_others(session, Noise::of_player(event));
+            }
+            broadcast_swing(session);
+            false
+        }
+        Style::Charge => {
+            let id = packet_ids::clientbound::ENTITY_EVENT;
+            let event = entity_event_payload(session.entity_id, ENTITY_EVENT_LANCED);
+            lunge.touched && send_and_show(stream, framing, session, id, &event).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EYE: [f64; 3] = [0.5, 1.62, 0.5];
+
+    fn body(feet: [f64; 3]) -> Aabb {
+        let [x, y, z] = feet;
+        Aabb {
+            min: [x - 0.3, y, z - 0.3],
+            max: [x + 0.3, y + 1.8, z + 0.3],
+        }
+    }
+
+    #[test]
+    fn regard_selon_les_angles() {
+        let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|axis| (a[axis] - b[axis]).abs() < 1.0e-4);
+        assert!(near(gaze(0.0, 0.0), [0.0, 0.0, 1.0]));
+        assert!(near(gaze(90.0, 0.0), [-1.0, 0.0, 0.0]));
+        assert!(near(gaze(0.0, 90.0), [0.0, -1.0, 0.0]));
+    }
+
+    #[test]
+    fn segment_entre_deux_et_quatre_blocs_et_demi() {
+        let ray = Ray::along(EYE, [0.0, 0.0, 1.0], 2.0, 4.5);
+        let touches = |z: f64| {
+            ray.entry(&body([0.5, 0.0, z]).inflate([0.125; 3]))
+                .is_some()
+        };
+        assert!(touches(0.5 + 4.5 + 0.42) && !touches(0.5 + 4.5 + 0.43));
+        assert!(touches(0.5 + 2.0 - 0.42) && !touches(0.5 + 2.0 - 0.43));
+        assert_eq!(ray.entry(&body([0.5, 0.0, 2.5])), Some(0.0), "déjà dedans");
+        assert_eq!(ray.entry(&body([1.5, 0.0, 3.5])), None, "à côté");
+    }
+
+    #[test]
+    fn mur_et_barriere_arretent_le_segment() {
+        let named = |name: &str| verdigris_protocol::default_state_of_name(name).unwrap();
+        let (stone, fence) = (named("minecraft:stone"), named("minecraft:oak_fence"));
+        let world =
+            |state: i32, wall: [i32; 3]| move |at: [i32; 3]| if at == wall { state } else { 0 };
+        let ahead = [0.0, 0.0, 1.0];
+        let open = |state, wall| open_length(EYE, ahead, 4.5, &world(state, wall));
+        assert_eq!(open(stone, [0, 1, 3]), 2.5);
+        assert_eq!(open(stone, [1, 1, 3]), 4.5);
+        assert_eq!(open(fence, [0, 1, 3]), 2.875);
+        assert_eq!(open(fence, [0, 0, 3]), 4.5);
+    }
+
+    #[test]
+    fn conditions_de_charge() {
+        let spear = verdigris_protocol::item_id_of_name("minecraft:iron_spear").unwrap();
+        let traits = combat_traits(spear, &verdigris_protocol::ItemComponents::EMPTY);
+        let kinetic = traits.kinetic.unwrap();
+        assert!(meets(kinetic.knockback, 135, 5.2, 0.0));
+        assert!(!meets(kinetic.knockback, 136, 5.2, 0.0));
+        assert!(!meets(kinetic.knockback, 0, 5.0, 5.0));
+        assert!(meets(kinetic.damage, 225, 4.7, 4.7));
+        assert!(!meets(kinetic.damage, 226, 9.0, 9.0));
+        assert!(!meets(kinetic.damage, 0, 9.0, 4.5));
+        assert!(!meets(None, 0, 9.0, 9.0));
+        assert!(!meets(kinetic.damage, 0, f64::NAN, f64::NAN));
+    }
+}
