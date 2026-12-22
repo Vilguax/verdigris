@@ -89,7 +89,25 @@
   dans sa propre tâche (`waits_for_sessions`), sinon le joueur s'attendrait lui-même.
 - Écarts : hors ligne vanilla cherche l'UUID officiel d'un nom inconnu, ici jamais de réseau ;
   `/deop` ne retire pas un nom de `VERDIGRIS_OPS`, qui garde son niveau ; pas de sélecteur
-  (`@a`) dans ces commandes, et les anciennes (`gamemode`, `time`...) ne s'annoncent pas.
+  (`@a`) hors `/kick`, et les anciennes (`gamemode`, `time`...) ne s'annoncent pas
+  quand un joueur les tape.
+
+## RCON (`rcon.rs`, `console.rs`, `english.rs`)
+
+- `rcon.rs` ne connaît que le protocole : lecture tolérante au découpage, longueur acceptée
+  de 10 à 4106 vérifiée avant d'attendre le corps, 32 clients au plus, 30 s pour
+  s'authentifier. Un mauvais mot de passe annule une authentification précédente. La
+  comparaison ne dépend que de la longueur reçue.
+- `console.rs` exécute une ligne sans joueur : les commandes d'administration par
+  `admin::execute`, les autres par des versions qui passent par les files des joueurs.
+  `set_time`, `set_weather`, `help`, `list` et `parse_gift` servent aussi en jeu. Une nouvelle
+  commande de jeu doit y avoir sa branche, sinon RCON répond une erreur de syntaxe.
+- `english.rs` rend les clés émises par le serveur. Clé sans entrée : `cle[arg1, arg2]` ; nom
+  d'objet : déduit de l'identifiant (`Tnt` au lieu de `TNT`).
+- À l'arrêt, `RconTask::close` laisse finir la réponse en cours (1 s) : `stop` répond avant
+  la fermeture.
+- Écarts : `say` et `msg` partent en message système et non en chat déguisé ; `~` et `@p` se
+  comptent depuis l'origine du monde ; `ban-ip` accepte une IPv6, que vanilla refuse.
 
 ## Commande /give
 

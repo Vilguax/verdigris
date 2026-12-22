@@ -14,20 +14,22 @@ use verdigris_protocol::{
 use crate::access::{
     AccessLists, Ban, BanDetails, DISCONNECT_BANNED, DISCONNECT_NOT_WHITELISTED, IpBan, Profile,
 };
+use crate::english::plain_text;
 use crate::registry::{ControlMsg, Outbound, PlayerHandle, PlayerRegistry};
 use crate::{broadcast_permission_change, persistence, select_players, system_chat_frame};
 
 const DISCONNECT_IP_BANNED: &str = "multiplayer.disconnect.ip_banned";
 const DISCONNECT_KICKED: &str = "multiplayer.disconnect.kicked";
-const NO_PLAYER_FOUND: &str = "argument.entity.notfound.player";
+pub(crate) const NO_PLAYER_FOUND: &str = "argument.entity.notfound.player";
 const UNKNOWN_PLAYER: &str = "argument.player.unknown";
 const WRONG_ARGUMENT: &str = "command.unknown.argument";
-const COMMAND_FAILED: &str = "command.failed";
+pub(crate) const COMMAND_FAILED: &str = "command.failed";
 
 #[derive(Debug, Clone)]
 pub(crate) struct Source {
     pub(crate) name: String,
     pub(crate) uuid: Option<u128>,
+    pub(crate) announces: bool,
 }
 
 pub(crate) enum CoreRequest {
@@ -76,12 +78,12 @@ impl CoreLink {
 }
 
 #[derive(Debug, PartialEq)]
-enum Line {
+pub(crate) enum Line {
     Announced(Component),
     Private(Component),
 }
 
-type Outcome = Result<Vec<Line>, Vec<Component>>;
+pub(crate) type Outcome = Result<Vec<Line>, Vec<Component>>;
 
 struct Words<'a> {
     input: &'a str,
@@ -174,24 +176,7 @@ pub(crate) async fn execute(
     mut reply: impl FnMut(Component),
 ) {
     info!(auteur = %source.name, commande = ?input, "commande d'administration");
-    let mut report = |outcome: Outcome| match outcome {
-        Err(errors) => {
-            errors.into_iter().for_each(&mut reply);
-            false
-        }
-        Ok(lines) => {
-            for line in lines {
-                match line {
-                    Line::Private(component) => reply(component),
-                    Line::Announced(component) => {
-                        announce(registry, source, &component);
-                        reply(component);
-                    }
-                }
-            }
-            true
-        }
-    };
+    let mut report = |outcome| report(registry, source, outcome, &mut reply);
     match input.split_whitespace().next().unwrap_or("") {
         "kick" => {
             report(kick(registry, source, input));
@@ -222,6 +207,31 @@ pub(crate) async fn execute(
             }));
         }
     }
+}
+
+pub(crate) fn report(
+    registry: &PlayerRegistry,
+    source: &Source,
+    outcome: Outcome,
+    mut reply: impl FnMut(Component),
+) -> bool {
+    let lines = match outcome {
+        Ok(lines) => lines,
+        Err(errors) => {
+            errors.into_iter().for_each(reply);
+            return false;
+        }
+    };
+    for line in lines {
+        match line {
+            Line::Private(component) => reply(component),
+            Line::Announced(component) => {
+                announce(registry, source, &component);
+                reply(component);
+            }
+        }
+    }
+    true
 }
 
 fn bare_command(input: &str) -> Result<(), Vec<Component>> {
@@ -313,6 +323,10 @@ fn announce(registry: &PlayerRegistry, source: &Source, component: &Component) {
         .with(Arg::Comp(Box::new(component.clone())))
         .color("gray");
     line.style.italic = Some(true);
+    info!(retour = ?plain_text(&line), "commande réussie");
+    if !source.announces {
+        return;
+    }
     let Some(frame) = system_chat_frame(&line) else {
         return;
     };
@@ -657,6 +671,7 @@ mod tests {
                 source: Source {
                     name: "Chef".to_owned(),
                     uuid: Some(offline_uuid("Chef")),
+                    announces: true,
                 },
             }
         }

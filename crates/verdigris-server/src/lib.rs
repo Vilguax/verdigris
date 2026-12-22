@@ -1,11 +1,13 @@
 mod access;
 mod admin;
 mod compression;
+mod console;
 mod container_menu;
 mod craft_menu;
 mod dates;
 mod decoration;
 mod digging;
+mod english;
 mod generator;
 mod give;
 mod interaction;
@@ -25,6 +27,7 @@ mod playerdata;
 mod portal;
 mod properties;
 mod raycast;
+mod rcon;
 mod registry;
 mod server_config;
 mod storage;
@@ -78,31 +81,30 @@ use verdigris_protocol::component_json::login_refusal_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::{
     Arg, CHAT_TYPE_CHAT_HOLDER, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
-    CHAT_TYPE_SAY_HOLDER, Chat, Component, Content, EncodeError, FlatGenerator,
-    GAME_EVENT_WAIT_FOR_CHUNKS, GameMode, HumanoidArm, Intent, ItemStack, ListedPlayer,
-    MAIN_HAND_LEFT, MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP, MAX_SUGGESTIONS,
-    MovePlayerPos, MovePlayerPosRot, MovePlayerRot, MovePlayerStatus, PLAYER_ENTITY_TYPE,
-    PROTOCOL_VERSION, SET_COMPRESSION_ID, SWING_DURATION, SWING_WHACK, Serverbound, State,
-    StatusInfo, Style, TickThrottler, World, add_entity_payload, argument_error_component,
-    block_changed_ack_payload, block_update_payload, build_compressed_packet, build_packet,
-    bundle_delimiter_payload, chunk_batch_finished_payload, chunk_batch_start_payload, chunk_coord,
-    chunks_to_forget, chunks_to_load, client_has_core, command_usage, command_usages,
-    command_visible, commands_payload, config_disconnect_payload, container_set_slot_payload,
-    decode_client_information, decode_compressed_frame, decode_frame, decode_known_packs,
-    decode_serverbound, entity_event_permission_payload, forget_level_chunk_payload,
-    game_event_payload, keep_alive_payload, known_packs_payload, login_disconnect_payload,
-    login_play_payload, login_success_payload, max_stack_size, network_data, normalize_chat,
-    offline_uuid, packet_ids, parse_gamemode, parse_time, player_abilities_payload,
-    player_chat_tail, player_info_remove_payload, player_info_update_gamemode_payload,
-    player_info_update_init_payload, player_info_update_latency_payload, player_position_payload,
-    pong_payload, random_session_id, read_var_int, registry_data_payload, remove_entities_payload,
-    server_known_pack, set_chunk_cache_center_payload, set_compression_payload,
-    set_equipment_payload, set_held_slot_payload, set_time_full, set_time_overworld_only,
-    set_time_payload, status_json, status_response_payload, suggest_completions,
-    swing_animation_payload, system_chat_payload, tab_list_payload, take_item_entity_payload,
-    time_already_at_marker_message, time_set_absolute_message, time_set_marker_message,
-    unknown_command_components, update_tags_payload, validate_chat_content, validate_name,
-    weather_set_message, write_chunk_payload, write_command_suggestions, write_nbt, write_var_int,
+    CHAT_TYPE_SAY_HOLDER, Chat, Component, EncodeError, FlatGenerator, GAME_EVENT_WAIT_FOR_CHUNKS,
+    GameMode, HumanoidArm, Intent, ItemStack, ListedPlayer, MAIN_HAND_LEFT,
+    MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP, MAX_SUGGESTIONS, MovePlayerPos,
+    MovePlayerPosRot, MovePlayerRot, MovePlayerStatus, PLAYER_ENTITY_TYPE, PROTOCOL_VERSION,
+    SET_COMPRESSION_ID, SWING_DURATION, SWING_WHACK, Serverbound, State, StatusInfo, TickThrottler,
+    World, add_entity_payload, argument_error_component, block_changed_ack_payload,
+    block_update_payload, build_compressed_packet, build_packet, bundle_delimiter_payload,
+    chunk_batch_finished_payload, chunk_batch_start_payload, chunk_coord, chunks_to_forget,
+    chunks_to_load, client_has_core, command_visible, commands_payload, config_disconnect_payload,
+    container_set_slot_payload, decode_client_information, decode_compressed_frame, decode_frame,
+    decode_known_packs, decode_serverbound, entity_event_permission_payload,
+    forget_level_chunk_payload, game_event_payload, keep_alive_payload, known_packs_payload,
+    login_disconnect_payload, login_play_payload, login_success_payload, max_stack_size,
+    network_data, normalize_chat, offline_uuid, packet_ids, parse_gamemode,
+    player_abilities_payload, player_chat_tail, player_info_remove_payload,
+    player_info_update_gamemode_payload, player_info_update_init_payload,
+    player_info_update_latency_payload, player_position_payload, pong_payload, random_session_id,
+    read_var_int, registry_data_payload, remove_entities_payload, server_known_pack,
+    set_chunk_cache_center_payload, set_compression_payload, set_equipment_payload,
+    set_held_slot_payload, set_time_full, set_time_payload, status_json, status_response_payload,
+    suggest_completions, swing_animation_payload, system_chat_payload, tab_list_payload,
+    take_item_entity_payload, unknown_command_components, update_tags_payload,
+    validate_chat_content, validate_name, write_chunk_payload, write_command_suggestions,
+    write_nbt, write_var_int,
 };
 use verdigris_protocol::{
     BlockPos, ClickType, ContainerClick, GAME_VERSION, WORLD_MAX_Y, WORLD_MIN_Y,
@@ -651,21 +653,22 @@ where
         "monde partagé prêt"
     );
 
+    let rcon = rcon::bind(&config).await;
     let players = PlayerRegistry::new(&config.motd, config.max_players)
         .with_gamemode(config.gamemode)
         .with_op_level(config.op_permission_level)
         .with_access(access)
         .with_player_store(PlayerStore::new(&config.world_dir));
-    run_core(
-        listener,
-        keep_alive,
-        world,
-        store,
-        Arc::new(players),
-        metrics,
-        shutdown,
+    let players = Arc::new(players);
+    let rcon = rcon.map(|rcon| rcon.serve(Arc::clone(&players)));
+    let served = run_core(
+        listener, keep_alive, world, store, players, metrics, shutdown,
     )
-    .await
+    .await;
+    if let Some(rcon) = rcon {
+        rcon.close().await;
+    }
+    served
 }
 
 pub async fn run(listener: TcpListener) -> std::io::Result<()> {
@@ -2677,6 +2680,7 @@ async fn administer(session: &Session<'_>, name: &str, command: &str) {
     let source = admin::Source {
         name: session.player.name.clone(),
         uuid: Some(session.uuid),
+        announces: true,
     };
     let registry = Arc::clone(&session.registry);
     let input = command.to_owned();
@@ -2700,17 +2704,12 @@ fn remainder<'a>(command: &'a str, name: &str) -> &'a str {
 }
 
 async fn send_unknown_command(stream: &mut TcpStream, framing: &Framing, command: &str) -> bool {
-    for component in unknown_command_components(command, 0) {
-        if write_packet(
-            stream,
-            framing,
-            State::Play,
-            play_cb::SYSTEM_CHAT,
-            &system_chat_payload(&component, false),
-        )
-        .await
-        .is_err()
-        {
+    send_lines(stream, framing, unknown_command_components(command, 0)).await
+}
+
+async fn send_lines(stream: &mut TcpStream, framing: &Framing, lines: Vec<Component>) -> bool {
+    for line in &lines {
+        if send_system_line(stream, framing, line).await {
             return true;
         }
     }
@@ -2739,19 +2738,8 @@ async fn send_help(
     level: u8,
     argument: Option<&str>,
 ) -> bool {
-    let lines = match argument {
-        Some(name) => match command_usage(level, name) {
-            Some(line) => vec![line],
-            None => return send_unknown_command(stream, framing, name).await,
-        },
-        None => command_usages(level),
-    };
-    for line in lines {
-        if send_system_line(stream, framing, &Component::text(line)).await {
-            return true;
-        }
-    }
-    false
+    let (Ok(lines) | Err(lines)) = console::help(level, argument);
+    send_lines(stream, framing, lines).await
 }
 
 async fn send_list(
@@ -2760,36 +2748,8 @@ async fn send_list(
     session: &Session<'_>,
     argument: Option<&str>,
 ) -> bool {
-    let mut players = session.registry.players();
-    players.sort_by(|a, b| a.name.cmp(&b.name));
-    let with_ids = argument == Some("uuids");
-    let max = session.registry.max_players();
-
-    let mut list = Component {
-        content: Content::Text(String::new()),
-        style: Style::default(),
-        extra: Vec::new(),
-    };
-    for (index, handle) in players.iter().enumerate() {
-        if index > 0 {
-            list.extra.push(Component::text(", ").color("gray"));
-        }
-        if with_ids {
-            list.extra.push(
-                Component::translate("commands.list.nameAndId")
-                    .with(Arg::Str(handle.name.clone()))
-                    .with(Arg::Str(format!("{:032x}", handle.uuid))),
-            );
-        } else {
-            list.extra.push(Component::text(handle.name.clone()));
-        }
-    }
-
-    let component = Component::translate("commands.list.players")
-        .with(Arg::Int(players.len() as i32))
-        .with(Arg::Int(max))
-        .with(Arg::Comp(Box::new(list)));
-    send_system_line(stream, framing, &component).await
+    let list = console::list(&session.registry, argument == Some("uuids"));
+    send_system_line(stream, framing, &list).await
 }
 
 fn send_say(session: &Session<'_>, message: &str) {
@@ -2963,6 +2923,34 @@ async fn handle_gamemode(
     false
 }
 
+fn switch_gamemode(registry: &PlayerRegistry, uuid: u128, mode: i32) -> Option<Arc<[u8]>> {
+    let GamemodeDecision::Changed { actions, .. } = registry.change_gamemode(uuid, mode) else {
+        return None;
+    };
+    let frame = gamemode_list_frame(uuid, mode)?;
+    for handle in registry.players() {
+        if handle.uuid == uuid {
+            continue;
+        }
+        let _ = handle.sender.send(Outbound::Frame(Arc::clone(&frame)));
+    }
+    emit_observer_actions(&actions);
+    Some(frame)
+}
+
+fn gamemode_changed_for(target: &PlayerHandle, mode: i32, info_update: Arc<[u8]>) {
+    let feedback = system_chat_frame(
+        &Component::translate("gameMode.changed").with(Arg::Comp(Box::new(mode_component(mode)))),
+    );
+    let _ = target
+        .sender
+        .send(Outbound::Control(ControlMsg::SetGamemode {
+            mode,
+            info_update,
+            feedback,
+        }));
+}
+
 async fn apply_gamemode_to_target(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -2970,21 +2958,9 @@ async fn apply_gamemode_to_target(
     target: &PlayerHandle,
     mode: i32,
 ) -> bool {
-    let GamemodeDecision::Changed { actions, .. } =
-        session.registry.change_gamemode(target.uuid, mode)
-    else {
+    let Some(frame) = switch_gamemode(&session.registry, target.uuid, mode) else {
         return false;
     };
-    let Some(frame) = gamemode_list_frame(target.uuid, mode) else {
-        return false;
-    };
-    for handle in session.registry.players() {
-        if handle.uuid == target.uuid {
-            continue;
-        }
-        let _ = handle.sender.send(Outbound::Frame(Arc::clone(&frame)));
-    }
-    emit_observer_actions(&actions);
 
     if target.uuid == session.uuid {
         if apply_set_gamemode(
@@ -3004,17 +2980,7 @@ async fn apply_gamemode_to_target(
             .with(Arg::Comp(Box::new(mode_component(mode))));
         send_system_line(stream, framing, &message).await
     } else {
-        let feedback = system_chat_frame(
-            &Component::translate("gameMode.changed")
-                .with(Arg::Comp(Box::new(mode_component(mode)))),
-        );
-        let _ = target
-            .sender
-            .send(Outbound::Control(ControlMsg::SetGamemode {
-                mode,
-                info_update: Arc::clone(&frame),
-                feedback,
-            }));
+        gamemode_changed_for(target, mode, frame);
         let message = Component::translate("commands.gamemode.success.other")
             .with(Arg::Str(target.name.clone()))
             .with(Arg::Comp(Box::new(mode_component(mode))));
@@ -3028,44 +2994,8 @@ async fn handle_time(
     session: &mut Session<'_>,
     args: &str,
 ) -> bool {
-    let mut parts = args.split_whitespace();
-    if parts.next() != Some("set") {
-        return false;
-    }
-    let value = match parts.next() {
-        Some(value) => value,
-        None => return send_unknown_command(stream, framing, &format!("time {args}")).await,
-    };
-
-    if let Ok(absolute) = parse_time(value) {
-        let game_time = session.registry.set_overworld_time(absolute as i64);
-        broadcast_to_all(
-            &session.registry,
-            play_cb::SET_TIME,
-            &set_time_overworld_only(game_time, absolute as i64),
-        );
-        return send_system_line(stream, framing, &time_set_absolute_message(absolute)).await;
-    }
-
-    let marker = match time::parse_marker(value) {
-        Some(marker) => marker,
-        None => {
-            let error = argument_error_component("argument.id.invalid", value);
-            return send_system_line(stream, framing, &error).await;
-        }
-    };
-    let canonical = time::canonical_marker(value).unwrap_or(value);
-    match session.registry.advance_overworld_to_marker(marker) {
-        None => send_system_line(stream, framing, &time_already_at_marker_message(canonical)).await,
-        Some((game_time, target)) => {
-            broadcast_to_all(
-                &session.registry,
-                play_cb::SET_TIME,
-                &set_time_overworld_only(game_time, target),
-            );
-            send_system_line(stream, framing, &time_set_marker_message(canonical)).await
-        }
-    }
+    let (Ok(lines) | Err(lines)) = console::set_time(&session.registry, args);
+    send_lines(stream, framing, lines).await
 }
 
 async fn handle_weather(
@@ -3074,22 +3004,8 @@ async fn handle_weather(
     session: &mut Session<'_>,
     args: &str,
 ) -> bool {
-    let kind = args.split_whitespace().next().unwrap_or("");
-    let to = match kind {
-        "clear" => weather::Weather::Clear,
-        "rain" => weather::Weather::Rain,
-        "thunder" => weather::Weather::Thunder,
-        _ => return send_unknown_command(stream, framing, &format!("weather {args}")).await,
-    };
-    let previous = session.registry.swap_weather(to);
-    for (event, param) in weather::weather_transition(previous, to) {
-        broadcast_to_all(
-            &session.registry,
-            play_cb::GAME_EVENT,
-            &game_event_payload(event, param),
-        );
-    }
-    send_system_line(stream, framing, &weather_set_message(kind)).await
+    let (Ok(lines) | Err(lines)) = console::set_weather(&session.registry, args);
+    send_lines(stream, framing, lines).await
 }
 
 async fn handle_give(
@@ -3098,60 +3014,30 @@ async fn handle_give(
     session: &mut Session<'_>,
     args: &str,
 ) -> bool {
-    let tokens: Vec<&str> = args.split_whitespace().collect();
-    if tokens.len() < 2 {
-        return send_unknown_command(stream, framing, &format!("give {args}")).await;
-    }
-    let selector = tokens[0];
-    let item = match give::parse_item_token(tokens[1]) {
-        Ok(parsed) => parsed,
-        Err(give::ItemError::Unknown(id)) => {
-            let error = argument_error_component("argument.item.id.invalid", &id);
-            return send_system_line(stream, framing, &error).await;
-        }
-        Err(give::ItemError::Syntax) => {
-            return send_unknown_command(stream, framing, &format!("give {args}")).await;
-        }
+    let gift = match console::parse_gift(args) {
+        Ok(gift) => gift,
+        Err(errors) => return send_lines(stream, framing, errors).await,
     };
-    let count = match give::parse_count(tokens.get(2).copied()) {
-        Ok(count) => count,
-        Err(_) => return send_unknown_command(stream, framing, &format!("give {args}")).await,
-    };
-
-    let max_stack = max_stack_size(item.id);
-    let cap = max_stack as i32 * 100;
-    if count > cap {
-        let component = give::too_many_items_component(cap, &item.name);
-        return send_system_line(stream, framing, &component).await;
-    }
-
-    let targets = resolve_targets(session, selector);
+    let targets = resolve_targets(session, &gift.selector);
     if targets.is_empty() {
-        let error = argument_error_component("argument.entity.notfound.player", selector);
+        let error = argument_error_component("argument.entity.notfound.player", &gift.selector);
         return send_system_line(stream, framing, &error).await;
     }
 
-    let target_count = targets.len();
     for target in &targets {
         if target.uuid == session.uuid {
-            let updates = give_or_drop(session, item.id, count, max_stack);
+            let updates = give_or_drop(session, gift.item.id, gift.count, gift.max_stack);
             if emit_slot_updates(stream, framing, State::Play, &mut session.player, updates).await {
                 return true;
             }
         } else {
             let _ = target.sender.send(Outbound::Control(ControlMsg::Give {
-                item: item.id,
-                count,
+                item: gift.item.id,
+                count: gift.count,
             }));
         }
     }
-
-    let feedback = if target_count == 1 {
-        let target = &targets[0];
-        give::success_single(count, &item.name, &target.name, target.uuid)
-    } else {
-        give::success_multiple(count, &item.name, target_count as i32)
-    };
+    let feedback = console::gift_feedback(&gift, &targets);
     send_system_line(stream, framing, &feedback).await
 }
 
@@ -3834,18 +3720,16 @@ async fn send_selector_error(
     err: teleport::SelectError,
     token: &str,
 ) -> bool {
-    let component = match err {
-        teleport::SelectError::NotFound => {
-            argument_error_component("argument.entity.notfound.entity", token)
-        }
-        teleport::SelectError::TooMany => {
-            argument_error_component("argument.entity.toomany", token)
-        }
-        teleport::SelectError::Syntax => {
-            argument_error_component("argument.entity.selector.unknown", token)
-        }
+    send_system_line(stream, framing, &selector_error(err, token)).await
+}
+
+fn selector_error(err: teleport::SelectError, token: &str) -> Component {
+    let key = match err {
+        teleport::SelectError::NotFound => "argument.entity.notfound.entity",
+        teleport::SelectError::TooMany => "argument.entity.toomany",
+        teleport::SelectError::Syntax => "argument.entity.selector.unknown",
     };
-    send_system_line(stream, framing, &component).await
+    argument_error_component(key, token)
 }
 
 async fn send_coordinate_error(stream: &mut TcpStream, framing: &Framing) -> bool {

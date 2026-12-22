@@ -492,15 +492,23 @@ impl ServerConfig {
     }
 
     pub fn bind_address(&self) -> String {
+        self.address(self.server_port)
+    }
+
+    pub(crate) fn rcon_address(&self) -> String {
+        self.address(self.rcon_port)
+    }
+
+    fn address(&self, port: u16) -> String {
         let host = if self.server_ip.is_empty() {
             ALL_INTERFACES
         } else {
             &self.server_ip
         };
         if host.contains(':') && !host.starts_with('[') {
-            format!("[{host}]:{}", self.server_port)
+            format!("[{host}]:{port}")
         } else {
-            format!("{host}:{}", self.server_port)
+            format!("{host}:{port}")
         }
     }
 }

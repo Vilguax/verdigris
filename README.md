@@ -71,6 +71,10 @@ Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla 
 
 `/kick <joueur> [raison]` demande aussi le niveau 3. Au niveau 4 : `/save-all` écrit tout de suite les chunks modifiés et les joueurs connectés, `/save-off` suspend l'écriture périodique des chunks jusqu'à `/save-on` (les joueurs restent sauvegardés, comme en vanilla, et l'arrêt écrit toujours tout), `/stop` prévient les joueurs, sauvegarde et termine le processus avec le code 0.
 
+### Administration à distance (RCON)
+
+`enable-rcon=true` avec un `rcon.password` non vide ouvre le protocole RCON habituel sur `rcon.port` et `server-ip` ; sans mot de passe l'accès reste fermé et le journal le signale. Toutes les commandes sont acceptées au niveau 4, avec ou sans `/`, et la réponse est en anglais comme celle de vanilla. `broadcast-rcon-to-ops=false` évite d'annoncer ces commandes aux opérateurs en jeu. Le mot de passe et les commandes passent en clair : gardez `rcon.port` sur la machine ou derrière un tunnel.
+
 ## Génération du monde
 
 Deux générateurs sont disponibles, choisis au démarrage par `level-type` et `level-seed`, ou par variables d'environnement :
