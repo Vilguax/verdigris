@@ -1,9 +1,15 @@
+use std::fmt;
+use std::sync::Arc;
+
 use tokio::net::TcpStream;
-use tracing::{info, warn};
+use tokio::task::spawn_blocking;
+use tracing::{error, info, warn};
 
 use verdigris_protocol::survival::{change_difficulty_payload, packet_ids};
 use verdigris_protocol::{Arg, Component, failure};
 
+use crate::level::store_lock;
+use crate::registry::PlayerRegistry;
 use crate::survival::send_to_all;
 use crate::{Framing, Session, send_system_line, send_unknown_command};
 
@@ -69,27 +75,30 @@ impl Difficulty {
     }
 }
 
+impl fmt::Display for Difficulty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DifficultyState {
     pub value: Difficulty,
     pub locked: bool,
 }
 
-pub fn resolve_difficulty(value: Option<&str>) -> Difficulty {
-    let Some(raw) = value else {
-        return Difficulty::default();
+async fn keep_lock(registry: &Arc<PlayerRegistry>) {
+    let Some(world) = registry.level_dir() else {
+        return;
     };
-    Difficulty::parse(raw).unwrap_or_else(|| {
-        warn!(
-            value = raw,
-            "VERDIGRIS_DIFFICULTY inconnue, repli sur normal"
-        );
-        Difficulty::default()
-    })
-}
-
-pub(crate) fn read_difficulty() -> Difficulty {
-    resolve_difficulty(std::env::var(DIFFICULTY_ENV).ok().as_deref())
+    let registry = Arc::clone(registry);
+    let written = spawn_blocking(move || store_lock(&world, registry.difficulty().locked))
+        .await
+        .map_err(|err| err.to_string())
+        .and_then(|written| written.map_err(|err| err.to_string()));
+    if let Err(err) = written {
+        error!(erreur = %err, "verrou de difficulté non sauvegardé");
+    }
 }
 
 async fn announce(
@@ -186,6 +195,7 @@ pub(crate) async fn handle_lock(
         state.locked = locked;
         true
     });
+    keep_lock(&session.registry).await;
     match changed {
         Some(state) => announce(stream, framing, session, state).await,
         None => false,
@@ -207,13 +217,6 @@ mod tests {
         assert_eq!(Difficulty::from_id(4), None);
         assert_eq!(Difficulty::from_id(-1), None);
         assert_eq!(Difficulty::parse("Hard"), None);
-    }
-
-    #[test]
-    fn reglage_de_lancement() {
-        assert_eq!(resolve_difficulty(None), Difficulty::Normal);
-        assert_eq!(resolve_difficulty(Some("peaceful")), Difficulty::Peaceful);
-        assert_eq!(resolve_difficulty(Some("extreme")), Difficulty::Normal);
     }
 
     #[test]

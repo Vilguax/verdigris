@@ -51,6 +51,7 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 | `server-ip`, `server-port` | vide, `25565` | Adresse d'écoute |
 | `motd`, `max-players` | `A Minecraft Server`, `20` | Liste multijoueur et liste Tab |
 | `gamemode` | `survival` | Mode d'un nouveau joueur |
+| `difficulty` | `normal` | `peaceful`, `easy`, `normal` ou `hard` ; `/difficulty` la change jusqu'au prochain démarrage |
 | `level-name` | `world` | Dossier du monde |
 | `level-seed` | vide (`20261029`) | Graine ; un texte est converti comme en vanilla |
 | `level-type` | `minecraft:normal` | `minecraft:normal` (relief vanilla) ou `minecraft:flat` ; autre valeur refusée |
@@ -62,7 +63,7 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 
 `online-mode=true` n'est pas encore pris en charge : le serveur le signale au démarrage et fonctionne hors ligne, sans vérifier les identités. N'ouvrez pas le serveur sur Internet dans cet état.
 
-Les variables d'environnement `VERDIGRIS_GAMEMODE`, `VERDIGRIS_WORLD`, `VERDIGRIS_SEED` et `VERDIGRIS_GENERATOR` priment sur `gamemode`, `level-name`, `level-seed` et `level-type`. `VERDIGRIS_OPS` (pseudos séparés par des virgules) et `VERDIGRIS_DEFAULT_PERMISSION` (niveau des autres joueurs, `0` par défaut) n'ont pas d'équivalent dans le fichier.
+Les variables d'environnement `VERDIGRIS_GAMEMODE`, `VERDIGRIS_DIFFICULTY`, `VERDIGRIS_WORLD`, `VERDIGRIS_SEED` et `VERDIGRIS_GENERATOR` priment sur `gamemode`, `difficulty`, `level-name`, `level-seed` et `level-type`. `VERDIGRIS_OPS` (pseudos séparés par des virgules) et `VERDIGRIS_DEFAULT_PERMISSION` (niveau des autres joueurs, `0` par défaut) n'ont pas d'équivalent dans le fichier.
 
 Les opérateurs durables sont dans `ops.json`, au format vanilla : un joueur prend le `level` de son entrée (0 à 4), sinon `op-permission-level` s'il est dans `VERDIGRIS_OPS`, sinon le niveau par défaut. Une modification à la main est prise en compte au redémarrage (`/whitelist reload` relit `whitelist.json` sans redémarrer). `usercache.json` retient un mois les pseudos déjà venus et leur UUID.
 

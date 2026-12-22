@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -18,8 +19,8 @@ use verdigris_protocol::{
     write_f64, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
-    ChunkStore, FileState, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty,
-    run_with_registry,
+    ChunkStore, FileState, KeepAliveConfig, OPS_FILE, PROPERTIES_FILE, PlayerRegistry, PlayerStore,
+    ServerConfig, dashed_uuid, flush_dirty, run_configured, run_with_registry,
 };
 
 const THRESHOLD: usize = 256;
@@ -101,6 +102,22 @@ async fn serve_until(
         let _ = run_with_registry(listener, config, store, Arc::new(players), stopped).await;
     });
     (addr, task)
+}
+
+async fn open_configured(root: &Path) -> Realm {
+    let config = ServerConfig::load(root).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        run_configured(listener, KeepAliveConfig::default(), config, stopped)
+            .await
+            .unwrap();
+    });
+    Realm { addr, stop, task }
 }
 
 struct Realm {
@@ -1150,6 +1167,42 @@ async fn difficulte_par_commande_et_par_paquet() {
         seen.iter().all(|bodies| *bodies == [hex("0001")]),
         "la commande passe malgre le verrou"
     );
+}
+
+#[tokio::test]
+async fn difficulte_du_fichier_et_verrou_gardes_au_redemarrage() {
+    let store = fresh_store();
+    let root = store.base();
+    std::fs::create_dir_all(root).unwrap();
+    std::fs::write(
+        root.join(PROPERTIES_FILE),
+        "level-type=minecraft\\:flat\nwhite-list=false\ndifficulty=hard\n",
+    )
+    .unwrap();
+    let uuid = dashed_uuid(offline_uuid("Alice"));
+    let ops =
+        format!(r#"[{{"uuid":"{uuid}","name":"Alice","level":4,"bypassesPlayerLimit":false}}]"#);
+    std::fs::write(root.join(OPS_FILE), ops).unwrap();
+
+    let realm = open_configured(root).await;
+    let mut alice = Client::connect(realm.addr, "Alice").await;
+    assert_eq!(alice.joining[1].body, hex("0300"));
+    alice.send(0x1D, &[0x01]).await;
+    let change = alice.wait_for(cb::CHANGE_DIFFICULTY).await;
+    assert_eq!(change.body, hex("0301"));
+    alice.command("difficulty easy").await;
+    let change = alice.wait_for(cb::CHANGE_DIFFICULTY).await;
+    assert_eq!(change.body, hex("0101"), "la commande passe le verrou");
+    realm.close().await;
+
+    let realm = open_configured(root).await;
+    let alice = Client::connect(realm.addr, "Alice").await;
+    assert_eq!(
+        alice.joining[1].body,
+        hex("0301"),
+        "le fichier reprend la main, le verrou reste"
+    );
+    realm.close().await;
 }
 
 #[tokio::test]

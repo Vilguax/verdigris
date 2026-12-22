@@ -686,10 +686,12 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   observateurs reçoivent un nouvel `add_entity` par `PlayerRegistry::reenter`.
 - Après une réapparition, mouvements et actions sont ignorés jusqu'à `player_loaded`
   (60 ticks au plus) ; seul le changement de case de la barre passe.
-- Difficulté (`difficulty.rs`) : normale par défaut, `VERDIGRIS_DIFFICULTY` ou
-  `PlayerRegistry::with_difficulty` au lancement, `/difficulty` et le menu du client
-  ensuite (permission 2). Le verrou bloque le menu, pas la commande. Rien n'est
-  sauvegardé.
+- Difficulté (`difficulty.rs`) : clé `difficulty` de `server.properties` au lancement
+  (`normal` par défaut, `easy` en vanilla), `/difficulty` et le menu du client ensuite
+  (permission 2). Le verrou bloque le menu, pas la commande.
+- Relevé sur le serveur officiel : au redémarrage `server.properties` reprend la main sur
+  `/difficulty`, le verrou reste. Il est gardé dans `level.json` (`difficulty_locked`),
+  à côté de l'identité du monde.
 - Milieu du joueur (`surroundings.rs`) : seule lecture du monde de la survie. Un chunk
   non chargé et une position hors du monde comptent comme de l'air, rien n'est généré.
 - Chute (`fall.rs`) : distance cumulée à chaque paquet de mouvement, remise à zéro par

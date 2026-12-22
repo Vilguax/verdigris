@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -13,7 +14,7 @@ use verdigris_protocol::{
 
 use crate::access::AccessLists;
 use crate::admin::CoreLink;
-use crate::difficulty::{Difficulty, DifficultyState, read_difficulty};
+use crate::difficulty::{Difficulty, DifficultyState};
 use crate::item_entity::ItemEntities;
 use crate::login_control::Seats;
 use crate::playerdata::PlayerStore;
@@ -421,6 +422,7 @@ pub struct PlayerRegistry {
     op_level: u8,
     default_gamemode: GameMode,
     player_store: Option<Arc<PlayerStore>>,
+    level_dir: Option<PathBuf>,
     access: Option<Arc<AccessLists>>,
     departed: Notify,
     tick_counter: AtomicU64,
@@ -447,7 +449,6 @@ impl PlayerRegistry {
                 .as_deref(),
         );
         PlayerRegistry::with_permissions(motd, max_players, ops, default_permission)
-            .with_difficulty(read_difficulty())
     }
 
     pub fn with_permissions(
@@ -468,6 +469,7 @@ impl PlayerRegistry {
             op_level: crate::player::OP_PERMISSION_LEVEL,
             default_gamemode: crate::player::read_gamemode(),
             player_store: None,
+            level_dir: None,
             access: None,
             departed: Notify::new(),
             tick_counter: AtomicU64::new(0),
@@ -484,6 +486,16 @@ impl PlayerRegistry {
     pub fn with_difficulty(self, value: Difficulty) -> Self {
         self.difficulty.lock().unwrap().value = value;
         self
+    }
+
+    pub fn with_level_dir(mut self, world: &Path, locked: bool) -> Self {
+        self.level_dir = Some(world.to_owned());
+        self.difficulty.lock().unwrap().locked = locked;
+        self
+    }
+
+    pub(crate) fn level_dir(&self) -> Option<PathBuf> {
+        self.level_dir.clone()
     }
 
     pub fn with_op_level(mut self, level: u8) -> Self {

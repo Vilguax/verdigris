@@ -655,6 +655,7 @@ where
         game_version: GAME_VERSION.to_owned(),
     };
     ensure_level(store.base(), &requested).map_err(std::io::Error::other)?;
+    let locked = level::read_lock(store.base()).map_err(std::io::Error::other)?;
 
     let setup = GeneratorSetup::build(kind, seed).map_err(std::io::Error::other)?;
     let metrics = setup.metrics();
@@ -673,6 +674,8 @@ where
     let rcon = rcon::bind(&config).await;
     let players = PlayerRegistry::new(&config.motd, config.max_players)
         .with_gamemode(config.gamemode)
+        .with_difficulty(config.difficulty)
+        .with_level_dir(store.base(), locked)
         .with_op_level(config.op_permission_level)
         .with_access(access)
         .with_player_store(PlayerStore::new(&config.world_dir));

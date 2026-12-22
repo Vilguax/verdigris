@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 use verdigris_protocol::GameMode;
 
+use crate::difficulty::{DIFFICULTY_ENV, Difficulty};
 use crate::generator::{
     DEFAULT_SEED, GENERATOR_ENV, GeneratorKind, SEED_ENV, parse_generator_kind, parse_seed,
 };
@@ -28,8 +29,9 @@ const LEVEL_TYPE_FLAT: &str = "minecraft:flat";
 const ALL_INTERFACES: &str = "0.0.0.0";
 const MAX_OP_LEVEL: i32 = 4;
 
-const DEFAULTS: [(&str, &str); 22] = [
+const DEFAULTS: [(&str, &str); 23] = [
     ("broadcast-rcon-to-ops", "true"),
+    ("difficulty", "normal"),
     ("enable-rcon", "false"),
     ("enforce-secure-profile", "true"),
     ("enforce-whitelist", "false"),
@@ -126,6 +128,7 @@ pub struct ServerConfig {
     pub seed: i64,
     pub generator: GeneratorKind,
     pub gamemode: GameMode,
+    pub difficulty: Difficulty,
     pub enable_rcon: bool,
     pub rcon_port: u16,
     pub rcon_password: Secret,
@@ -172,6 +175,11 @@ fn parse_switch(value: &str) -> Option<bool> {
 fn parse_mode(value: &str) -> Option<GameMode> {
     let value = value.trim();
     GameMode::parse(value).or_else(|| value.parse::<i32>().ok().and_then(GameMode::from_game_type))
+}
+
+fn parse_difficulty(value: &str) -> Option<Difficulty> {
+    let value = value.trim();
+    Difficulty::parse(value).or_else(|| value.parse::<i32>().ok().and_then(Difficulty::from_id))
 }
 
 fn seed_of_text(value: &str) -> i64 {
@@ -276,18 +284,24 @@ impl Resolver<'_> {
         }
     }
 
-    fn gamemode(&mut self) -> GameMode {
-        if let Some(raw) = (self.env)(GAMEMODE_ENV) {
+    fn overridable<T: ToString>(
+        &mut self,
+        key: &'static str,
+        env: &str,
+        parse: impl Fn(&str) -> Option<T>,
+        fallback: T,
+    ) -> T {
+        if let Some(raw) = (self.env)(env) {
             let raw = raw.to_string_lossy().into_owned();
-            if let Some(mode) = parse_mode(&raw) {
-                self.record("gamemode", mode.name(), Origin::Environment);
-                return mode;
+            if let Some(value) = parse(&raw) {
+                self.record(key, value.to_string(), Origin::Environment);
+                return value;
             }
             self.warnings.push(format!(
-                "{GAMEMODE_ENV}={raw:?} inconnu, repli sur {PROPERTIES_FILE}"
+                "{env}={raw:?} inconnu, repli sur {PROPERTIES_FILE}"
             ));
         }
-        self.parsed("gamemode", parse_mode, GameMode::Survival)
+        self.parsed(key, parse, fallback)
     }
 
     fn world_dir(&mut self, root: &Path) -> PathBuf {
@@ -379,7 +393,13 @@ fn resolve(root: &Path, text: Option<&str>, env: Environment<'_>) -> Result<Reso
         world_dir: resolver.world_dir(root),
         seed: resolver.seed()?,
         generator: resolver.generator()?,
-        gamemode: resolver.gamemode(),
+        gamemode: resolver.overridable("gamemode", GAMEMODE_ENV, parse_mode, GameMode::Survival),
+        difficulty: resolver.overridable(
+            "difficulty",
+            DIFFICULTY_ENV,
+            parse_difficulty,
+            Difficulty::default(),
+        ),
         enable_rcon: resolver.switch("enable-rcon"),
         rcon_port: resolver.port("rcon.port", 25575),
         rcon_password: {
@@ -575,6 +595,7 @@ mod tests {
             "online-mode=true",
             "white-list=true",
             "gamemode=survival",
+            "difficulty=normal",
             "level-name=world",
             "level-type=minecraft\\:normal",
             "enable-rcon=false",
@@ -583,6 +604,7 @@ mod tests {
         }
         assert!(config.white_list);
         assert_eq!(config.gamemode, GameMode::Survival);
+        assert_eq!(config.difficulty, Difficulty::Normal);
         assert_eq!(config.world_dir, root.join("world"));
         assert_eq!(config.seed, DEFAULT_SEED);
         assert_eq!(config.generator, GeneratorKind::Noise);
@@ -674,6 +696,26 @@ mod tests {
         let out = resolve(Path::new(""), Some("gamemode=creative"), &unknown).unwrap();
         assert_eq!(out.config.gamemode, GameMode::Creative);
         assert_eq!(out.warnings.len(), 1);
+    }
+
+    #[test]
+    fn difficulty_comes_from_the_file_unless_the_environment_says_otherwise() {
+        for (text, expected) in [
+            ("difficulty=hard", Difficulty::Hard),
+            ("difficulty=0", Difficulty::Peaceful),
+        ] {
+            let out = resolved(text);
+            assert_eq!(out.config.difficulty, expected);
+            assert_eq!(origin_of(&out, "difficulty"), Origin::File);
+        }
+        let out = resolved("difficulty=extreme");
+        assert_eq!(out.config.difficulty, Difficulty::Normal);
+        assert_eq!(out.warnings.len(), 1);
+
+        let env = |name: &str| (name == DIFFICULTY_ENV).then(|| OsString::from("easy"));
+        let out = resolve(Path::new(""), Some("difficulty=hard"), &env).unwrap();
+        assert_eq!(out.config.difficulty, Difficulty::Easy);
+        assert_eq!(origin_of(&out, "difficulty"), Origin::Environment);
     }
 
     #[test]

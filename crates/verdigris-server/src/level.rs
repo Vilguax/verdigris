@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::storage::replace_file;
+
 pub const LEVEL_FILE: &str = "level.json";
+const LOCK_KEY: &str = "difficulty_locked";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LevelConfig {
@@ -122,6 +125,30 @@ pub fn ensure(base: &Path, requested: &LevelConfig) -> Result<(), LevelError> {
     }
 }
 
+fn read_value(base: &Path) -> Result<Value, LevelError> {
+    let text = fs::read_to_string(level_path(base))?;
+    serde_json::from_str(&text).map_err(|err| LevelError::Parse(err.to_string()))
+}
+
+pub fn read_lock(base: &Path) -> Result<bool, LevelError> {
+    match read_value(base)?.get(LOCK_KEY) {
+        None => Ok(false),
+        Some(locked) => locked
+            .as_bool()
+            .ok_or_else(|| LevelError::Parse(format!("champ {LOCK_KEY:?} non booléen"))),
+    }
+}
+
+pub fn store_lock(base: &Path, locked: bool) -> Result<(), LevelError> {
+    let mut value = read_value(base)?;
+    let fields = value
+        .as_object_mut()
+        .ok_or_else(|| LevelError::Parse("objet attendu".to_string()))?;
+    fields.insert(LOCK_KEY.to_owned(), Value::Bool(locked));
+    replace_file(&level_path(base), format!("{value:#}\n").as_bytes())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +183,27 @@ mod tests {
         ensure(&base, &cfg).expect("restart with identical config accepts");
         let text = fs::read_to_string(level_path(&base)).unwrap();
         assert_eq!(parse(&text).unwrap(), cfg);
+    }
+
+    #[test]
+    fn the_lock_is_kept_next_to_the_identity() {
+        let base = temp_base("verrou");
+        assert!(read_lock(&base).is_err());
+        let cfg = config("flat", 7);
+        ensure(&base, &cfg).unwrap();
+        assert!(!read_lock(&base).unwrap());
+        for locked in [true, false, true] {
+            store_lock(&base, locked).unwrap();
+            assert_eq!(read_lock(&base).unwrap(), locked);
+        }
+        ensure(&base, &cfg).expect("same world, lock included");
+        let path = level_path(&base);
+        fs::write(
+            &path,
+            r#"{"generator":"flat","seed":7,"difficulty_locked":3}"#,
+        )
+        .unwrap();
+        assert!(read_lock(&base).is_err());
     }
 
     #[test]
