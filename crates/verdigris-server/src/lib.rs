@@ -27,12 +27,15 @@ mod login_control;
 mod loot;
 mod menu;
 mod mining;
+mod orb_entity;
+mod orb_physics;
 mod persistence;
 mod place_recipe;
 mod placement;
 mod player;
 mod playerdata;
 mod portal;
+mod presence;
 mod properties;
 mod raycast;
 mod rcon;
@@ -851,6 +854,7 @@ where
                 run_entity_tick(&players, compression::threshold());
                 players.items.tick(&players, &world);
                 furnaces::tick(&players, &world);
+                players.orbs.tick(&players, &world);
             }
             Some(request) = requests.recv() => match request {
                 CoreRequest::SaveChunks(done) => {

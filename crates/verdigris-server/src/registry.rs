@@ -18,6 +18,9 @@ use crate::difficulty::{Difficulty, DifficultyState};
 use crate::experience::Experience;
 use crate::item_entity::ItemEntities;
 use crate::login_control::Seats;
+use crate::orb_entity::ExperienceOrbs;
+use crate::orb_physics::Magnet;
+use crate::player::{EYE_HEIGHT, SNEAKING_EYE_HEIGHT};
 use crate::playerdata::PlayerStore;
 use crate::time::move_to_marker;
 use crate::vitals::{DamageSource, MAX_AIR, MAX_HEALTH};
@@ -407,15 +410,31 @@ fn observer_senders(slots: &HashMap<u128, Slot>, observers: &HashSet<i32>) -> Ve
 pub struct Watcher<'a> {
     pub entity_id: i32,
     pub x: f64,
+    pub y: f64,
     pub z: f64,
+    pub eye_height: f32,
+    pub attracts_orbs: bool,
+    pub alive: bool,
     pub sent_chunks: &'a HashSet<(i32, i32)>,
     pub sender: &'a OutboundSender,
+}
+
+impl Watcher<'_> {
+    pub fn magnet(&self) -> Option<Magnet> {
+        self.attracts_orbs.then_some(Magnet {
+            id: self.entity_id,
+            feet: [self.x, self.y, self.z],
+            eye_height: self.eye_height,
+            alive: self.alive,
+        })
+    }
 }
 
 pub struct PlayerRegistry {
     pub(crate) items: ItemEntities,
     pub(crate) seats: Seats,
     pub(crate) core: CoreLink,
+    pub(crate) orbs: ExperienceOrbs,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -463,6 +482,7 @@ impl PlayerRegistry {
             items: ItemEntities::new(),
             seats: Seats::default(),
             core: CoreLink::new(),
+            orbs: ExperienceOrbs::new(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,
@@ -682,6 +702,10 @@ impl PlayerRegistry {
     ) -> Option<R> {
         let mut slots = self.slots.lock().unwrap();
         slots.get_mut(&uuid).map(|slot| act(&mut slot.experience))
+    }
+
+    pub fn drop_experience(&self, pos: [f64; 3], points: i32) {
+        self.orbs.award(pos, points);
     }
 
     pub fn players_within(
@@ -1378,7 +1402,15 @@ impl PlayerRegistry {
             .map(|slot| Watcher {
                 entity_id: slot.entity_id,
                 x: slot.x,
+                y: slot.y,
                 z: slot.z,
+                eye_height: if slot.sneaking {
+                    SNEAKING_EYE_HEIGHT as f32
+                } else {
+                    EYE_HEIGHT as f32
+                },
+                attracts_orbs: !is_spectator(slot.game_mode),
+                alive: slot.meta.vitals.health > 0.0,
                 sent_chunks: &slot.sent_chunks,
                 sender: &slot.sender,
             })

@@ -1,9 +1,13 @@
+use std::sync::Arc;
+
 use tokio::net::TcpStream;
+use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::survival::{
     packet_ids::clientbound as survival_ids, set_experience_payload,
 };
 use verdigris_protocol::{
-    Arg, Component, argument_error_component, failure, parse_integer, player_display_name,
+    Arg, Component, GameMode, argument_error_component, failure, parse_integer,
+    player_display_name, remove_entities_payload, take_item_entity_payload,
 };
 
 use crate::registry::{PlayerHandle, PlayerRegistry};
@@ -15,6 +19,7 @@ const LEVEL_UP_STEP: i32 = 5;
 const LEVEL_UP_PAUSE: i32 = 100;
 const LEVEL_UP_VOLUME: f32 = 0.75;
 const FULL_VOLUME_LEVEL: i32 = 30;
+const PICKUP_PAUSE: i32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Experience {
@@ -25,6 +30,7 @@ pub struct Experience {
     fanfare: Option<f32>,
     last_fanfare: i32,
     age: i32,
+    pickup_pause: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -113,6 +119,16 @@ impl Experience {
 
     pub fn advance(&mut self) {
         self.age = self.age.saturating_add(1);
+        self.pickup_pause = (self.pickup_pause - 1).max(0);
+    }
+
+    pub fn can_pick_up(&self) -> bool {
+        self.pickup_pause == 0
+    }
+
+    pub fn pick_up(&mut self, points: i32) {
+        self.pickup_pause = PICKUP_PAUSE;
+        self.give_points(points);
     }
 
     pub fn announce(&mut self) -> (f32, i32, i32) {
@@ -307,10 +323,15 @@ pub(crate) async fn tick(
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
-    let news = session.registry.with_experience(session.uuid, |xp| {
+    let (registry, uuid) = (Arc::clone(&session.registry), session.uuid);
+    let ready = registry.with_experience(uuid, |xp| {
         xp.advance();
-        xp.take_news()
+        xp.can_pick_up()
     });
+    if ready == Some(true) && pick_up_orb(stream, framing, session).await {
+        return true;
+    }
+    let news = registry.with_experience(uuid, Experience::take_news);
     let News { fanfare, bar } = news.unwrap_or_default();
     if let Some(volume) = fanfare {
         let noise = Noise {
@@ -326,6 +347,30 @@ pub(crate) async fn tick(
     };
     let payload = set_experience_payload(progress, level, total);
     send(stream, framing, survival_ids::SET_EXPERIENCE, &payload).await
+}
+
+async fn pick_up_orb(stream: &mut TcpStream, framing: &Framing, session: &Session<'_>) -> bool {
+    if session.player.mode == GameMode::Spectator || session.player.survival.vitals.is_dead() {
+        return false;
+    }
+    let (registry, collector) = (&session.registry, session.entity_id);
+    let area = session.player.reach_box();
+    let Some(orb) = registry.orbs.absorb(&area, collector) else {
+        return false;
+    };
+    registry.with_experience(session.uuid, |xp| xp.pick_up(orb.value));
+    let taken = take_item_entity_payload(orb.id, collector, 1);
+    let removed = remove_entities_payload(&[orb.id]);
+    let mut packets = vec![(play_cb::TAKE_ITEM_ENTITY, taken)];
+    if orb.emptied {
+        packets.push((play_cb::REMOVE_ENTITIES, removed));
+    }
+    for (id, payload) in packets {
+        if send(stream, framing, id, &payload).await {
+            return true;
+        }
+    }
+    false
 }
 
 pub(crate) fn bar_payload(session: &Session<'_>) -> Vec<u8> {

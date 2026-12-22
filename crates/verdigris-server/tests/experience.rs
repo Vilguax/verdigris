@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,11 +18,16 @@ use verdigris_server::{
 
 const THRESHOLD: usize = 256;
 
+const ADD_ENTITY: i32 = 0x01;
 const LOGIN: i32 = 0x32;
+const REMOVE_ENTITIES: i32 = 0x4E;
+const SET_ENTITY_DATA: i32 = 0x65;
 const SET_EXPERIENCE: i32 = 0x69;
 const SOUND: i32 = 0x77;
 const SYSTEM_CHAT: i32 = 0x7C;
 const TAB_LIST: i32 = 0x7D;
+const TAKE_ITEM_ENTITY: i32 = 0x7F;
+const EXPERIENCE_ORB: i32 = 50;
 
 const ON_GROUND: u8 = 0x01;
 const LEVEL_UP: [u8; 3] = [0xaa, 0x0a, 7];
@@ -32,6 +38,7 @@ static WORLDS: AtomicU64 = AtomicU64::new(0);
 
 struct TestWorld {
     addr: SocketAddr,
+    players: Arc<PlayerRegistry>,
     base: std::path::PathBuf,
 }
 
@@ -60,14 +67,19 @@ async fn world_with(blocks: &[(BlockPos, &str)]) -> TestWorld {
     let addr = listener.local_addr().unwrap();
     let ops = vec!["Alice".to_owned()];
     let players = PlayerRegistry::with_permissions("Verdigris", 20, ops, 0);
+    let players = Arc::new(players);
     tokio::spawn(run_with_registry(
         listener,
         KeepAliveConfig::default(),
         store,
-        Arc::new(players),
+        Arc::clone(&players),
         std::future::pending::<()>(),
     ));
-    TestWorld { addr, base }
+    TestWorld {
+        addr,
+        players,
+        base,
+    }
 }
 
 fn packet(id: i32, write: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
@@ -198,6 +210,20 @@ impl Client {
         read_bar(&self.until(SET_EXPERIENCE).await)
     }
 
+    async fn orb(&mut self) -> (i32, i32) {
+        loop {
+            let body = self.until(ADD_ENTITY).await;
+            let (id, used) = read_var_int(&body).unwrap().unwrap();
+            let (kind, _) = read_var_int(&body[used + 16..]).unwrap().unwrap();
+            if kind != EXPERIENCE_ORB {
+                continue;
+            }
+            let data = numbers(&self.until(SET_ENTITY_DATA).await);
+            assert_eq!(data[..3], [id, 8, 1]);
+            return (id, data[3]);
+        }
+    }
+
     async fn sound_before_bar(&mut self) -> Option<Vec<u8>> {
         let mut heard = None;
         loop {
@@ -224,6 +250,16 @@ fn read_bar(body: &[u8]) -> (u32, i32, i32) {
     let (total, read) = read_var_int(&body[4 + used..]).unwrap().unwrap();
     assert_eq!(body.len(), 4 + used + read);
     (progress, level, total)
+}
+
+fn numbers(body: &[u8]) -> Vec<i32> {
+    let mut rest = body;
+    let mut found = Vec::new();
+    while let Ok(Some((value, used))) = read_var_int(rest) {
+        found.push(value);
+        rest = &rest[used..];
+    }
+    found
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -299,4 +335,44 @@ async fn every_fifth_level_is_heard_around_then_silent_for_five_seconds() {
     assert_eq!(heard[19..23], 1.0f32.to_be_bytes());
     assert_eq!(bob.until(SOUND).await, heard);
     assert_eq!(alice.reach_level_fifteen().await, None);
+}
+
+#[tokio::test]
+async fn orbs_fly_to_the_player_and_fill_the_bar_one_by_one() {
+    let world = world_with(&[]).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    assert_eq!(alice.bar().await, (0, 0, 0));
+    assert_eq!(bob.bar().await, (0, 0, 0));
+    alice.command("gamemode spectator Bob").await;
+
+    world.players.drop_experience([4.5, -59.5, 0.5], 24);
+    let mut orbs = HashMap::from([alice.orb().await, alice.orb().await]);
+    let mut seen = HashMap::from([bob.orb().await, bob.orb().await]);
+    assert_eq!(orbs, seen);
+    let mut values: Vec<i32> = orbs.values().copied().collect();
+    values.sort_unstable();
+    assert_eq!(values, [7, 17]);
+
+    let mut total = 0;
+    while !orbs.is_empty() {
+        let taken = numbers(&alice.until(TAKE_ITEM_ENTITY).await);
+        assert_eq!(taken[1..], [alice.entity_id, 1]);
+        total += orbs.remove(&taken[0]).unwrap();
+        let removed = numbers(&alice.until(REMOVE_ENTITIES).await);
+        assert_eq!(removed, [1, taken[0]]);
+        assert_eq!(alice.bar().await.2, total);
+    }
+    while !seen.is_empty() {
+        let taken = numbers(&bob.until(TAKE_ITEM_ENTITY).await);
+        assert_eq!(taken[1..], [alice.entity_id, 1]);
+        assert!(seen.remove(&taken[0]).is_some());
+        let removed = numbers(&bob.until(REMOVE_ENTITIES).await);
+        assert_eq!(removed, [1, taken[0]]);
+    }
+    assert_eq!(total, 24);
+    says(
+        &alice.command("xp query Bob points").await,
+        "commands.experience.query.points",
+    );
 }

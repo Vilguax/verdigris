@@ -789,3 +789,23 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   de 5, plus de 100 ticks après le précédent. Les 100 premiers ticks après l'arrivée sont donc muets.
 - `set <n> points` est refusé à chaque joueur dont le niveau demande `n` points ou moins ; le retour ne
   compte que les joueurs servis.
+
+### Orbes (`orb_entity.rs`, `orb_physics.rs`)
+
+- `registry.drop_experience([x, y, z], points)` est la seule façon de lâcher de l'expérience dans le
+  monde. Le point est la position exacte des orbes : ajouter soi-même le demi-bloc pour un bloc.
+- La somme est découpée en valeurs fixes (2477, 1237, ... 3, 1). Une orbe porte une valeur et un nombre
+  d'exemplaires. Deux orbes ne fusionnent que si elles ont la même valeur et si leurs numéros d'entité
+  diffèrent d'un multiple de 40 : à la création, puis tous les 20 ticks.
+- Suivi réseau et abonnement des spectateurs partagés avec les objets au sol (`presence.rs`) ; mouvement
+  et collisions partagés dans `item_physics.rs`, où `Body` porte sa taille et sa gravité.
+- Une orbe suit le joueur le plus proche à moins de 8 blocs et le garde tant qu'il reste à portée. La
+  portée se mesure aux pieds, la traction vers la mi-hauteur des yeux.
+- Feu, lave et cactus : les blocs touchés sont ceux du volume balayé pendant le tick, axe par axe, départ
+  compris. Une orbe a 5 points de vie.
+- Ramassage dans `experience::tick` : une orbe tous les deux ticks, au hasard parmi celles touchées, un
+  seul exemplaire à la fois. `take_item_entity` part à tous, la suppression quand le compte tombe à 0.
+- `tests-data/orb-physics.json` : 100 cas relevés sur le jar 26.3 par `tools/OrbProbe.java` à partir de
+  `orb-physics-cases.json`, reproduits à 1e-12 près. La sonde rejoue d'abord les cas de
+  `item-physics.json` et les compare au relevé du serveur officiel.
+- Écart : les orbes ne sont pas sauvegardées, comme les objets au sol.

@@ -4,9 +4,8 @@ use verdigris_protocol::collision::{
 };
 
 pub const ITEM_SIZE: f64 = 0.25;
-const HALF_WIDTH: f64 = ITEM_SIZE / 2.0;
 const GRAVITY: f64 = 0.04;
-const DRAG: f32 = 0.98;
+pub const DRAG: f32 = 0.98;
 const WATER_DRAG: f32 = 0.99;
 const LAVA_DRAG: f32 = 0.95;
 const FLOAT_LIFT: f32 = 5.0e-4;
@@ -23,23 +22,36 @@ pub struct Body {
     pub velocity: [f64; 3],
     pub on_ground: bool,
     stuck: Option<[f64; 3]>,
+    size: f64,
+    gravity: f64,
 }
 
 impl Body {
     pub fn new(pos: [f64; 3], velocity: [f64; 3]) -> Self {
+        Body::shaped(pos, velocity, ITEM_SIZE, GRAVITY)
+    }
+
+    pub fn shaped(pos: [f64; 3], velocity: [f64; 3], size: f64, gravity: f64) -> Self {
         Body {
             pos,
             velocity,
             on_ground: false,
             stuck: None,
+            size,
+            gravity,
         }
+    }
+
+    fn half_width(&self) -> f64 {
+        self.size / 2.0
     }
 
     pub fn bounds(&self) -> Aabb {
         let [x, y, z] = self.pos;
+        let half = self.half_width();
         Aabb {
-            min: [x - HALF_WIDTH, y, z - HALF_WIDTH],
-            max: [x + HALF_WIDTH, y + ITEM_SIZE, z + HALF_WIDTH],
+            min: [x - half, y, z - half],
+            max: [x + half, y + self.size, z + half],
         }
     }
 }
@@ -66,7 +78,7 @@ fn obstacles(bounds: &Aabb, state: &impl Fn([i32; 3]) -> i32) -> Vec<Aabb> {
     found
 }
 
-fn overlaps_block(bounds: &Aabb, state: &impl Fn([i32; 3]) -> i32) -> bool {
+pub fn overlaps_block(bounds: &Aabb, state: &impl Fn([i32; 3]) -> i32) -> bool {
     obstacles(bounds, state)
         .iter()
         .any(|obstacle| obstacle.intersects(bounds))
@@ -139,8 +151,12 @@ fn float_in(velocity: &mut [f64; 3], drag: f32) {
     }
 }
 
-fn push_out(body: &mut Body, state: &impl Fn([i32; 3]) -> i32, random: &mut impl FnMut() -> f64) {
-    let middle = [body.pos[0], body.pos[1] + HALF_WIDTH, body.pos[2]];
+pub fn push_out(
+    body: &mut Body,
+    state: &impl Fn([i32; 3]) -> i32,
+    random: &mut impl FnMut() -> f64,
+) {
+    let middle = [body.pos[0], body.pos[1] + body.half_width(), body.pos[2]];
     let at = middle.map(cell);
     let inside: [f64; 3] = std::array::from_fn(|axis| middle[axis] - f64::from(at[axis]));
     let mut nearest = f64::MAX;
@@ -158,7 +174,7 @@ fn push_out(body: &mut Body, state: &impl Fn([i32; 3]) -> i32, random: &mut impl
             exit = (axis, sign);
         }
     }
-    let speed = random() * 0.2 + 0.1;
+    let speed = f64::from(random() as f32 * 0.2 + 0.1);
     let (axis, sign) = exit;
     for (index, value) in body.velocity.iter_mut().enumerate() {
         *value = if index == axis {
@@ -169,18 +185,20 @@ fn push_out(body: &mut Body, state: &impl Fn([i32; 3]) -> i32, random: &mut impl
     }
 }
 
-fn below(body: &Body, distance: f32) -> [i32; 3] {
+pub fn below(body: &Body, distance: f32) -> [i32; 3] {
     let [x, y, z] = body.pos;
     [cell(x), cell(y - f64::from(distance)), cell(z)]
 }
 
-fn bounce(vertical: f64, travelled: f64, restitution: f32) -> f64 {
+fn bounce(body: &Body, travelled: f64, restitution: f32) -> f64 {
     let lost = 1.0 - f64::from(DRAG);
-    (-vertical + travelled * GRAVITY) * (1.0 - lost * travelled) * f64::from(restitution)
+    (-body.velocity[1] + travelled * body.gravity)
+        * (1.0 - lost * travelled)
+        * f64::from(restitution)
 }
 
 fn slide_on_honey(body: &mut Body, at: [i32; 3]) {
-    let reach = 0.4375 + HALF_WIDTH;
+    let reach = 0.4375 + body.half_width();
     let beside = |axis: usize| (f64::from(at[axis]) + 0.5 - body.pos[axis]).abs() + EPSILON > reach;
     let drag = f64::from(DRAG);
     let fall = body.velocity[1] / drag + 0.08;
@@ -223,7 +241,7 @@ fn length_squared(v: [f64; 3]) -> f64 {
     v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
 }
 
-fn travel(body: &mut Body, state: &impl Fn([i32; 3]) -> i32) {
+pub fn travel(body: &mut Body, state: &impl Fn([i32; 3]) -> i32) {
     if let Some(stuck) = body.stuck.take() {
         let slowed: [f64; 3] = std::array::from_fn(|axis| body.velocity[axis] * stuck[axis]);
         body.velocity = [0.0; 3];
@@ -235,7 +253,9 @@ fn travel(body: &mut Body, state: &impl Fn([i32; 3]) -> i32) {
 
 fn advance(body: &mut Body, wanted: [f64; 3], state: &impl Fn([i32; 3]) -> i32) {
     let mut bounds = body.bounds();
-    let blocking = obstacles(&bounds.expand_towards(wanted), state);
+    let swept = bounds.expand_towards(wanted);
+    let mut blocking = obstacles(&swept, state);
+    blocking.retain(|obstacle| obstacle.intersects(&swept));
     let mut done = [0.0; 3];
     let order = if wanted[0].abs() < wanted[2].abs() {
         [1, 2, 0]
@@ -269,8 +289,8 @@ fn advance(body: &mut Body, wanted: [f64; 3], state: &impl Fn([i32; 3]) -> i32) 
             _ => None,
         };
         body.velocity[1] = match restitution {
-            Some(restitution) if body.velocity[1] <= -GRAVITY => {
-                bounce(body.velocity[1], done[1] / wanted[1], restitution)
+            Some(restitution) if body.velocity[1] < -body.gravity => {
+                bounce(body, done[1] / wanted[1], restitution)
             }
             _ => 0.0,
         };
@@ -435,7 +455,8 @@ mod tests {
         let state = |at: [i32; 3]| if at == [0, 0, 0] { stone } else { 0 };
         let mut body = Body::new([0.5, 0.3, 0.3], [0.0; 3]);
         step(&mut body, 1, &state, &mut || 0.925);
-        assert!((body.pos[2] - 0.015).abs() < 1e-9, "{body:?}");
+        let shove = f64::from(0.925f32 * 0.2 + 0.1);
+        assert!((body.pos[2] - (0.3 - shove)).abs() < 1e-9, "{body:?}");
         assert!((body.pos[1] - 0.27).abs() < 1e-9, "{body:?}");
         assert_eq!(body.pos[0], 0.5);
     }

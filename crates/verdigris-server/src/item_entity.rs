@@ -1,25 +1,22 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tracing::debug;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::{
-    Aabb, BlockPos, EntityAppearance, EntitySnapshot, ItemStack, TrackedState, World, chunk_coord,
-    frame_entity_pass, item_entity_data_payload, quantize_velocity, remove_entities_payload,
-    set_entity_motion_payload, take_item_entity_payload,
+    Aabb, BlockPos, ItemStack, World, item_entity_data_payload, quantize_velocity,
+    take_item_entity_payload,
 };
 
+use crate::frame_arc;
 use crate::item_physics::{Body, ITEM_SIZE, cell, step};
-use crate::registry::{Outbound, OutboundSender, PlayerRegistry, Watcher, allocate_entity_id};
+use crate::presence::{Presence, distance_squared, surroundings_loaded, unit};
+use crate::registry::{PlayerRegistry, Watcher};
 use crate::teleport::{next_rand, seed_rng};
-use crate::{compression, frame_arc, push_bundle, push_frame};
 
 pub const ITEM_ENTITY_TYPE: i32 = 72;
 const LIFETIME: i32 = 6000;
 const THROW_DELAY: i32 = 40;
-const TRACK_RANGE: f64 = 96.0;
-const UPDATE_INTERVAL: i32 = 20;
-const MOTION_EPSILON_SQUARED: f64 = 1.0e-7;
 const IMPULSE_SQUARED: f64 = 0.01;
 const THROW_SPEED: f64 = 0.3;
 const HAND_DROP: f64 = 0.3;
@@ -33,24 +30,14 @@ const BLOCK_DROP_LIFT: f64 = 0.2;
 const VOID_DEPTH: f64 = 64.0;
 const MERGE_REACH: [f64; 3] = [0.5, 0.0, 0.5];
 
-struct Viewer {
-    sender: OutboundSender,
-    since: u64,
-}
-
 struct ItemEntity {
-    uuid: u128,
+    presence: Presence,
     stack: ItemStack,
     body: Body,
-    yaw: f32,
     age: i32,
     pickup_delay: i32,
     tick_count: i32,
-    tracked: TrackedState,
-    sent_pos: [f64; 3],
-    sent_velocity: [f64; 3],
     needs_sync: bool,
-    viewers: HashMap<i32, Viewer>,
 }
 
 struct Store {
@@ -66,10 +53,6 @@ pub struct ItemEntities {
 pub struct Taken {
     pub amount: i32,
     pub aftermath: Option<Arc<[u8]>>,
-}
-
-fn unit(rng: &mut u64) -> f64 {
-    (next_rand(rng) >> 11) as f64 / (1u64 << 53) as f64
 }
 
 fn count_of(stack: &ItemStack) -> i32 {
@@ -111,134 +94,14 @@ fn burst_velocity(rng: &mut u64) -> [f64; 3] {
     [angle.cos() * speed, BURST_LIFT, angle.sin() * speed]
 }
 
-fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|axis| (a[axis] - b[axis]).powi(2)).sum()
-}
-
-fn chunk_of(pos: [f64; 3]) -> (i32, i32) {
-    (chunk_coord(pos[0]), chunk_coord(pos[2]))
-}
-
-fn surroundings_loaded(body: &Body, world: &World) -> bool {
-    let reach = body
-        .bounds()
-        .expand_towards(body.velocity)
-        .inflate([2.0, 0.0, 2.0]);
-    (cell(reach.min[0]) >> 4..=cell(reach.max[0]) >> 4).all(|x| {
-        (cell(reach.min[2]) >> 4..=cell(reach.max[2]) >> 4).all(|z| world.is_chunk_loaded(x, z))
-    })
+fn stack_frame(id: i32, stack: &ItemStack) -> Option<Arc<[u8]>> {
+    frame_arc(
+        play_cb::SET_ENTITY_DATA,
+        &item_entity_data_payload(id, stack),
+    )
 }
 
 impl ItemEntity {
-    fn snapshot(&self) -> EntitySnapshot {
-        let [x, y, z] = self.body.pos;
-        EntitySnapshot {
-            x,
-            y,
-            z,
-            yaw: self.yaw,
-            pitch: 0.0,
-            head_yaw: 0.0,
-            on_ground: self.body.on_ground,
-        }
-    }
-
-    fn spawn_frames(&self, id: i32) -> Vec<Arc<[u8]>> {
-        let appearance = EntityAppearance {
-            entity_id: id,
-            uuid: self.uuid,
-            entity_type: ITEM_ENTITY_TYPE,
-            pos: self.sent_pos,
-            velocity: self.sent_velocity,
-            pitch: 0,
-            yaw: self.tracked.base_yaw_byte(),
-            head_yaw: 0,
-            data: 0,
-        };
-        [
-            frame_arc(play_cb::BUNDLE_DELIMITER, &[]),
-            frame_arc(play_cb::ADD_ENTITY, &appearance.payload()),
-            self.data_frame(id),
-            frame_arc(play_cb::BUNDLE_DELIMITER, &[]),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
-    }
-
-    fn data_frame(&self, id: i32) -> Option<Arc<[u8]>> {
-        frame_arc(
-            play_cb::SET_ENTITY_DATA,
-            &item_entity_data_payload(id, &self.stack),
-        )
-    }
-
-    fn broadcast(&self, frame: Option<Arc<[u8]>>) {
-        let Some(frame) = frame else {
-            return;
-        };
-        for viewer in self.viewers.values() {
-            let _ = viewer.sender.send(Outbound::Frame(Arc::clone(&frame)));
-        }
-    }
-
-    fn update_viewers(&mut self, id: i32, watchers: &[Watcher<'_>], tick: u64) -> bool {
-        let chunk = chunk_of(self.body.pos);
-        let [x, _, z] = self.body.pos;
-        let mut simulated = false;
-        let mut spawn = None;
-        self.viewers
-            .retain(|viewer, _| watchers.iter().any(|w| w.entity_id == *viewer));
-        for watcher in watchers {
-            let loaded = watcher.sent_chunks.contains(&chunk);
-            simulated |= loaded;
-            let (dx, dz) = (watcher.x - x, watcher.z - z);
-            let sees = loaded && dx * dx + dz * dz <= TRACK_RANGE * TRACK_RANGE;
-            if sees && !self.viewers.contains_key(&watcher.entity_id) {
-                let frames = spawn.get_or_insert_with(|| self.spawn_frames(id));
-                push_bundle(watcher.sender, frames);
-                self.viewers.insert(
-                    watcher.entity_id,
-                    Viewer {
-                        sender: watcher.sender.clone(),
-                        since: tick,
-                    },
-                );
-            } else if !sees
-                && self.viewers.remove(&watcher.entity_id).is_some()
-                && let Some(frame) =
-                    frame_arc(play_cb::REMOVE_ENTITIES, &remove_entities_payload(&[id]))
-            {
-                let _ = watcher.sender.send(Outbound::Frame(frame));
-            }
-        }
-        simulated
-    }
-
-    fn synchronize(&mut self, id: i32) {
-        let due = self.needs_sync || self.tracked.is_due(UPDATE_INTERVAL);
-        let mut raw = Vec::new();
-        if due {
-            let velocity = self.body.velocity;
-            let drift = distance_squared(velocity, self.sent_velocity);
-            if drift > MOTION_EPSILON_SQUARED || (drift > 0.0 && velocity == [0.0; 3]) {
-                self.sent_velocity = velocity;
-                self.broadcast(frame_arc(
-                    play_cb::SET_ENTITY_MOTION,
-                    &set_entity_motion_payload(id, velocity),
-                ));
-            }
-        }
-        let snapshot = self.snapshot();
-        self.tracked.advance(due, &snapshot, &mut raw);
-        if !raw.is_empty() {
-            self.sent_pos = self.body.pos;
-            let framed = frame_entity_pass(&raw, compression::threshold());
-            self.broadcast(Some(Arc::from(framed.into_boxed_slice())));
-        }
-        self.needs_sync = false;
-    }
-
     fn simulate(&mut self, id: i32, world: &World, rng: &mut u64) -> bool {
         self.tick_count = self.tick_count.wrapping_add(1);
         self.pickup_delay = (self.pickup_delay - 1).max(0);
@@ -262,51 +125,27 @@ impl Store {
         if count_of(&stack) <= 0 {
             return;
         }
-        let id = allocate_entity_id();
-        let uuid =
-            (u128::from(next_rand(&mut self.rng)) << 64) | u128::from(next_rand(&mut self.rng));
-        let uuid = uuid & !(0xF << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62);
-        let velocity = quantize_velocity(velocity);
-        let yaw = (unit(&mut self.rng) * 360.0) as f32;
-        let body = Body::new(pos, velocity);
-        let tracked = TrackedState::new(
-            id,
-            &EntitySnapshot {
-                x: pos[0],
-                y: pos[1],
-                z: pos[2],
-                yaw,
-                pitch: 0.0,
-                head_yaw: 0.0,
-                on_ground: false,
-            },
-        );
+        let body = Body::new(pos, quantize_velocity(velocity));
+        let presence = Presence::new(ITEM_ENTITY_TYPE, &body, &mut self.rng);
+        let id = presence.id();
         debug!(entity = id, ?stack, "objet au sol");
         self.items.insert(
             id,
             ItemEntity {
-                uuid,
+                presence,
                 stack,
                 body,
-                yaw,
                 age: 0,
                 pickup_delay,
                 tick_count: 0,
-                tracked,
-                sent_pos: pos,
-                sent_velocity: velocity,
                 needs_sync: false,
-                viewers: HashMap::new(),
             },
         );
     }
 
     fn remove(&mut self, id: i32) {
         if let Some(item) = self.items.remove(&id) {
-            item.broadcast(frame_arc(
-                play_cb::REMOVE_ENTITIES,
-                &remove_entities_payload(&[id]),
-            ));
+            item.presence.broadcast(item.presence.removal_frame());
         }
     }
 
@@ -347,8 +186,8 @@ impl Store {
                 kept_item.stack = with_count(kept_item.stack.clone(), total);
                 kept_item.pickup_delay = delay;
                 kept_item.age = age;
-                let frame = kept_item.data_frame(kept);
-                kept_item.broadcast(frame);
+                let frame = stack_frame(kept, &kept_item.stack);
+                kept_item.presence.broadcast(frame);
             }
             self.remove(gone);
             if gone == id {
@@ -365,8 +204,12 @@ impl Store {
             let Some(item) = self.items.get_mut(&id) else {
                 continue;
             };
-            let simulated = item.update_viewers(id, watchers, tick);
-            item.synchronize(id);
+            let stack = &item.stack;
+            let simulated = item
+                .presence
+                .update_viewers(&item.body, watchers, tick, |id| stack_frame(id, stack));
+            item.presence.synchronize(&item.body, item.needs_sync);
+            item.needs_sync = false;
             if !simulated || !surroundings_loaded(&item.body, world) {
                 continue;
             }
@@ -485,10 +328,7 @@ impl ItemEntities {
             .iter()
             .filter(|(_, item)| {
                 item.pickup_delay == 0
-                    && item
-                        .viewers
-                        .get(&collector)
-                        .is_some_and(|viewer| viewer.since < store.tick)
+                    && item.presence.is_shown_to(collector, store.tick)
                     && area.intersects(&item.body.bounds())
             })
             .map(|(&id, _)| id)
@@ -510,33 +350,20 @@ impl ItemEntities {
             return None;
         }
         item.stack = left;
-        let others = item
-            .viewers
-            .iter()
-            .filter(|&(&viewer, _)| viewer != collector)
-            .map(|(_, viewer)| viewer.sender.clone())
-            .collect::<Vec<_>>();
-        push_optional(
-            &others,
-            frame_arc(
-                play_cb::TAKE_ITEM_ENTITY,
-                &take_item_entity_payload(id, collector, amount),
-            ),
-        );
+        let others = Some(collector);
+        let taken = take_item_entity_payload(id, collector, amount);
+        item.presence
+            .broadcast_except(others, frame_arc(play_cb::TAKE_ITEM_ENTITY, &taken));
         let aftermath = if remains > 0 {
-            item.data_frame(id)
+            stack_frame(id, &item.stack)
         } else {
-            store.items.remove(&id);
-            frame_arc(play_cb::REMOVE_ENTITIES, &remove_entities_payload(&[id]))
+            item.presence.removal_frame()
         };
-        push_optional(&others, aftermath.clone());
+        item.presence.broadcast_except(others, aftermath.clone());
+        if remains <= 0 {
+            store.items.remove(&id);
+        }
         Some(Taken { amount, aftermath })
-    }
-}
-
-fn push_optional(senders: &[OutboundSender], frame: Option<Arc<[u8]>>) {
-    if let Some(frame) = frame {
-        push_frame(senders, &frame);
     }
 }
 
@@ -544,10 +371,11 @@ fn push_optional(senders: &[OutboundSender], frame: Option<Arc<[u8]>>) {
 mod tests {
     use std::collections::HashSet;
 
-    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-    use verdigris_protocol::{ItemComponents, decode_compressed_frame, read_var_int};
+    use tokio::sync::mpsc::unbounded_channel;
+    use verdigris_protocol::{ItemComponents, read_var_int};
 
     use super::*;
+    use crate::presence::scene::{ids, packets, scene};
 
     const STONE: i32 = 1;
 
@@ -555,62 +383,10 @@ mod tests {
         ItemStack::new(STONE, count)
     }
 
-    fn scene(viewers: i32) -> (PlayerRegistry, World, Vec<UnboundedReceiver<Outbound>>) {
-        let registry = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 0);
-        let world = World::flat().unwrap();
-        let mut sent = HashSet::new();
-        for x in -2..=2 {
-            for z in -2..=2 {
-                world.chunk(x, z);
-                sent.insert((x, z));
-            }
-        }
-        let mut channels = Vec::new();
-        for index in 1..=viewers {
-            let uuid = index as u128;
-            let (sender, receiver) = unbounded_channel();
-            registry.register(
-                uuid,
-                index,
-                (0.5, -60.0, 0.5),
-                format!("Joueur{index}"),
-                1,
-                0,
-                sender,
-            );
-            registry.update_sent_chunks(uuid, &sent);
-            registry.activate(uuid);
-            channels.push(receiver);
-        }
-        (registry, world, channels)
-    }
-
     fn run(registry: &PlayerRegistry, world: &World, ticks: usize) {
         for _ in 0..ticks {
             registry.items.tick(registry, world);
         }
-    }
-
-    fn packets(channel: &mut UnboundedReceiver<Outbound>) -> Vec<(i32, Vec<u8>)> {
-        let mut found = Vec::new();
-        while let Ok(outbound) = channel.try_recv() {
-            let Outbound::Frame(bytes) = outbound else {
-                continue;
-            };
-            let mut rest = &bytes[..];
-            while let Some((body, used)) =
-                decode_compressed_frame(rest, compression::threshold()).unwrap()
-            {
-                rest = &rest[used..];
-                let (id, read) = read_var_int(&body).unwrap().unwrap();
-                found.push((id, body[read..].to_vec()));
-            }
-        }
-        found
-    }
-
-    fn ids(found: &[(i32, Vec<u8>)]) -> Vec<i32> {
-        found.iter().map(|(id, _)| *id).collect()
     }
 
     fn counts(registry: &PlayerRegistry) -> Vec<i32> {
