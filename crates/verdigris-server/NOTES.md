@@ -680,8 +680,7 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 
 - `block_loot()` compile les tables de `loot_tables.json` au démarrage. Un type d'entrée, de condition,
   de fonction ou de nombre non géré, ou un champ inattendu, arrête le serveur en nommant la table et le
-  type. Seules les formes présentes dans les tables de blocs de la 26.3 sont écrites : une entrée par
-  pool, sans poids ni `bonus_rolls`. Les coffres demanderont ces formes en plus.
+  type. Seules les formes présentes dans les tables de blocs et de coffres de la 26.3 sont écrites.
 - `block_drops(tables, état, outil, above, rng)` rend les piles lâchées. Il rend une liste vide
   avec le mauvais outil. `above(dy)` donne l'état du bloc `dy` cases plus haut, lu AVANT la suppression :
   l'herbe haute vérifie que son autre moitié est là.
@@ -695,6 +694,23 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   table lit le monde).
 - Écarts : `dynamic` (tessons d'un pot fêlé) ne lâche rien ; les ruches, bannières, boîtes de Shulker et
   têtes tombent sans leurs composants.
+
+### Butin des coffres (`chest_loot.rs`, `loot_items.rs`)
+
+- Même moteur que les blocs : `loot.rs` y gagne les entrées pondérées, les tables imbriquées (8 niveaux au
+  plus) et la condition de biome ; `loot_items.rs` porte les fonctions propres aux coffres (enchantements,
+  usure, potion, corne, ragoût, nom). Le trait `Draw` laisse le même code tirer sur `Xoroshiro` (blocs) ou
+  sur le générateur historique (`Lcg`, coffres).
+- Tirage d'un coffre : graine de la table, ou graine d'horloge si elle vaut 0 ; tirage des piles ; mélange
+  des cases vides ; division des piles de plus de 1 tant qu'il reste des cases ; mélange ; les cases se
+  prennent par la fin. Une entrée seule candidate ne consomme aucun tirage de poids.
+- Un composant égal à la valeur par défaut de l'objet est retiré, et `set_damage` ne tire rien si l'objet
+  ne s'use pas : sans cela, tout ce qui suit est décalé.
+- `every_chest_matches_the_vanilla_oracle` compare cases, quantités et composants aux coffres remplis par le
+  jar (`tests-data/oracle-coffres/coffres.json`, 58 tables). `tools/oracle_chests.py` refait le fichier avec
+  d'autres graines ou en plus grand : 14 172 coffres sans écart.
+- `exploration_map` rend la carte telle quelle, comme vanilla quand aucune structure n'est trouvée.
+- Une table inconnue journalise une erreur et laisse le coffre vide.
 
 ### Casse progressive (`digging.rs`)
 

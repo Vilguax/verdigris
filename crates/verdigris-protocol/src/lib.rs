@@ -18,6 +18,7 @@ pub mod crafting;
 mod cross_crafting;
 pub mod damage;
 mod dye_crafting;
+pub mod enchantment_tables;
 pub mod entitydata;
 pub mod error;
 pub mod food;

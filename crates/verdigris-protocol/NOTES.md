@@ -113,6 +113,14 @@
 - Chaque bloc porte une liste de tirages uniformes, bornes comprises, à additionner. Seul `spawner` en a
   plusieurs : 15, puis deux tirages de 0 à 14.
 
+## Enchantements et butin des coffres (`loot_items.json`, `enchantment_tables.rs`)
+
+- `loot_items.json` porte ce que les tables de coffres demandent en plus : poids, niveau maximal, coûts,
+  objets admis et exclusions des 43 enchantements, enchantabilité de 77 objets, et la valeur par défaut des
+  deux composants qu'une table peut réécrire à l'identique (corne de chèvre, fiole de mauvais augure).
+- `level_for(puissance)` rend le plus haut niveau dont l'intervalle de coût contient la puissance ;
+  `are_compatible` lit les ensembles d'exclusion dans les deux sens.
+
 ## Recettes (`crafting.json`, `recipes.rs`)
 
 - `recipe_book()` rend la base chargée une seule fois. Le serveur l'appelle au démarrage : une donnée

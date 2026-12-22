@@ -1,17 +1,56 @@
-use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::OnceLock;
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use verdigris_protocol::{
     BLOCK_REGISTRY, ITEM_REGISTRY, ItemStack, LootData, block_id_of_name, block_loot_key,
-    block_of_state, blocks_data, item_id_of_name, loot_data, max_stack_size, property_of, tag_ids,
+    block_of_state, blocks_data, item_id_of_name, loot_data, max_stack_size, network_data,
+    property_of, tag_ids,
 };
+use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
+use crate::loot_items::{ItemEffect, Loot};
 use crate::mining::has_correct_tool;
 
 const SILK_TOUCH_PREDICATE: &str = "minecraft:enchantments";
+const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
+const BLOCK_CONTEXT: &str = "minecraft:block";
+const MAX_NESTED_TABLES: usize = 8;
+
+pub(crate) trait Draw {
+    fn below(&mut self, bound: i32) -> i32;
+    fn unit(&mut self) -> f32;
+    fn coin(&mut self) -> bool;
+
+    fn between(&mut self, min: i32, max: i32) -> i32 {
+        if min >= max {
+            min
+        } else {
+            min + self.below(max - min + 1)
+        }
+    }
+}
+
+macro_rules! draw_from {
+    ($($source:ty),*) => {$(
+        impl Draw for $source {
+            fn below(&mut self, bound: i32) -> i32 {
+                self.next_int_bounded(bound)
+            }
+
+            fn unit(&mut self) -> f32 {
+                self.next_float()
+            }
+
+            fn coin(&mut self) -> bool {
+                self.next_boolean()
+            }
+        }
+    )*};
+}
+
+draw_from!(Xoroshiro, Lcg);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LootError {
@@ -44,17 +83,17 @@ impl fmt::Display for LootError {
 impl std::error::Error for LootError {}
 
 #[derive(Debug, Clone, PartialEq)]
-enum Number {
+pub(crate) enum Number {
     Constant(f32),
     Uniform(i32, i32),
     Binomial(i32, f32),
 }
 
 impl Number {
-    fn roll(&self, rng: &mut Xoroshiro) -> i32 {
+    pub(crate) fn roll(&self, rng: &mut dyn Draw) -> i32 {
         match *self {
             Number::Constant(value) => value.round() as i32,
-            Number::Uniform(min, max) => min + rng.next_int_bounded(max - min + 1),
+            Number::Uniform(min, max) => rng.between(min, max),
             Number::Binomial(tries, chance) => successes(tries, chance, rng),
         }
     }
@@ -87,6 +126,7 @@ enum Condition {
     State(BlockTest),
     Above(i32, BlockTest),
     Tool(Vec<i32>),
+    Biome(Vec<i32>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,8 +134,11 @@ enum Effect {
     Keep,
     SetCount(Number),
     AddCount(Number),
+    UniformBonus,
     ExtraTries(i32, f32),
     Limit(i32, i32),
+    Item(ItemEffect),
+    KeepDrawnMap,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,12 +150,15 @@ struct Modifier {
 #[derive(Debug, Clone, PartialEq)]
 enum EntryKind {
     Item(i32),
+    Table(Box<LootTable>),
     Alternatives(Vec<Entry>),
     Dynamic,
+    Empty,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Entry {
+    weight: i32,
     condition: Condition,
     kind: EntryKind,
     modifiers: Vec<Modifier>,
@@ -122,65 +168,69 @@ struct Entry {
 struct Pool {
     condition: Condition,
     rolls: Number,
-    entry: Entry,
+    entries: Vec<Entry>,
     modifiers: Vec<Modifier>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct LootTable {
+pub(crate) struct LootTable {
     pools: Vec<Pool>,
     modifiers: Vec<Modifier>,
 }
 
-struct LootContext<'a> {
-    state: i32,
-    tool: Option<i32>,
-    above: &'a dyn Fn(i32) -> i32,
+pub(crate) struct LootContext<'a> {
+    pub(crate) state: i32,
+    pub(crate) tool: Option<i32>,
+    pub(crate) above: &'a dyn Fn(i32) -> i32,
+    pub(crate) biome: Option<i32>,
 }
 
-fn successes(tries: i32, chance: f32, rng: &mut Xoroshiro) -> i32 {
-    (0..tries).filter(|_| rng.next_float() < chance).count() as i32
+fn successes(tries: i32, chance: f32, rng: &mut dyn Draw) -> i32 {
+    (0..tries).filter(|_| rng.unit() < chance).count() as i32
 }
 
 impl Condition {
-    fn test(&self, context: &LootContext<'_>, rng: &mut Xoroshiro) -> bool {
+    fn test(&self, context: &LootContext<'_>, rng: &mut dyn Draw) -> bool {
         match self {
             Condition::Always => true,
             Condition::Never => false,
             Condition::All(terms) => terms.iter().all(|term| term.test(context, rng)),
             Condition::Any(terms) => terms.iter().any(|term| term.test(context, rng)),
             Condition::Not(term) => !term.test(context, rng),
-            Condition::Chance(chance) => rng.next_float() < *chance,
+            Condition::Chance(chance) => rng.unit() < *chance,
             Condition::State(test) => test.matches(context.state),
             Condition::Above(offset, test) => test.matches((context.above)(*offset)),
             Condition::Tool(items) => context.tool.is_some_and(|tool| items.contains(&tool)),
+            Condition::Biome(biomes) => context.biome.is_some_and(|here| biomes.contains(&here)),
         }
     }
 }
 
-fn apply(
-    modifiers: &[Modifier],
-    count: i32,
-    context: &LootContext<'_>,
-    rng: &mut Xoroshiro,
-) -> i32 {
-    modifiers.iter().fold(count, |count, modifier| {
+fn apply(modifiers: &[Modifier], loot: &mut Loot, context: &LootContext<'_>, rng: &mut dyn Draw) {
+    for modifier in modifiers {
         if !modifier.condition.test(context, rng) {
-            return count;
+            continue;
         }
         let count = match &modifier.effect {
-            Effect::Keep => count,
+            Effect::Keep => loot.count,
             Effect::SetCount(number) => number.roll(rng),
-            Effect::AddCount(number) => count + number.roll(rng),
-            Effect::ExtraTries(tries, chance) => count + successes(*tries, *chance, rng),
-            Effect::Limit(min, max) => count.clamp(*min, *max),
+            Effect::AddCount(number) => loot.count + number.roll(rng),
+            Effect::UniformBonus => loot.count + rng.below(1),
+            Effect::ExtraTries(tries, chance) => loot.count + successes(*tries, *chance, rng),
+            Effect::Limit(min, max) => loot.count.clamp(*min, *max),
+            Effect::Item(effect) => {
+                effect.apply(loot, rng);
+                loot.count
+            }
+            Effect::KeepDrawnMap if loot.is_drawn_map() => loot.count,
+            Effect::KeepDrawnMap => 0,
         };
-        count.max(0)
-    })
+        loot.count = count.max(0);
+    }
 }
 
 impl Entry {
-    fn select(&self, context: &LootContext<'_>, rng: &mut Xoroshiro) -> Option<&Entry> {
+    fn select(&self, context: &LootContext<'_>, rng: &mut dyn Draw) -> Option<&Entry> {
         if !self.condition.test(context, rng) {
             return None;
         }
@@ -188,55 +238,91 @@ impl Entry {
             EntryKind::Alternatives(children) => {
                 children.iter().find_map(|child| child.select(context, rng))
             }
-            EntryKind::Item(_) | EntryKind::Dynamic => Some(self),
+            _ => Some(self),
         }
     }
 }
 
+impl Pool {
+    fn pick(&self, context: &LootContext<'_>, rng: &mut dyn Draw) -> Option<&Entry> {
+        let mut open = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            open.extend(entry.select(context, rng));
+        }
+        if let [only] = open[..] {
+            return Some(only);
+        }
+        pick_weighted(&open, |entry| entry.weight, rng).copied()
+    }
+}
+
+pub(crate) fn pick_weighted<'a, T>(
+    choices: &'a [T],
+    weight: impl Fn(&T) -> i32,
+    rng: &mut dyn Draw,
+) -> Option<&'a T> {
+    let total: i32 = choices.iter().map(&weight).sum();
+    if total <= 0 {
+        return None;
+    }
+    let mut left = rng.below(total);
+    choices.iter().find(|choice| {
+        left -= weight(choice);
+        left < 0
+    })
+}
+
 impl LootTable {
-    fn roll(&self, context: &LootContext<'_>, rng: &mut Xoroshiro, drops: &mut Vec<(i32, i32)>) {
+    pub(crate) fn roll(
+        &self,
+        context: &LootContext<'_>,
+        rng: &mut dyn Draw,
+        out: &mut dyn FnMut(Loot, &mut dyn Draw),
+    ) {
         for pool in &self.pools {
             if !pool.condition.test(context, rng) {
                 continue;
             }
             for _ in 0..pool.rolls.roll(rng) {
-                let Some(entry) = pool.entry.select(context, rng) else {
+                let Some(entry) = pool.pick(context, rng) else {
                     continue;
                 };
-                let EntryKind::Item(item) = entry.kind else {
-                    continue;
+                let mut finish = |mut loot: Loot, rng: &mut dyn Draw| {
+                    for modifiers in [&entry.modifiers, &pool.modifiers, &self.modifiers] {
+                        apply(modifiers, &mut loot, context, rng);
+                    }
+                    if loot.count > 0 {
+                        out(loot, rng);
+                    }
                 };
-                let count = apply(&entry.modifiers, 1, context, rng);
-                let count = apply(&pool.modifiers, count, context, rng);
-                let count = apply(&self.modifiers, count, context, rng);
-                if count <= 0 {
-                    continue;
-                }
-                match drops.iter_mut().find(|(other, _)| *other == item) {
-                    Some((_, total)) => *total += count,
-                    None => drops.push((item, count)),
+                match &entry.kind {
+                    EntryKind::Item(item) => finish(Loot::one(*item), rng),
+                    EntryKind::Table(table) => table.roll(context, rng, &mut finish),
+                    EntryKind::Alternatives(_) | EntryKind::Dynamic | EntryKind::Empty => {}
                 }
             }
         }
     }
 }
 
-struct Compiler<'a> {
-    table: &'a str,
-    predicates: &'a BTreeMap<String, Value>,
+pub(crate) struct Compiler<'a> {
+    pub(crate) table: &'a str,
+    pub(crate) context: &'static str,
+    pub(crate) data: &'a LootData,
+    pub(crate) nested: usize,
 }
 
-type Compiled<T> = Result<T, LootError>;
+pub(crate) type Compiled<T> = Result<T, LootError>;
 
 impl Compiler<'_> {
-    fn malformed<T>(&self, detail: impl Into<String>) -> Compiled<T> {
+    pub(crate) fn malformed<T>(&self, detail: impl Into<String>) -> Compiled<T> {
         Err(LootError::Malformed {
             table: self.table.to_owned(),
             detail: detail.into(),
         })
     }
 
-    fn unknown<T>(&self, family: &'static str, kind: &str) -> Compiled<T> {
+    pub(crate) fn unknown<T>(&self, family: &'static str, kind: &str) -> Compiled<T> {
         Err(LootError::UnknownType {
             table: self.table.to_owned(),
             family,
@@ -244,7 +330,11 @@ impl Compiler<'_> {
         })
     }
 
-    fn object<'v>(&self, value: &'v Value, fields: &[&str]) -> Compiled<&'v Map<String, Value>> {
+    pub(crate) fn object<'v>(
+        &self,
+        value: &'v Value,
+        fields: &[&str],
+    ) -> Compiled<&'v Map<String, Value>> {
         let Some(object) = value.as_object() else {
             return self.malformed(format!("objet attendu, reçu {value}"));
         };
@@ -254,28 +344,28 @@ impl Compiler<'_> {
         }
     }
 
-    fn field<'v>(&self, value: &'v Value, name: &str) -> Compiled<&'v Value> {
+    pub(crate) fn field<'v>(&self, value: &'v Value, name: &str) -> Compiled<&'v Value> {
         match value.get(name) {
             Some(field) => Ok(field),
             None => self.malformed(format!("champ {name} absent de {value}")),
         }
     }
 
-    fn text<'v>(&self, value: &'v Value, name: &str) -> Compiled<&'v str> {
+    pub(crate) fn text<'v>(&self, value: &'v Value, name: &str) -> Compiled<&'v str> {
         match self.field(value, name)?.as_str() {
             Some(text) => Ok(text),
             None => self.malformed(format!("champ {name} : texte attendu dans {value}")),
         }
     }
 
-    fn list<'v>(&self, value: &'v Value, name: &str) -> Compiled<&'v [Value]> {
+    pub(crate) fn list<'v>(&self, value: &'v Value, name: &str) -> Compiled<&'v [Value]> {
         match self.field(value, name)?.as_array() {
             Some(list) => Ok(list),
             None => self.malformed(format!("champ {name} : liste attendue dans {value}")),
         }
     }
 
-    fn float(&self, value: &Value) -> Compiled<f32> {
+    pub(crate) fn float(&self, value: &Value) -> Compiled<f32> {
         match value.as_f64() {
             Some(number) => Ok(number as f32),
             None => self.malformed(format!("nombre attendu, reçu {value}")),
@@ -289,7 +379,7 @@ impl Compiler<'_> {
         }
     }
 
-    fn number(&self, value: &Value) -> Compiled<Number> {
+    pub(crate) fn number(&self, value: &Value) -> Compiled<Number> {
         if value.is_number() {
             return Ok(Number::Constant(self.float(value)?));
         }
@@ -314,7 +404,7 @@ impl Compiler<'_> {
         }
     }
 
-    fn ids(
+    pub(crate) fn ids(
         &self,
         value: &Value,
         registry: &str,
@@ -391,7 +481,7 @@ impl Compiler<'_> {
 
     fn condition(&self, value: &Value) -> Compiled<Condition> {
         if let Some(name) = value.as_str() {
-            return match self.predicates.get(name) {
+            return match self.data.predicates.get(name) {
                 Some(predicate) => self.condition(predicate),
                 None => self.unknown("prédicat", name),
             };
@@ -433,6 +523,13 @@ impl Compiler<'_> {
             "minecraft:location_check" => {
                 self.object(value, &["type", "offsetY", "predicate"])?;
                 let predicate = self.field(value, "predicate")?;
+                if let Some(biomes) = predicate.get("biomes") {
+                    self.object(value, &["type", "predicate"])?;
+                    self.object(predicate, &["biomes"])?;
+                    let id_of =
+                        |name: &str| network_data().registry(BIOME_REGISTRY)?.entry_id(name);
+                    return Ok(Condition::Biome(self.ids(biomes, BIOME_REGISTRY, id_of)?));
+                }
                 self.object(predicate, &["block"])?;
                 let block =
                     self.block_test(self.field(predicate, "block")?, &["blocks", "state"])?;
@@ -460,7 +557,7 @@ impl Compiler<'_> {
         )?;
         match self.text(value, "formula")? {
             "minecraft:ore_drops" => Ok(Effect::Keep),
-            "minecraft:uniform_bonus_count" => Ok(Effect::AddCount(Number::Uniform(0, 0))),
+            "minecraft:uniform_bonus_count" => Ok(Effect::UniformBonus),
             "minecraft:binomial_with_bonus_count" => {
                 let parameters = self.field(value, "parameters")?;
                 self.object(parameters, &["extra", "probability"])?;
@@ -496,10 +593,25 @@ impl Compiler<'_> {
                 Ok(Effect::Limit(min, max))
             }
             "minecraft:apply_bonus" => self.bonus(value),
-            "minecraft:explosion_decay" | "minecraft:copy_components" | "minecraft:copy_state" => {
-                Ok(Effect::Keep)
+            "minecraft:explosion_decay"
+            | "minecraft:copy_components"
+            | "minecraft:copy_state"
+            | "minecraft:exploration_map" => Ok(Effect::Keep),
+            "minecraft:filtered" => {
+                self.object(value, &["type", "condition", "item_filter", "on_fail"])?;
+                let drawn_map = json!({"predicates": {"minecraft:map_id": {}}});
+                let discard = json!({"type": "minecraft:discard"});
+                if self.field(value, "item_filter")? != &drawn_map
+                    || self.field(value, "on_fail")? != &discard
+                {
+                    return self.malformed(format!("filtre non géré {value}"));
+                }
+                Ok(Effect::KeepDrawnMap)
             }
-            kind => self.unknown("fonction", kind),
+            kind => match ItemEffect::compile(self, kind, value)? {
+                Some(effect) => Ok(Effect::Item(effect)),
+                None => self.unknown("fonction", kind),
+            },
         }
     }
 
@@ -523,7 +635,7 @@ impl Compiler<'_> {
     fn entry(&self, value: &Value) -> Compiled<Entry> {
         let kind = match self.text(value, "type")? {
             "minecraft:item" => {
-                self.object(value, &["type", "condition", "modifier", "name"])?;
+                self.object(value, &["type", "condition", "modifier", "name", "weight"])?;
                 let name = self.text(value, "name")?;
                 match item_id_of_name(name) {
                     Some(item) => EntryKind::Item(item),
@@ -544,9 +656,21 @@ impl Compiler<'_> {
                 self.object(value, &["type", "condition", "name"])?;
                 EntryKind::Dynamic
             }
+            "minecraft:empty" => {
+                self.object(value, &["type", "condition", "weight"])?;
+                EntryKind::Empty
+            }
+            "minecraft:loot_table" => {
+                self.object(value, &["type", "condition", "modifier", "value", "weight"])?;
+                EntryKind::Table(Box::new(self.nested_table(self.text(value, "value")?)?))
+            }
             kind => return self.unknown("entrée", kind),
         };
+        let weight = value
+            .get("weight")
+            .map_or(Ok(1), |weight| self.int(weight))?;
         Ok(Entry {
+            weight: weight.max(0),
             condition: self.condition_of(value)?,
             kind,
             modifiers: self.modifiers_of(value)?,
@@ -555,25 +679,39 @@ impl Compiler<'_> {
 
     fn pool(&self, value: &Value) -> Compiled<Pool> {
         self.object(value, &["condition", "entries", "modifier", "rolls"])?;
-        let entry = match self.list(value, "entries")? {
-            [entry] => self.entry(entry)?,
-            entries => {
-                return self.malformed(format!("{} entrées pondérées non gérées", entries.len()));
-            }
-        };
+        let entries = self.list(value, "entries")?;
         Ok(Pool {
             condition: self.condition_of(value)?,
             rolls: self.number(self.field(value, "rolls")?)?,
-            entry,
+            entries: entries
+                .iter()
+                .map(|entry| self.entry(entry))
+                .collect::<Compiled<_>>()?,
             modifiers: self.modifiers_of(value)?,
         })
     }
 
-    fn table(&self, value: &Value) -> Compiled<LootTable> {
+    fn nested_table(&self, name: &str) -> Compiled<LootTable> {
+        let key = name.strip_prefix("minecraft:").unwrap_or(name);
+        if self.nested == MAX_NESTED_TABLES {
+            return self.malformed(format!("trop de tables imbriquées jusqu'à {key}"));
+        }
+        let Some(source) = self.data.tables.get(key) else {
+            return self.malformed(format!("table {key} absente"));
+        };
+        let nested = Compiler {
+            table: key,
+            nested: self.nested + 1,
+            ..*self
+        };
+        nested.table(source)
+    }
+
+    pub(crate) fn table(&self, value: &Value) -> Compiled<LootTable> {
         self.object(value, &["type", "modifier", "pools", "random_sequence"])?;
-        match self.text(value, "type")? {
-            "minecraft:block" => {}
-            kind => return self.unknown("contexte", kind),
+        let kind = self.text(value, "type")?;
+        if kind != self.context {
+            return self.unknown("contexte", kind);
         }
         let pools = match value.get("pools") {
             Some(_) => self.list(value, "pools")?,
@@ -603,7 +741,9 @@ impl BlockLoot {
             };
             let compiler = Compiler {
                 table: &key,
-                predicates: &data.predicates,
+                context: BLOCK_CONTEXT,
+                data,
+                nested: 0,
             };
             let Some(source) = data.tables.get(&key) else {
                 return compiler.malformed("table absente");
@@ -619,7 +759,13 @@ impl BlockLoot {
             .and_then(|id| self.by_block.get(id))
             .and_then(Option::as_ref);
         if let Some(table) = table {
-            table.roll(context, rng, drops);
+            table.roll(context, rng, &mut |loot, _| match drops
+                .iter_mut()
+                .find(|(item, _)| *item == loot.item)
+            {
+                Some((_, total)) => *total += loot.count,
+                None => drops.push((loot.item, loot.count)),
+            });
         }
     }
 }
@@ -655,14 +801,20 @@ pub fn block_drops(
         return Vec::new();
     }
     let mut drops = Vec::new();
-    loot.roll(&LootContext { state, tool, above }, rng, &mut drops);
+    let context = LootContext {
+        state,
+        tool,
+        above,
+        biome: None,
+    };
+    loot.roll(&context, rng, &mut drops);
     into_stacks(drops)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use std::collections::BTreeMap;
     use verdigris_protocol::{AIR_STATE, BLOCK_LOOT_FOLDER, default_state_of_name, state_with};
 
     const DRAWS: i32 = 10_000;
@@ -752,6 +904,7 @@ mod tests {
                     state,
                     tool,
                     above: &|_| AIR,
+                    biome: None,
                 };
                 loot().roll(&context, &mut rng, &mut drops);
                 for (item, count) in drops {

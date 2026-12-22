@@ -1,6 +1,7 @@
 mod access;
 mod admin;
 mod buckets;
+mod chest_loot;
 mod compression;
 mod condition;
 mod console;
@@ -28,6 +29,7 @@ mod level;
 mod listfile;
 mod login_control;
 mod loot;
+mod loot_items;
 mod menu;
 mod mining;
 mod orb_entity;
@@ -64,6 +66,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use access::{AccessLists, BANNED_IPS_FILE, BANNED_PLAYERS_FILE, USERCACHE_FILE};
 use admin::CoreRequest;
+pub use chest_loot::{ChestLoot, chest_loot};
 pub use difficulty::{Difficulty, DifficultyState};
 pub use generator::{
     DEFAULT_SEED, GENERATOR_ENV, GENERATOR_FLAT, GENERATOR_NOISE, GenMetrics, GeneratorKind,

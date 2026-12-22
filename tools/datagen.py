@@ -443,6 +443,9 @@ LOOT_NUMBER_KEYS = {"rolls", "bonus_rolls", "count", "n", "p", "min", "max", "ch
 LOOT_PREDICATE_KEYS = {"match_tool": "item_predicates", "location_check": "location_predicates",
                        "entity_properties": "entity_predicates"}
 
+LOOT_COMPONENTS = ["minecraft:instrument", "minecraft:ominous_bottle_amplifier", "minecraft:potion_contents",
+                   "minecraft:suspicious_stew_effects", "minecraft:enchantments", "minecraft:stored_enchantments"]
+
 
 def write_mining(generated, static, server_jar, folder):
     source = {"game_version": GAME_VERSION,
@@ -463,6 +466,33 @@ def write_mining(generated, static, server_jar, folder):
                                              encoding="utf-8")
     print(f"{folder / 'loot_tables.json'}: {len(loot['tables'])} tables, {len(loot['predicates'])} predicats nommes, "
           f"{len(loot['wall_blocks'])} blocs muraux, inventaire {json.dumps(loot['inventory'])}")
+    treasure = {**source, **loot_items_doc(generated, static)}
+    (folder / "loot_items.json").write_text(json.dumps(treasure, separators=(",", ":"), ensure_ascii=False) + NEWLINE,
+                                            encoding="utf-8")
+    print(f"{folder / 'loot_items.json'}: {len(treasure['enchantments'])} enchantements, "
+          f"{len(treasure['enchantable'])} objets enchantables, {len(treasure['defaults'])} objets a valeur par defaut")
+
+
+def loot_items_doc(generated, static):
+    folder = Path(generated) / "data" / "minecraft" / "enchantment"
+    components = Path(generated) / "reports" / "minecraft" / "components" / "item"
+    enchantments = {}
+    for path in sorted(folder.glob("*.json")):
+        body = json.loads(path.read_text(encoding="utf-8"))
+        entry = {key: body[key] for key in ("weight", "max_level", "supported_items")}
+        entry.update({key: [body[key]["base"], body[key]["per_level_above_first"]] for key in ("min_cost", "max_cost")})
+        entry.update({key: body[key] for key in ("primary_items", "exclusive_set") if key in body})
+        enchantments[f"minecraft:{path.stem}"] = entry
+    enchantable, defaults = {}, {}
+    ids = {k: v["protocol_id"] for k, v in static["minecraft:item"]["entries"].items()}
+    for name in sorted(ids, key=ids.get):
+        body = json.loads((components / f"{name.split(':', 1)[1]}.json").read_text(encoding="utf-8"))["components"]
+        if "minecraft:enchantable" in body:
+            enchantable[name] = body["minecraft:enchantable"]["value"]
+        kept = {key: body[key] for key in LOOT_COMPONENTS if body.get(key) not in (None, {}, [])}
+        if kept:
+            defaults[name] = kept
+    return {"enchantments": enchantments, "enchantable": enchantable, "defaults": defaults}
 
 
 def items_doc(generated, static):
