@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::feature::error::{FeatureError, full_key};
+use crate::feature::tags::resolve_fluid_tag;
 
 pub const PHYSICS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -26,14 +27,14 @@ fn blocks_value() -> &'static Value {
 }
 
 #[derive(Clone, Debug)]
-struct BlockDef {
-    first_state: u32,
-    default_state: u32,
-    state_count: u32,
-    properties: Vec<(String, Vec<String>)>,
+pub(crate) struct BlockDef {
+    pub(crate) first_state: u32,
+    pub(crate) default_state: u32,
+    pub(crate) state_count: u32,
+    pub(crate) properties: Vec<(String, Vec<String>)>,
 }
 
-fn block_defs() -> &'static HashMap<String, BlockDef> {
+pub(crate) fn block_defs() -> &'static HashMap<String, BlockDef> {
     static M: OnceLock<HashMap<String, BlockDef>> = OnceLock::new();
     M.get_or_init(|| {
         let mut m = HashMap::new();
@@ -78,9 +79,30 @@ fn block_defs() -> &'static HashMap<String, BlockDef> {
     })
 }
 
-fn flag_bits() -> &'static HashMap<String, u32> {
-    static M: OnceLock<HashMap<String, u32>> = OnceLock::new();
-    M.get_or_init(|| index_map("flags"))
+#[derive(Clone, Copy)]
+struct FlagMasks {
+    air: u64,
+    liquid: u64,
+    legacy_solid: u64,
+    replaceable: u64,
+    solid_render: u64,
+    has_collision: u64,
+}
+
+fn flag_masks() -> &'static FlagMasks {
+    static M: OnceLock<FlagMasks> = OnceLock::new();
+    M.get_or_init(|| {
+        let bits = index_map("flags");
+        let mask = |name: &str| bits.get(name).map_or(0, |b| 1u64 << b);
+        FlagMasks {
+            air: mask("air"),
+            liquid: mask("liquid"),
+            legacy_solid: mask("legacy_solid"),
+            replaceable: mask("replaceable"),
+            solid_render: mask("solid_render"),
+            has_collision: mask("has_collision"),
+        }
+    })
 }
 
 fn face_bits() -> &'static HashMap<String, u32> {
@@ -116,47 +138,30 @@ pub struct Physics {
 }
 
 impl Physics {
-    fn flag(&self, name: &str) -> bool {
-        flag_bits()
-            .get(name)
-            .map(|b| (self.flags >> b) & 1 != 0)
-            .unwrap_or(false)
-    }
-
     pub fn is_air(&self) -> bool {
-        self.flag("air")
+        self.flags & flag_masks().air != 0
     }
     pub fn is_liquid(&self) -> bool {
-        self.flag("liquid")
+        self.flags & flag_masks().liquid != 0
     }
     pub fn is_legacy_solid(&self) -> bool {
-        self.flag("legacy_solid")
+        self.flags & flag_masks().legacy_solid != 0
     }
     pub fn is_replaceable(&self) -> bool {
-        self.flag("replaceable")
+        self.flags & flag_masks().replaceable != 0
     }
     pub fn is_solid_render(&self) -> bool {
-        self.flag("solid_render")
+        self.flags & flag_masks().solid_render != 0
     }
     pub fn has_collision(&self) -> bool {
-        self.flag("has_collision")
+        self.flags & flag_masks().has_collision != 0
     }
     pub fn blocks_motion(&self) -> bool {
-        self.flag("has_collision")
+        self.flags & flag_masks().has_collision != 0
     }
 
     pub fn face(&self, face: &str, dir: &str) -> bool {
-        let fb = match face_bits().get(face) {
-            Some(b) => *b,
-            None => return false,
-        };
-        let db = match direction_bits().get(dir) {
-            Some(b) => *b,
-            None => return false,
-        };
-        let dir_count = direction_bits().len() as u32;
-        let bit = fb * dir_count + db;
-        (self.faces >> bit) & 1 != 0
+        self.faces & face_mask(face, dir) != 0
     }
 
     pub fn sturdy_full(&self, dir: &str) -> bool {
@@ -170,6 +175,13 @@ impl Physics {
     }
     pub fn occlusion_face_full(&self, dir: &str) -> bool {
         self.face("occlusion_face_full", dir)
+    }
+}
+
+pub(crate) fn face_mask(face: &str, dir: &str) -> u64 {
+    match (face_bits().get(face), direction_bits().get(dir)) {
+        (Some(f), Some(d)) => 1u64 << (f * direction_bits().len() as u32 + d),
+        _ => 0,
     }
 }
 
@@ -224,34 +236,56 @@ pub(crate) fn physics_of_state(state_id: u32) -> Physics {
     physics_for_state(state_id)
 }
 
-pub(crate) fn fluid_id_of_state(state_id: u32) -> u16 {
-    physics_for_state(state_id).fluid
+pub(crate) fn fluid_names() -> impl Iterator<Item = (u16, &'static str)> {
+    let names = physics_value().get("fluids").and_then(Value::as_array);
+    names
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(id, name)| Some((id as u16, name.as_str()?)))
 }
 
-pub(crate) fn fluid_name_of_id(id: u16) -> Option<String> {
-    physics_value()
-        .get("fluids")
-        .and_then(Value::as_array)
-        .and_then(|a| a.get(id as usize))
-        .and_then(Value::as_str)
-        .map(str::to_string)
+pub(crate) fn fluid_id(name: &str) -> Option<u16> {
+    let full = full_key(name);
+    fluid_names().find(|(_, n)| *n == full).map(|(id, _)| id)
+}
+
+pub(crate) fn fluid_ids(tag: &str) -> Vec<u16> {
+    let members = resolve_fluid_tag(tag);
+    fluid_names()
+        .filter(|(_, name)| members.iter().any(|m| m == name))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+pub(crate) fn state_count() -> usize {
+    physics_table().len()
+}
+
+fn physics_table() -> &'static [Physics] {
+    static T: OnceLock<Vec<Physics>> = OnceLock::new();
+    T.get_or_init(|| {
+        let rows = physics_value().get("states").and_then(Value::as_array);
+        rows.into_iter()
+            .flatten()
+            .map(|row| {
+                let get_u64 = |i: usize| row.get(i).and_then(Value::as_u64).unwrap_or(0);
+                Physics {
+                    flags: get_u64(0),
+                    faces: get_u64(1),
+                    fluid: get_u64(2) as u16,
+                    fluid_amount: get_u64(3) as u8,
+                }
+            })
+            .collect()
+    })
 }
 
 fn physics_for_state(state_id: u32) -> Physics {
-    let states = match physics_value().get("states").and_then(Value::as_array) {
-        Some(s) => s,
-        None => return Physics::default(),
-    };
-    let Some(row) = states.get(state_id as usize).and_then(Value::as_array) else {
-        return Physics::default();
-    };
-    let get_u64 = |i: usize| row.get(i).and_then(Value::as_u64).unwrap_or(0);
-    Physics {
-        flags: get_u64(0),
-        faces: get_u64(1),
-        fluid: get_u64(2) as u16,
-        fluid_amount: get_u64(3) as u8,
-    }
+    physics_table()
+        .get(state_id as usize)
+        .copied()
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Debug)]

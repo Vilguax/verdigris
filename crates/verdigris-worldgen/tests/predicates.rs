@@ -60,11 +60,13 @@ fn not_and_all_of_compose_without_permissive_default() {
 }
 
 #[test]
-fn would_survive_requires_solid_ground_below() {
+fn would_survive_requires_soil_below() {
     let mut r = TestRegion::new((0, 0));
     let p = pred(serde_json::json!({"type": "would_survive", "state": "minecraft:oak_sapling"}));
     assert!(!p.test(&r, 0, 10, 0).unwrap());
     r.set_block_preset(0, 9, 0, 1);
+    assert!(!p.test(&r, 0, 10, 0).unwrap());
+    r.set_block_preset(0, 9, 0, 9);
     assert!(p.test(&r, 0, 10, 0).unwrap());
 }
 

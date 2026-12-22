@@ -3,6 +3,8 @@ use serde_json::Value;
 use crate::feature::error::{FeatureError, strip_ns};
 use crate::feature::rng::FeatureRng;
 
+const SEA_LEVEL: i32 = 63;
+
 #[derive(Clone, Copy, Debug)]
 pub struct HeightCtx {
     pub min_y: i32,
@@ -24,6 +26,8 @@ impl HeightCtx {
             Ok(self.min_y.wrapping_add(k as i32))
         } else if let Some(k) = obj.get("below_top").and_then(Value::as_i64) {
             Ok(self.max_y().wrapping_sub(k as i32))
+        } else if let Some(k) = obj.get("relative_to_sea_level").and_then(Value::as_i64) {
+            Ok(SEA_LEVEL.wrapping_add(k as i32))
         } else {
             Err(FeatureError::BadField("vertical_anchor kind".to_string()))
         }
@@ -42,6 +46,10 @@ pub enum IntProvider {
         max: i32,
     },
     BiasedToBottom {
+        min: i32,
+        max: i32,
+    },
+    VeryBiasedToBottom {
         min: i32,
         max: i32,
     },
@@ -95,6 +103,10 @@ impl IntProvider {
                 min: int_field(obj, "min_inclusive")?,
                 max: int_field(obj, "max_inclusive")?,
             }),
+            "very_biased_to_bottom" => Ok(IntProvider::VeryBiasedToBottom {
+                min: int_field(obj, "min_inclusive")?,
+                max: int_field(obj, "max_inclusive")?,
+            }),
             "clamped" => Ok(IntProvider::Clamped {
                 inner: Box::new(IntProvider::parse(
                     obj.get("source")
@@ -138,6 +150,11 @@ impl IntProvider {
                 let b = rng.next_int_bounded(a.wrapping_add(1));
                 min.wrapping_add(b)
             }
+            IntProvider::VeryBiasedToBottom { min, max } => {
+                let a = rng.next_int_bounded(max - min + 1);
+                let b = rng.next_int_bounded(a + 1);
+                min + rng.next_int_bounded(b + 1)
+            }
             IntProvider::Clamped { inner, min, max } => inner.sample(rng).clamp(*min, *max),
             IntProvider::ClampedNormal {
                 mean,
@@ -145,18 +162,31 @@ impl IntProvider {
                 min,
                 max,
             } => {
-                let g = f64::from(*mean) + rng.next_gaussian() * f64::from(*deviation);
-                let r = g.round() as i32;
-                r.clamp(*min, *max)
+                let value = mean + rng.next_gaussian() as f32 * deviation;
+                value.clamp(*min as f32, *max as f32) as i32
             }
             IntProvider::Trapezoid { min, max, plateau } => {
-                sample_trapezoid(rng, *min, *max, *plateau)
+                if *plateau == 0 && *max == -min {
+                    rng.next_int_bounded(max + 1) - rng.next_int_bounded(max + 1)
+                } else if *plateau == max - min {
+                    random_between_inclusive(rng, *min, *max)
+                } else {
+                    sample_trapezoid(rng, *min, *max, *plateau)
+                }
             }
             IntProvider::WeightedList { entries } => {
                 let idx = weighted_pick(rng, entries);
                 entries[idx].1.sample(rng)
             }
         }
+    }
+}
+
+fn between(rng: &mut FeatureRng, min: i32, max: i32) -> i32 {
+    if min >= max {
+        min
+    } else {
+        random_between_inclusive(rng, min, max)
     }
 }
 
@@ -172,7 +202,7 @@ fn sample_trapezoid(rng: &mut FeatureRng, min: i32, max: i32, plateau: i32) -> i
 pub enum HeightProvider {
     Constant(i32),
     Uniform { min: i32, max: i32 },
-    BiasedToBottom { min: i32, max: i32 },
+    BiasedToBottom { min: i32, max: i32, inner: i32 },
     VeryBiasedToBottom { min: i32, max: i32, inner: i32 },
     Trapezoid { min: i32, max: i32, plateau: i32 },
     WeightedList { entries: Vec<(i32, HeightProvider)> },
@@ -183,11 +213,9 @@ impl HeightProvider {
         let obj = v
             .as_object()
             .ok_or_else(|| FeatureError::BadField("height_provider".to_string()))?;
-        let ty = obj
-            .get("type")
-            .and_then(Value::as_str)
-            .map(strip_ns)
-            .unwrap_or("uniform");
+        let Some(ty) = obj.get("type").and_then(Value::as_str).map(strip_ns) else {
+            return Ok(HeightProvider::Constant(ctx.resolve(v)?));
+        };
         match ty {
             "constant" => Ok(HeightProvider::Constant(
                 ctx.resolve(
@@ -202,15 +230,12 @@ impl HeightProvider {
             "biased_to_bottom" => Ok(HeightProvider::BiasedToBottom {
                 min: anchor_field(obj, "min_inclusive", ctx)?,
                 max: anchor_field(obj, "max_inclusive", ctx)?,
+                inner: inner_field(obj),
             }),
             "very_biased_to_bottom" => Ok(HeightProvider::VeryBiasedToBottom {
                 min: anchor_field(obj, "min_inclusive", ctx)?,
                 max: anchor_field(obj, "max_inclusive", ctx)?,
-                inner: obj
-                    .get("inner")
-                    .and_then(Value::as_i64)
-                    .map(|v| v as i32)
-                    .unwrap_or(1),
+                inner: inner_field(obj),
             }),
             "trapezoid" => Ok(HeightProvider::Trapezoid {
                 min: anchor_field(obj, "min_inclusive", ctx)?,
@@ -253,24 +278,32 @@ impl HeightProvider {
     pub fn sample(&self, rng: &mut FeatureRng) -> i32 {
         match self {
             HeightProvider::Constant(v) => *v,
+            HeightProvider::Uniform { min, max } if min > max => *min,
             HeightProvider::Uniform { min, max } => random_between_inclusive(rng, *min, *max),
-            HeightProvider::BiasedToBottom { min, max } => {
-                let span = max.wrapping_sub(*min).wrapping_add(1);
-                let a = rng.next_int_bounded(span);
-                let b = rng.next_int_bounded(a.wrapping_add(1));
-                min.wrapping_add(b)
-            }
-            HeightProvider::VeryBiasedToBottom { min, max, inner } => {
-                let span = max.wrapping_sub(*min).wrapping_sub(*inner).wrapping_add(1);
+            HeightProvider::BiasedToBottom { min, max, inner } => {
+                let span = max - min - inner + 1;
                 if span <= 0 {
                     return *min;
                 }
                 let a = rng.next_int_bounded(span);
-                let b = rng.next_int_bounded(a.wrapping_add(*inner).wrapping_add(1));
-                min.wrapping_add(b)
+                min + rng.next_int_bounded(a + inner)
+            }
+            HeightProvider::VeryBiasedToBottom { min, max, inner } => {
+                if max - min - inner < 0 {
+                    return *min;
+                }
+                let upper = between(rng, min + inner, *max);
+                let middle = between(rng, *min, upper - 1);
+                between(rng, *min, middle - 1 + inner)
             }
             HeightProvider::Trapezoid { min, max, plateau } => {
-                sample_trapezoid(rng, *min, *max, *plateau)
+                if min > max {
+                    *min
+                } else if *plateau >= max - min {
+                    random_between_inclusive(rng, *min, *max)
+                } else {
+                    sample_trapezoid(rng, *min, *max, *plateau)
+                }
             }
             HeightProvider::WeightedList { entries } => {
                 let idx = weighted_pick(rng, entries);
@@ -386,6 +419,10 @@ fn float_field(obj: &serde_json::Map<String, Value>, key: &str) -> Result<f32, F
         .and_then(Value::as_f64)
         .map(|v| v as f32)
         .ok_or_else(|| FeatureError::MissingField(key.to_string()))
+}
+
+fn inner_field(obj: &serde_json::Map<String, Value>) -> i32 {
+    obj.get("inner").and_then(Value::as_i64).unwrap_or(1) as i32
 }
 
 fn anchor_field(

@@ -3,7 +3,7 @@ use crate::gradient::GradientNoise;
 use crate::interval::Interval;
 use crate::octaves::{Octave, OctaveStack};
 use crate::registry::WorldgenError;
-use crate::sources::PositionalFactory;
+use crate::sources::{PositionalFactory, RootSource};
 
 pub const AMP_MIN: f64 = 9.999999747378752e-6;
 pub const AMP_MAX: f64 = 1_000_000.0;
@@ -156,11 +156,14 @@ impl NormalNoiseDef {
         if key.is_empty() {
             return Err(WorldgenError::InlineNoiseWithoutKey);
         }
+        Ok(self.instantiate_from(p.from_hash_of(key)))
+    }
+
+    pub fn instantiate_from(&self, mut r: RootSource) -> OctaveStack {
         let present = self.octaves_present();
         let (n_factor, t_eff) = self.normalization(&present);
         let rho = (t_eff * THIRD * 6.0) as f32;
 
-        let mut r = p.from_hash_of(key);
         let f1 = r.fork_positional();
         let f2 = r.fork_positional();
 
@@ -180,7 +183,7 @@ impl NormalNoiseDef {
             ));
         }
 
-        Ok(OctaveStack::with_interval(layers, Interval::symmetric(rho)))
+        OctaveStack::with_interval(layers, Interval::symmetric(rho))
     }
 }
 

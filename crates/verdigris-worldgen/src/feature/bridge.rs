@@ -5,18 +5,19 @@ use crate::biome::SearchState;
 use crate::chunk_fill::{CHUNK_WIDTH, ChunkTerrain, WorldGenerator};
 use crate::df::VolumeError;
 use crate::feature::error::FeatureError;
-use crate::feature::palette::{block_id_of_state, default_state_id, physics_of_state};
+use crate::feature::heightmaps::LiveHeightmaps;
+use crate::feature::palette::{block_id_of_state, default_state_id};
 use crate::feature::region::{
-    AIR, BIOME_RADIUS, Heightmap, READ_RADIUS, Region, VOID_AIR, WORLD_MAX_Y_EXCLUSIVE,
-    WORLD_MIN_Y, WRITE_RADIUS, chunk_distance,
+    AIR, BIOME_RADIUS, FULL_BRIGHTNESS, Heightmap, READ_RADIUS, Region, VOID_AIR,
+    WORLD_MAX_Y_EXCLUSIVE, WORLD_MIN_Y, WRITE_RADIUS, chunk_distance,
 };
 
+#[derive(Clone)]
 pub struct ProtoChunk {
     states: Vec<u16>,
     ocean_floor_wg: Vec<i32>,
     world_surface_wg: Vec<i32>,
-    motion_blocking: Vec<i32>,
-    motion_blocking_no_leaves: Vec<i32>,
+    live: LiveHeightmaps,
     biome: Arc<[u16]>,
 }
 
@@ -53,49 +54,15 @@ impl ProtoChunk {
             }
         }
 
-        let mut ocean_floor_wg = vec![min_y; 256];
-        let mut world_surface_wg = vec![min_y; 256];
-        let mut motion_blocking = vec![min_y; 256];
-        let mut motion_blocking_no_leaves = vec![min_y; 256];
-        for lz in 0..CHUNK_WIDTH {
-            for lx in 0..CHUNK_WIDTH {
-                let col = lx + CHUNK_WIDTH * lz;
-                let base = col * height;
-                let mut got_ws = false;
-                let mut got_of = false;
-                let mut got_mb = false;
-                for j in (0..height).rev() {
-                    let state = u32::from(states[base + j]);
-                    let ph = physics_of_state(state);
-                    let y = min_y + j as i32;
-                    if !got_ws && !ph.is_air() {
-                        world_surface_wg[col] = y + 1;
-                        got_ws = true;
-                    }
-                    if !got_of && ph.blocks_motion() {
-                        ocean_floor_wg[col] = y + 1;
-                        got_of = true;
-                    }
-                    if !got_mb && (ph.blocks_motion() || ph.is_liquid()) {
-                        motion_blocking[col] = y + 1;
-                        motion_blocking_no_leaves[col] = y + 1;
-                        got_mb = true;
-                    }
-                    if got_ws && got_of && got_mb {
-                        break;
-                    }
-                }
-            }
-        }
+        let live = LiveHeightmaps::scan(&states, min_y, height);
 
         let biome = generator.material().biome_source.grid(cx, cz, search);
 
         ProtoChunk {
             states,
-            ocean_floor_wg,
-            world_surface_wg,
-            motion_blocking,
-            motion_blocking_no_leaves,
+            ocean_floor_wg: live.values(Heightmap::OceanFloor).to_vec(),
+            world_surface_wg: live.values(Heightmap::WorldSurface).to_vec(),
+            live,
             biome,
         }
     }
@@ -113,8 +80,7 @@ impl ProtoChunk {
             states: vec![0u16; height * 256],
             ocean_floor_wg: vec![min_y; 256],
             world_surface_wg: vec![min_y; 256],
-            motion_blocking: vec![min_y; 256],
-            motion_blocking_no_leaves: vec![min_y; 256],
+            live: LiveHeightmaps::empty(min_y),
             biome,
         }
     }
@@ -185,6 +151,7 @@ impl TerrainFeatureWorld {
         TerrainRegion {
             world: self,
             center: (cx, cz),
+            bright: 0,
         }
     }
 
@@ -248,10 +215,9 @@ impl TerrainFeatureWorld {
     fn heightmap_value(&self, map: Heightmap, ch: &ProtoChunk, x: i32, z: i32) -> i32 {
         let col = (x & 15) as usize + CHUNK_WIDTH * (z & 15) as usize;
         match map {
-            Heightmap::OceanFloorWg | Heightmap::OceanFloor => ch.ocean_floor_wg[col],
-            Heightmap::WorldSurfaceWg | Heightmap::WorldSurface => ch.world_surface_wg[col],
-            Heightmap::MotionBlocking => ch.motion_blocking[col],
-            Heightmap::MotionBlockingNoLeaves => ch.motion_blocking_no_leaves[col],
+            Heightmap::OceanFloorWg => ch.ocean_floor_wg[col],
+            Heightmap::WorldSurfaceWg => ch.world_surface_wg[col],
+            _ => ch.live.values(map)[col],
         }
     }
 
@@ -269,6 +235,14 @@ impl TerrainFeatureWorld {
 pub struct TerrainRegion<'a> {
     world: &'a mut TerrainFeatureWorld,
     center: (i32, i32),
+    bright: u16,
+}
+
+impl TerrainRegion<'_> {
+    pub fn with_bright_chunks(mut self, mask: u16) -> Self {
+        self.bright = mask;
+        self
+    }
 }
 
 impl Region for TerrainRegion<'_> {
@@ -330,6 +304,17 @@ impl Region for TerrainRegion<'_> {
         }
     }
 
+    fn brightness(&self, x: i32, _y: i32, z: i32) -> u8 {
+        let dx = (x >> 4) - self.center.0 + 1;
+        let dz = (z >> 4) - self.center.1 + 1;
+        let near = (0..3).contains(&dx) && (0..3).contains(&dz);
+        if near && self.bright >> (dz * 3 + dx) & 1 != 0 {
+            FULL_BRIGHTNESS
+        } else {
+            0
+        }
+    }
+
     fn write_block(&mut self, x: i32, y: i32, z: i32, state: u16) -> Result<bool, FeatureError> {
         let d = chunk_distance(self.center, x, z);
         if d > READ_RADIUS {
@@ -351,6 +336,19 @@ impl Region for TerrainRegion<'_> {
             }
             None => Ok(false),
         }
+    }
+
+    fn place_block(&mut self, x: i32, y: i32, z: i32, state: u16) -> Result<bool, FeatureError> {
+        if !self.write_block(x, y, z, state)? {
+            return Ok(false);
+        }
+        let height = self.world.height;
+        if let Some(ch) = self.world.chunks.get_mut(&(x >> 4, z >> 4)) {
+            let col = (x & 15) as usize + CHUNK_WIDTH * (z & 15) as usize;
+            let column = &ch.states[col * height..(col + 1) * height];
+            ch.live.update(col, y, column);
+        }
+        Ok(true)
     }
 }
 

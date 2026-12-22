@@ -587,7 +587,8 @@ exhaustivement transcrite : toute feature non-composition est chargée en feuill
 est un test de complétude des listes placement/provider/predicate contre les données.
 
 ## Features connues non implémentées (H5)
-Les features qui posent des blocs (ore, disk, tree, lake…) sont chargées (config JSON
+Exécutées : `ore`, `scattered_ore`, `disk`, `simple_block`, `block_column`. Les autres
+features qui posent des blocs (tree, geode…) sont chargées (config JSON
 brute conservée) et exécutées comme échec sans pose : `place_feature` d'une feuille
 enregistre la position atteinte dans le contexte (visibilité des tests) et renvoie
 `false`. Les compositions (`no_op`, `sequence`, `overlay`, `random_selector`,
@@ -627,8 +628,6 @@ précompilés une fois (`Decoration::build`), pas reparsés par position.
 - `next_int_bounded(n)` renvoie 0 si `n <= 0` au lieu de paniquer : une plage dégénérée
   (ex. uniforme `min > max`) ne fait plus paniquer la génération ; pour `n > 0` le
   comportement (et les vecteurs §11.2) est inchangé.
-- `very_biased_to_bottom` : formule `i + nextInt(nextInt(span) + inner + 1)`,
-  non confrontée ; marquée à revérifier.
 - `trapezoid` (hauteur/entier) : pas de court-circuit `plateau ≥ étendue` ; min=max=0
   consomme 2 tirages et vaut 0 (§11.1, tranché par le plan, CORR 3).
 - Filtre `biome` du moteur : désormais actif, applique le zoom flou par position (voir
@@ -662,9 +661,9 @@ modificateurs suivants avant la suivante) :
 - `surface_relative_threshold_filter` (§5.6) : `y ∈ [surface+min, surface+max]` en `i64`,
   `min` défaut `i32::MIN`, `max` défaut `i32::MAX`, aucun tirage.
 - `surface_water_depth_filter` (§5.7) : `WORLD_SURFACE_WG − OCEAN_FLOOR_WG ≤ max_water_depth`.
-- `environment_scan` (§5.5) : balayage dans `direction_of_search` jusqu'à `max_steps`,
-  émet la première position où `target_condition` est vraie ; s'arrête hors monde ou dès
-  que `allowed_search_condition` devient fausse. Aucun tirage.
+- `environment_scan` (§5.14) : la position de départ doit passer `allowed_search_condition`,
+  puis au plus `max_steps` pas dans `direction_of_search` ; la cible est testée une dernière
+  fois là où la recherche s'arrête. Hors monde : échec. Aucun tirage.
 - `randomly_selected` (§5.x) : `pick = nextInt(len(placements))` puis applique le
   modificateur choisi, qui enchaîne sur la queue des modificateurs. [INCERTAIN] le tirage
   (`nextInt(n)` uniforme) et l'absence de pondération sont reconstruits de la prose §3.3.
@@ -686,18 +685,14 @@ modificateurs (pas de `Vec` intermédiaire), tampon `placed` unique réutilisé 
 tags résolus une fois à la construction). L'évaluation lit l'état `u16` renvoyé par la
 région (identifiant d'état global) et consulte `physics.json` : `solid` →
 `legacy_solid`, `replaceable`, `has_sturdy_face(dir)` → `sturdy_full`, `matching_fluids`
-→ nom du fluide via le registre `network.json`, `inside_world_bounds` → `y ∈ [−64, 320)`.
+→ identifiant de fluide de `physics.json`, `inside_world_bounds` → `y ∈ [−64, 320)`.
 `offset` par prédicat (triplet, défaut `[0,0,0]`) appliqué à la position lue.
 `all_of`/`any_of` court-circuitent dans l'ordre ; `not`/`true` exacts ; `unobstructed`
-et `volume_match` → toujours vrais pendant la génération (décision explicite, documentée,
-pas un laisser-passer silencieux). Récursion bornée à 64 (erreur `DepthLimit` au-delà).
-[INCERTAIN] :
-- `would_survive` : approximation « bloc dessous `legacy_solid` » ; la table §8.5 (dont
-  `small_dripleaf`) n'est pas reconstruite faute de spec, non confronté à vanilla.
+toujours vrai pendant la génération ; `volume_match` teste chaque case du volume.
+Récursion bornée à 64 (erreur `DepthLimit` au-delà). `would_survive` : voir « Survie des
+plantes ». [INCERTAIN] :
 - `solid` = `legacy_solid` (§8.3 « solide historique ») : convention, à confronter si un
   prédicat `solid` diverge.
-- `volume_match` traité comme `unobstructed` (vrai en génération) : 1 occurrence, non
-  confronté.
 
 ### Types de features (§9, H1)
 Les 55 types de features atteignables dans `features.json` (nommés + en ligne) sont
@@ -819,10 +814,9 @@ bloc en dessous est air sinon sand). Vecteur §11.1 : disque rayon 2 = 13 colonn
 `random_block_match`, `random_blockstate_match`, `height_match`, `any_of`/`all_of`/`not`
 avec arrêt au premier résultat décisif (les tirages des règles non évaluées n'ont pas lieu ;
 `random_block_match` ne tire que si le bloc correspond). `StateProvider` couvre `simple`,
-`weighted`, `random_block`, `rule_based` ; les types non requis par ore/disk restent
-`Unsupported` et erreraient à l'exécution (jamais atteints par les features de ce socle).
-Une feature `ore`/`disk`/`scattered_ore` dont la config ne parse pas retombe sur
-`Unimplemented` plutôt que d'avorter le chargement (robustesse).
+`weighted`, `random_block`, `rule_based`, `rotated`, `randomized_int`, `noise`,
+`noise_threshold`, `dual_noise` et les fournisseurs nommés. Un type inconnu ou une config
+qui ne parse pas est une erreur de chargement nommée.
 
 ### Report gaussien (spec 09 §3.5)
 `set_seed` ne vide pas le tampon de la méthode polaire : une gaussienne restante passe d'une
@@ -831,16 +825,10 @@ feature à la suivante dans le même chunk. `FeatureRng` conserve `next_gaussian
 ce socle (ore/scattered_ore/disk) ne tire de gaussienne, mais l'invariant est structurellement
 respecté pour les `clamped_normal` d'un socle ultérieur.
 
-### Pose directe vs ordinaire (spec 09 §1.3) — simplification assumée
-Les trois features écrivent par le même `Region::write_block` (chemin direct section). La
-distinction §1.3 pose ordinaire (court-circuit section-d'air, mise à jour des 4 cartes
-vivantes §1.4) vs écriture directe des minerais N'EST PAS matérialisée : aucune carte vivante
-n'est maintenue. Justification de périmètre : dans le socle fer/minerais aucune feature
-activée ne relit une carte vivante (le minerai et `disk_clay` lisent `OCEAN_FLOOR_WG` FIGÉE,
-reconstruite au chargement du chunk ; disques et minerais de la même étape ne dépendent pas
-des cartes vivantes). Écart au plan (tâches 2/3) assumé et à lever si un socle ultérieur
-active une feature d'étape ≥ 7 lisant une carte vivante : il faudra alors un second chemin
-`write_block` ordinaire mettant à jour les cartes de `TerrainFeatureWorld`.
+### Pose directe et pose ordinaire (spec 09 §1.3, §1.4)
+`ore` écrit par `Region::write_block`, sans toucher aux cartes. Les autres features passent
+par `Region::place_block`, qui met à jour les quatre cartes vivantes du proto chunk
+(`feature/heightmaps.rs`). `OCEAN_FLOOR_WG` et `WORLD_SURFACE_WG` restent figées.
 
 ### Pont terrain → région (`feature/bridge.rs`, interface du contrat)
 `TerrainFeatureWorld` définit dans l'interface du crate le pont que les critères figés
@@ -851,9 +839,8 @@ fer/minerais présupposent, levant la cause « contrat » :
   (`default_state_id`) stocké dans `states` (indexé comme `ChunkTerrain::block_id_at`).
 - Cartes `_WG` reconstruites FIGÉES à partir de la colonne d'états post-terrain (avant
   décoration) : `WORLD_SURFACE_WG` = plus haut `!air` + 1 ; `OCEAN_FLOOR_WG` = plus haut
-  `blocks_motion` + 1 (proxy `has_collision`, exact pour les blocs de terrain pleins ;
-  eau/lave/air/neige-couche/powder_snow ne bloquent pas) ; `MOTION_BLOCKING(_NO_LEAVES)` =
-  plus haut `blocks_motion || liquid` + 1 (pas de feuilles avant décoration).
+  bloc du tag `blocks_motion_in_heightmap` + 1 ; `MOTION_BLOCKING` = ce tag ou un fluide ;
+  `MOTION_BLOCKING_NO_LEAVES` = le tag `blocks_motion_in_heightmap_no_leaves` ou un fluide.
 - Biomes stockés : `material().biome_source.fill_chunk` par chunk ; `stored_biome(cx,cy,cz)`
   indexe la grille par `(cell_y+16)·16 + (cell_z&3)·4 + (cell_x&3)`, cohérent avec le zoom
   flou `feature/zoom.rs` (même algorithme que `material::biome_at`, même `zoom_seed(seed)`).
@@ -911,6 +898,34 @@ chunk généré). Les deux tests oracle tournent dans la porte par défaut, sans
 Ils partagent un seul binaire (`tests/oracle_features/main.rs`) : cargo enchaîne les binaires
 de test l'un après l'autre mais lance les tests d'un même binaire en parallèle, ce qui superpose
 les deux générations (environ 5 min chacune en débogage) au lieu de les additionner.
+
+## Végétation basse (spec 09 §8.5, §9.5, §9.9)
+
+### Rejeu exact de l'ordre vanilla
+Un serveur lancé avec `--jfrProfile` date chaque décoration de chunk
+(`minecraft.ChunkGeneration`, statut `features`). Ces décorations ne se chevauchent pas :
+les rejouer dans le même ordre rend l'égalité exigible sur l'état complet, sans bande.
+`tools/oracle_features.py` crée le monde et exporte `index.json` et `changes.bin` ;
+`tests/oracle_features/rejeu.rs` rejoue et compare aussi le CRC de chaque chunk cible.
+`oracle-features-vegetation` : 7 zones, 168 chunks, 7 869 cases, 0 écart. Les 47 zones de
+mise au point (1 128 chunks, 46 687 cases) donnent aussi 0 écart sur la végétation.
+Un seul chunk y diffère déjà sans aucune feature, le (-47, 267) : trois `snow_block` en
+(-750, 102, 4284), (-749, 102, 4284) et (-750, 103, 4283) y sont `grass_block` chez nous.
+C'est un écart de matériaux de surface, non corrigé ici.
+
+### Survie des plantes
+`feature/survival.rs` : chaque bloc posé a une règle écrite en ensembles d'états autour de
+la position. Un bloc sans règle est une erreur de chargement qui porte son nom.
+`tools/SurvivalProbe.java` interroge le jar en boîte noire pour les 35 723 états de chaque
+case voisine ; `tests/survival.rs` compare 235 cas à ces réponses (compte et CRC).
+Reste à écrire : `fire` et `pale_moss_carpet`, laissés `Unimplemented`.
+
+### Lumière pendant la décoration
+La lumière n'est pas toujours nulle, ce que supposait §8.7. Dans un chunk dont aucun voisin
+3x3 n'a passé `initialize_light`, la luminosité vaut 15 et les champignons hors
+`overrides_mushroom_light_requirement` ne poussent pas (67 poses refusées sur les 47 zones).
+Ailleurs elle vaut 0. Cela dépend de l'ordonnancement de vanilla : l'oracle le note dans le
+masque de `order`, et le serveur garde 0 (`Region::brightness`).
 
 ## Cache de grilles de biomes (perf/cache-biomes)
 

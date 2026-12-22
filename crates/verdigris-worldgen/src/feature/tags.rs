@@ -4,6 +4,8 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use crate::feature::palette::fluid_names;
+
 pub const NETWORK_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../verdigris-protocol/data/26.3/network.json"
@@ -45,21 +47,9 @@ fn block_id_to_name() -> &'static HashMap<i64, String> {
 fn fluid_id_to_name() -> &'static HashMap<i64, String> {
     static M: OnceLock<HashMap<i64, String>> = OnceLock::new();
     M.get_or_init(|| {
-        let mut m = HashMap::new();
-        if let Some(regs) = network_value().get("registries").and_then(Value::as_array) {
-            for r in regs {
-                if r.get("id").and_then(Value::as_str) == Some("minecraft:fluid")
-                    && let Some(entries) = r.get("entries").and_then(Value::as_array)
-                {
-                    for (i, e) in entries.iter().enumerate() {
-                        if let Some(name) = e.as_str() {
-                            m.insert(i as i64, name.to_string());
-                        }
-                    }
-                }
-            }
-        }
-        m
+        fluid_names()
+            .map(|(id, name)| (i64::from(id), name.to_string()))
+            .collect()
     })
 }
 
@@ -160,5 +150,16 @@ mod tests {
         for m in &members {
             assert!(seen.insert(m.clone()), "duplicate member {m}");
         }
+    }
+
+    #[test]
+    fn fluid_tags_resolve_to_names() {
+        let mut water = resolve_fluid_tag("minecraft:water");
+        water.sort();
+        assert_eq!(water, ["minecraft:flowing_water", "minecraft:water"]);
+        assert_eq!(
+            resolve_fluid_tag("minecraft:supports_lily_pad"),
+            ["minecraft:water"]
+        );
     }
 }

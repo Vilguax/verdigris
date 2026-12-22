@@ -3,12 +3,12 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::feature::error::{FeatureError, strip_ns};
+use crate::feature::features::state_id_of;
 use crate::feature::numbers::{HeightCtx, HeightProvider, IntProvider};
-use crate::feature::palette::{
-    block_state_range, fluid_id_of_state, fluid_name_of_id, physics_of_state,
-};
+use crate::feature::palette::{block_state_range, fluid_id, fluid_ids, physics_of_state};
 use crate::feature::region::{Heightmap, Region, WORLD_MAX_Y_EXCLUSIVE, WORLD_MIN_Y};
-use crate::feature::tags::{resolve_block_tag, resolve_fluid_tag};
+use crate::feature::survival::{has_survival_rule, survives};
+use crate::feature::tags::resolve_block_tag;
 use crate::material::Simplex;
 
 pub type Pos = (i32, i32, i32);
@@ -38,7 +38,7 @@ pub enum BlockPredicate {
         offset: Pos,
     },
     MatchingFluids {
-        fluids: Vec<String>,
+        fluids: Vec<u16>,
         offset: Pos,
     },
     Solid {
@@ -52,7 +52,13 @@ pub enum BlockPredicate {
         offset: Pos,
     },
     WouldSurvive {
+        state: u32,
         offset: Pos,
+    },
+    VolumeMatch {
+        min: Pos,
+        max: Pos,
+        inner: Box<BlockPredicate>,
     },
     InsideWorldBounds {
         offset: Pos,
@@ -80,7 +86,16 @@ impl BlockPredicate {
         let offset = parse_offset(obj);
         match ty {
             "true" => Ok(BlockPredicate::True),
-            "unobstructed" | "volume_match" => Ok(BlockPredicate::Unobstructed),
+            "unobstructed" => Ok(BlockPredicate::Unobstructed),
+            "volume_match" => Ok(BlockPredicate::VolumeMatch {
+                min: parse_pos(obj, "min")?,
+                max: parse_pos(obj, "max")?,
+                inner: Box::new(BlockPredicate::compile_depth(
+                    obj.get("match")
+                        .ok_or_else(|| FeatureError::MissingField("match".to_string()))?,
+                    depth + 1,
+                )?),
+            }),
             "not" => Ok(BlockPredicate::Not(Box::new(
                 BlockPredicate::compile_depth(
                     obj.get("predicate")
@@ -127,7 +142,14 @@ impl BlockPredicate {
                     .to_string();
                 Ok(BlockPredicate::HasSturdyFace { direction, offset })
             }
-            "would_survive" => Ok(BlockPredicate::WouldSurvive { offset }),
+            "would_survive" => {
+                let state = state_id_of(
+                    obj.get("state")
+                        .ok_or_else(|| FeatureError::MissingField("state".to_string()))?,
+                )?;
+                has_survival_rule(state)?;
+                Ok(BlockPredicate::WouldSurvive { state, offset })
+            }
             "inside_world_bounds" => Ok(BlockPredicate::InsideWorldBounds { offset }),
             other => Err(FeatureError::UnknownType {
                 namespace: "block_predicate".to_string(),
@@ -171,10 +193,7 @@ impl BlockPredicate {
             BlockPredicate::MatchingFluids { fluids, offset } => {
                 let (ox, oy, oz) = *offset;
                 let s = u32::from(region.read_block(x + ox, y + oy, z + oz)?);
-                match fluid_name_of_id(fluid_id_of_state(s)) {
-                    Some(name) => Ok(fluids.contains(&name)),
-                    None => Ok(false),
-                }
+                Ok(fluids.contains(&physics_of_state(s).fluid))
             }
             BlockPredicate::Solid { offset } => {
                 let (ox, oy, oz) = *offset;
@@ -191,10 +210,21 @@ impl BlockPredicate {
                 let s = u32::from(region.read_block(x + ox, y + oy, z + oz)?);
                 Ok(physics_of_state(s).sturdy_full(direction))
             }
-            BlockPredicate::WouldSurvive { offset } => {
+            BlockPredicate::WouldSurvive { state, offset } => {
                 let (ox, oy, oz) = *offset;
-                let below = u32::from(region.read_block(x + ox, y + oy - 1, z + oz)?);
-                Ok(physics_of_state(below).is_legacy_solid())
+                survives(region, *state, (x + ox, y + oy, z + oz))
+            }
+            BlockPredicate::VolumeMatch { min, max, inner } => {
+                for dx in min.0..=max.0 {
+                    for dz in min.2..=max.2 {
+                        for dy in min.1..=max.1 {
+                            if !inner.test(region, x + dx, y + dy, z + dz)? {
+                                return Ok(false);
+                            }
+                        }
+                    }
+                }
+                Ok(true)
             }
             BlockPredicate::InsideWorldBounds { offset } => {
                 let (ox, oy, oz) = *offset;
@@ -234,16 +264,39 @@ fn names_to_ranges(names: &[String]) -> Vec<(u32, u32)> {
     out
 }
 
-fn resolve_fluid_names(names: &[String]) -> Vec<String> {
+fn resolve_fluid_names(names: &[String]) -> Vec<u16> {
     let mut out = Vec::new();
     for n in names {
         if let Some(sub) = n.strip_prefix('#') {
-            out.extend(resolve_fluid_tag(sub));
+            out.extend(fluid_ids(sub));
         } else {
-            out.push(n.clone());
+            out.extend(fluid_id(n));
         }
     }
     out
+}
+
+fn parse_pos(obj: &serde_json::Map<String, Value>, key: &str) -> Result<Pos, FeatureError> {
+    let part = |i: usize| {
+        obj.get(key)
+            .and_then(|v| v.get(i))
+            .and_then(Value::as_i64)
+            .map(|v| v as i32)
+            .ok_or_else(|| FeatureError::BadField(key.to_string()))
+    };
+    Ok((part(0)?, part(1)?, part(2)?))
+}
+
+pub(crate) fn direction_step(name: &str) -> Option<Pos> {
+    match strip_ns(name) {
+        "down" => Some((0, -1, 0)),
+        "up" => Some((0, 1, 0)),
+        "north" => Some((0, 0, -1)),
+        "south" => Some((0, 0, 1)),
+        "west" => Some((-1, 0, 0)),
+        "east" => Some((1, 0, 0)),
+        _ => None,
+    }
 }
 
 fn string_list(obj: &serde_json::Map<String, Value>, key: &str) -> Vec<String> {
@@ -288,7 +341,7 @@ pub enum Placement {
         ratio: i32,
     },
     RarityFilter(i32),
-    RandomChance(f64),
+    RandomChance(f32),
     InSquare,
     HeightRange(HeightProvider),
     Heightmap(Heightmap),
@@ -343,7 +396,7 @@ impl Placement {
                 field_i64(obj, "chance").unwrap_or(1) as i32,
             )),
             "random_chance" => Ok(Placement::RandomChance(
-                field_f64(obj, "chance").unwrap_or(1.0),
+                field_f64(obj, "chance").unwrap_or(1.0) as f32,
             )),
             "in_square" => Ok(Placement::InSquare),
             "height_range" => {

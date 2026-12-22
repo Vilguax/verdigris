@@ -11,7 +11,8 @@ use crate::feature::features::{
 use crate::feature::numbers::HeightCtx;
 use crate::feature::order::{GlobalOrder, build_order, overworld_biomes_from_features};
 use crate::feature::palette::physics_of_state;
-use crate::feature::placement::{Placement, Pos, biome_info_value};
+use crate::feature::placement::{BlockPredicate, Placement, Pos, biome_info_value};
+use crate::feature::plants::{BlockColumn, SimpleBlock};
 use crate::feature::region::{Heightmap, Region, WORLD_MAX_Y_EXCLUSIVE, WORLD_MIN_Y};
 use crate::feature::registry::{
     ConfiguredFeature, FEATURES_JSON, FeatureRef, FeatureRegistry, PlacedFeature, PlacedRef,
@@ -62,6 +63,8 @@ pub enum CompiledFeature {
     Ore(Box<OreConfig>),
     ScatteredOre(Box<OreConfig>),
     Disk(Box<DiskConfig>),
+    SimpleBlock(Box<SimpleBlock>),
+    BlockColumn(Box<BlockColumn>),
     Unimplemented(String),
 }
 
@@ -188,7 +191,14 @@ impl Decoration {
                     zoom_seed: seed,
                     top_feature: Some(self.allowed_biomes.get(name).unwrap_or(&empty)),
                 };
-                run_placed(compiled, region, &rc, &mut rng, ctx, (min_x, 0, min_z))?;
+                run_placed(
+                    compiled,
+                    region,
+                    &rc,
+                    &mut rng,
+                    ctx,
+                    (min_x, WORLD_MIN_Y, min_z),
+                )?;
             }
         }
         Ok(())
@@ -285,18 +295,21 @@ fn compile_configured(
     match cf {
         ConfiguredFeature::NoOp => Ok(CompiledFeature::NoOp),
         ConfiguredFeature::Leaf { ty, config } => match ty.as_str() {
-            "ore" => Ok(match OreConfig::compile(config) {
-                Ok(c) => CompiledFeature::Ore(Box::new(c)),
-                Err(_) => CompiledFeature::Unimplemented(ty.clone()),
+            "ore" => Ok(CompiledFeature::Ore(Box::new(OreConfig::compile(config)?))),
+            "scattered_ore" => Ok(CompiledFeature::ScatteredOre(Box::new(OreConfig::compile(
+                config,
+            )?))),
+            "disk" => Ok(CompiledFeature::Disk(Box::new(DiskConfig::compile_named(
+                config,
+                &registry.providers,
+            )?))),
+            "simple_block" => Ok(match SimpleBlock::compile(config, &registry.providers)? {
+                Some(block) => CompiledFeature::SimpleBlock(Box::new(block)),
+                None => CompiledFeature::Unimplemented(ty.clone()),
             }),
-            "scattered_ore" => Ok(match OreConfig::compile(config) {
-                Ok(c) => CompiledFeature::ScatteredOre(Box::new(c)),
-                Err(_) => CompiledFeature::Unimplemented(ty.clone()),
-            }),
-            "disk" => Ok(match DiskConfig::compile(config) {
-                Ok(c) => CompiledFeature::Disk(Box::new(c)),
-                Err(_) => CompiledFeature::Unimplemented(ty.clone()),
-            }),
+            "block_column" => Ok(CompiledFeature::BlockColumn(Box::new(
+                BlockColumn::compile(config, &registry.providers)?,
+            ))),
             _ => Ok(CompiledFeature::Unimplemented(ty.clone())),
         },
         ConfiguredFeature::Sequence(v) => {
@@ -438,7 +451,7 @@ fn step<R: Region>(
             }
         }
         Placement::RandomChance(prob) => {
-            if (rng.next_float() as f64) < *prob {
+            if rng.next_float() < *prob {
                 any |= run_modifiers(tail, feature, region, rc, rng, ctx, pos)?;
             }
         }
@@ -453,7 +466,9 @@ fn step<R: Region>(
         }
         Placement::Heightmap(map) => {
             let y = region.read_heightmap(*map, pos.0, pos.2)?;
-            any |= run_modifiers(tail, feature, region, rc, rng, ctx, (pos.0, y, pos.2))?;
+            if y > WORLD_MIN_Y {
+                any |= run_modifiers(tail, feature, region, rc, rng, ctx, (pos.0, y, pos.2))?;
+            }
         }
         Placement::Offset(x, y, z) => {
             let dx = x.sample(rng);
@@ -489,8 +504,8 @@ fn step<R: Region>(
             }
         }
         Placement::SurfaceWaterDepthFilter { max_depth } => {
-            let floor = region.read_heightmap(Heightmap::OceanFloorWg, pos.0, pos.2)?;
-            let surface = region.read_heightmap(Heightmap::WorldSurfaceWg, pos.0, pos.2)?;
+            let floor = region.read_heightmap(Heightmap::OceanFloor, pos.0, pos.2)?;
+            let surface = region.read_heightmap(Heightmap::WorldSurface, pos.0, pos.2)?;
             if surface - floor <= *max_depth {
                 any |= run_modifiers(tail, feature, region, rc, rng, ctx, pos)?;
             }
@@ -501,23 +516,9 @@ fn step<R: Region>(
             allowed,
             max_steps,
         } => {
-            let dir = if *up { 1 } else { -1 };
-            let mut cur = pos;
-            for _ in 0..(*max_steps).max(0) {
-                if target.test(region, cur.0, cur.1, cur.2)? {
-                    any |= run_modifiers(tail, feature, region, rc, rng, ctx, cur)?;
-                    break;
-                }
-                let ny = cur.1 + dir;
-                if !(WORLD_MIN_Y..WORLD_MAX_Y_EXCLUSIVE).contains(&ny) {
-                    break;
-                }
-                if let Some(a) = allowed
-                    && !a.test(region, cur.0, ny, cur.2)?
-                {
-                    break;
-                }
-                cur = (cur.0, ny, cur.2);
+            let found = scan_column(region, pos, *up, target, allowed.as_ref(), *max_steps)?;
+            if let Some(found) = found {
+                any |= run_modifiers(tail, feature, region, rc, rng, ctx, found)?;
             }
         }
         Placement::RandomlySelected(list) => {
@@ -557,6 +558,37 @@ fn step<R: Region>(
         }
     }
     Ok(any)
+}
+
+fn scan_column<R: Region>(
+    region: &R,
+    (x, start, z): Pos,
+    up: bool,
+    target: &BlockPredicate,
+    allowed: Option<&BlockPredicate>,
+    max_steps: i32,
+) -> Result<Option<Pos>, FeatureError> {
+    let searchable = |y: i32| match allowed {
+        Some(predicate) => predicate.test(region, x, y, z),
+        None => Ok(true),
+    };
+    if !searchable(start)? {
+        return Ok(None);
+    }
+    let mut y = start;
+    for _ in 0..max_steps {
+        if target.test(region, x, y, z)? {
+            return Ok(Some((x, y, z)));
+        }
+        y += if up { 1 } else { -1 };
+        if !(WORLD_MIN_Y..WORLD_MAX_Y_EXCLUSIVE).contains(&y) {
+            return Ok(None);
+        }
+        if !searchable(y)? {
+            break;
+        }
+    }
+    Ok(target.test(region, x, y, z)?.then_some((x, y, z)))
 }
 
 fn biome_allows<R: Region>(region: &R, rc: &RunCtx, pos: Pos) -> Result<bool, FeatureError> {
@@ -600,7 +632,7 @@ fn place_feature<R: Region>(
 ) -> Result<bool, FeatureError> {
     let nested = rc.nested();
     match feature {
-        CompiledFeature::NoOp => Ok(false),
+        CompiledFeature::NoOp => Ok(true),
         CompiledFeature::Unimplemented(_) => {
             ctx.placed.push(pos);
             ctx.unimplemented += 1;
@@ -611,6 +643,8 @@ fn place_feature<R: Region>(
             run_scattered_ore(cfg, region, rng, pos.0, pos.1, pos.2)
         }
         CompiledFeature::Disk(cfg) => run_disk(cfg, region, rng, pos.0, pos.1, pos.2),
+        CompiledFeature::SimpleBlock(cfg) => cfg.run(region, rng, pos),
+        CompiledFeature::BlockColumn(cfg) => cfg.run(region, rng, pos),
         CompiledFeature::Sequence(children) => {
             for child in children {
                 if !run_placed(child, region, &nested, rng, ctx, pos)? {

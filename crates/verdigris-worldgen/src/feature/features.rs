@@ -1,15 +1,19 @@
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
 use crate::arith::floor_i32;
 use crate::carver::sincos::sin_table;
-use crate::feature::error::{FeatureError, strip_ns};
+use crate::feature::error::{FeatureError, full_key, strip_ns};
+use crate::feature::noise_provider::NoiseStates;
 use crate::feature::numbers::IntProvider;
 use crate::feature::palette::{
-    StatePalette, block_state_range, default_state_id, physics_of_state,
+    DIRECTIONS, StatePalette, block_state_range, default_state_id, physics_of_state,
 };
 use crate::feature::placement::BlockPredicate;
-use crate::feature::region::Region;
+use crate::feature::region::{Region, WRITE_RADIUS, chunk_distance};
 use crate::feature::rng::FeatureRng;
+use crate::feature::states::{has_property, with_property};
 use crate::feature::tags::resolve_block_tag;
 
 const PI_F32: f32 = std::f32::consts::PI;
@@ -202,6 +206,10 @@ impl RuleTest {
     }
 }
 
+pub type NamedProviders = BTreeMap<String, Value>;
+
+const MAX_PROVIDER_DEPTH: usize = 16;
+
 #[derive(Clone, Debug)]
 pub enum StateProvider {
     Simple(u32),
@@ -211,110 +219,170 @@ pub enum StateProvider {
         rules: Vec<(BlockPredicate, StateProvider)>,
         fallback: Option<Box<StateProvider>>,
     },
-    Unsupported(String),
+    Rotated {
+        source: Box<StateProvider>,
+        direction: Option<&'static str>,
+    },
+    RandomizedInt {
+        source: Box<StateProvider>,
+        property: String,
+        values: IntProvider,
+    },
+    Noise(Box<NoiseStates>),
 }
 
 impl StateProvider {
     pub fn compile(v: &Value) -> Result<StateProvider, FeatureError> {
-        match v {
-            Value::String(s) => {
-                if s.starts_with('#') {
-                    return Err(FeatureError::BadField("state_provider tag".to_string()));
-                }
-                Ok(StateProvider::Simple(
-                    default_state_id(s).ok_or_else(|| FeatureError::UnknownState(s.clone()))?,
-                ))
+        Self::compile_named(v, &NamedProviders::new())
+    }
+
+    pub fn compile_named(v: &Value, named: &NamedProviders) -> Result<StateProvider, FeatureError> {
+        Self::compile_depth(v, named, 0)
+    }
+
+    fn compile_depth(
+        v: &Value,
+        named: &NamedProviders,
+        depth: usize,
+    ) -> Result<StateProvider, FeatureError> {
+        if depth >= MAX_PROVIDER_DEPTH {
+            return Err(FeatureError::DepthLimit("state_provider".to_string()));
+        }
+        if let Value::String(name) = v {
+            let body = named
+                .get(&full_key(name))
+                .ok_or_else(|| FeatureError::UnknownReference(name.clone()))?;
+            return Self::compile_depth(body, named, depth + 1);
+        }
+        let o = v
+            .as_object()
+            .ok_or_else(|| FeatureError::BadField("state_provider".to_string()))?;
+        if o.contains_key("Name") || o.contains_key("id") {
+            return Ok(StateProvider::Simple(state_id_of(v)?));
+        }
+        let field = |key: &str| {
+            o.get(key)
+                .ok_or_else(|| FeatureError::MissingField(key.to_string()))
+        };
+        let inner = |key: &str| -> Result<Box<StateProvider>, FeatureError> {
+            Ok(Box::new(Self::compile_depth(
+                field(key)?,
+                named,
+                depth + 1,
+            )?))
+        };
+        let ty = o
+            .get("type")
+            .and_then(Value::as_str)
+            .map(strip_ns)
+            .ok_or_else(|| FeatureError::MissingField("provider.type".to_string()))?;
+        match ty {
+            "simple_state_provider" | "simple" => {
+                Ok(StateProvider::Simple(state_id_of(field("state")?)?))
             }
-            Value::Object(o) => {
-                if o.contains_key("Name") || o.contains_key("id") {
-                    return Ok(StateProvider::Simple(state_id_of(v)?));
+            "weighted_state_provider" | "weighted" => {
+                let arr = field("entries")?
+                    .as_array()
+                    .ok_or_else(|| FeatureError::BadField("entries".to_string()))?;
+                let mut out = Vec::with_capacity(arr.len());
+                for e in arr {
+                    let eo = e
+                        .as_object()
+                        .ok_or_else(|| FeatureError::BadField("weighted entry".to_string()))?;
+                    let data = eo
+                        .get("data")
+                        .ok_or_else(|| FeatureError::MissingField("data".to_string()))?;
+                    out.push((int_of(eo, "weight")?, state_id_of(data)?));
                 }
-                let ty = o
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .map(strip_ns)
-                    .ok_or_else(|| FeatureError::MissingField("provider.type".to_string()))?;
-                match ty {
-                    "simple_state_provider" | "simple" => {
-                        let state = o
-                            .get("state")
-                            .ok_or_else(|| FeatureError::MissingField("state".to_string()))?;
-                        Ok(StateProvider::Simple(state_id_of(state)?))
-                    }
-                    "weighted_state_provider" | "weighted" => {
-                        let arr = o
-                            .get("entries")
-                            .and_then(Value::as_array)
-                            .ok_or_else(|| FeatureError::MissingField("entries".to_string()))?;
-                        let mut out = Vec::with_capacity(arr.len());
-                        for e in arr {
-                            let eo = e.as_object().ok_or_else(|| {
-                                FeatureError::BadField("weighted entry".to_string())
-                            })?;
-                            let weight =
-                                eo.get("weight").and_then(Value::as_i64).ok_or_else(|| {
-                                    FeatureError::MissingField("weight".to_string())
-                                })? as i32;
-                            let data = eo
-                                .get("data")
-                                .ok_or_else(|| FeatureError::MissingField("data".to_string()))?;
-                            out.push((weight, state_id_of(data)?));
-                        }
-                        Ok(StateProvider::Weighted(out))
-                    }
-                    "random_block" => {
-                        let names = match o.get("blocks") {
-                            Some(Value::String(s)) => vec![s.clone()],
-                            Some(Value::Array(a)) => a
-                                .iter()
-                                .filter_map(|v| v.as_str().map(str::to_string))
-                                .collect(),
-                            _ => Vec::new(),
-                        };
-                        let mut out = Vec::new();
-                        for n in names {
-                            if let Some(sub) = n.strip_prefix('#') {
-                                for m in resolve_block_tag(sub) {
-                                    if let Some(s) = default_state_id(&m) {
-                                        out.push(s);
-                                    }
-                                }
-                            } else if let Some(s) = default_state_id(&n) {
+                Ok(StateProvider::Weighted(out))
+            }
+            "random_block" => {
+                let names = match o.get("blocks") {
+                    Some(Value::String(s)) => vec![s.clone()],
+                    Some(Value::Array(a)) => a
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let mut out = Vec::new();
+                for n in names {
+                    if let Some(sub) = n.strip_prefix('#') {
+                        for m in resolve_block_tag(sub) {
+                            if let Some(s) = default_state_id(&m) {
                                 out.push(s);
                             }
                         }
-                        Ok(StateProvider::RandomBlock(out))
+                    } else if let Some(s) = default_state_id(&n) {
+                        out.push(s);
                     }
-                    "rule_based" => {
-                        let arr = o
-                            .get("rules")
-                            .and_then(Value::as_array)
-                            .ok_or_else(|| FeatureError::MissingField("rules".to_string()))?;
-                        let mut rules = Vec::with_capacity(arr.len());
-                        for r in arr {
-                            let ro = r.as_object().ok_or_else(|| {
-                                FeatureError::BadField("rule_based rule".to_string())
-                            })?;
-                            let pred =
-                                BlockPredicate::compile(ro.get("if_true").ok_or_else(|| {
-                                    FeatureError::MissingField("if_true".to_string())
-                                })?)?;
-                            let then =
-                                StateProvider::compile(ro.get("then").ok_or_else(|| {
-                                    FeatureError::MissingField("then".to_string())
-                                })?)?;
-                            rules.push((pred, then));
-                        }
-                        let fallback = match o.get("fallback") {
-                            Some(fb) => Some(Box::new(StateProvider::compile(fb)?)),
-                            None => None,
-                        };
-                        Ok(StateProvider::RuleBased { rules, fallback })
-                    }
-                    other => Ok(StateProvider::Unsupported(other.to_string())),
                 }
+                Ok(StateProvider::RandomBlock(out))
             }
-            _ => Err(FeatureError::BadField("state_provider".to_string())),
+            "rule_based" => {
+                let arr = field("rules")?
+                    .as_array()
+                    .ok_or_else(|| FeatureError::BadField("rules".to_string()))?;
+                let mut rules = Vec::with_capacity(arr.len());
+                for r in arr {
+                    let part = |key: &str| {
+                        r.get(key)
+                            .ok_or_else(|| FeatureError::MissingField(key.to_string()))
+                    };
+                    let pred = BlockPredicate::compile(part("if_true")?)?;
+                    let then = Self::compile_depth(part("then")?, named, depth + 1)?;
+                    rules.push((pred, then));
+                }
+                let fallback = match o.get("fallback") {
+                    Some(_) => Some(inner("fallback")?),
+                    None => None,
+                };
+                Ok(StateProvider::RuleBased { rules, fallback })
+            }
+            "rotated" | "rotated_block_provider" => {
+                let direction = match o.get("direction").and_then(Value::as_str) {
+                    Some(name) => Some(
+                        *DIRECTIONS
+                            .iter()
+                            .find(|d| **d == name)
+                            .ok_or_else(|| FeatureError::BadField("direction".to_string()))?,
+                    ),
+                    None => None,
+                };
+                Ok(StateProvider::Rotated {
+                    source: inner("state")?,
+                    direction,
+                })
+            }
+            "randomized_int" | "randomized_int_state_provider" => {
+                Ok(StateProvider::RandomizedInt {
+                    source: inner("source")?,
+                    property: field("property")?
+                        .as_str()
+                        .ok_or_else(|| FeatureError::BadField("property".to_string()))?
+                        .to_string(),
+                    values: IntProvider::parse(field("values")?)?,
+                })
+            }
+            _ => Ok(StateProvider::Noise(Box::new(NoiseStates::compile(
+                ty.strip_suffix("_provider").unwrap_or(ty),
+                o,
+                state_id_of,
+            )?))),
+        }
+    }
+
+    pub fn state<R: Region>(
+        &self,
+        region: &R,
+        x: i32,
+        y: i32,
+        z: i32,
+        rng: &mut FeatureRng,
+    ) -> Result<u32, FeatureError> {
+        match self.optional_state(region, x, y, z, rng)? {
+            Some(state) => Ok(state),
+            None => Ok(u32::from(region.read_block(x, y, z)?)),
         }
     }
 
@@ -329,9 +397,6 @@ impl StateProvider {
         match self {
             StateProvider::Simple(s) => Ok(Some(*s)),
             StateProvider::Weighted(entries) => {
-                if entries.is_empty() {
-                    return Ok(None);
-                }
                 let total: i32 = entries.iter().map(|(w, _)| *w).sum();
                 if total <= 0 {
                     return Ok(None);
@@ -343,7 +408,7 @@ impl StateProvider {
                         return Ok(Some(*s));
                     }
                 }
-                Ok(Some(entries[entries.len() - 1].1))
+                Ok(None)
             }
             StateProvider::RandomBlock(states) => {
                 if states.is_empty() {
@@ -365,11 +430,61 @@ impl StateProvider {
                     None => Ok(None),
                 }
             }
-            StateProvider::Unsupported(name) => {
-                Err(FeatureError::NotYetImplemented(format!("provider {name}")))
+            StateProvider::Rotated { source, direction } => {
+                let direction = match direction {
+                    Some(d) => d,
+                    None => DIRECTIONS[rng.next_int_bounded(DIRECTIONS.len() as i32) as usize],
+                };
+                let state = source.optional_state(region, x, y, z, rng)?;
+                Ok(state.map(|s| turned(s, direction)))
             }
+            StateProvider::RandomizedInt {
+                source,
+                property,
+                values,
+            } => {
+                let Some(state) = source.optional_state(region, x, y, z, rng)? else {
+                    return Ok(None);
+                };
+                if !has_property(state, property) {
+                    return Ok(Some(state));
+                }
+                let value = values.sample(rng).to_string();
+                with_property(state, property, &value)
+                    .map(Some)
+                    .ok_or_else(|| FeatureError::UnknownState(format!("{property}={value}")))
+            }
+            StateProvider::Noise(noise) => Ok(noise.state((x, y, z), rng)),
         }
     }
+
+    pub fn possible_states(&self) -> Vec<u32> {
+        match self {
+            StateProvider::Simple(s) => vec![*s],
+            StateProvider::Weighted(entries) => entries.iter().map(|(_, s)| *s).collect(),
+            StateProvider::RandomBlock(states) => states.clone(),
+            StateProvider::RuleBased { rules, fallback } => rules
+                .iter()
+                .map(|(_, then)| then)
+                .chain(fallback.as_deref())
+                .flat_map(StateProvider::possible_states)
+                .collect(),
+            StateProvider::Rotated { source, .. } | StateProvider::RandomizedInt { source, .. } => {
+                source.possible_states()
+            }
+            StateProvider::Noise(noise) => noise.possible_states(),
+        }
+    }
+}
+
+fn turned(state: u32, direction: &str) -> u32 {
+    let axis = match direction {
+        "down" | "up" => "y",
+        "north" | "south" => "z",
+        _ => "x",
+    };
+    let state = with_property(state, "axis", axis).unwrap_or(state);
+    with_property(state, "facing", direction).unwrap_or(state)
 }
 
 #[derive(Clone, Debug)]
@@ -435,6 +550,13 @@ pub struct DiskConfig {
 
 impl DiskConfig {
     pub fn compile(config: &Value) -> Result<DiskConfig, FeatureError> {
+        Self::compile_named(config, &NamedProviders::new())
+    }
+
+    pub fn compile_named(
+        config: &Value,
+        named: &NamedProviders,
+    ) -> Result<DiskConfig, FeatureError> {
         let obj = config
             .as_object()
             .ok_or_else(|| FeatureError::BadField("disk".to_string()))?;
@@ -447,9 +569,10 @@ impl DiskConfig {
             obj.get("radius")
                 .ok_or_else(|| FeatureError::MissingField("radius".to_string()))?,
         )?;
-        let provider = StateProvider::compile(
+        let provider = StateProvider::compile_named(
             obj.get("state_provider")
                 .ok_or_else(|| FeatureError::MissingField("state_provider".to_string()))?,
+            named,
         )?;
         let target = BlockPredicate::compile(
             obj.get("target")
@@ -659,7 +782,13 @@ pub fn run_ore<R: Region>(
                     if !scratch.insert(x, y, z) {
                         continue;
                     }
-                    if place_ore_block(region, rng, &cfg.targets, cfg.discard, x, y, z)? {
+                    if chunk_distance(region.center(), x, z) > WRITE_RADIUS {
+                        continue;
+                    }
+                    if let Some(state) =
+                        accepted_ore(region, rng, &cfg.targets, cfg.discard, x, y, z)?
+                        && region.write_block(x, y, z, state as u16)?
+                    {
                         wrote = true;
                     }
                 }
@@ -686,30 +815,31 @@ pub fn run_scattered_ore<R: Region>(
         let x = px.wrapping_add(dx);
         let y = py.wrapping_add(dy);
         let z = pz.wrapping_add(dz);
-        place_ore_block(region, rng, &cfg.targets, cfg.discard, x, y, z)?;
+        if let Some(state) = accepted_ore(region, rng, &cfg.targets, cfg.discard, x, y, z)? {
+            region.place_block(x, y, z, state as u16)?;
+        }
     }
     Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place_ore_block<R: Region>(
-    region: &mut R,
+fn accepted_ore<R: Region>(
+    region: &R,
     rng: &mut FeatureRng,
     targets: &[OreTarget],
     discard: f32,
     x: i32,
     y: i32,
     z: i32,
-) -> Result<bool, FeatureError> {
+) -> Result<Option<u32>, FeatureError> {
     for target in targets {
-        if target.test.test(region, x, y, z, rng)? {
-            if exposure_accept(region, rng, discard, x, y, z)? {
-                return region.write_block(x, y, z, target.state as u16);
-            }
-            return Ok(false);
+        if target.test.test(region, x, y, z, rng)?
+            && exposure_accept(region, rng, discard, x, y, z)?
+        {
+            return Ok(Some(target.state));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn exposure_accept<R: Region>(
@@ -770,7 +900,7 @@ pub fn run_disk<R: Region>(
             while y > h0 {
                 if cfg.target.test(region, x, y, z)?
                     && let Some(state) = cfg.provider.optional_state(region, x, y, z, rng)?
-                    && region.write_block(x, y, z, state as u16)?
+                    && region.place_block(x, y, z, state as u16)?
                 {
                     placed = true;
                 }
@@ -801,7 +931,7 @@ fn tag_ranges(tag: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
-fn state_id_of(v: &Value) -> Result<u32, FeatureError> {
+pub(crate) fn state_id_of(v: &Value) -> Result<u32, FeatureError> {
     match v {
         Value::String(s) => {
             default_state_id(s).ok_or_else(|| FeatureError::UnknownState(s.clone()))
@@ -817,14 +947,17 @@ fn state_id_of(v: &Value) -> Result<u32, FeatureError> {
     }
 }
 
-fn int_of(obj: &serde_json::Map<String, Value>, key: &str) -> Result<i32, FeatureError> {
+pub(crate) fn int_of(obj: &serde_json::Map<String, Value>, key: &str) -> Result<i32, FeatureError> {
     obj.get(key)
         .and_then(Value::as_i64)
         .map(|v| v as i32)
         .ok_or_else(|| FeatureError::MissingField(key.to_string()))
 }
 
-fn float_of(obj: &serde_json::Map<String, Value>, key: &str) -> Result<f32, FeatureError> {
+pub(crate) fn float_of(
+    obj: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<f32, FeatureError> {
     obj.get(key)
         .and_then(Value::as_f64)
         .map(|v| v as f32)

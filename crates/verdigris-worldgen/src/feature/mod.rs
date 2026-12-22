@@ -2,13 +2,18 @@ pub mod bridge;
 pub mod engine;
 pub mod error;
 pub mod features;
+mod heightmaps;
+mod noise_provider;
 pub mod numbers;
 pub mod order;
 pub mod palette;
 pub mod placement;
+mod plants;
 pub mod region;
 pub mod registry;
 pub mod rng;
+mod states;
+pub mod survival;
 pub mod tags;
 pub mod zoom;
 

@@ -4,8 +4,9 @@ use crate::feature::error::FeatureError;
 
 pub const WORLD_MIN_Y: i32 = -64;
 pub const WORLD_MAX_Y_EXCLUSIVE: i32 = 320;
-pub const VOID_AIR: u16 = u16::MAX;
+pub const VOID_AIR: u16 = 18649;
 pub const AIR: u16 = 0;
+pub const FULL_BRIGHTNESS: u8 = 15;
 
 pub const READ_RADIUS: i32 = 8;
 pub const BIOME_RADIUS: i32 = 1;
@@ -40,7 +41,15 @@ pub trait Region {
         self.read_biome(cell_x << 2, cell_y << 2, cell_z << 2)
     }
 
+    fn brightness(&self, _x: i32, _y: i32, _z: i32) -> u8 {
+        0
+    }
+
     fn write_block(&mut self, x: i32, y: i32, z: i32, state: u16) -> Result<bool, FeatureError>;
+
+    fn place_block(&mut self, x: i32, y: i32, z: i32, state: u16) -> Result<bool, FeatureError> {
+        self.write_block(x, y, z, state)
+    }
 }
 
 #[derive(Default)]
@@ -168,6 +177,16 @@ mod tests {
         let r = TestRegion::new((0, 0));
         assert!(r.read_block(16 * 9, 0, 0).is_err());
         assert!(r.read_block(16 * 8, 0, 0).is_ok());
+    }
+
+    #[test]
+    fn void_air_is_the_data_state() {
+        use crate::feature::palette::{default_state_id, physics_of_state};
+        assert_eq!(
+            default_state_id("minecraft:void_air"),
+            Some(VOID_AIR.into())
+        );
+        assert!(physics_of_state(VOID_AIR.into()).is_air());
     }
 
     #[test]
