@@ -4,7 +4,7 @@ use verdigris_protocol::damage::{TAG_NO_IMPACT, TAG_NO_KNOCKBACK, has_damage_tag
 
 use crate::attributes::Attribute;
 use crate::dice::Dice;
-use crate::guard::Gear;
+use crate::guard::{Gear, Threat};
 use crate::knockback::{BASE_KNOCKBACK, Push, behind, pushed, tilt};
 use crate::registry::{ControlMsg, Outbound, OutboundSender};
 use crate::vitals::{Blow, DamageSource, Rules, Vitals};
@@ -35,12 +35,21 @@ pub struct Assault {
     pub(crate) yaw: f32,
     pub(crate) manner: Manner,
     pub(crate) breach: f32,
+    pub(crate) disables_shield: f32,
     pub(crate) ignition: i32,
     pub(crate) reply: Option<Reply>,
     pub(crate) answered: AtomicBool,
 }
 
 impl Assault {
+    pub(crate) fn threat(&self) -> Threat {
+        Threat {
+            origin: Some(self.origin),
+            breach: self.breach,
+            disables_shield: self.disables_shield,
+        }
+    }
+
     pub(crate) fn answer(&self, verdict: Verdict) {
         let Some(reply) = &self.reply else {
             return;
@@ -61,8 +70,6 @@ impl Drop for Assault {
 
 pub(crate) struct Body<'a> {
     pub(crate) velocity: &'a mut [f64; 3],
-    pub(crate) feet: [f64; 3],
-    pub(crate) facing: f32,
     pub(crate) on_ground: bool,
     pub(crate) keeps_push: bool,
     pub(crate) dice: &'a mut dyn Dice,
@@ -104,11 +111,12 @@ pub(crate) fn receive(
     let health = vitals.health();
     let before = *body.velocity;
     let blow = vitals.suffer(source, amount, rules, gear);
-    let full = blow.is_some_and(|blow| blow.full);
+    let stopped = gear.report.stopped;
+    let full = blow.is_some_and(|blow| blow.full) && !stopped;
     let mut reception = Reception {
         blow,
         verdict: Verdict {
-            accepted: blow.is_some(),
+            accepted: blow.is_some() && !stopped,
             lost: health - vitals.health(),
         },
         bumped: full && !has_damage_tag(source.kind, TAG_NO_IMPACT),
@@ -117,11 +125,13 @@ pub(crate) fn receive(
     let resistance = gear.attributes.value(Attribute::KnockbackResistance);
     if full && !has_damage_tag(source.kind, TAG_NO_KNOCKBACK) {
         let toward = [
-            assault.origin[0] - body.feet[0],
-            assault.origin[2] - body.feet[2],
+            assault.origin[0] - gear.feet[0],
+            assault.origin[2] - gear.feet[2],
         ];
         reception.pushed |= body.push(BASE_KNOCKBACK, toward, resistance);
-        reception.tilt = Some(tilt(toward, body.facing));
+        if gear.report.clang.is_none() {
+            reception.tilt = Some(tilt(toward, gear.facing));
+        }
     }
     let shove = match assault.manner {
         Manner::Strike { shove } => shove,

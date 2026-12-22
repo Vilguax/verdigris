@@ -1,7 +1,9 @@
-use verdigris_protocol::combat_tables::{WornSlot, combat_traits};
+use std::cmp::Ordering;
+
+use verdigris_protocol::combat_tables::{Blocking, WornSlot, combat_traits};
 use verdigris_protocol::damage::{
     TAG_BYPASSES_ARMOR, TAG_BYPASSES_EFFECTS, TAG_BYPASSES_ENCHANTMENTS, TAG_BYPASSES_RESISTANCE,
-    TAG_DAMAGES_HELMET, TAG_IS_FIRE, has_damage_tag,
+    TAG_DAMAGES_HELMET, TAG_IS_FIRE, TAG_IS_PROJECTILE, has_damage_tag,
 };
 
 use crate::attributes::{Attribute, Attributes};
@@ -9,6 +11,7 @@ use crate::dice::Dice;
 use crate::enchant_effects::capped;
 use crate::enchants::Enchants;
 use crate::fighter::piece_index;
+use crate::knockback::{cosine, normalized, radians, sine};
 use crate::player::ItemSlot;
 use crate::vitals::DamageSource;
 use crate::wear::{Worn, wear};
@@ -21,21 +24,57 @@ const HELMET_SHARE: f32 = 0.75;
 const WEAR_SHARE: f32 = 4.0;
 const THORNS_SPREAD: f32 = 4.0;
 const THORNS_WEAR: i32 = 2;
+const TICKS_PER_SECOND: f32 = 20.0;
+const LOWEST_CLANG: f32 = 0.8;
+const CLANG_SPREAD: f32 = 0.4;
 
 pub trait Guard {
     fn shrugs_off(&mut self, source: &DamageSource) -> bool;
     fn parry(&mut self, source: &DamageSource, amount: f32) -> f32;
     fn soften(&mut self, source: &DamageSource, amount: f32) -> f32;
+    fn clang(&mut self);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Effects {
     pub(crate) resistance: i32,
     pub(crate) fire_resistance: bool,
+    pub(crate) blindness: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Threat {
+    pub(crate) origin: Option<[f64; 3]>,
+    pub(crate) breach: f32,
+    pub(crate) disables_shield: f32,
+}
+
+pub(crate) struct Shield<'a> {
+    pub(crate) item: &'a mut Option<ItemSlot>,
+    pub(crate) place: WornSlot,
+    pub(crate) ticks: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Clang {
+    pub(crate) sound: Option<String>,
+    pub(crate) pitch: f32,
+}
+
+impl Clang {
+    fn of(sound: Option<String>, dice: &mut dyn Dice) -> Self {
+        Clang {
+            sound,
+            pitch: LOWEST_CLANG + dice.float() * CLANG_SPREAD,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Report {
+    pub(crate) stopped: bool,
+    pub(crate) disabled: Option<(i32, Clang)>,
+    pub(crate) clang: Option<Clang>,
     pub(crate) broken: Vec<WornSlot>,
     pub(crate) changed: Vec<WornSlot>,
 }
@@ -44,13 +83,55 @@ pub(crate) struct Gear<'a> {
     pub(crate) pieces: &'a mut [Option<ItemSlot>; 4],
     pub(crate) attributes: &'a mut Attributes,
     pub(crate) effects: Effects,
-    pub(crate) breach: f32,
+    pub(crate) shield: Option<Shield<'a>>,
+    pub(crate) threat: Threat,
+    pub(crate) feet: [f64; 3],
+    pub(crate) facing: f32,
     pub(crate) wears_out: bool,
     pub(crate) dice: &'a mut dyn Dice,
+    pub(crate) blocked_with: Option<Blocking>,
     pub(crate) report: Report,
 }
 
 impl Gear<'_> {
+    fn block(&mut self, source: &DamageSource, amount: f32) -> f32 {
+        let Some(shield) = &mut self.shield else {
+            return 0.0;
+        };
+        let held = shield.item.as_ref();
+        let Some(blocking) =
+            held.and_then(|item| combat_traits(item.item, &item.components).blocking)
+        else {
+            return 0.0;
+        };
+        if shield.ticks < blocking.delay_ticks() || blocking.is_bypassed_by(source.kind) {
+            return 0.0;
+        }
+        let angle = facing_angle(self.threat.origin, self.feet, self.facing);
+        let blocked = stopped(&blocking, angle, amount);
+        if blocked <= 0.0 {
+            return 0.0;
+        }
+        let place = shield.place;
+        let worn = if self.wears_out {
+            wear(shield.item, blocking.wear(blocked), self.dice)
+        } else {
+            Worn::Untouched
+        };
+        self.note(place, worn);
+        if worn == Worn::Broken {
+            return blocked;
+        }
+        if self.threat.disables_shield > 0.0 && !has_damage_tag(source.kind, TAG_IS_PROJECTILE) {
+            let seconds = self.threat.disables_shield * blocking.cooldown_scale;
+            let ticks = (seconds * TICKS_PER_SECOND).round() as i32;
+            let clang = Clang::of(blocking.disabled_sound.clone(), self.dice);
+            self.report.disabled = Some((ticks, clang));
+        }
+        self.blocked_with = Some(blocking);
+        blocked
+    }
+
     fn note(&mut self, place: WornSlot, worn: Worn) {
         if worn != Worn::Untouched && !self.report.changed.contains(&place) {
             self.report.changed.push(place);
@@ -96,7 +177,7 @@ impl Gear<'_> {
     }
 
     fn armor(&mut self, source: &DamageSource, amount: f32) -> f32 {
-        if self.wears_out {
+        if self.wears_out && amount > 0.0 {
             for place in WornSlot::ARMOR {
                 self.wear_piece(place, source, amount);
             }
@@ -106,8 +187,8 @@ impl Gear<'_> {
         let give = 2.0 + toughness / 4.0;
         let held = clamp(armor - amount / give, armor * ARMOR_FLOOR, ARMOR_CAP);
         let mut share = held / ARMOR_SCALE;
-        if self.breach != 0.0 {
-            share = (share + self.breach).clamp(0.0, 1.0);
+        if self.threat.breach != 0.0 {
+            share = (share + self.threat.breach).clamp(0.0, 1.0);
         }
         amount * (1.0 - share)
     }
@@ -124,12 +205,36 @@ fn clamp(value: f32, low: f32, high: f32) -> f32 {
     if value < low { low } else { value.min(high) }
 }
 
+fn facing_angle(origin: Option<[f64; 3]>, feet: [f64; 3], yaw: f32) -> f64 {
+    let Some(origin) = origin else {
+        return std::f64::consts::PI;
+    };
+    let toward = normalized([origin[0] - feet[0], 0.0, origin[2] - feet[2]]);
+    (toward[0] * sine(-yaw) + toward[2] * cosine(-yaw)).acos()
+}
+
+fn stopped(blocking: &Blocking, angle: f64, amount: f32) -> f32 {
+    let total: f32 = blocking
+        .reductions
+        .iter()
+        .filter(|reduction| {
+            let limit = f64::from(radians(reduction.angle));
+            angle.partial_cmp(&limit) != Some(Ordering::Greater)
+        })
+        .map(|reduction| (reduction.base + reduction.factor * amount).clamp(0.0, amount))
+        .sum();
+    total.clamp(0.0, amount)
+}
+
 impl Guard for Gear<'_> {
     fn shrugs_off(&mut self, source: &DamageSource) -> bool {
         self.effects.fire_resistance && has_damage_tag(source.kind, TAG_IS_FIRE)
     }
 
     fn parry(&mut self, source: &DamageSource, amount: f32) -> f32 {
+        let blocked = self.block(source, amount);
+        let amount = amount - blocked;
+        self.report.stopped = blocked > 0.0 && amount <= 0.0;
         if !has_damage_tag(source.kind, TAG_DAMAGES_HELMET) || self.pieces[0].is_none() {
             return amount;
         }
@@ -160,6 +265,12 @@ impl Guard for Gear<'_> {
             amount *= 1.0 - capped(protection) / ARMOR_SCALE;
         }
         amount
+    }
+
+    fn clang(&mut self) {
+        if let Some(blocking) = self.blocked_with.take() {
+            self.report.clang = Some(Clang::of(blocking.block_sound, self.dice));
+        }
     }
 }
 
@@ -211,7 +322,11 @@ mod tests {
                 pieces: &mut self.pieces,
                 attributes: &mut self.attributes,
                 effects: self.effects,
-                breach: 0.0,
+                shield: None,
+                threat: Threat::default(),
+                feet: [0.0; 3],
+                facing: 0.0,
+                blocked_with: None,
                 wears_out: true,
                 dice: &mut dice,
                 report: Report::default(),

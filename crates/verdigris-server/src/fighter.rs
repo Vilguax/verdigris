@@ -3,6 +3,7 @@ use verdigris_protocol::combat_tables::{SwingStyle, WornSlot, combat_traits};
 use verdigris_protocol::{GameMode, ItemStack, set_entity_motion_payload, set_equipment_payload};
 
 use crate::attributes::Attributes;
+use crate::brandish::Cooldowns;
 use crate::guard::Effects;
 use crate::item_slot::stack_of;
 use crate::melee::Engagements;
@@ -55,6 +56,7 @@ pub(crate) struct Fighter {
     pub(crate) strength: i32,
     pub(crate) engagements: Engagements,
     pub(crate) own_rng: u64,
+    pub(crate) cooldowns: Cooldowns,
     held: Option<i32>,
     worn: [Option<ItemSlot>; 6],
     scuffed: Vec<i16>,
@@ -70,6 +72,7 @@ impl Fighter {
             strength: 0,
             engagements: Engagements::default(),
             own_rng: seed_rng(),
+            cooldowns: Cooldowns::default(),
             held: None,
             worn: [const { None }; 6],
             scuffed: Vec::new(),
@@ -82,6 +85,7 @@ impl Fighter {
         self.effects = Effects::default();
         self.motion = Motion::default();
         self.strength = 0;
+        self.cooldowns = Cooldowns::default();
         self.settled = false;
     }
 

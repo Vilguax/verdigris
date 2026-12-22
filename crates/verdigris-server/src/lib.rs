@@ -3,6 +3,7 @@ mod accounts;
 mod admin;
 mod assault;
 mod attributes;
+mod brandish;
 mod buckets;
 mod chest_loot;
 #[cfg(test)]
@@ -4221,7 +4222,9 @@ async fn handle_play_packet(
             closed
         }
         Serverbound::PlayUseItem(use_item) => {
-            if eating::start(stream, framing, session, &use_item).await {
+            if eating::start(stream, framing, session, &use_item).await
+                || brandish::start(stream, framing, session, &use_item).await
+            {
                 return true;
             }
             let result = session.player.handle_use_item(session.world, use_item);

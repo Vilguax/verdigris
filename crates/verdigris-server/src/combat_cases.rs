@@ -12,7 +12,7 @@ use crate::dice::tests::{Draw, Script};
 use crate::difficulty::Difficulty;
 use crate::enchants::Enchants;
 use crate::enchants::tests::enchanted;
-use crate::guard::{Effects, Gear, Report};
+use crate::guard::{Effects, Gear, Report, Shield};
 use crate::motion::Motion;
 use crate::player::ItemSlot;
 use crate::strike::{Attack, Stroke, charge, delay};
@@ -92,7 +92,9 @@ struct Victim {
     pieces: [Option<ItemSlot>; 4],
     attributes: Attributes,
     velocity: [f64; 3],
+    shield: Option<(ItemSlot, i32)>,
     is_player: bool,
+    disabled: Option<i32>,
 }
 
 struct Shot<'a> {
@@ -129,7 +131,15 @@ impl Victim {
             pieces,
             attributes,
             velocity: vector(&case["vitesse_v"]),
+            shield: item(
+                &Value::from("shield"),
+                &case["bouclier_usure0"],
+                &Value::from(serde_json::Map::new()),
+            )
+            .zip(Some(whole(&case["bouclier_ticks"])))
+            .filter(|&(_, ticks)| ticks >= 0),
             is_player,
+            disabled: None,
         }
     }
 
@@ -139,7 +149,9 @@ impl Victim {
             pieces: [const { None }; 4],
             attributes: Attributes::new(),
             velocity: [0.0; 3],
+            shield: None,
             is_player: false,
+            disabled: None,
         }
     }
 
@@ -151,24 +163,32 @@ impl Victim {
         level: &mut Script,
         own: &mut Script,
     ) -> Reception {
+        let ticks = self.shield.as_ref().map(|&(_, ticks)| ticks);
+        let mut offhand = self.shield.take().map(|(item, _)| item);
         let mut gear = Gear {
             pieces: &mut self.pieces,
             attributes: &mut self.attributes,
             effects,
-            breach: shot.assault.breach,
+            shield: ticks.map(|ticks| Shield {
+                item: &mut offhand,
+                place: WornSlot::OffHand,
+                ticks,
+            }),
+            threat: shot.assault.threat(),
+            feet: vector(body.0),
+            facing: body.1,
+            blocked_with: None,
             wears_out: self.is_player,
             dice: level,
             report: Report::default(),
         };
         let mut body = Body {
             velocity: &mut self.velocity,
-            feet: vector(body.0),
-            facing: body.1,
             on_ground: body.2,
             keeps_push: !self.is_player,
             dice: own,
         };
-        receive(
+        let reception = receive(
             &mut self.vitals,
             &mut gear,
             &mut body,
@@ -176,7 +196,10 @@ impl Victim {
             shot.amount,
             shot.assault,
             rules(shot.difficulty),
-        )
+        );
+        self.disabled = gear.report.disabled.map(|(ticks, _)| ticks);
+        self.shield = offhand.zip(ticks);
+        reception
     }
 }
 
@@ -253,6 +276,9 @@ fn play(case: &Value) {
     let mut own = draws(&result["Rv"]);
     let enchants = Enchants::of(weapon.as_ref());
     let stroke = stroke_of(case, weapon.as_ref(), &enchants);
+    let used = weapon
+        .as_ref()
+        .and_then(|item| combat_traits(item.item, &item.components).weapon);
     let mut motion = Motion::default();
     motion.velocity = vector(&case["vitesse_a"]);
     let mut sprinting = flag(&case["sprint"]);
@@ -280,6 +306,7 @@ fn play(case: &Value) {
             yaw: single(&case["yaw"]),
             manner,
             breach: enchants.breach(),
+            disables_shield: used.map_or(0.0, |used| used.disables_shield),
             ignition: 0,
             reply: None,
             answered: Default::default(),
@@ -318,11 +345,7 @@ fn play(case: &Value) {
                     &mut animals,
                 );
             }
-            let traits = weapon
-                .as_ref()
-                .map(|item| combat_traits(item.item, &item.components))
-                .unwrap_or_default();
-            if let Some(used) = traits.weapon {
+            if let Some(used) = used {
                 wear(&mut weapon, used.wear, &mut level);
             }
             tired = 0.1f32;
@@ -346,6 +369,11 @@ fn play(case: &Value) {
     if victim.is_player {
         assert_eq!(tiredness, wanted("epuisement_v"), "{label} fatigue");
     }
+    let shield = victim.shield.map(|(item, _)| item);
+    let wanted = expected(&result["bouclier_usure"]);
+    assert_eq!(damage_of(&shield), wanted, "{label} bouclier");
+    let wanted = flag(&result["bouclier_recharge"]).then_some(100);
+    assert_eq!(victim.disabled, wanted, "{label} recharge");
     assert_eq!(damage_of(&weapon), expected(&result["usure"]), "{label}");
     for index in 0..4 {
         let worn = damage_of(&victim.pieces[3 - index]);
@@ -411,13 +439,13 @@ fn coups_du_serveur_officiel() {
     let mut played = 0;
     for case in cases {
         let smashing = case["arme"] == "mace" && number(&case["chute"]) > 1.5;
-        if whole(&case["bouclier_ticks"]) >= 0 || smashing {
+        if smashing {
             continue;
         }
         play(case);
         played += 1;
     }
-    assert_eq!(played, 95);
+    assert_eq!(played, 121);
 }
 
 #[test]

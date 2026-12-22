@@ -867,6 +867,15 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - Écarts : deux positions sans `client_tick_end` ne déconnectent pas ; la vitesse d'un joueur blessé
   par son environnement n'est pas envoyée.
 
+### Bouclier (`brandish.rs`, `Gear::block`)
+
+- `Raised` est l'objet levé (main, type, ticks). Il occupe la même place qu'un repas : un seul usage à la
+  fois, arrêté par le relâchement, le changement d'objet ou la mort. Le blocage commence au 5e tick.
+- Un coup bloqué arme quand même l'invulnérabilité, avec un dernier coup de 0. L'attaquant reçoit un
+  refus : ni usure de l'arme, ni recul, ni effet d'enchantement.
+- Une hache pose 100 ticks de recharge (`Cooldowns`, par type d'objet) : le groupe du composant
+  `use_cooldown` n'est pas lu.
+
 ## Vie, faim et dégâts
 
 - `vitals.rs` est le modèle pur (aucune entrée-sortie) : jauges, filtre et recharge

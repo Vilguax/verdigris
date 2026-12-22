@@ -15,14 +15,15 @@ use verdigris_protocol::{
 
 use crate::assault::{Assault, Body, Manner, Reception, Verdict, receive};
 use crate::attributes::Attribute;
+use crate::brandish::{self, Raised};
 use crate::condition::Condition;
 use crate::death::{self, Losses};
 use crate::dice::Luck;
-use crate::eating::{self, Meal};
+use crate::eating::{self, Hand, Meal};
 use crate::experience;
 use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
 use crate::fighter::mark_worn;
-use crate::guard::{Gear, Report};
+use crate::guard::{Clang, Gear, Report, Shield, Threat};
 use crate::registry::{OutboundSender, PublicVitals};
 use crate::surroundings::{self, Posture, Stance, Surroundings};
 use crate::teleport::next_rand;
@@ -38,12 +39,14 @@ use crate::{
 
 const SOUND_RANGE: f64 = 16.0;
 const DEATH_SOUND: &str = "minecraft:entity.player.death";
+const DISABLED_VOLUME: f32 = 0.8;
 const THORNS_SOUND: &str = "minecraft:enchant.thorns.hit";
 
 pub(crate) struct Survival {
     pub(crate) vitals: Vitals,
     pub(crate) fall: Fall,
     pub(crate) meal: Option<Meal>,
+    pub(crate) raised: Option<Raised>,
     pub(crate) using_item: u8,
     posture: Posture,
     pub(crate) in_water: bool,
@@ -60,6 +63,7 @@ impl Survival {
             vitals: Vitals::new(),
             fall: Fall::default(),
             meal: None,
+            raised: None,
             using_item: 0,
             posture: Posture::default(),
             in_water: false,
@@ -106,6 +110,7 @@ impl Survival {
         self.vitals = Vitals::new();
         self.fall = Fall::default();
         self.meal = None;
+        self.raised = None;
         self.using_item = 0;
         self.posture = Posture::default();
         self.sprinting = false;
@@ -114,8 +119,13 @@ impl Survival {
         self.public = PublicVitals::healthy();
     }
 
-    pub(crate) fn drop_meal(&mut self) {
+    pub(crate) fn is_using(&self) -> bool {
+        self.meal.is_some() || self.raised.is_some()
+    }
+
+    pub(crate) fn let_go(&mut self) {
         self.meal = None;
+        self.raised = None;
         self.using_item &= !LIVING_FLAG_USING_ITEM;
     }
 
@@ -426,7 +436,9 @@ pub(crate) async fn tick(
             return true;
         }
     }
-    if eating::advance(stream, framing, session).await {
+    if eating::advance(stream, framing, session).await
+        || brandish::advance(stream, framing, session).await
+    {
         return true;
     }
     let stance = stance(session);
@@ -460,7 +472,7 @@ pub(crate) async fn tick(
     };
     let rules = rules(session);
     let mut events = Vec::new();
-    let ((), report) = guarded(session, 0.0, |vitals, gear, _| {
+    let ((), report) = guarded(session, Threat::default(), |vitals, gear, _| {
         vitals.advance(&env, rules, gear, &mut events);
     });
     let fatal = |event: &Event| matches!(event, Event::Struck { blow, .. } if blow.died);
@@ -528,12 +540,17 @@ pub(crate) async fn hurt(
     amount: f32,
 ) -> bool {
     let rules = rules(session);
-    let (blow, report) = guarded(session, 0.0, |vitals, gear, _| {
+    let threat = Threat {
+        origin: source.position,
+        ..Threat::default()
+    };
+    let (blow, report) = guarded(session, threat, |vitals, gear, _| {
         vitals.suffer(source, amount, rules, gear)
     });
     let after = Aftermath {
+        tilt: None,
+        clang: report.clang.clone(),
         losses: settle_if(session, blow.is_some_and(|blow| blow.died)),
-        ..Aftermath::default()
     };
     if show_wear(stream, framing, session, &report).await {
         return true;
@@ -547,6 +564,7 @@ pub(crate) async fn hurt(
 #[derive(Debug, Default)]
 struct Aftermath {
     tilt: Option<f32>,
+    clang: Option<Clang>,
     losses: Losses,
 }
 
@@ -572,11 +590,12 @@ pub(crate) async fn withstand(
         assault.answer(Verdict::default());
         return false;
     }
-    let (reception, report) = guarded(session, assault.breach, |vitals, gear, body| {
+    let (reception, report) = guarded(session, assault.threat(), |vitals, gear, body| {
         receive(vitals, gear, body, source, amount, assault, rules)
     });
     let after = Aftermath {
         tilt: reception.tilt,
+        clang: report.clang.clone(),
         losses: settle_if(session, reception.blow.is_some_and(|blow| blow.died)),
     };
     if show_wear(stream, framing, session, &report).await
@@ -632,7 +651,7 @@ async fn prick(
     session: &mut Session<'_>,
     assault: &Assault,
 ) -> bool {
-    let (pains, report) = guarded(session, 0.0, |_, gear, _| gear.prick());
+    let (pains, report) = guarded(session, Threat::default(), |_, gear, _| gear.prick());
     let source = DamageSource {
         kind: THORNS,
         cause: Some(Attacker {
@@ -650,6 +669,7 @@ async fn prick(
             yaw: session.player.yaw,
             manner: Manner::Thorns,
             breach: 0.0,
+            disables_shield: 0.0,
             ignition: 0,
             reply: None,
             answered: AtomicBool::new(false),
@@ -663,24 +683,34 @@ async fn prick(
 
 fn guarded<R>(
     session: &mut Session<'_>,
-    breach: f32,
+    threat: Threat,
     act: impl FnOnce(&mut Vitals, &mut Gear<'_>, &mut Body<'_>) -> R,
 ) -> (R, Report) {
     let player = &mut session.player;
     let (x, y, z) = player.pos;
     let mut body = Body {
         velocity: &mut player.fighter.motion.velocity,
-        feet: [x, y, z],
-        facing: player.yaw,
         on_ground: on_ground_flag(session.view.flags),
         keeps_push: false,
         dice: &mut Luck(&mut player.fighter.own_rng),
     };
+    let shield = player.survival.raised.map(|raised| Shield {
+        item: match raised.hand {
+            Hand::Main => &mut player.inventory.slots[player.inventory.selected],
+            Hand::Off => &mut player.menu.offhand,
+        },
+        place: raised.hand.worn(),
+        ticks: raised.ticks,
+    });
     let mut gear = Gear {
         pieces: &mut player.menu.armor,
         attributes: &mut player.fighter.attributes,
         effects: player.fighter.effects,
-        breach,
+        shield,
+        threat,
+        feet: [x, y, z],
+        facing: player.yaw,
+        blocked_with: None,
         wears_out: player.mode != GameMode::Creative,
         dice: &mut Luck(&mut session.rng),
         report: Report::default(),
@@ -703,7 +733,29 @@ async fn show_wear(
             return true;
         }
     }
-    false
+    let Some((ticks, clang)) = &report.disabled else {
+        return false;
+    };
+    brandish::disable(stream, framing, session, *ticks).await
+        || ring(stream, framing, session, clang, DISABLED_VOLUME).await
+}
+
+async fn ring(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    clang: &Clang,
+    volume: f32,
+) -> bool {
+    let Some(sound) = &clang.sound else {
+        return false;
+    };
+    let noise = Noise {
+        volume,
+        pitch: clang.pitch,
+        ..Noise::of_player(sound)
+    };
+    play_sound_to_all(stream, framing, session, noise).await
 }
 
 async fn show_blow(
@@ -714,18 +766,26 @@ async fn show_blow(
     blow: Blow,
     after: &Aftermath,
 ) -> bool {
-    if blow.full && show_full_blow(stream, framing, session, source, blow.died, after.tilt).await {
-        return true;
+    if blow.full {
+        let closed = match &after.clang {
+            Some(clang) => ring(stream, framing, session, clang, 1.0).await,
+            None => show_wound(stream, framing, session, source, after.tilt).await,
+        };
+        if closed {
+            return true;
+        }
+        let kind = damage_type(source.kind);
+        let effects = kind.map_or(DamageEffects::Hurt, |kind| kind.effects);
+        play_sound_to_others(session, hurt_noise(effects, blow.died));
     }
     blow.died && death::die(stream, framing, session, source, &after.losses).await
 }
 
-async fn show_full_blow(
+async fn show_wound(
     stream: &mut TcpStream,
     framing: &Framing,
     session: &mut Session<'_>,
     source: &DamageSource,
-    died: bool,
     tilt: Option<f32>,
 ) -> bool {
     let payload = damage_event_payload(
@@ -745,8 +805,6 @@ async fn show_full_blow(
             return true;
         }
     }
-    let effects = damage_type(source.kind).map_or(DamageEffects::Hurt, |kind| kind.effects);
-    play_sound_to_others(session, hurt_noise(effects, died));
     false
 }
 

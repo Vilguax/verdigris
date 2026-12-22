@@ -17,6 +17,10 @@ pub(crate) fn cosine(degrees: f32) -> f64 {
     f64::from(cos_wide(f64::from(degrees * DEGREE)))
 }
 
+pub(crate) fn radians(degrees: f32) -> f32 {
+    degrees * DEGREE
+}
+
 pub(crate) fn normalized(v: [f64; 3]) -> [f64; 3] {
     let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     if length < FLAT {

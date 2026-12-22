@@ -317,6 +317,9 @@ impl Vitals {
         if self.lose_health(guard.soften(source, applied)) {
             self.exhaust(kind.exhaustion, rules);
         }
+        if !guarded {
+            guard.clang();
+        }
         Some(Blow {
             full: !guarded,
             died: self.is_dead(),
@@ -594,6 +597,8 @@ pub(crate) mod tests {
         fn soften(&mut self, _: &DamageSource, amount: f32) -> f32 {
             amount
         }
+
+        fn clang(&mut self) {}
     }
 
     impl Vitals {

@@ -85,6 +85,7 @@ pub(crate) struct Engagement {
     stroke: Stroke,
     source: DamageSource,
     enchants: Enchants,
+    disables_shield: f32,
     knocked_back: bool,
     sweep_ratio: f64,
     target: Target,
@@ -207,7 +208,9 @@ fn aim<'a>(
         target: PLAYER_ENTITY_TYPE,
         sprinting: player.survival.sprinting,
         on_ground: on_ground_flag(session.view.flags),
-        hindered: around.climbing.is_some() || around.water != Immersion::Dry,
+        hindered: around.climbing.is_some()
+            || around.water != Immersion::Dry
+            || player.fighter.effects.blindness,
         fall: player.survival.fall.distance(),
         movement: player.fighter.motion.known(),
         movement_speed: f64::from(attributes.value(Attribute::MovementSpeed) as f32),
@@ -236,6 +239,10 @@ fn engage(
         direct: Some(session.entity_id),
         position: None,
     };
+    let disables_shield = weapon.as_ref().map_or(0.0, |(_, item)| {
+        let weapon = combat_traits(item.item, &item.components).weapon;
+        weapon.map_or(0.0, |weapon| weapon.disables_shield)
+    });
     let mut engagement = Engagement {
         awaited: Vec::new(),
         patience: PATIENCE,
@@ -243,6 +250,7 @@ fn engage(
         stroke,
         source,
         enchants,
+        disables_shield,
         knocked_back: shove > 0.0,
         sweep_ratio,
         target: target.clone(),
@@ -273,6 +281,7 @@ fn launch(
         yaw: session.player.yaw,
         manner,
         breach: engagement.enchants.breach(),
+        disables_shield: engagement.disables_shield,
         ignition: engagement.enchants.ignition_ticks(),
         reply: Some(Reply { sender, ticket }),
         answered: AtomicBool::new(false),

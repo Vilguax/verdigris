@@ -112,7 +112,7 @@ fn dig_grave(player: &mut PlayerState) {
 
 pub(crate) fn settle(session: &mut Session<'_>) -> Losses {
     dig_grave(&mut session.player);
-    session.player.survival.drop_meal();
+    session.player.survival.let_go();
     session.player.digging.abandon();
     if session.player.mode == GameMode::Spectator {
         return Losses::new();

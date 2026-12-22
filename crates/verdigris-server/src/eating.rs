@@ -1,5 +1,6 @@
 use tracing::debug;
 
+use verdigris_protocol::combat_tables::WornSlot;
 use verdigris_protocol::food::{Consumable, Food, UseAnimation, food_of_item};
 use verdigris_protocol::survival::{
     ENTITY_EVENT_USE_ITEM_COMPLETE, LIVING_FLAG_OFF_HAND, LIVING_FLAG_USING_ITEM,
@@ -20,13 +21,13 @@ const CHEW_DELAY: f32 = 0.21875;
 const CHEW_PERIOD: i32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Hand {
+pub(crate) enum Hand {
     Main,
     Off,
 }
 
 impl Hand {
-    fn from_id(id: i32) -> Option<Self> {
+    pub(crate) fn from_id(id: i32) -> Option<Self> {
         match id {
             0 => Some(Hand::Main),
             1 => Some(Hand::Off),
@@ -41,11 +42,18 @@ impl Hand {
         }
     }
 
-    fn held(self, player: &PlayerState) -> Option<ItemSlot> {
+    pub(crate) fn held(self, player: &PlayerState) -> Option<ItemSlot> {
         slot_of(player.window_slot(self.case(player)))
     }
 
-    fn flags(self) -> u8 {
+    pub(crate) fn worn(self) -> WornSlot {
+        match self {
+            Hand::Main => WornSlot::MainHand,
+            Hand::Off => WornSlot::OffHand,
+        }
+    }
+
+    pub(crate) fn flags(self) -> u8 {
         match self {
             Hand::Main => LIVING_FLAG_USING_ITEM,
             Hand::Off => LIVING_FLAG_USING_ITEM | LIVING_FLAG_OFF_HAND,
@@ -164,7 +172,7 @@ pub(crate) async fn start(
     session: &mut Session<'_>,
     packet: &UseItem,
 ) -> bool {
-    if packet.sequence < 0 || session.player.survival.meal.is_some() {
+    if packet.sequence < 0 || session.player.survival.is_using() {
         return false;
     }
     let hunger = session.player.survival.vitals.food();
@@ -184,7 +192,7 @@ pub(crate) async fn stop(
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
-    session.player.survival.drop_meal();
+    session.player.survival.let_go();
     survival::publish_data(stream, framing, session).await
 }
 
@@ -193,13 +201,10 @@ pub(crate) async fn change_slot(
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
-    let with_main = session
-        .player
-        .survival
-        .meal
-        .as_ref()
-        .is_some_and(|meal| meal.hand == Hand::Main);
-    with_main && stop(stream, framing, session).await
+    let survival = &session.player.survival;
+    let meal = survival.meal.as_ref().map(|meal| meal.hand);
+    let raised = survival.raised.map(|raised| raised.hand);
+    meal.or(raised) == Some(Hand::Main) && stop(stream, framing, session).await
 }
 
 pub(crate) async fn advance(

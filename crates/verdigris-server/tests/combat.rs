@@ -36,6 +36,7 @@ const LEGS: i16 = 7;
 const CHEST: i16 = 6;
 const HEAD: i16 = 5;
 const HOTBAR: i16 = 36;
+const OFFHAND: i16 = 45;
 
 static WORLDS: AtomicU32 = AtomicU32::new(0);
 
@@ -91,6 +92,7 @@ impl Frame {
             life::ENTITY_EVENT => return format!("evenement {}", self.body[4]),
             life::DAMAGE_EVENT => "coup recu",
             fight::HURT_ANIMATION => "secousse",
+            fight::COOLDOWN => "recharge",
             fight::LEVEL_PARTICLES => return format!("particules {}", self.leading()),
             fight::ANIMATE => return format!("animation {}", self.tail()[0]),
             cb::SWING_ANIMATION => "balancement",
@@ -272,6 +274,26 @@ impl Client {
         let mut body = var_int(self.entity_id);
         body.extend([1, 0]);
         self.send(sb::PLAYER_COMMAND, &body).await;
+    }
+
+    async fn look(&mut self, yaw: f32) {
+        let mut body = yaw.to_be_bytes().to_vec();
+        body.extend([0, 0, 0, 0, 1]);
+        self.send(sb::MOVE_PLAYER_ROT, &body).await;
+        self.send(CLIENT_TICK_END, &[]).await;
+    }
+
+    async fn raise(&mut self, hand: u8, yaw: f32) {
+        let mut body = vec![hand, 1];
+        body.extend(yaw.to_be_bytes());
+        body.extend([0; 4]);
+        self.send(sb::USE_ITEM, &body).await;
+    }
+
+    async fn act(&mut self, action: u8) {
+        let mut body = vec![action];
+        body.extend([0; 10]);
+        self.send(sb::PLAYER_ACTION, &body).await;
     }
 
     async fn hold(&mut self, index: u8) {
@@ -492,6 +514,7 @@ fn blows(frames: &[Frame]) -> Vec<String> {
                 | life::ENTITY_EVENT
                 | life::DAMAGE_EVENT
                 | fight::HURT_ANIMATION
+                | fight::COOLDOWN
                 | fight::LEVEL_PARTICLES
                 | fight::ANIMATE
                 | cb::SWING_ANIMATION
@@ -746,10 +769,7 @@ async fn attaquer_soi_ou_un_objet_au_sol_deconnecte() {
     let mut alice = Client::join(addr, "Alice", SPAWN).await;
     let mut bob = Client::join(addr, "Bob", ASIDE).await;
     alice.equip(&[(HOTBAR, item("dirt", 0, &[]))]).await;
-    let mut drop = var_int(4);
-    drop.extend([0; 9]);
-    drop.push(1);
-    alice.send(sb::PLAYER_ACTION, &drop).await;
+    alice.act(4).await;
     let dropped = bob.wait_for(cb::ADD_ENTITY).await;
     let dropped = if dropped.leading() == alice.entity_id {
         bob.wait_for(cb::ADD_ENTITY).await
@@ -842,4 +862,108 @@ async fn epines_rendues_a_l_attaquant() {
     assert!(pushed[0][2] < -0.39);
     assert_eq!(of(&hurt, cb::CONTAINER_SET_SLOT).len(), 1, "plastron usé");
     assert_eq!(motions(&hurt, bob).len(), 1);
+}
+
+fn using(frames: &[Frame], entity_id: i32) -> Option<u8> {
+    let states = of(frames, cb::SET_ENTITY_DATA);
+    let mut states = states
+        .iter()
+        .filter(|frame| frame.leading() == entity_id)
+        .filter(|frame| frame.tail()[..2] == [8, 0]);
+    states.next_back().map(|frame| frame.tail()[2])
+}
+
+#[tokio::test]
+async fn epee_arretee_par_le_bouclier() {
+    let addr = start(&[]).await;
+    let shield = item("shield", 0, &[]);
+    let suit = [(OFFHAND, shield)];
+    let mut ring = Ring::new(addr, item("diamond_sword", 0, &[]), &suit).await;
+    let bob = ring.bob.entity_id;
+    ring.bob.look(180.0).await;
+    ring.bob.raise(1, 180.0).await;
+    let [_, hurt, seen] = ring.settle().await;
+    assert_eq!((using(&hurt, bob), using(&seen, bob)), (Some(3), Some(3)));
+
+    let [own, hurt, seen] = ring.strike().await;
+    let block = "son item.shield.block";
+    let refused = "son entity.player.attack.nodamage";
+    let expected = [block, "son entity.player.hurt", refused];
+    assert_eq!(blows(&own), expected);
+    assert_eq!(blows(&seen), [&expected[..], &["balancement"]].concat());
+    assert_eq!(blows(&hurt), [block, refused, "balancement"]);
+    assert!(motions(&hurt, bob).is_empty() && motions(&seen, bob).is_empty());
+    assert_eq!(of(&hurt, cb::CONTAINER_SET_SLOT).len(), 1, "bouclier usé");
+    assert!(of(&own, cb::CONTAINER_SET_SLOT).is_empty(), "épée intacte");
+    let sound = of(&own, life::SOUND)[0].body.clone();
+    let end = sound.len() - 8;
+    let pitch = f32::from_be_bytes(sound[end - 4..end].try_into().unwrap());
+    assert!((0.8..1.2).contains(&pitch), "{pitch}");
+
+    ring.bob.look(0.0).await;
+    ring.rest().await;
+    let [own, _, _] = ring.strike().await;
+    assert!(is_struck(&own, bob), "frappé dans le dos");
+    ring.bob.act(6).await;
+    let [_, hurt, _] = ring.settle().await;
+    assert_eq!(using(&hurt, bob), Some(2), "bouclier baissé");
+    ring.bob.look(180.0).await;
+    ring.rest().await;
+    let [own, _, _] = ring.strike().await;
+    assert!(is_struck(&own, bob), "bouclier non levé");
+}
+
+#[tokio::test]
+async fn hache_desactive_le_bouclier() {
+    let addr = start(&[]).await;
+    let suit = [(OFFHAND, item("shield", 0, &[]))];
+    let mut ring = Ring::new(addr, item("iron_axe", 0, &[]), &suit).await;
+    let bob = ring.bob.entity_id;
+    ring.bob.look(180.0).await;
+    ring.bob.raise(1, 180.0).await;
+    ring.settle().await;
+    let [_, hurt, seen] = ring.strike().await;
+    let expected = [
+        "recharge",
+        "son item.shield.break",
+        "son item.shield.block",
+        "son entity.player.attack.nodamage",
+        "balancement",
+    ];
+    assert_eq!(blows(&hurt), expected);
+    assert_eq!(using(&seen, bob), Some(2));
+    let mut wanted = Vec::new();
+    write_string("minecraft:shield", &mut wanted);
+    wanted.push(100);
+    assert_eq!(of(&hurt, fight::COOLDOWN)[0].body, wanted);
+    ring.bob.raise(1, 180.0).await;
+    let [_, hurt, _] = ring.settle().await;
+    assert_eq!(using(&hurt, bob), None, "levée refusée pendant la recharge");
+    let over = ring.bob.wait_for(fight::COOLDOWN).await;
+    *wanted.last_mut().unwrap() = 0;
+    assert_eq!(over.body, wanted);
+    ring.bob.raise(1, 180.0).await;
+    let [_, hurt, _] = ring.settle().await;
+    assert_eq!(using(&hurt, bob), Some(3));
+}
+
+#[tokio::test]
+async fn bouclier_casse_en_bloquant() {
+    let addr = start(&[]).await;
+    let suit = [(OFFHAND, item("shield", 335, &[]))];
+    let mut ring = Ring::new(addr, item("diamond_sword", 0, &[]), &suit).await;
+    let bob = ring.bob.entity_id;
+    ring.bob.look(180.0).await;
+    ring.bob.raise(1, 180.0).await;
+    ring.settle().await;
+    let [own, hurt, _] = ring.strike().await;
+    let expected = [
+        "evenement 48",
+        "coup recu",
+        "son entity.player.hurt",
+        "son entity.player.attack.nodamage",
+    ];
+    assert_eq!(blows(&own), expected);
+    assert_eq!(lowest(&hurt), None, "aucun dégât");
+    assert_eq!(using(&hurt, bob), Some(2));
 }
