@@ -94,7 +94,7 @@ impl Meal {
         elapsed as f32 > total as f32 * CHEW_DELAY && self.left % CHEW_PERIOD == 0
     }
 
-    fn chewing(&self, rng: &mut u64) -> Noise {
+    fn chewing(&self, rng: &mut u64) -> Noise<'static> {
         let (volume, pitch) = match self.consumable.animation {
             UseAnimation::Eat => {
                 let loud = random_unit(rng) < 0.5;
@@ -110,7 +110,7 @@ impl Meal {
         }
     }
 
-    fn swallowing(&self, rng: &mut u64) -> [Noise; 2] {
+    fn swallowing(&self, rng: &mut u64) -> [Noise<'static>; 2] {
         let spread = random_unit(rng) - random_unit(rng);
         [
             Noise {

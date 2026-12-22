@@ -83,6 +83,7 @@ async fn respawn(stream: &mut TcpStream, framing: &Framing, session: &mut Sessio
 
 fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {
     session.player.survival.renew();
+    session.player.fighter.renew();
     let player = &mut session.player;
     player.digging.shown_boosts = Boosts::default();
     player.pos = (spawn[0], spawn[1], spawn[2]);

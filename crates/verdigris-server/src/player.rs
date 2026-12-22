@@ -12,6 +12,7 @@ use verdigris_protocol::{
 use crate::buckets::Splash;
 use crate::container_menu;
 use crate::digging::Digging;
+use crate::fighter::Fighter;
 use crate::interaction::resolve_interaction;
 use crate::item_slot::{slot_of, stack_of};
 use crate::login_control::Seat;
@@ -440,6 +441,7 @@ pub struct PlayerState {
     pub digging: Digging,
     pub(crate) survival: Survival,
     pub book: PlayerBook,
+    pub(crate) fighter: Fighter,
     pub(crate) save: Option<PlayerSave>,
     pub(crate) seat: Option<Seat>,
 }
@@ -468,6 +470,7 @@ impl PlayerState {
             digging: Digging::default(),
             survival: Survival::new(),
             book: PlayerBook::default(),
+            fighter: Fighter::new(),
             save: None,
             seat: None,
         }
@@ -994,6 +997,7 @@ impl PlayerState {
             digging: Digging::default(),
             survival: Survival::new(),
             book: PlayerBook::default(),
+            fighter: Fighter::new(),
             save: None,
             seat: None,
         }

@@ -93,6 +93,7 @@ fn login_start_frame(name: &str) -> Vec<u8> {
 }
 
 const FRAME_PATIENCE: Duration = Duration::from_secs(30);
+const UPDATE_ATTRIBUTES: i32 = 0x86;
 const CLIENT_THRESHOLD: usize = 256;
 
 fn compressed_login_acknowledged_frame() -> Vec<u8> {
@@ -255,6 +256,13 @@ fn is_recipe_unlock(id: i32, payload: &[u8]) -> bool {
     id == 0x4B && payload.last() == Some(&0)
 }
 
+fn is_background(id: i32, payload: &[u8]) -> bool {
+    id == UPDATE_ATTRIBUTES
+        || is_periodic_set_time(id, payload)
+        || is_survival_gauge(id, payload)
+        || is_recipe_unlock(id, payload)
+}
+
 async fn read_one_compressed_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) -> (i32, Vec<u8>) {
     timeout(FRAME_PATIENCE, next_useful_frame(stream, buf))
         .await
@@ -268,10 +276,7 @@ async fn next_useful_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) -> (i32, V
             let (id, header) = read_var_int(&body).unwrap().unwrap();
             let payload = body[header..].to_vec();
             buf.drain(..consumed);
-            if is_periodic_set_time(id, &payload)
-                || is_survival_gauge(id, &payload)
-                || is_recipe_unlock(id, &payload)
-            {
+            if is_background(id, &payload) {
                 continue;
             }
             return (id, payload);
@@ -1430,10 +1435,7 @@ async fn try_read_compressed_frame(
             let (id, header) = read_var_int(&body).unwrap().unwrap();
             let payload = body[header..].to_vec();
             buf.drain(..consumed);
-            if is_periodic_set_time(id, &payload)
-                || is_survival_gauge(id, &payload)
-                || is_recipe_unlock(id, &payload)
-            {
+            if is_background(id, &payload) {
                 continue;
             }
             return Some((id, payload));

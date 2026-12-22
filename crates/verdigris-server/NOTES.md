@@ -835,6 +835,21 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - `Dice` sépare les règles de leur hasard : `Luck` sur la graine de la session, une suite écrite d'avance
   dans les tests.
 
+## Attributs et armure (`attributes.rs`, `fighter.rs`, `guard.rs`)
+
+- `Fighter` garde ce que le combat retient d'un joueur. `fighter::tick` compare l'équipement à celui du
+  tick précédent, pose et retire les modificateurs, puis envoie `update_attributes` pour les seuls
+  attributs touchés. Un objet pris en main dans le tick frappe donc encore avec les attributs de l'ancien.
+- Le registre garde la dernière liste d'attributs et les quatre pièces d'armure de chaque joueur : un
+  témoin qui arrive les reçoit dans le lot d'apparition. `attack_damage`, `attack_knockback` et
+  `knockback_resistance` ne partent jamais, le client vanilla non plus ne les reçoit pas.
+- `Vitals::suffer` et `advance` passent par un `Guard` : résistance au feu, casque sous une enclume, usure
+  puis armure, effet Résistance, protections, dans cet ordre. `Gear` est celui du joueur.
+- Une pièce qui casse perd ses modificateurs avant le calcul de l'armure et ne protège pas du coup.
+  L'usure se calcule sur les dégâts avant armure.
+- `Fighter.effects` est l'accroche du lot effets : niveau de Résistance et résistance au feu, à zéro ici.
+- `mark_worn` note une case usée par le serveur : renvoyée au tick suivant, sans son d'équipement.
+
 ## Vie, faim et dégâts
 
 - `vitals.rs` est le modèle pur (aucune entrée-sortie) : jauges, filtre et recharge

@@ -1,6 +1,7 @@
 mod access;
 mod accounts;
 mod admin;
+mod attributes;
 mod buckets;
 mod chest_loot;
 mod compression;
@@ -16,13 +17,16 @@ mod dice;
 mod difficulty;
 mod digging;
 mod eating;
+mod enchant_effects;
 mod enchants;
 mod english;
 mod experience;
 mod fall;
+mod fighter;
 mod furnaces;
 mod generator;
 mod give;
+mod guard;
 mod interaction;
 mod item_entity;
 mod item_hazards;
@@ -116,6 +120,8 @@ use tokio::time::{Duration, Instant, MissedTickBehavior, interval, timeout_at};
 use tracing::{Instrument, debug, error, info, info_span, warn};
 use tracing_subscriber::EnvFilter;
 
+use verdigris_protocol::combat::packet_ids::clientbound as combat_ids;
+use verdigris_protocol::combat::update_attributes_payload;
 use verdigris_protocol::component_json::login_refusal_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::recipe_display::update_recipes_payload;
@@ -127,23 +133,23 @@ use verdigris_protocol::{
     GameMode, HumanoidArm, Intent, ItemStack, ListedPlayer, MAIN_HAND_LEFT,
     MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP, MAX_SUGGESTIONS, MovePlayerPos,
     MovePlayerPosRot, MovePlayerRot, MovePlayerStatus, PLAYER_ENTITY_TYPE, PROTOCOL_VERSION,
-    SET_COMPRESSION_ID, SWING_DURATION, SWING_WHACK, Serverbound, State, StatusInfo, TickThrottler,
-    World, add_entity_payload, argument_error_component, block_changed_ack_payload,
-    block_update_payload, build_compressed_packet, build_packet, bundle_delimiter_payload,
-    chunk_batch_finished_payload, chunk_batch_start_payload, chunk_coord, chunks_to_forget,
-    chunks_to_load, client_has_core, command_visible, commands_payload, config_disconnect_payload,
-    container_set_slot_payload, decode_client_information, decode_compressed_frame, decode_frame,
-    decode_known_packs, decode_serverbound, entity_event_permission_payload,
-    forget_level_chunk_payload, game_event_payload, keep_alive_payload, known_packs_payload,
-    login_disconnect_payload, login_payload, login_success_payload, max_stack_size, network_data,
-    normalize_chat, packet_ids, parse_gamemode, player_abilities_payload, player_chat_tail,
-    player_info_remove_payload, player_info_update_gamemode_payload,
-    player_info_update_init_payload, player_info_update_latency_payload, player_position_payload,
-    pong_payload, random_session_id, read_var_int, registry_data_payload, remove_entities_payload,
-    server_known_pack, set_chunk_cache_center_payload, set_compression_payload,
-    set_equipment_payload, set_held_slot_payload, set_time_full, set_time_payload, status_json,
-    status_response_payload, suggest_completions, swing_animation_payload, system_chat_payload,
-    tab_list_payload, take_item_entity_payload, unknown_command_components, update_tags_payload,
+    SET_COMPRESSION_ID, Serverbound, State, StatusInfo, TickThrottler, World, add_entity_payload,
+    argument_error_component, block_changed_ack_payload, block_update_payload,
+    build_compressed_packet, build_packet, bundle_delimiter_payload, chunk_batch_finished_payload,
+    chunk_batch_start_payload, chunk_coord, chunks_to_forget, chunks_to_load, client_has_core,
+    command_visible, commands_payload, config_disconnect_payload, container_set_slot_payload,
+    decode_client_information, decode_compressed_frame, decode_frame, decode_known_packs,
+    decode_serverbound, entity_event_permission_payload, forget_level_chunk_payload,
+    game_event_payload, keep_alive_payload, known_packs_payload, login_disconnect_payload,
+    login_payload, login_success_payload, max_stack_size, network_data, normalize_chat, packet_ids,
+    parse_gamemode, player_abilities_payload, player_chat_tail, player_info_remove_payload,
+    player_info_update_gamemode_payload, player_info_update_init_payload,
+    player_info_update_latency_payload, player_position_payload, pong_payload, random_session_id,
+    read_var_int, registry_data_payload, remove_entities_payload, server_known_pack,
+    set_chunk_cache_center_payload, set_compression_payload, set_equipment_payload,
+    set_held_slot_payload, set_time_full, set_time_payload, status_json, status_response_payload,
+    suggest_completions, swing_animation_payload, system_chat_payload, tab_list_payload,
+    take_item_entity_payload, unknown_command_components, update_tags_payload,
     validate_chat_content, validate_name, write_chunk_payload, write_command_suggestions,
     write_nbt, write_var_int,
 };
@@ -378,8 +384,17 @@ fn spawn_bundle(spawn: &EntitySpawn) -> Vec<Arc<[u8]>> {
     if let Some(frame) = frame_arc(play_cb::SET_ENTITY_DATA, &spawn.meta_payload) {
         frames.push(frame);
     }
+    if !spawn.attributes.is_empty()
+        && let Some(frame) = frame_arc(
+            combat_ids::UPDATE_ATTRIBUTES,
+            &update_attributes_payload(spawn.entity_id, &spawn.attributes),
+        )
+    {
+        frames.push(frame);
+    }
     let held: Vec<(i8, ItemStack)> = [(0, &spawn.mainhand), (1, &spawn.offhand)]
         .into_iter()
+        .chain((2..).zip(&spawn.armor))
         .filter(|(_, item)| matches!(item, ItemStack::Item { count, .. } if *count > 0))
         .map(|(hand, item)| (hand, item.clone()))
         .collect();
@@ -2224,6 +2239,7 @@ async fn run_play(
                 }
                 if digging::tick(stream, framing, *state, session).await
                     || survival::tick(stream, framing, session).await
+                    || fighter::tick(stream, framing, session).await
                 {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
@@ -3979,7 +3995,9 @@ fn mainhand_stack(player: &PlayerState) -> ItemStack {
 }
 
 fn broadcast_swing(session: &Session<'_>) {
-    let Some((entity_id, senders)) = session.registry.try_swing(session.uuid) else {
+    let style = fighter::swing_style(&session.player);
+    let duration = u64::try_from(style.duration).unwrap_or(0);
+    let Some((entity_id, senders)) = session.registry.try_swing(session.uuid, duration) else {
         return;
     };
     if senders.is_empty() {
@@ -3987,7 +4005,7 @@ fn broadcast_swing(session: &Session<'_>) {
     }
     if let Some(frame) = frame_arc(
         play_cb::SWING_ANIMATION,
-        &swing_animation_payload(entity_id, 0, SWING_WHACK, SWING_DURATION),
+        &swing_animation_payload(entity_id, 0, style.kind, style.duration),
     ) {
         push_frame(&senders, &frame);
     }
@@ -4231,6 +4249,8 @@ async fn handle_play_packet(
             match command.action {
                 1 | 2 => {
                     session.player.survival.sprinting = command.action == 1;
+                    let attributes = &mut session.player.fighter.attributes;
+                    attributes.sprint(command.action == 1);
                     session
                         .registry
                         .apply_sprint(session.uuid, command.action == 1);

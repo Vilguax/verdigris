@@ -10,9 +10,12 @@ use verdigris_protocol::{
 
 use crate::condition::Condition;
 use crate::death::{self, Losses};
+use crate::dice::Luck;
 use crate::eating::{self, Meal};
 use crate::experience;
 use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
+use crate::fighter::mark_worn;
+use crate::guard::{Gear, Report};
 use crate::registry::{OutboundSender, PublicVitals};
 use crate::surroundings::{self, Posture, Stance, Surroundings};
 use crate::teleport::next_rand;
@@ -253,15 +256,15 @@ fn tire_from_mining(session: &mut Session<'_>) {
     }
 }
 
-pub(crate) struct Noise {
-    pub(crate) event: &'static str,
+pub(crate) struct Noise<'a> {
+    pub(crate) event: &'a str,
     pub(crate) source: i32,
     pub(crate) volume: f32,
     pub(crate) pitch: f32,
 }
 
-impl Noise {
-    pub(crate) fn of_player(event: &'static str) -> Self {
+impl<'a> Noise<'a> {
+    pub(crate) fn of_player(event: &'a str) -> Self {
         Noise {
             event,
             source: SOUND_SOURCE_PLAYERS,
@@ -271,7 +274,7 @@ impl Noise {
     }
 }
 
-fn hurt_noise(effects: DamageEffects, died: bool) -> Noise {
+fn hurt_noise(effects: DamageEffects, died: bool) -> Noise<'static> {
     Noise::of_player(if died {
         DEATH_SOUND
     } else {
@@ -279,7 +282,7 @@ fn hurt_noise(effects: DamageEffects, died: bool) -> Noise {
     })
 }
 
-fn landing_noise(amount: f64) -> Noise {
+fn landing_noise(amount: f64) -> Noise<'static> {
     Noise::of_player(if amount > HARD_LANDING {
         "minecraft:entity.player.big_fall"
     } else {
@@ -298,7 +301,7 @@ pub(crate) fn random_unit(rng: &mut u64) -> f32 {
     (next_rand(rng) >> 40) as f32 / (1u32 << 24) as f32
 }
 
-pub(crate) fn play_sound_to_others(session: &mut Session<'_>, noise: Noise) {
+pub(crate) fn play_sound_to_others(session: &mut Session<'_>, noise: Noise<'_>) {
     let listeners = neighbours(session);
     if listeners.is_empty() {
         return;
@@ -314,7 +317,7 @@ pub(crate) async fn play_sound_to_all(
     stream: &mut TcpStream,
     framing: &Framing,
     session: &mut Session<'_>,
-    noise: Noise,
+    noise: Noise<'_>,
 ) -> bool {
     let Some(sound) = sound_of(session, noise) else {
         return false;
@@ -326,7 +329,7 @@ pub(crate) async fn play_sound_to_all(
     send(stream, framing, id, &sound).await
 }
 
-fn sound_of(session: &mut Session<'_>, noise: Noise) -> Option<Vec<u8>> {
+fn sound_of(session: &mut Session<'_>, noise: Noise<'_>) -> Option<Vec<u8>> {
     let event_id = static_registry_id(SOUND_EVENT_REGISTRY, noise.event)?;
     let (x, y, z) = session.player.pos;
     let sound = SoundAt {
@@ -435,17 +438,14 @@ pub(crate) async fn tick(
     };
     let rules = rules(session);
     let mut events = Vec::new();
-    session
-        .player
-        .survival
-        .vitals
-        .tick(&env, rules, &mut events);
+    let ((), report) = guarded(session, |vitals, gear| {
+        vitals.advance(&env, rules, gear, &mut events);
+    });
     let fatal = |event: &Event| matches!(event, Event::Struck { blow, .. } if blow.died);
-    let losses = if events.iter().any(fatal) {
-        death::settle(session)
-    } else {
-        Losses::new()
-    };
+    let losses = settle_if(session, events.iter().any(fatal));
+    if show_wear(stream, framing, session, &report).await {
+        return true;
+    }
     for event in events {
         let closed = match event {
             Event::Struck { source, blow } => {
@@ -503,15 +503,59 @@ pub(crate) async fn hurt(
     amount: f32,
 ) -> bool {
     let rules = rules(session);
-    let Some(blow) = session.player.survival.vitals.hurt(source, amount, rules) else {
-        return false;
-    };
-    let losses = if blow.died {
+    let (blow, report) = guarded(session, |vitals, gear| {
+        vitals.suffer(source, amount, rules, gear)
+    });
+    let losses = settle_if(session, blow.is_some_and(|blow| blow.died));
+    if show_wear(stream, framing, session, &report).await {
+        return true;
+    }
+    match blow {
+        Some(blow) => show_blow(stream, framing, session, source, blow, &losses).await,
+        None => false,
+    }
+}
+
+fn settle_if(session: &mut Session<'_>, died: bool) -> Losses {
+    if died {
         death::settle(session)
     } else {
         Losses::new()
+    }
+}
+
+fn guarded<R>(
+    session: &mut Session<'_>,
+    act: impl FnOnce(&mut Vitals, &mut Gear<'_>) -> R,
+) -> (R, Report) {
+    let player = &mut session.player;
+    let mut gear = Gear {
+        pieces: &mut player.menu.armor,
+        attributes: &mut player.fighter.attributes,
+        effects: player.fighter.effects,
+        wears_out: player.mode != GameMode::Creative,
+        dice: &mut Luck(&mut session.rng),
+        report: Report::default(),
     };
-    show_blow(stream, framing, session, source, blow, &losses).await
+    let outcome = act(&mut player.survival.vitals, &mut gear);
+    (outcome, gear.report)
+}
+
+async fn show_wear(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    report: &Report,
+) -> bool {
+    mark_worn(&mut session.player, &report.changed);
+    for worn in &report.broken {
+        let id = packet_ids::clientbound::ENTITY_EVENT;
+        let snap = entity_event_payload(session.entity_id, worn.break_event());
+        if send_and_show(stream, framing, session, id, &snap).await {
+            return true;
+        }
+    }
+    false
 }
 
 async fn show_blow(

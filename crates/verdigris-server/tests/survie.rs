@@ -40,6 +40,7 @@ const GAME_EVENT: i32 = 0x27;
 const BUNDLE_DELIMITER: i32 = 0x00;
 const BLOCK_CHANGED_ACK: i32 = 0x04;
 const ADD_ENTITY: i32 = 0x01;
+const UPDATE_ATTRIBUTES: i32 = 0x86;
 const ITEM_ENTITY_TYPE: u8 = 72;
 const ITEM_FRAMES: [i32; 7] = [
     ADD_ENTITY,
@@ -858,6 +859,10 @@ async fn reapparition_remet_le_joueur_en_jeu() {
     alice.collect_for(Duration::from_millis(200)).await;
     alice.send(0x0C, &[0x00]).await;
     let frames = alice.collect_for(Duration::from_millis(800)).await;
+    let (own, frames): (Vec<Frame>, Vec<Frame>) = frames.into_iter().partition(|frame| {
+        frame.id == UPDATE_ATTRIBUTES && leading_id(frame) == Some(alice.entity_id)
+    });
+    assert_eq!(own.len(), 1, "attributs renvoyés une fois");
     assert_eq!(
         order(&frames),
         [
@@ -876,6 +881,7 @@ async fn reapparition_remet_le_joueur_en_jeu() {
             BUNDLE_DELIMITER,
             ADD_ENTITY,
             SET_ENTITY_DATA,
+            UPDATE_ATTRIBUTES,
             BUNDLE_DELIMITER,
         ]
     );
@@ -905,13 +911,19 @@ async fn reapparition_remet_le_joueur_en_jeu() {
     let seen = bob.collect_for(Duration::ZERO).await;
     let seen = without_other_entities(&seen, alice.entity_id);
     assert_eq!(
-        order(&seen),
+        order(&seen)[..5],
         [
             BUNDLE_DELIMITER,
             ADD_ENTITY,
             SET_ENTITY_DATA,
+            UPDATE_ATTRIBUTES,
             BUNDLE_DELIMITER
         ]
+    );
+    let later = &order(&seen)[5..];
+    assert!(
+        matches!(later, [] | [UPDATE_ATTRIBUTES]),
+        "attributs renvoyés au plus une fois : {later:?}"
     );
     let entity = &of(&seen, ADD_ENTITY)[0];
     let (entity_id, header) = read_var_int(entity).unwrap().unwrap();

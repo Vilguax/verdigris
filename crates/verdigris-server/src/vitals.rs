@@ -6,6 +6,7 @@ use verdigris_protocol::{GameMode, WORLD_MIN_Y};
 
 use crate::condition::Condition;
 use crate::difficulty::Difficulty;
+use crate::guard::Guard;
 
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_FOOD: i32 = 20;
@@ -272,7 +273,13 @@ impl Vitals {
         self.loading = 0;
     }
 
-    pub fn hurt(&mut self, source: &DamageSource, amount: f32, rules: Rules) -> Option<Blow> {
+    pub fn suffer(
+        &mut self,
+        source: &DamageSource,
+        amount: f32,
+        rules: Rules,
+        guard: &mut dyn Guard,
+    ) -> Option<Blow> {
         let kind = damage_type(source.kind)?;
         if self.is_loading() || self.is_dead() {
             return None;
@@ -285,9 +292,10 @@ impl Vitals {
         } else {
             amount
         };
-        if amount.is_nan() || amount <= 0.0 {
+        if amount.is_nan() || amount <= 0.0 || guard.shrugs_off(source) {
             return None;
         }
+        let amount = guard.parry(source, amount);
         let guarded = self.hurt_cooldown > HURT_COOLDOWN_GUARD
             && !has_damage_tag(kind.id, TAG_BYPASSES_COOLDOWN);
         if guarded && amount <= self.last_hurt {
@@ -300,7 +308,7 @@ impl Vitals {
             amount
         };
         self.last_hurt = amount;
-        if self.lose_health(applied) {
+        if self.lose_health(guard.soften(source, applied)) {
             self.exhaust(kind.exhaustion, rules);
         }
         Some(Blow {
@@ -310,9 +318,8 @@ impl Vitals {
     }
 
     fn lose_health(&mut self, amount: f32) -> bool {
-        let absorbed = amount.min(self.absorption);
-        self.absorption -= absorbed;
-        let lost = amount - absorbed;
+        let lost = (amount - self.absorption).max(0.0);
+        self.absorption = (self.absorption - (amount - lost)).max(0.0);
         self.health = (self.health - lost).clamp(0.0, MAX_HEALTH);
         if self.is_dead() {
             self.fire = FIRE_REST;
@@ -352,7 +359,13 @@ impl Vitals {
         self.exhaust(movement.cost(), rules);
     }
 
-    pub fn tick(&mut self, env: &Env, rules: Rules, events: &mut Vec<Event>) {
+    pub fn advance(
+        &mut self,
+        env: &Env,
+        rules: Rules,
+        guard: &mut dyn Guard,
+        events: &mut Vec<Event>,
+    ) {
         if self.is_dead() {
             self.dead_ticks = self.dead_ticks.saturating_add(1);
             if self.dead_ticks == VANISH_TICKS {
@@ -362,17 +375,17 @@ impl Vitals {
         }
         self.loading = (self.loading - 1).max(0);
         self.hurt_cooldown = (self.hurt_cooldown - 1).max(0);
-        self.burn(env, rules, events);
+        self.burn(env, rules, guard, events);
         if env.y < VOID_Y {
-            self.strike(damage::OUT_OF_WORLD, VOID_DAMAGE, rules, events);
+            self.strike(damage::OUT_OF_WORLD, VOID_DAMAGE, rules, guard, events);
         }
         if env.stifled {
-            self.strike(damage::IN_WALL, SUFFOCATION_DAMAGE, rules, events);
+            self.strike(damage::IN_WALL, SUFFOCATION_DAMAGE, rules, guard, events);
         }
         if self.is_dead() {
             return;
         }
-        self.breathe(env.submerged, rules, events);
+        self.breathe(env.submerged, rules, guard, events);
         if self.is_dead() {
             return;
         }
@@ -380,35 +393,35 @@ impl Vitals {
         if rules.difficulty == Difficulty::Peaceful {
             self.recover_in_peace();
         }
-        self.digest(rules, events);
+        self.digest(rules, guard, events);
     }
 
-    fn burn(&mut self, env: &Env, rules: Rules, events: &mut Vec<Event>) {
+    fn burn(&mut self, env: &Env, rules: Rules, guard: &mut dyn Guard, events: &mut Vec<Event>) {
         if rules.invulnerable() {
             self.fire = FIRE_REST;
             return;
         }
         if self.is_burning() {
             if self.fire % 20 == 0 && !env.lava {
-                self.strike(damage::ON_FIRE, ON_FIRE_DAMAGE, rules, events);
+                self.strike(damage::ON_FIRE, ON_FIRE_DAMAGE, rules, guard, events);
             }
             self.fire -= 1;
         }
         if env.lava {
             self.fire = self.fire.max(LAVA_FIRE_TICKS);
-            if self.strike(damage::LAVA, LAVA_DAMAGE, rules, events) {
+            if self.strike(damage::LAVA, LAVA_DAMAGE, rules, guard, events) {
                 events.push(Event::Sizzle);
             }
         }
         if env.flames > 0.0 {
             self.catch_fire(env.flare);
-            self.strike(damage::IN_FIRE, env.flames, rules, events);
+            self.strike(damage::IN_FIRE, env.flames, rules, guard, events);
         }
         if env.embers > 0.0 {
-            self.strike(damage::CAMPFIRE, env.embers, rules, events);
+            self.strike(damage::CAMPFIRE, env.embers, rules, guard, events);
         }
         if env.hot_floor {
-            self.strike(damage::HOT_FLOOR, HOT_FLOOR_DAMAGE, rules, events);
+            self.strike(damage::HOT_FLOOR, HOT_FLOOR_DAMAGE, rules, guard, events);
         }
         if env.wet && self.is_burning() {
             events.push(Event::Extinguished);
@@ -426,7 +439,13 @@ impl Vitals {
         }
     }
 
-    fn breathe(&mut self, submerged: bool, rules: Rules, events: &mut Vec<Event>) {
+    fn breathe(
+        &mut self,
+        submerged: bool,
+        rules: Rules,
+        guard: &mut dyn Guard,
+        events: &mut Vec<Event>,
+    ) {
         if !submerged || rules.invulnerable() {
             self.air = (self.air + AIR_RECOVERY).min(MAX_AIR);
             return;
@@ -435,7 +454,7 @@ impl Vitals {
         if self.air <= DROWNING_AIR {
             self.air = 0;
             events.push(Event::Bubbles);
-            self.strike(damage::DROWN, DROWNING_DAMAGE, rules, events);
+            self.strike(damage::DROWN, DROWNING_DAMAGE, rules, guard, events);
         }
     }
 
@@ -451,7 +470,7 @@ impl Vitals {
         }
     }
 
-    fn digest(&mut self, rules: Rules, events: &mut Vec<Event>) {
+    fn digest(&mut self, rules: Rules, guard: &mut dyn Guard, events: &mut Vec<Event>) {
         if self.exhaustion > EXHAUSTION_STEP {
             self.exhaustion -= EXHAUSTION_STEP;
             if self.saturation > 0.0 {
@@ -473,7 +492,7 @@ impl Vitals {
             }
         } else if self.food <= 0 {
             if self.timer_reaches(STARVATION_TICKS) && self.starvation_hurts(rules.difficulty) {
-                self.strike(damage::STARVE, 1.0, rules, events);
+                self.strike(damage::STARVE, 1.0, rules, guard, events);
             }
         } else {
             self.food_timer = 0;
@@ -497,9 +516,16 @@ impl Vitals {
         }
     }
 
-    fn strike(&mut self, kind: i32, amount: f32, rules: Rules, events: &mut Vec<Event>) -> bool {
+    fn strike(
+        &mut self,
+        kind: i32,
+        amount: f32,
+        rules: Rules,
+        guard: &mut dyn Guard,
+        events: &mut Vec<Event>,
+    ) -> bool {
         let source = DamageSource::environment(kind);
-        let Some(blow) = self.hurt(&source, amount, rules) else {
+        let Some(blow) = self.suffer(&source, amount, rules, guard) else {
             return false;
         };
         events.push(Event::Struck { source, blow });
@@ -527,6 +553,32 @@ mod tests {
         CAMPFIRE, DROWN, FALL, GENERIC_KILL, HOT_FLOOR, IN_FIRE, IN_WALL, LAVA, ON_FIRE,
         OUT_OF_WORLD, STARVE,
     };
+
+    struct Bare;
+
+    impl Guard for Bare {
+        fn shrugs_off(&mut self, _: &DamageSource) -> bool {
+            false
+        }
+
+        fn parry(&mut self, _: &DamageSource, amount: f32) -> f32 {
+            amount
+        }
+
+        fn soften(&mut self, _: &DamageSource, amount: f32) -> f32 {
+            amount
+        }
+    }
+
+    impl Vitals {
+        pub fn hurt(&mut self, source: &DamageSource, amount: f32, rules: Rules) -> Option<Blow> {
+            self.suffer(source, amount, rules, &mut Bare)
+        }
+
+        pub fn tick(&mut self, env: &Env, rules: Rules, events: &mut Vec<Event>) {
+            self.advance(env, rules, &mut Bare, events);
+        }
+    }
 
     fn rules(mode: GameMode) -> Rules {
         Rules {

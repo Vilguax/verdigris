@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
+use verdigris_protocol::combat::AttributeSnapshot;
 use verdigris_protocol::survival::SHARED_FLAG_ON_FIRE;
 use verdigris_protocol::{
     BlockPos, Component, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack,
@@ -27,6 +28,8 @@ use crate::playerdata::PlayerStore;
 use crate::time::move_to_marker;
 use crate::vitals::{DamageSource, MAX_AIR, MAX_HEALTH};
 use crate::weather::Weather;
+
+mod fighters;
 
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
 
@@ -91,7 +94,6 @@ pub type OutboundSender = UnboundedSender<Outbound>;
 pub const TRACK_RANGE_BLOCKS: f64 = 128.0;
 const CRACK_RANGE_BLOCKS: f64 = 32.0;
 const SPECTATOR_GAME_MODE: i32 = 3;
-const SWING_DURATION_TICKS: u64 = 6;
 
 pub fn accepts_swing(last_start: Option<u64>, now: u64, duration: u64) -> bool {
     match last_start {
@@ -248,6 +250,8 @@ struct Slot {
     mainhand: ItemStack,
     offhand: ItemStack,
     experience: Experience,
+    armor: [ItemStack; 4],
+    attributes: Vec<AttributeSnapshot>,
     last_swing_start_tick: Option<u64>,
     digging: Option<BlockPos>,
     permission_level: u8,
@@ -314,6 +318,8 @@ pub struct EntitySpawn {
     pub meta_payload: Vec<u8>,
     pub mainhand: ItemStack,
     pub offhand: ItemStack,
+    pub armor: [ItemStack; 4],
+    pub attributes: Vec<AttributeSnapshot>,
 }
 
 pub struct ObserverActions {
@@ -410,6 +416,8 @@ fn entity_spawn_of(
         meta_payload,
         mainhand: slot.mainhand.clone(),
         offhand: slot.offhand.clone(),
+        armor: slot.armor.clone(),
+        attributes: slot.attributes.clone(),
     }
 }
 
@@ -763,11 +771,11 @@ impl PlayerRegistry {
         Some((payload, observer_senders(&slots, &observers)))
     }
 
-    pub fn try_swing(&self, uuid: u128) -> Option<(i32, Vec<OutboundSender>)> {
+    pub fn try_swing(&self, uuid: u128, duration: u64) -> Option<(i32, Vec<OutboundSender>)> {
         let now = self.tick_counter.load(Ordering::Relaxed);
         let mut slots = self.slots.lock().unwrap();
         let slot = slots.get(&uuid)?;
-        if !accepts_swing(slot.last_swing_start_tick, now, SWING_DURATION_TICKS) {
+        if !accepts_swing(slot.last_swing_start_tick, now, duration) {
             return None;
         }
         let entity_id = slot.entity_id;
@@ -893,6 +901,8 @@ impl PlayerRegistry {
                 mainhand: ItemStack::Empty,
                 offhand: ItemStack::Empty,
                 experience: Experience::default(),
+                armor: [const { ItemStack::Empty }; 4],
+                attributes: Vec::new(),
                 last_swing_start_tick: None,
                 digging: None,
                 permission_level: 0,
@@ -2120,12 +2130,12 @@ mod tests {
         reg.activate(2);
         reg.tick(256);
 
-        let (entity_id, senders) = reg.try_swing(2).expect("premier balancement accepté");
+        let (entity_id, senders) = reg.try_swing(2, 6).expect("premier balancement accepté");
         assert_eq!(entity_id, 11);
         assert_eq!(senders.len(), 1, "seul l'observateur Alice est visé");
         reg.tick(256);
         assert!(
-            reg.try_swing(2).is_none(),
+            reg.try_swing(2, 6).is_none(),
             "balancement un tick après le précédent refusé"
         );
     }
