@@ -3791,7 +3791,7 @@ async fn handle_play_packet(
             _ => {
                 digging::observe(session);
                 let result = session.player.handle_player_action(session.world, action);
-                digging::diffuse_stages(&mut session.player, &session.registry, session.uuid);
+                digging::publish(&mut session.player, &session.registry, session.uuid);
                 scatter_containers(&session.registry, &result);
                 emit_interaction(
                     stream,

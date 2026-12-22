@@ -443,10 +443,10 @@ plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont ém
   de fonction ou de nombre non géré, ou un champ inattendu, arrête le serveur en nommant la table et le
   type. Seules les formes présentes dans les tables de blocs de la 26.3 sont écrites : une entrée par
   pool, sans poids ni `bonus_rolls`. Les coffres demanderont ces formes en plus.
-- `block_drops(tables, état, jumeau, outil, above, rng)` rend les piles lâchées. Il rend une liste vide
+- `block_drops(tables, état, outil, above, rng)` rend les piles lâchées. Il rend une liste vide
   avec le mauvais outil. `above(dy)` donne l'état du bloc `dy` cases plus haut, lu AVANT la suppression :
   l'herbe haute vérifie que son autre moitié est là.
-- Le jumeau (porte, lit, plante double) est évalué ensuite, sans outil et avec de l'air autour : la table
+- Le jumeau (porte, lit, plante double) est évalué à part, sans outil et avec de l'air autour : la table
   d'une porte ne donne l'objet que pour la moitié basse, donc casser le haut doit aussi lire le bas.
 - Niveau d'enchantement 0 partout : toucher de soie faux, première chance de `table_bonus`, `apply_bonus`
   sans fortune. `explosion_decay`, `copy_components` et `copy_state` ne font rien.
@@ -473,8 +473,11 @@ plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont ém
   à la fin. L'étape 10 (temps écoulé, STOP attendu) efface les fissures chez le client. `Slot.digging`
   garde la casse en cours pour que `PlayGuard` l'efface à la déconnexion.
 - `Digging::abandon` termine la casse : appelé au changement de mode, à appeler aussi à la mort.
-- `Outcome::break_block` est le seul endroit qui retire un bloc miné. Le butin, l'expérience, l'usure et la
-  faim se branchent là, avant `write_tracked`, tant que le bloc et son jumeau sont encore lisibles.
+- `PlayerState::mine` est le seul endroit qui retire un bloc miné en survie. Le butin y est lu avant la
+  suppression, tant que le bloc et son jumeau sont là. L'expérience, l'usure et la faim s'y branchent.
+- `publish` envoie les fissures puis pose le butin au sol par `ItemEntities::drop_from_block` : centre du
+  bloc ±0,25, 0,125 plus bas, vitesse (±0,1 ; 0,2 ; ±0,1), ramassable après 10 ticks. Le contenu d'un
+  conteneur reste éparpillé à part, par `scatter`.
 - La casse finie par le serveur envoie `BLOCK_UPDATE` au casseur : l'accusé du STOP lui avait rendu le bloc.
 - Écarts voulus avec le jar 26.3, observés en pilotant `ServerPlayerGameMode` : il compte la casse retardée
   depuis la connexion du joueur (un START suivi d'un STOP suffit alors à casser la pierre à la main au

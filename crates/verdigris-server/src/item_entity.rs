@@ -24,6 +24,10 @@ const IMPULSE_SQUARED: f64 = 0.01;
 const THROW_SPEED: f64 = 0.3;
 const HAND_DROP: f64 = 0.3;
 const SCATTER_SPREAD: f64 = 0.114_85;
+const BLOCK_DROP_DELAY: i32 = 10;
+const BLOCK_DROP_SPREAD: f64 = 0.25;
+const BLOCK_DROP_SPEED: f64 = 0.1;
+const BLOCK_DROP_LIFT: f64 = 0.2;
 const VOID_DEPTH: f64 = 64.0;
 const MERGE_REACH: [f64; 3] = [0.5, 0.0, 0.5];
 
@@ -428,6 +432,22 @@ impl ItemEntities {
         }
     }
 
+    pub fn drop_from_block(&self, from: BlockPos, stack: ItemStack) {
+        let mut store = self.lock();
+        let mut around = |spread: f64| (unit(&mut store.rng) * 2.0 - 1.0) * spread;
+        let pos = [
+            f64::from(from.x) + 0.5 + around(BLOCK_DROP_SPREAD),
+            f64::from(from.y) + 0.5 + around(BLOCK_DROP_SPREAD) - ITEM_SIZE / 2.0,
+            f64::from(from.z) + 0.5 + around(BLOCK_DROP_SPREAD),
+        ];
+        let velocity = [
+            around(BLOCK_DROP_SPEED),
+            BLOCK_DROP_LIFT,
+            around(BLOCK_DROP_SPEED),
+        ];
+        store.insert(pos, velocity, stack, BLOCK_DROP_DELAY);
+    }
+
     pub fn tick(&self, registry: &PlayerRegistry, world: &World) {
         registry.with_watchers(|watchers| {
             let mut store = self.lock();
@@ -718,6 +738,38 @@ mod tests {
                 assert_eq!(item.pickup_delay, 0);
             }
             store.items.clear();
+        }
+    }
+
+    #[test]
+    fn a_mined_block_drops_within_vanilla_bounds() {
+        let (registry, _world, _) = scene(0);
+        let from = BlockPos {
+            x: 3,
+            y: -60,
+            z: -2,
+        };
+        for _ in 0..1000 {
+            registry.items.drop_from_block(from, stone(1));
+        }
+        let store = registry.items.lock();
+        assert_eq!(store.items.len(), 1000);
+        let mut low = [f64::MAX; 5];
+        let mut high = [f64::MIN; 5];
+        for item in store.items.values() {
+            let [x, y, z] = item.body.pos;
+            let [vx, vy, vz] = item.body.velocity;
+            assert!((vy - 0.2).abs() < 1.0e-4, "{vy}");
+            assert_eq!(item.pickup_delay, 10);
+            let measured = [x - 3.5, y + 59.625, z + 1.5, vx, vz];
+            for (axis, value) in measured.into_iter().enumerate() {
+                low[axis] = low[axis].min(value);
+                high[axis] = high[axis].max(value);
+            }
+        }
+        for (axis, bound) in [0.25, 0.25, 0.25, 0.1, 0.1].into_iter().enumerate() {
+            assert!(low[axis] >= -bound - 1.0e-4 && low[axis] < -0.9 * bound);
+            assert!(high[axis] <= bound + 1.0e-4 && high[axis] > 0.9 * bound);
         }
     }
 

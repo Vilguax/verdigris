@@ -18,16 +18,21 @@ const START: i32 = 0;
 const ABORT: i32 = 2;
 const STOP: i32 = 3;
 
+const ADD_ENTITY: i32 = 0x01;
 const BLOCK_CHANGED_ACK: i32 = 0x04;
 const BLOCK_DESTRUCTION: i32 = 0x05;
 const BLOCK_UPDATE: i32 = 0x08;
+const CONTAINER_SET_SLOT: i32 = 0x14;
 const LOGIN: i32 = 0x32;
 const PLAYER_INFO_UPDATE: i32 = 0x47;
+const SET_ENTITY_DATA: i32 = 0x65;
 const SYSTEM_CHAT: i32 = 0x7C;
 const TAB_LIST: i32 = 0x7D;
+const TAKE_ITEM_ENTITY: i32 = 0x7F;
 
 const GAMEMODE_ENTRY: u8 = 0x04;
 const ON_GROUND: u8 = 0x01;
+const ITEM_ENTITY: u8 = 72;
 const TARGET: BlockPos = BlockPos { x: 2, y: -60, z: 0 };
 const TICK: Duration = Duration::from_millis(50);
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -195,15 +200,19 @@ impl Client {
         self.send(0x36, |body| write_u16(0, body)).await;
     }
 
-    async fn stand_at(&mut self, x: f64, y: f64, z: f64) {
+    async fn stand_at(&mut self, x: f64, z: f64) {
+        self.walk_to(x, z).await;
+        assert!(self.updates_before_ack(ABORT).await.is_empty());
+    }
+
+    async fn walk_to(&mut self, x: f64, z: f64) {
         self.send(0x1E, |body| {
             write_f64(x, body);
-            write_f64(y, body);
+            write_f64(-60.0, body);
             write_f64(z, body);
             body.push(ON_GROUND);
         })
         .await;
-        assert!(self.updates_before_ack(ABORT).await.is_empty());
     }
 
     async fn act(&mut self, action: i32) -> i32 {
@@ -244,6 +253,22 @@ impl Client {
         stages
     }
 
+    async fn next_ground_item(&mut self) -> (i32, [f64; 3], Vec<u8>) {
+        loop {
+            let body = self.until(ADD_ENTITY).await;
+            let (entity_id, used) = read_var_int(&body).unwrap().unwrap();
+            let described = &body[used + 16..];
+            if described[0] != ITEM_ENTITY {
+                continue;
+            }
+            let pos = std::array::from_fn(|axis| {
+                let start = 1 + axis * 8;
+                f64::from_be_bytes(described[start..start + 8].try_into().unwrap())
+            });
+            return (entity_id, pos, self.until(SET_ENTITY_DATA).await);
+        }
+    }
+
     async fn block_packets_during(&mut self, window: Duration) -> Vec<i32> {
         let deadline = Instant::now() + window;
         let mut seen = Vec::new();
@@ -259,6 +284,10 @@ impl Client {
         }
         seen
     }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|part| part == needle)
 }
 
 fn block_update(body: &[u8]) -> (BlockPos, i32) {
@@ -287,7 +316,7 @@ async fn alice_and_bob(block: &str, mode: &str, item: Option<&str>) -> (TestWorl
         alice.enter(mode).await;
         while bob.until(PLAYER_INFO_UPDATE).await[0] != GAMEMODE_ENTRY {}
     }
-    alice.stand_at(0.5, -60.0, 0.5).await;
+    alice.stand_at(0.5, 0.5).await;
     (world, alice, bob)
 }
 
@@ -312,6 +341,36 @@ async fn stone_takes_the_time_of_the_tool() {
         "{stages:?}"
     );
     assert_eq!(block_update(&bob.until(BLOCK_UPDATE).await), (TARGET, 0));
+}
+
+#[tokio::test]
+async fn mined_stone_falls_and_is_picked_up() {
+    let (_world, mut alice, mut bob) =
+        alice_and_bob("stone", "survival", Some("wooden_pickaxe")).await;
+    bob.stand_at(0.5, 8.5).await;
+    alice.updates_before_ack(START).await;
+    sleep(ticks(22)).await;
+    alice.act(STOP).await;
+
+    let cobblestone = item_id_of_name("minecraft:cobblestone").unwrap();
+    let mut single = Vec::new();
+    write_var_int(1, &mut single);
+    write_var_int(cobblestone, &mut single);
+    let (entity_id, pos, data) = alice.next_ground_item().await;
+    assert!(contains(&data, &single), "{data:?}");
+    let center = [2.5, -59.625, 0.5];
+    for axis in 0..3 {
+        assert!((pos[axis] - center[axis]).abs() <= 0.25, "{pos:?}");
+    }
+    assert_eq!(bob.next_ground_item().await.0, entity_id);
+
+    alice.walk_to(pos[0], pos[2]).await;
+    let taken = alice.until(TAKE_ITEM_ENTITY).await;
+    assert_eq!(read_var_int(&taken).unwrap().unwrap().0, entity_id);
+    assert_eq!(taken.last(), Some(&1));
+    let slot = alice.until(CONTAINER_SET_SLOT).await;
+    assert!(contains(&slot, &single), "{slot:?}");
+    assert_eq!(bob.until(TAKE_ITEM_ENTITY).await, taken);
 }
 
 #[tokio::test]
@@ -428,12 +487,12 @@ async fn leaving_or_changing_mode_erases_the_cracks() {
 #[tokio::test]
 async fn cracks_are_seen_within_thirty_two_blocks() {
     let (_world, mut alice, mut bob) = alice_and_bob("stone", "survival", None).await;
-    bob.stand_at(0.5, -60.0, 33.0).await;
+    bob.stand_at(0.5, 33.0).await;
     alice.updates_before_ack(START).await;
     alice.updates_before_ack(ABORT).await;
     assert!(bob.block_packets_during(ticks(6)).await.is_empty());
 
-    bob.stand_at(0.5, -60.0, 31.0).await;
+    bob.stand_at(0.5, 31.0).await;
     alice.updates_before_ack(START).await;
     alice.updates_before_ack(ABORT).await;
     assert_eq!(bob.cracks_until_erased(alice.entity_id).await[0], 0);

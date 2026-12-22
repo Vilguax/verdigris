@@ -9,11 +9,14 @@ use verdigris_protocol::{
     START_DESTROY_BLOCK, STOP_DESTROY_BLOCK, State, World, block_update_payload, destroy_speed,
     is_air, tool_of, water_amount,
 };
+use verdigris_worldgen::xoroshiro::Xoroshiro;
 
+use crate::loot::{block_drops, block_loot};
 use crate::mining::{Stance, destroy_progress};
 use crate::placement::twin_to_break;
 use crate::player::{ActionResult, CREATIVE_REACH, PlayerState, SURVIVAL_REACH, write_tracked};
 use crate::registry::PlayerRegistry;
+use crate::teleport::seed_rng;
 use crate::{Framing, Session, diffuse_block_changes, frame_arc, on_ground_flag, write_packet};
 
 const TICK: Duration = Duration::from_millis(50);
@@ -49,6 +52,8 @@ pub struct Digging {
     on_ground: bool,
     dig: Option<Dig>,
     stages: Vec<CrackStage>,
+    drops: Vec<(BlockPos, ItemStack)>,
+    rng: Xoroshiro,
 }
 
 impl Default for Digging {
@@ -59,6 +64,8 @@ impl Default for Digging {
             on_ground: true,
             dig: None,
             stages: Vec::new(),
+            drops: Vec::new(),
+            rng: Xoroshiro::from_seed(seed_rng() as i64),
         }
     }
 }
@@ -146,6 +153,24 @@ impl Digging {
             self.show(dig.pos, stage);
         }
         None
+    }
+
+    fn harvest(&mut self, world: &World, pos: BlockPos, tool: Option<i32>) {
+        let Ok(loot) = block_loot() else {
+            return;
+        };
+        let state = state_at(world, pos);
+        let above = |dy| state_at(world, pos.offset(0, dy, 0));
+        for stack in block_drops(loot, state, tool, &above, &mut self.rng) {
+            self.drops.push((pos, stack));
+        }
+        let Some(twin) = twin_to_break(world, pos, state as u16) else {
+            return;
+        };
+        let alone = |_| i32::from(AIR_STATE);
+        for stack in block_drops(loot, state_at(world, twin), None, &alone, &mut self.rng) {
+            self.drops.push((twin, stack));
+        }
     }
 }
 
@@ -268,7 +293,7 @@ impl PlayerState {
                     outcome.resync(world, replaced);
                 }
                 if started.broken {
-                    outcome.break_block(world, action.pos);
+                    self.mine(world, action.pos, outcome);
                 }
             }
             STOP_DESTROY_BLOCK if destroy_speed(state) < 0.0 => {
@@ -278,7 +303,7 @@ impl PlayerState {
             STOP_DESTROY_BLOCK => {
                 let per_tick = self.progress_per_tick(world, state);
                 if self.digging.stop(action.pos, per_tick) {
-                    outcome.break_block(world, action.pos);
+                    self.mine(world, action.pos, outcome);
                 }
             }
             _ => {}
@@ -291,8 +316,14 @@ impl PlayerState {
         let per_tick = (!is_air(state)).then(|| self.progress_per_tick(world, state));
         let pos = self.digging.tick(per_tick)?;
         let mut outcome = Outcome::default();
-        outcome.break_block(world, pos);
+        self.mine(world, pos, &mut outcome);
         Some(outcome)
+    }
+
+    fn mine(&mut self, world: &World, pos: BlockPos, outcome: &mut Outcome) {
+        let tool = self.held_item();
+        self.digging.harvest(world, pos, tool);
+        outcome.break_block(world, pos);
     }
 }
 
@@ -313,11 +344,14 @@ pub(crate) fn erased_frame(entity_id: i32, pos: BlockPos) -> Option<Arc<[u8]>> {
     stage_frame(entity_id, pos, NO_STAGE)
 }
 
-pub(crate) fn diffuse_stages(player: &mut PlayerState, registry: &PlayerRegistry, uuid: u128) {
+pub(crate) fn publish(player: &mut PlayerState, registry: &PlayerRegistry, uuid: u128) {
     for CrackStage { pos, stage } in player.digging.stages.drain(..) {
         registry.diffuse_block_destruction(uuid, pos, stage, |entity_id| {
             stage_frame(entity_id, pos, stage)
         });
+    }
+    for (pos, stack) in player.digging.drops.drain(..) {
+        registry.items.drop_from_block(pos, stack);
     }
 }
 
@@ -329,7 +363,7 @@ pub(crate) async fn tick(
 ) -> bool {
     observe(session);
     let broken = session.player.continue_digging(session.world);
-    diffuse_stages(&mut session.player, &session.registry, session.uuid);
+    publish(&mut session.player, &session.registry, session.uuid);
     let Some(outcome) = broken else {
         return false;
     };
@@ -648,6 +682,102 @@ mod tests {
             wait(&mut player, &world, 40),
             Some(vec![(above, 0), (HERE, 0)])
         );
+    }
+
+    fn dropped(player: &mut PlayerState) -> Vec<(BlockPos, ItemStack)> {
+        std::mem::take(&mut player.digging.drops)
+    }
+
+    fn one(name: &str) -> ItemStack {
+        ItemStack::new(item_id_of_name(&format!("minecraft:{name}")).unwrap(), 1)
+    }
+
+    fn mined(mode: GameMode, block: &str, tool: Option<&str>) -> Vec<(BlockPos, ItemStack)> {
+        let world = World::flat().unwrap();
+        put(&world, HERE, state(block));
+        let mut player = holding(mode, tool);
+        act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+        act(&mut player, &world, 1_000_000, STOP_DESTROY_BLOCK, HERE);
+        dropped(&mut player)
+    }
+
+    #[test]
+    fn the_tool_decides_what_falls() {
+        for (block, tool, item) in [
+            ("stone", Some("wooden_pickaxe"), Some("cobblestone")),
+            ("stone", None, None),
+            ("iron_ore", Some("wooden_pickaxe"), None),
+            ("iron_ore", Some("stone_pickaxe"), Some("raw_iron")),
+            ("oak_log", None, Some("oak_log")),
+            ("cobweb", Some("shears"), Some("cobweb")),
+            ("glass", None, None),
+        ] {
+            let expected: Vec<_> = item.map(|name| (HERE, one(name))).into_iter().collect();
+            assert_eq!(
+                mined(GameMode::Survival, block, tool),
+                expected,
+                "{block} avec {tool:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_falls_outside_survival() {
+        for mode in [GameMode::Creative, GameMode::Adventure, GameMode::Spectator] {
+            assert_eq!(mined(mode, "stone", Some("iron_pickaxe")), []);
+        }
+    }
+
+    #[test]
+    fn a_filled_chest_gives_its_content_and_itself_once() {
+        let world = World::flat().unwrap();
+        put(&world, HERE, state("chest"));
+        world.set_block_entity_slot(HERE.x, HERE.y, HERE.z, 4, one("diamond"));
+        let mut player = holding(GameMode::Survival, None);
+        act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+        act(&mut player, &world, 1, STOP_DESTROY_BLOCK, HERE);
+        assert_eq!(dropped(&mut player), []);
+        player.digging.observe(74, true);
+        let outcome = player.continue_digging(&world).unwrap();
+        assert_eq!(outcome.lost, [(HERE, one("diamond"))]);
+        assert_eq!(dropped(&mut player), [(HERE, one("chest"))]);
+    }
+
+    #[test]
+    fn a_door_falls_once_from_its_lower_half() {
+        let door = state("oak_door");
+        let id = verdigris_protocol::state_to_block(door).id;
+        let above = HERE.offset(0, 1, 0);
+        for target in [HERE, above] {
+            let world = World::flat().unwrap();
+            put(&world, HERE, state_with(id, &[("half", "lower")]).unwrap());
+            put(&world, above, state_with(id, &[("half", "upper")]).unwrap());
+            let mut player = holding(GameMode::Survival, Some("diamond_axe"));
+            act(&mut player, &world, 0, START_DESTROY_BLOCK, target);
+            act(&mut player, &world, 500, STOP_DESTROY_BLOCK, target);
+            assert_eq!(dropped(&mut player), [(HERE, one("oak_door"))]);
+        }
+    }
+
+    #[test]
+    fn tall_grass_is_read_before_it_disappears() {
+        let grass = state("tall_grass");
+        let id = verdigris_protocol::state_to_block(grass).id;
+        let above = HERE.offset(0, 1, 0);
+        for target in [HERE, above] {
+            let world = World::flat().unwrap();
+            put(&world, HERE, state_with(id, &[("half", "lower")]).unwrap());
+            put(&world, above, state_with(id, &[("half", "upper")]).unwrap());
+            let mut player = holding(GameMode::Survival, Some("shears"));
+            act(&mut player, &world, 0, START_DESTROY_BLOCK, target);
+            let short_grass = item_id_of_name("minecraft:short_grass").unwrap();
+            assert_eq!(
+                dropped(&mut player),
+                [(target, ItemStack::new(short_grass, 2))]
+            );
+            assert_eq!(state_at(&world, HERE), 0);
+            assert_eq!(state_at(&world, above), 0);
+        }
     }
 
     #[test]

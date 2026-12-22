@@ -4,9 +4,8 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 use verdigris_protocol::{
-    AIR_STATE, BLOCK_REGISTRY, ITEM_REGISTRY, ItemStack, LootData, block_id_of_name,
-    block_loot_key, block_of_state, blocks_data, item_id_of_name, loot_data, max_stack_size,
-    property_of, tag_ids,
+    BLOCK_REGISTRY, ITEM_REGISTRY, ItemStack, LootData, block_id_of_name, block_loot_key,
+    block_of_state, blocks_data, item_id_of_name, loot_data, max_stack_size, property_of, tag_ids,
 };
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
@@ -648,7 +647,6 @@ fn into_stacks(drops: Vec<(i32, i32)>) -> Vec<ItemStack> {
 pub fn block_drops(
     loot: &BlockLoot,
     state: i32,
-    twin: Option<i32>,
     tool: Option<i32>,
     above: &dyn Fn(i32) -> i32,
     rng: &mut Xoroshiro,
@@ -658,14 +656,6 @@ pub fn block_drops(
     }
     let mut drops = Vec::new();
     loot.roll(&LootContext { state, tool, above }, rng, &mut drops);
-    if let Some(state) = twin {
-        let alone = LootContext {
-            state,
-            tool: None,
-            above: &|_| i32::from(AIR_STATE),
-        };
-        loot.roll(&alone, rng, &mut drops);
-    }
     into_stacks(drops)
 }
 
@@ -673,7 +663,7 @@ pub fn block_drops(
 mod tests {
     use super::*;
     use serde_json::json;
-    use verdigris_protocol::{BLOCK_LOOT_FOLDER, default_state_of_name, state_with};
+    use verdigris_protocol::{AIR_STATE, BLOCK_LOOT_FOLDER, default_state_of_name, state_with};
 
     const DRAWS: i32 = 10_000;
     const ORACLE_ROLLS: i32 = 500;
@@ -711,17 +701,22 @@ mod tests {
             .collect()
     }
 
+    fn both_halves(
+        state: i32,
+        twin: Option<i32>,
+        tool: Option<i32>,
+        rng: &mut Xoroshiro,
+    ) -> Vec<ItemStack> {
+        let mut stacks = block_drops(loot(), state, tool, &|_| twin.unwrap_or(AIR), rng);
+        if let Some(twin) = twin {
+            stacks.extend(block_drops(loot(), twin, None, &|_| AIR, rng));
+        }
+        stacks
+    }
+
     fn broken(state: i32, twin: Option<i32>, tool: Option<&str>) -> Vec<(&'static str, i32)> {
         let mut rng = Xoroshiro::from_seed(1);
-        let above = |_| twin.unwrap_or(AIR);
-        named(&block_drops(
-            loot(),
-            state,
-            twin,
-            tool.map(item),
-            &above,
-            &mut rng,
-        ))
+        named(&both_halves(state, twin, tool.map(item), &mut rng))
     }
 
     fn compile_error(table: Value) -> LootError {
@@ -890,7 +885,7 @@ mod tests {
             let mut rng = Xoroshiro::from_seed(7);
             let mut seeds = 0;
             for _ in 0..DRAWS {
-                let stacks = block_drops(loot(), first, Some(second), None, &|_| second, &mut rng);
+                let stacks = both_halves(first, Some(second), None, &mut rng);
                 for (name, count) in named(&stacks) {
                     assert_eq!((name, count), ("wheat_seeds", 1));
                     seeds += 1;
@@ -908,10 +903,10 @@ mod tests {
         let shears = Some(item("shears"));
         let world = |dy| if dy == 1 { upper } else { AIR };
         assert_eq!(
-            named(&block_drops(loot(), lower, None, shears, &world, &mut rng)),
+            named(&block_drops(loot(), lower, shears, &world, &mut rng)),
             [("short_grass", 2)]
         );
-        assert!(block_drops(loot(), upper, None, shears, &world, &mut rng).is_empty());
+        assert!(block_drops(loot(), upper, shears, &world, &mut rng).is_empty());
     }
 
     #[test]
