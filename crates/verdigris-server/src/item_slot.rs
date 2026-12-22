@@ -106,21 +106,21 @@ mod tests {
 
     fn fixture(mode: GameMode) -> PlayerState {
         let mut player = PlayerState::with_inventory(mode, SPAWN, Inventory::new());
-        let stone = id("minecraft:stone");
+        let dirt = id("minecraft:dirt");
         for (slot, stack) in [
-            (1, named(stone, 3, b'a')),
-            (9, named(stone, 40, b'a')),
-            (10, named(stone, 40, b'b')),
-            (11, ItemSlot::new(stone, 40)),
+            (1, named(dirt, 3, b'a')),
+            (9, named(dirt, 40, b'a')),
+            (10, named(dirt, 40, b'b')),
+            (11, ItemSlot::new(dirt, 40)),
             (12, worn(id("minecraft:iron_pickaxe"), 7)),
             (13, worn(id("minecraft:iron_pickaxe"), 7)),
             (14, worn(id("minecraft:diamond_helmet"), 9)),
-            (36, named(stone, 63, b'b')),
-            (45, named(stone, 2, b'a')),
+            (36, named(dirt, 63, b'b')),
+            (45, named(dirt, 2, b'a')),
         ] {
             player.set_window_slot(slot, stack.into());
         }
-        player.menu.cursor = Some(named(stone, 5, b'a'));
+        player.menu.cursor = Some(named(dirt, 5, b'a'));
         player
     }
 
@@ -178,13 +178,13 @@ mod tests {
             player.container_click(slot, button, ClickType::QuickCraft);
         }
         assert_eq!(totals(&player, &[]), before);
-        let stone = id("minecraft:stone");
-        assert_eq!(player.window_slot(2), named(stone, 1, b'a').into());
-        assert_eq!(player.window_slot(11), ItemStack::new(stone, 40));
+        let dirt = id("minecraft:dirt");
+        assert_eq!(player.window_slot(2), named(dirt, 1, b'a').into());
+        assert_eq!(player.window_slot(11), ItemStack::new(dirt, 40));
         let outcome = player.container_close();
         assert_eq!(totals(&player, &outcome.dropped), before);
-        assert_eq!(player.take_from_main(false), named(stone, 1, b'b').into());
-        assert_eq!(player.window_slot(36), named(stone, 62, b'b').into());
+        assert_eq!(player.take_from_main(false), named(dirt, 1, b'b').into());
+        assert_eq!(player.window_slot(36), named(dirt, 62, b'b').into());
     }
 
     #[test]
@@ -200,7 +200,7 @@ mod tests {
         player.container_click(10, 2, ClickType::Clone);
         assert_eq!(
             player.menu.cursor,
-            Some(named(id("minecraft:stone"), 64, b'b'))
+            Some(named(id("minecraft:dirt"), 64, b'b'))
         );
     }
 

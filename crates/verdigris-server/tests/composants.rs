@@ -16,11 +16,23 @@ use verdigris_protocol::{
     set_equipment_payload, write_f32, write_f64, write_i64, write_item_stack, write_string,
     write_u16, write_var_int,
 };
-use verdigris_server::{ChunkStore, KeepAliveConfig, LoadOutcome, run_with_store};
+use verdigris_server::{
+    ChunkStore, KeepAliveConfig, LoadOutcome, PlayerRegistry, run_with_registry,
+};
 
 const THRESHOLD: usize = 256;
 const CORPUS: &str = include_str!("../../verdigris-protocol/tests/data/components-26.3.txt");
 const COMPONENT_TYPES: usize = 122;
+const CAPTURE: &str = include_str!("data/fabrication-26.3.txt");
+type Frame = (i32, Vec<u8>);
+
+const MENU_FRAMES: [i32; 5] = [
+    clientbound::CONTAINER_SET_SLOT,
+    clientbound::CONTAINER_SET_CONTENT,
+    clientbound::SET_CURSOR_ITEM,
+    clientbound::SET_PLAYER_INVENTORY,
+    clientbound::OPEN_SCREEN,
+];
 
 const PICKUP: i32 = 0;
 const QUICK_MOVE: i32 = 1;
@@ -47,9 +59,16 @@ impl Server {
         let (stop, stopped) = oneshot::channel::<()>();
         let served = Arc::clone(&store);
         let handle = tokio::spawn(async move {
-            let _ = run_with_store(listener, KeepAliveConfig::default(), served, async move {
-                let _ = stopped.await;
-            })
+            let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4);
+            let _ = run_with_registry(
+                listener,
+                KeepAliveConfig::default(),
+                served,
+                Arc::new(players),
+                async move {
+                    let _ = stopped.await;
+                },
+            )
             .await;
         });
         Self {
@@ -241,6 +260,73 @@ impl Client {
         body.extend([0, 0]);
         self.send(serverbound::CONTAINER_CLICK, &body).await;
     }
+
+    async fn command(&mut self, command: &str) {
+        let mut body = Vec::new();
+        write_string(command, &mut body);
+        self.send(serverbound::CHAT_COMMAND, &body).await;
+    }
+
+    async fn close_window(&mut self, window: u8) {
+        self.send(serverbound::CONTAINER_CLOSE, &[window]).await;
+    }
+
+    async fn settle(&mut self) -> Vec<Frame> {
+        self.sequence += 1;
+        let mut body = vec![1];
+        write_i64(0, &mut body);
+        body.push(0);
+        write_var_int(self.sequence, &mut body);
+        self.send(serverbound::PLAYER_ACTION, &body).await;
+        let mut acknowledged = Vec::new();
+        write_var_int(self.sequence, &mut acknowledged);
+        let mut frames = Vec::new();
+        loop {
+            let (id, body) = self.next().await.expect("connexion fermée");
+            if id == clientbound::BLOCK_CHANGED_ACK && body == acknowledged {
+                return frames;
+            }
+            if MENU_FRAMES.contains(&id) {
+                frames.push((id, body));
+            }
+        }
+    }
+
+    async fn replay(&mut self, section: &str, shift: i32) {
+        let title = format!("# {section}");
+        let lines = CAPTURE.lines().skip_while(|line| *line != title).skip(1);
+        let mut steps: Vec<(&str, Vec<u8>, Vec<Frame>)> = Vec::new();
+        let mut label = "";
+        for line in lines.take_while(|line| !line.starts_with('#')) {
+            let (kind, value) = line.split_once(' ').unwrap();
+            if kind == "=" {
+                label = value;
+                continue;
+            }
+            let mut bytes: Vec<u8> = (0..value.len() / 2)
+                .map(|index| u8::from_str_radix(&value[2 * index..2 * index + 2], 16).unwrap())
+                .collect();
+            if kind != "curseur" {
+                bytes[1] = (i32::from(bytes[1]) + shift) as u8;
+            }
+            match kind {
+                ">" => steps.push((label, bytes, Vec::new())),
+                "slot" => {
+                    let frame = (clientbound::CONTAINER_SET_SLOT, bytes);
+                    steps.last_mut().unwrap().2.push(frame);
+                }
+                _ => {
+                    let frame = (clientbound::SET_CURSOR_ITEM, bytes);
+                    steps.last_mut().unwrap().2.push(frame);
+                }
+            }
+        }
+        assert!(!steps.is_empty(), "section {section} absente");
+        for (label, click, expected) in steps {
+            self.send(serverbound::CONTAINER_CLICK, &click).await;
+            assert_eq!(self.settle().await, expected, "{label}");
+        }
+    }
 }
 
 fn id(name: &str) -> i32 {
@@ -376,6 +462,88 @@ async fn a_thrown_item_comes_back_with_every_component() {
         alice.until(clientbound::SET_CURSOR_ITEM).await,
         set_cursor_item_payload(stack)
     );
+    server.discard().await;
+}
+
+fn inventory_frame(index: u8, name: &str, count: i32) -> Frame {
+    let mut body = vec![index];
+    write_item_stack(&ItemStack::new(id(name), count), &mut body);
+    (clientbound::SET_PLAYER_INVENTORY, body)
+}
+
+#[tokio::test]
+async fn crafting_in_the_inventory_matches_the_capture() {
+    let server = Server::start("grille").await;
+    let mut alice = Client::join(server.addr, "Alice").await;
+    alice.command("gamemode survival").await;
+    alice.command("give Alice minecraft:oak_log 3").await;
+    alice.command("give Alice minecraft:stone 1").await;
+    alice.settle().await;
+    alice.replay("inventaire", 0).await;
+
+    let mut bob = Client::join(server.addr, "Bob").await;
+    bob.command("gamemode survival").await;
+    bob.command("give Bob minecraft:oak_planks 4").await;
+    bob.command("give Bob minecraft:stone 1").await;
+    bob.settle().await;
+    bob.replay("prediction", 0).await;
+    server.discard().await;
+}
+
+#[tokio::test]
+async fn crafting_at_the_table_matches_the_capture() {
+    let server = Server::start("etabli").await;
+    let mut alice = Client::join(server.addr, "Alice").await;
+    let table = BlockPos { x: 2, y: -60, z: 0 };
+    let stacks = [
+        ("milk_bucket", 1),
+        ("milk_bucket", 1),
+        ("milk_bucket", 1),
+        ("sugar", 2),
+        ("egg", 1),
+        ("wheat", 3),
+        ("crafting_table", 1),
+    ];
+    for (slot, (name, count)) in (36..).zip(stacks) {
+        let stack = ItemStack::new(id(&format!("minecraft:{name}")), count);
+        alice.creative_slot(slot, &stack).await;
+    }
+    alice.hold(6).await;
+    alice.use_item_on(table.offset(0, -1, 0)).await;
+    alice.command("gamemode survival").await;
+    alice.use_item_on(table).await;
+    alice.until(clientbound::OPEN_SCREEN).await;
+    alice.settle().await;
+    alice.replay("gateau", 0).await;
+
+    alice.command("give Alice minecraft:honey_bottle 2").await;
+    alice.settle().await;
+    alice.replay("miel", -1).await;
+
+    alice.close_window(1).await;
+    assert_eq!(
+        alice.settle().await,
+        [inventory_frame(1, "minecraft:honey_bottle", 1)]
+    );
+    server.discard().await;
+}
+
+#[tokio::test]
+async fn a_creative_write_in_the_grid_updates_the_result() {
+    let server = Server::start("creatif").await;
+    let mut alice = Client::join(server.addr, "Alice").await;
+    let log = ItemStack::new(id("minecraft:oak_log"), 1);
+    alice.creative_slot(1, &log).await;
+    let planks = ItemStack::new(id("minecraft:oak_planks"), 4);
+    let shown = |state, stack| {
+        (
+            clientbound::CONTAINER_SET_SLOT,
+            container_set_slot_payload(0, state, 0, stack),
+        )
+    };
+    assert_eq!(alice.settle().await, [shown(2, planks)]);
+    alice.creative_slot(1, &ItemStack::Empty).await;
+    assert_eq!(alice.settle().await, [shown(3, ItemStack::Empty)]);
     server.discard().await;
 }
 

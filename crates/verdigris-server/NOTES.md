@@ -190,7 +190,7 @@ transforment l'état et renvoient ce qui a changé ; le raccordement réseau vit
 
 | cases | contenu | stockage |
 |---|---|---|
-| 0 | résultat de fabrication | aucun, toujours vide, non inscriptible |
+| 0 | résultat de fabrication | `menu.result`, calculé, non inscriptible |
 | 1 à 4 | grille 2x2 | `menu.crafting[case-1]` |
 | 5 à 8 | tête, torse, jambes, pieds | `menu.armor[case-5]` |
 | 9 à 35 | réserve | `inventory.slots[case]` |
@@ -303,7 +303,8 @@ pas, un unique `container_set_content` post-clic resynchronise toute la fenêtre
 seules les cases dont la pile prédite ne correspond pas à l'état obtenu reçoivent un `container_set_slot`,
 et le curseur un `set_cursor_item` si le curseur prédit diffère. Le client n'envoie que des empreintes
 de composants : une pile à composants ne concorde donc jamais et repart toujours dans une trame. Les cases hors `0..=45` annoncées par
-le client sont ignorées. La case 0 n'apparaît jamais tant qu'aucune recette ne la change (D11).
+le client sont ignorées.
+La case 0 suit ses propres trames (voir « Case résultat ») et n'est comparée que si le client l'annonce.
 
 ### Identifiant de state (D3, D4)
 
@@ -315,9 +316,9 @@ premier `give` tire donc le state 2.
 ### Fermeture (D8)
 
 `close_response` émet, dans l'ordre : `set_player_inventory` pour chaque dépôt rangé (curseur puis
-cases 1 à 4), un `container_set_slot` vide pour chaque case de `1..=4` vidée, puis `set_cursor_item`
+cases 1 à 4), un `container_set_slot` vide pour chaque case de `0..=4` vidée, puis `set_cursor_item`
 vide si le curseur a changé. Écart assumé avec vanilla : aucun `container_set_slot` redondant n'est
-envoyé pour les cases 9 à 45, déjà couvertes par les `set_player_inventory` ; la case 0 est exclue.
+envoyé pour les cases 9 à 45, déjà couvertes par les `set_player_inventory`.
 
 ### Raccourcis clavier et case créative (D2 à D5, D9)
 
@@ -355,11 +356,10 @@ rendu par tick, comme sur vanilla.
 
 ### Écarts assumés
 
-Comme pour le moteur (D11, D14), la case 0 n'est jamais poussée, et la pose de blocs en Survie consomme
-l'objet sans émettre de `container_set_slot` (le client prédit déjà la décrémentation). Les raccourcis
-de jet n'animent pas le bras. Une case créative portant un objet inconnu ou un composant mal formé coupe
-la connexion, comme vanilla. Poser un bloc ne reporte pas encore les composants de l'objet (nom, contenu)
-sur la block entity.
+Comme pour le moteur (D14), la pose de blocs en Survie consomme l'objet sans émettre de
+`container_set_slot` (le client prédit déjà la décrémentation). Les raccourcis de jet n'animent pas le
+bras. Une case créative portant un objet inconnu ou un composant mal formé coupe la connexion, comme
+vanilla. Poser un bloc ne reporte pas encore les composants de l'objet (nom, contenu) sur la block entity.
 
 ## Conteneurs (D5, D11, D12)
 
@@ -398,8 +398,22 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - Chaque fenêtre a son compteur de state ; les identifiants de fenêtre tournent de 1 à 100.
 - À la fermeture, le curseur et la grille de l'établi reviennent à l'inventaire, le surplus est journalisé.
 
-Écarts assumés : aucun résultat d'établi (pas encore de recettes), un coffre s'ouvre même sous un bloc
-plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont émis.
+Écarts assumés : un coffre s'ouvre même sous un bloc plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont émis.
+
+## Case résultat (`craft_menu.rs`)
+
+- Le résultat est recalculé à chaque écriture dans la grille 2x2 ou 3x3 : `menu_set` déclenche le calcul,
+  `menu_set_silently` non. Vanilla ne recalcule pas quand un shift-clic grossit une pile ou n'en déplace
+  qu'une partie. `menu_take` écrit deux fois quand il vide la case, d'où deux trames, comme vanilla.
+- Chaque calcul pousse une trame de case 0 (`ClickOutcome.results`), même vide ou inchangée, avant les
+  corrections du clic. Prendre un établi montre donc une plaque de pression puis un bouton pendant une
+  fraction de seconde : c'est le comportement vanilla.
+- La prise est tout ou rien, bouton gauche ou droit. Elle retire une unité par case, ligne par ligne, puis
+  pose le reste (seau, flacon) : dans la case si elle est vide, sinon dans l'inventaire, sinon au sol.
+- Une case créative écrite dans la grille met aussi le résultat à jour, par une trame de case 0.
+- `CraftResult.recipe` retient l'identifiant de la recette montrée, pour le futur livre de recettes.
+- `tests/composants.rs` rejoue des séquences capturées sur un serveur officiel
+  (`tests/data/fabrication-26.3.txt`, clics et réponses octet pour octet).
 
 ## Objets au sol
 

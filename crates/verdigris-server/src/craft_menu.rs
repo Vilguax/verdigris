@@ -1,0 +1,355 @@
+use verdigris_protocol::{CraftingInput, GameMode, ItemStack, craft, craft_remainders};
+
+use crate::item_slot::{slot_of, stack_of};
+use crate::menu::{DroppedStack, MenuKind};
+use crate::player::{ItemSlot, PlayerState};
+
+pub(crate) const RESULT_SLOT: i16 = 0;
+const INVENTORY_SIDE: usize = 2;
+const TABLE_SIDE: usize = 3;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CraftResult {
+    pub(crate) stack: Option<ItemSlot>,
+    pub(crate) recipe: Option<&'static str>,
+}
+
+impl PlayerState {
+    pub(crate) fn result(&self, kind: MenuKind) -> Option<&CraftResult> {
+        match kind {
+            MenuKind::Inventory => Some(&self.menu.result),
+            MenuKind::CraftingTable => self.menu.open.as_ref().map(|open| &open.result),
+            MenuKind::Container => None,
+        }
+    }
+
+    fn crafting_input(&self, kind: MenuKind) -> Option<(usize, CraftingInput)> {
+        let (side, cells) = match kind {
+            MenuKind::Inventory => (INVENTORY_SIDE, &self.menu.crafting[..]),
+            MenuKind::CraftingTable => (TABLE_SIDE, &self.menu.open.as_ref()?.cells[..]),
+            MenuKind::Container => return None,
+        };
+        let grid: Vec<ItemStack> = cells.iter().cloned().map(stack_of).collect();
+        CraftingInput::new(side, &grid).map(|input| (side, input))
+    }
+
+    pub(crate) fn recompute_result(&mut self, kind: MenuKind) {
+        let crafted = self
+            .crafting_input(kind)
+            .and_then(|(_, input)| craft(&input, None));
+        let result = crafted.map_or_else(CraftResult::default, |crafted| CraftResult {
+            stack: slot_of(crafted.result),
+            recipe: Some(&crafted.recipe.id),
+        });
+        self.menu.results.push(stack_of(result.stack.clone()));
+        match self.menu.open.as_mut() {
+            Some(open) if kind == MenuKind::CraftingTable => open.result = result,
+            _ => self.menu.result = result,
+        }
+    }
+
+    pub(crate) fn pickup_result(&mut self, dropped: &mut Vec<DroppedStack>) {
+        let Some(result) = self.menu_get(RESULT_SLOT) else {
+            return;
+        };
+        let held = match &self.menu.cursor {
+            None => 0,
+            Some(cursor) if cursor.same_kind(&result) => cursor.count,
+            Some(_) => return,
+        };
+        let total = held + result.count;
+        if held > 0 && total > result.max_stack() {
+            return;
+        }
+        self.menu.cursor = Some(result.with_count(total));
+        self.consume_grid(dropped);
+    }
+
+    fn consume_grid(&mut self, dropped: &mut Vec<DroppedStack>) {
+        let kind = self.menu_kind();
+        let Some((side, input)) = self.crafting_input(kind) else {
+            return;
+        };
+        for (index, rest) in craft_remainders(&input).into_iter().enumerate() {
+            let row = input.top + index / input.width;
+            let cell = row * side + input.left + index % input.width;
+            let slot = kind.first_cell() + cell as i16;
+            if let Some(pile) = self.menu_get(slot) {
+                let left = pile.count - 1;
+                self.menu_set(slot, (left > 0).then(|| pile.with_count(left)));
+            }
+            if let Some(rest) = slot_of(rest) {
+                self.leave_remainder(slot, rest, dropped);
+            }
+        }
+    }
+
+    fn leave_remainder(&mut self, slot: i16, rest: ItemSlot, dropped: &mut Vec<DroppedStack>) {
+        match self.menu_get(slot) {
+            None => self.menu_set(slot, Some(rest)),
+            Some(pile) if pile.same_kind(&rest) => {
+                let total = rest.count + pile.count;
+                self.menu_set(slot, Some(rest.with_count(total)));
+            }
+            Some(_) => {
+                let (left, _) = self.add_to_inventory(self.inventory.selected, &rest);
+                if left > 0 && self.mode != GameMode::Creative {
+                    dropped.push(rest.with_count(left));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menu::{ClickOutcome, OpenMenu};
+    use crate::player::{Inventory, SPAWN};
+    use verdigris_protocol::{BlockPos, ClickType, ItemComponents, item_id_of_name};
+
+    fn id(name: &str) -> i32 {
+        item_id_of_name(&format!("minecraft:{name}")).unwrap()
+    }
+
+    fn pile(name: &str, count: i32) -> Option<ItemSlot> {
+        Some(ItemSlot::new(id(name), count))
+    }
+
+    fn named(name: &str, count: i32) -> Option<ItemSlot> {
+        let components = ItemComponents::EMPTY.with(6, vec![8, 0, 1, b'a']);
+        let components = components.unwrap();
+        pile(name, count).map(|slot| ItemSlot { components, ..slot })
+    }
+
+    fn player(mode: GameMode) -> PlayerState {
+        PlayerState::with_inventory(mode, SPAWN, Inventory::new())
+    }
+
+    fn at_table(grid: &[(&str, i32)]) -> PlayerState {
+        let mut player = player(GameMode::Survival);
+        player.menu.open = Some(OpenMenu {
+            kind: MenuKind::CraftingTable,
+            window_id: 1,
+            pos: BlockPos { x: 0, y: 0, z: 0 },
+            block: 0,
+            state_id: 0,
+            cells: vec![None; 9],
+            known: Vec::new(),
+            result: CraftResult::default(),
+        });
+        fill(&mut player, grid);
+        player
+    }
+
+    fn in_inventory(grid: &[(&str, i32)]) -> PlayerState {
+        let mut player = player(GameMode::Survival);
+        fill(&mut player, grid);
+        player
+    }
+
+    fn fill(player: &mut PlayerState, grid: &[(&str, i32)]) {
+        for (slot, (name, count)) in (1..).zip(grid) {
+            if !name.is_empty() {
+                player.menu_set(slot, pile(name, *count));
+            }
+        }
+        player.menu.results.clear();
+    }
+
+    fn pick(player: &mut PlayerState, slot: i16, button: i8) -> ClickOutcome {
+        player.container_click(slot, button, ClickType::Pickup)
+    }
+
+    fn grid(player: &PlayerState, cells: i16) -> Vec<Option<ItemSlot>> {
+        (1..=cells).map(|slot| player.menu_get(slot)).collect()
+    }
+
+    const CAKE: [(&str, i32); 9] = [
+        ("milk_bucket", 1),
+        ("milk_bucket", 1),
+        ("milk_bucket", 1),
+        ("sugar", 1),
+        ("egg", 1),
+        ("sugar", 1),
+        ("wheat", 1),
+        ("wheat", 1),
+        ("wheat", 1),
+    ];
+
+    #[test]
+    fn each_action_recomputes_as_often_as_vanilla() {
+        let mut player = at_table(&[]);
+        player.menu.cursor = pile("oak_planks", 10);
+        assert_eq!(pick(&mut player, 1, 1).results.len(), 1, "pose");
+        assert_eq!(pick(&mut player, 1, 1).results.len(), 1, "ajout");
+        for (slot, button) in [(-999, 4), (2, 5), (3, 5), (5, 5)] {
+            let out = player.container_click(slot, button, ClickType::QuickCraft);
+            assert!(out.results.is_empty());
+        }
+        let out = player.container_click(-999, 6, ClickType::QuickCraft);
+        assert_eq!(out.results.len(), 3, "glisser sur trois cases");
+        assert_eq!(player.menu.cursor, pile("oak_planks", 5));
+
+        let left = player.menu.cursor.take();
+        player.menu_set(10, left);
+        let out = player.container_click(10, 0, ClickType::QuickMove);
+        assert_eq!(out.changed, [1, 10]);
+        assert!(out.results.is_empty(), "fusion par shift-clic");
+        player.menu_set(10, pile("stone", 5));
+        let out = player.container_click(10, 0, ClickType::QuickMove);
+        assert_eq!(out.changed, [4, 10]);
+        assert_eq!(out.results.len(), 1, "shift-clic vers une case vide");
+
+        assert_eq!(pick(&mut player, 1, 1).results.len(), 1, "prise partielle");
+        player.menu.cursor = None;
+        assert_eq!(pick(&mut player, 1, 0).results.len(), 2, "prise totale");
+        player.menu.cursor = None;
+        let out = player.container_click(4, 1, ClickType::Throw);
+        assert_eq!((out.results.len(), out.dropped.len()), (2, 1));
+        let out = player.container_click(2, 0, ClickType::Swap);
+        assert_eq!(out.results.len(), 1, "échange avec la barre");
+    }
+
+    #[test]
+    fn cake_leaves_its_buckets_and_recomputes_twelve_times() {
+        let mut player = at_table(&CAKE);
+        let out = pick(&mut player, 0, 0);
+        assert_eq!(player.menu.cursor, pile("cake", 1));
+        assert_eq!(out.results, [const { ItemStack::Empty }; 12]);
+        let mut left = vec![pile("bucket", 1); 3];
+        left.resize(9, None);
+        assert_eq!(grid(&player, 9), left);
+        assert_eq!(out.changed, (1..=9).collect::<Vec<i16>>());
+        assert!(out.dropped.is_empty());
+    }
+
+    #[test]
+    fn right_click_takes_the_whole_result_and_shows_what_is_left() {
+        let planks = [("oak_planks", 1); 4];
+        let mut player = in_inventory(&planks);
+        let out = pick(&mut player, 0, 1);
+        assert_eq!(player.menu.cursor, pile("crafting_table", 1));
+        let shown = [
+            None,
+            pile("oak_pressure_plate", 1),
+            pile("oak_button", 1),
+            None,
+        ];
+        assert_eq!(out.results, shown.map(stack_of));
+        assert_eq!(out.changed, [1, 2, 3, 4]);
+
+        let mut player = in_inventory(&[("oak_log", 64)]);
+        for taken in 1..=16 {
+            pick(&mut player, 0, 1);
+            assert_eq!(player.menu.cursor, pile("oak_planks", 4 * taken));
+        }
+        assert_eq!(player.menu_get(1), pile("oak_log", 48));
+    }
+
+    #[test]
+    fn a_cursor_that_cannot_hold_everything_takes_nothing() {
+        for cursor in [
+            pile("oak_planks", 62),
+            pile("stone", 1),
+            named("oak_planks", 1),
+        ] {
+            let mut player = in_inventory(&[("oak_log", 2)]);
+            player.menu.cursor = cursor.clone();
+            let out = pick(&mut player, 0, 0);
+            assert_eq!(out, ClickOutcome::default());
+            assert_eq!(player.menu.cursor, cursor);
+            assert_eq!(player.menu_get(1), pile("oak_log", 2));
+        }
+        let mut player = player(GameMode::Survival);
+        player.menu_set(1, named("filled_map", 1));
+        player.menu_set(2, pile("map", 2));
+        player.menu.cursor = pile("filled_map", 1);
+        pick(&mut player, 0, 0);
+        assert_eq!(player.menu.cursor, pile("filled_map", 1));
+        player.menu.cursor = named("filled_map", 3);
+        pick(&mut player, 0, 0);
+        assert_eq!(player.menu.cursor, named("filled_map", 5));
+        assert_eq!(player.menu_get(2), pile("map", 1));
+    }
+
+    #[test]
+    fn creative_middle_click_copies_without_consuming() {
+        let mut player = player(GameMode::Creative);
+        fill(&mut player, &[("oak_log", 1)]);
+        let out = player.container_click(0, 2, ClickType::Clone);
+        assert_eq!(player.menu.cursor, pile("oak_planks", 64));
+        assert_eq!(player.menu_get(1), pile("oak_log", 1));
+        assert!(out.results.is_empty());
+    }
+
+    #[test]
+    fn a_remainder_without_room_goes_to_the_inventory_then_to_the_ground() {
+        let honey = [("", 0), ("", 0), ("", 0), ("", 0), ("honey_bottle", 2)];
+        let mut player = at_table(&honey);
+        pick(&mut player, 0, 0);
+        assert_eq!(player.menu.cursor, pile("sugar", 3));
+        assert_eq!(player.menu_get(5), pile("honey_bottle", 1));
+        assert_eq!(player.menu_get(37), pile("glass_bottle", 1));
+
+        for (mode, fallen) in [(GameMode::Survival, 1), (GameMode::Creative, 0)] {
+            let mut player = at_table(&honey);
+            player.mode = mode;
+            for slot in 10..46 {
+                player.menu_set(slot, pile("stone", 64));
+            }
+            let out = pick(&mut player, 0, 0);
+            assert_eq!(
+                out.dropped,
+                vec![ItemSlot::new(id("glass_bottle"), 1); fallen]
+            );
+        }
+    }
+
+    #[test]
+    fn the_result_refuses_everything_but_a_plain_click() {
+        for mode in [ClickType::QuickMove, ClickType::Swap, ClickType::Throw] {
+            for button in [0, 1, 40] {
+                let mut player = in_inventory(&[("oak_log", 2)]);
+                let before = player.window_contents();
+                let out = player.container_click(0, button, mode);
+                assert_eq!(out, ClickOutcome::default());
+                assert_eq!(player.window_contents(), before);
+            }
+        }
+        let mut player = in_inventory(&[]);
+        player.menu.cursor = pile("stone", 4);
+        assert_eq!(pick(&mut player, 0, 0), ClickOutcome::default());
+        for (slot, button) in [(-999, 0), (0, 1), (9, 1), (10, 1), (-999, 2)] {
+            player.container_click(slot, button, ClickType::QuickCraft);
+        }
+        assert_eq!(player.menu_get(0), None);
+        assert_eq!(player.menu_get(9), pile("stone", 2));
+
+        player.menu_set(1, pile("oak_log", 1));
+        player.menu.cursor = pile("oak_planks", 1);
+        player.container_click(20, 0, ClickType::PickupAll);
+        assert_eq!(player.menu.cursor, pile("oak_planks", 1));
+    }
+
+    #[test]
+    fn the_menu_remembers_the_recipe_it_shows() {
+        let mut player = in_inventory(&[("oak_log", 1)]);
+        assert_eq!(player.menu.result.recipe, Some("minecraft:oak_planks"));
+        let out = player.container_close();
+        assert_eq!(player.menu.result, CraftResult::default());
+        assert_eq!(out.changed, [0, 1, 36]);
+        assert!(
+            player.menu.results.is_empty(),
+            "aucun recalcul à la fermeture"
+        );
+
+        let mut player = at_table(&CAKE);
+        let shown = player.result(MenuKind::CraftingTable).unwrap();
+        assert_eq!(shown.recipe, Some("minecraft:cake"));
+        assert_eq!(player.window_slot(0), ItemStack::Empty);
+        player.container_close();
+        assert!(player.menu.results.is_empty());
+        assert_eq!(player.menu_get(0), None);
+    }
+}

@@ -1,4 +1,5 @@
 mod container_menu;
+mod craft_menu;
 mod decoration;
 mod digging;
 mod generator;
@@ -3135,17 +3136,29 @@ fn click_response(player: &mut PlayerState, packet: &ContainerClick) -> ClickRes
             cause: Cause::Click(packet.mode),
         })
         .collect();
-    let frames = if !state_match {
+    let mut frames = result_frames(player, &outcome.results);
+    if state_match {
+        frames.extend(plan_applied_click(player, packet, &outcome));
+    } else {
         let state_id = player.next_container_state_id();
-        vec![ClickFrame::Content {
+        frames.push(ClickFrame::Content {
             state_id,
             stacks: Box::new(player.window_contents()),
             cursor: player.cursor(),
-        }]
-    } else {
-        plan_applied_click(player, packet, &outcome)
-    };
+        });
+    }
     ClickResponse { frames, losses }
+}
+
+fn result_frames(player: &mut PlayerState, results: &[ItemStack]) -> Vec<ClickFrame> {
+    results
+        .iter()
+        .map(|stack| ClickFrame::Slot {
+            state_id: player.next_container_state_id(),
+            slot: craft_menu::RESULT_SLOT,
+            stack: stack.clone(),
+        })
+        .collect()
 }
 
 fn plan_applied_click(
@@ -3192,7 +3205,7 @@ fn close_response(player: &mut PlayerState) -> CloseResponse {
             stack: stack.into(),
         });
     }
-    for k in 1i16..=4 {
+    for k in 0i16..=4 {
         if outcome.changed.contains(&k) {
             let state_id = player.next_container_state_id();
             frames.push(CloseFrame::Slot {
@@ -3866,7 +3879,9 @@ async fn handle_play_packet(
             let losses = session.player.apply_creative_slot(set.slot, set.stack);
             throw_losses(&session.registry, &session.player, &losses);
             debug!(slot = set.slot, "case créative mise à jour");
-            false
+            let results = std::mem::take(&mut session.player.menu.results);
+            let frames = result_frames(&mut session.player, &results);
+            emit_click_frames(stream, framing, state, &frames).await
         }
         Serverbound::PlayPickItemFromBlock(pick) => {
             let result = session

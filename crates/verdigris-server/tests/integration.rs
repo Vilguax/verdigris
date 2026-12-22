@@ -5125,12 +5125,13 @@ async fn t14_creative_slot_writes_and_rejections() {
     drive_to_play_named(&mut client, &mut buf, "Alice").await;
     consume_empty_world(&mut client, &mut buf).await;
 
+    let dirt = item_id_of_name("minecraft:dirt").unwrap();
     let stone = item_id_of_name("minecraft:stone").unwrap();
     let helmet = item_id_of_name("minecraft:diamond_helmet").unwrap();
     let pearl = item_id_of_name("minecraft:ender_pearl").unwrap();
 
     for frame in [
-        compressed_set_creative_mode_slot_frame(1, stone, 1),
+        compressed_set_creative_mode_slot_frame(1, dirt, 1),
         compressed_set_creative_mode_slot_frame(5, helmet, 1),
         compressed_set_creative_mode_slot_frame(37, pearl, 16),
         compressed_set_creative_mode_slot_frame(45, stone, 64),
@@ -5141,8 +5142,13 @@ async fn t14_creative_slot_writes_and_rejections() {
     ] {
         client.write_all(&frame).await.unwrap();
     }
+    assert_eq!(
+        read_skipping_until_id(&mut client, &mut buf, 0x14).await,
+        [0, 2, 0, 0, 0],
+        "la case résultat suit l'écriture dans la grille"
+    );
     client
-        .write_all(&compressed_container_click_frame(0, 1, 20, 0, 0, &[], None))
+        .write_all(&compressed_container_click_frame(0, 2, 20, 0, 0, &[], None))
         .await
         .unwrap();
     let thrown = next_ground_item(&mut client, &mut buf).await;
@@ -5169,8 +5175,8 @@ async fn t14_creative_slot_writes_and_rejections() {
     let body = read_skipping_until_id(&mut client, &mut buf, 0x12).await;
     let (window, state_id, items, carried) = read_container_content(&body);
     assert_eq!(window, 0);
-    assert_eq!(state_id, 2);
-    assert_eq!(items[1], Some((stone, 1)));
+    assert_eq!(state_id, 3);
+    assert_eq!(items[1], Some((dirt, 1)));
     assert_eq!(items[5], Some((helmet, 1)));
     assert_eq!(items[37], Some((pearl, 16)), "pile invalide 17 ignorée");
     assert_eq!(items[45], Some((stone, 64)));
@@ -5206,8 +5212,8 @@ async fn t14_creative_slot_writes_and_rejections() {
         .unwrap();
     let body = read_skipping_until_id(&mut client, &mut buf, 0x12).await;
     let (_window, state_id, items, carried) = read_container_content(&body);
-    assert_eq!(state_id, 3);
-    assert_eq!(items[1], Some((stone, 1)));
+    assert_eq!(state_id, 4);
+    assert_eq!(items[1], Some((dirt, 1)));
     assert_eq!(items[5], Some((helmet, 1)));
     assert_eq!(items[37], Some((pearl, 16)));
     assert_eq!(items[45], Some((stone, 64)));

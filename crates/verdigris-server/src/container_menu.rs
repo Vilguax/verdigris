@@ -6,6 +6,7 @@ use verdigris_protocol::{
     static_registry_id,
 };
 
+use crate::craft_menu::{CraftResult, RESULT_SLOT};
 use crate::item_slot::{slot_of, stack_of};
 use crate::menu::{ClickOutcome, MenuKind, OpenMenu};
 use crate::player::{CREATIVE_REACH, PlayerState, SURVIVAL_REACH};
@@ -169,6 +170,7 @@ pub(crate) fn open(player: &mut PlayerState, world: &World, pos: BlockPos) -> Ve
         state_id: 0,
         cells,
         known: Vec::new(),
+        result: CraftResult::default(),
     });
     let mut frames = vec![MenuFrame::Open {
         window_id,
@@ -206,11 +208,7 @@ fn apply_click(player: &mut PlayerState, world: &World, packet: &ContainerClick)
         .map(|open| open.pos);
     let run = |player: &mut PlayerState| {
         if player.mode == GameMode::Spectator {
-            return ClickOutcome {
-                changed: Vec::new(),
-                cursor_changed: false,
-                dropped: Vec::new(),
-            };
+            return ClickOutcome::default();
         }
         player.container_click(packet.slot, packet.button, packet.mode)
     };
@@ -230,11 +228,7 @@ fn apply_click(player: &mut PlayerState, world: &World, packet: &ContainerClick)
             }
             outcome
         })
-        .unwrap_or(ClickOutcome {
-            changed: Vec::new(),
-            cursor_changed: false,
-            dropped: Vec::new(),
-        })
+        .unwrap_or_default()
 }
 
 pub(crate) fn click(
@@ -261,12 +255,29 @@ pub(crate) fn click(
             cause: Cause::Click(packet.mode),
         })
         .collect();
-    let frames = if state_match && player.mode != GameMode::Spectator {
-        corrections(player, packet, &outcome)
+    let mut frames = result_frames(player, &outcome);
+    if state_match && player.mode != GameMode::Spectator {
+        frames.extend(corrections(player, packet, &outcome));
     } else {
-        full_content(player)
-    };
+        frames.extend(full_content(player));
+    }
     MenuResponse { frames, losses }
+}
+
+fn result_frames(player: &mut PlayerState, outcome: &ClickOutcome) -> Vec<MenuFrame> {
+    let Some(open) = player.menu.open.as_mut() else {
+        return Vec::new();
+    };
+    outcome
+        .results
+        .iter()
+        .map(|stack| MenuFrame::Slot {
+            window_id: open.window_id,
+            state_id: open.next_state_id(),
+            slot: RESULT_SLOT,
+            stack: stack.clone(),
+        })
+        .collect()
 }
 
 fn corrections(

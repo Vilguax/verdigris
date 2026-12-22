@@ -1,5 +1,6 @@
 use verdigris_protocol::{BlockPos, CONTAINER_SLOTS, ClickType, EquipSlot, GameMode, ItemStack};
 
+use crate::craft_menu::CraftResult;
 use crate::item_slot::{slot_of, stack_of};
 use crate::player::{ItemSlot, PlayerState};
 
@@ -18,16 +19,19 @@ pub struct MenuSlots {
     pub armor: [Option<ItemSlot>; 4],
     pub offhand: Option<ItemSlot>,
     pub cursor: Option<ItemSlot>,
+    pub(crate) result: CraftResult,
+    pub(crate) results: Vec<ItemStack>,
     pub(crate) open: Option<OpenMenu>,
     pub(crate) last_window_id: i32,
     drag: Drag,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClickOutcome {
     pub changed: Vec<i16>,
     pub cursor_changed: bool,
     pub dropped: Vec<DroppedStack>,
+    pub results: Vec<ItemStack>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +82,7 @@ pub struct OpenMenu {
     pub(crate) state_id: i32,
     pub(crate) cells: Vec<Option<ItemSlot>>,
     pub(crate) known: Vec<ItemStack>,
+    pub(crate) result: CraftResult,
 }
 
 impl OpenMenu {
@@ -90,7 +95,7 @@ impl OpenMenu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Nowhere,
-    Result,
+    Result(MenuKind),
     Crafting(usize),
     Armor(usize),
     Offhand,
@@ -102,7 +107,7 @@ impl Place {
     fn of(kind: MenuKind, slot: i16) -> Place {
         let index = slot as usize;
         match (kind, slot) {
-            (MenuKind::Inventory | MenuKind::CraftingTable, 0) => Place::Result,
+            (MenuKind::Inventory | MenuKind::CraftingTable, 0) => Place::Result(kind),
             (MenuKind::Inventory, 1..=4) => Place::Crafting(index - 1),
             (MenuKind::Inventory, 5..=8) => Place::Armor(index - 5),
             (MenuKind::Inventory, 9..=35) => Place::Inventory(index),
@@ -129,7 +134,7 @@ impl Place {
 
     fn accepts(self, stack: &ItemSlot) -> bool {
         match self {
-            Place::Nowhere | Place::Result => false,
+            Place::Nowhere | Place::Result(_) => false,
             Place::Armor(index) => {
                 let want = [
                     EquipSlot::Head,
@@ -165,7 +170,8 @@ impl PlayerState {
 
     fn place_get(&self, place: Place) -> Option<ItemSlot> {
         match place {
-            Place::Nowhere | Place::Result => None,
+            Place::Nowhere => None,
+            Place::Result(kind) => self.result(kind).and_then(|result| result.stack.clone()),
             Place::Crafting(index) => self.menu.crafting[index].clone(),
             Place::Armor(index) => self.menu.armor[index].clone(),
             Place::Offhand => self.menu.offhand.clone(),
@@ -180,7 +186,7 @@ impl PlayerState {
 
     fn place_set(&mut self, place: Place, val: Option<ItemSlot>) {
         match place {
-            Place::Nowhere | Place::Result => {}
+            Place::Nowhere | Place::Result(_) => {}
             Place::Crafting(index) => self.menu.crafting[index] = val,
             Place::Armor(index) => self.menu.armor[index] = val,
             Place::Offhand => self.menu.offhand = val,
@@ -197,11 +203,7 @@ impl PlayerState {
         self.place_get(Place::of(MenuKind::Inventory, slot))
     }
 
-    fn window_set(&mut self, slot: i16, val: Option<ItemSlot>) {
-        self.place_set(Place::of(MenuKind::Inventory, slot), val);
-    }
-
-    fn menu_kind(&self) -> MenuKind {
+    pub(crate) fn menu_kind(&self) -> MenuKind {
         self.menu
             .open
             .as_ref()
@@ -212,16 +214,44 @@ impl PlayerState {
         Place::of(self.menu_kind(), slot)
     }
 
+    fn is_result(&self, slot: i16) -> bool {
+        matches!(self.menu_place(slot), Place::Result(_))
+    }
+
+    fn grid_written(&mut self, place: Place) {
+        match (place, self.menu_kind()) {
+            (Place::Crafting(_), _) => self.recompute_result(MenuKind::Inventory),
+            (Place::Cell(_), MenuKind::CraftingTable) => {
+                self.recompute_result(MenuKind::CraftingTable);
+            }
+            _ => {}
+        }
+    }
+
     fn menu_has(&self, slot: i16) -> bool {
         (0..self.menu_kind().slot_count()).contains(&slot)
     }
 
-    fn menu_get(&self, slot: i16) -> Option<ItemSlot> {
+    pub(crate) fn menu_get(&self, slot: i16) -> Option<ItemSlot> {
         self.place_get(self.menu_place(slot))
     }
 
-    fn menu_set(&mut self, slot: i16, val: Option<ItemSlot>) {
+    pub(crate) fn menu_set(&mut self, slot: i16, val: Option<ItemSlot>) {
+        let place = self.menu_place(slot);
+        self.place_set(place, val);
+        self.grid_written(place);
+    }
+
+    fn menu_set_silently(&mut self, slot: i16, val: Option<ItemSlot>) {
         self.place_set(self.menu_place(slot), val);
+    }
+
+    fn menu_take(&mut self, slot: i16, stack: &ItemSlot, amount: i32) {
+        let left = stack.count - amount;
+        self.menu_set(slot, (left > 0).then(|| stack.with_count(left)));
+        if left <= 0 {
+            self.menu_set(slot, None);
+        }
     }
 
     pub(crate) fn menu_contents(&self) -> Vec<ItemStack> {
@@ -235,7 +265,9 @@ impl PlayerState {
     }
 
     pub(crate) fn set_window_slot(&mut self, case: i16, stack: ItemStack) {
-        self.window_set(case, slot_of(stack));
+        let place = Place::of(MenuKind::Inventory, case);
+        self.place_set(place, slot_of(stack));
+        self.grid_written(place);
     }
 
     pub(crate) fn take_from_main(&mut self, all: bool) -> ItemStack {
@@ -288,7 +320,7 @@ impl PlayerState {
             if let Some(cell) = self.menu_get(slot)
                 && cell.count <= 0
             {
-                self.menu_set(slot, None);
+                self.menu_set_silently(slot, None);
             }
         }
         if self
@@ -319,7 +351,7 @@ impl PlayerState {
         (changed, self.menu.cursor != before.1)
     }
 
-    fn add_to_inventory(
+    pub(crate) fn add_to_inventory(
         &mut self,
         selected: usize,
         stack: &ItemSlot,
@@ -381,11 +413,7 @@ impl PlayerState {
     pub fn container_click(&mut self, slot: i16, button: i8, mode: ClickType) -> ClickOutcome {
         if self.menu.drag.active && mode != ClickType::QuickCraft {
             self.menu.drag = Drag::default();
-            return ClickOutcome {
-                changed: Vec::new(),
-                cursor_changed: false,
-                dropped: Vec::new(),
-            };
+            return ClickOutcome::default();
         }
         let before = self.menu_snapshot();
         let mut dropped = Vec::new();
@@ -399,11 +427,13 @@ impl PlayerState {
             ClickType::PickupAll => self.menu_pickup_all(slot, button),
         }
         self.menu_normalize();
-        let (changed, cursor_changed) = self.menu_diff(&before);
+        let (mut changed, cursor_changed) = self.menu_diff(&before);
+        changed.retain(|&slot| !self.is_result(slot));
         ClickOutcome {
             changed,
             cursor_changed,
             dropped,
+            results: std::mem::take(&mut self.menu.results),
         }
     }
 
@@ -432,6 +462,7 @@ impl PlayerState {
             .chain(grid)
             .flatten()
             .collect();
+        self.menu.result = CraftResult::default();
         for pile in piles {
             let (leftover, deposits) = self.add_to_inventory(selected, &pile);
             returned.extend(deposits);
@@ -460,6 +491,10 @@ impl PlayerState {
         if slot < 0 {
             return;
         }
+        if self.is_result(slot) {
+            self.pickup_result(dropped);
+            return;
+        }
         let cell = self.menu_get(slot);
         let cursor = self.menu.cursor.clone();
         match (cell, cursor) {
@@ -481,7 +516,7 @@ impl PlayerState {
                     (s.count + 1) / 2
                 };
                 self.menu.cursor = Some(s.with_count(take));
-                self.menu_set(slot, Some(s.with_count(s.count - take)));
+                self.menu_take(slot, &s, take);
             }
             (Some(s), Some(c)) => {
                 if !self.menu_place(slot).accepts(&c) {
@@ -511,6 +546,9 @@ impl PlayerState {
             return;
         }
         if slot < 0 {
+            return;
+        }
+        if self.is_result(slot) {
             return;
         }
         let Some(source) = self.menu_get(slot) else {
@@ -592,7 +630,8 @@ impl PlayerState {
                 {
                     let add = (self.menu_place(target).cap(&source) - dst.count).min(remaining);
                     if add > 0 {
-                        self.menu_set(target, Some(source.with_count(dst.count + add)));
+                        let total = source.with_count(dst.count + add);
+                        self.menu_set_silently(target, Some(total));
                         remaining -= add;
                         moved = true;
                     }
@@ -613,8 +652,11 @@ impl PlayerState {
             }
         }
         if moved {
-            let rest = (remaining > 0).then(|| source.with_count(remaining));
-            self.menu_set(src, rest);
+            if remaining > 0 {
+                self.menu_set_silently(src, Some(source.with_count(remaining)));
+            } else {
+                self.menu_set(src, None);
+            }
         }
         moved
     }
@@ -623,7 +665,7 @@ impl PlayerState {
         if !((0..=8).contains(&button) || button == 40) {
             return;
         }
-        if !self.menu_has(slot) {
+        if !self.menu_has(slot) || self.is_result(slot) {
             return;
         }
         let source = button as usize;
@@ -682,17 +724,13 @@ impl PlayerState {
         if self.menu.cursor.is_some() {
             return;
         }
-        if !self.menu_has(slot) {
+        if !self.menu_has(slot) || self.is_result(slot) {
             return;
         }
         if let Some(cell) = self.menu_get(slot) {
-            if button == 0 {
-                dropped.push(cell.with_count(1));
-                self.menu_set(slot, Some(cell.with_count(cell.count - 1)));
-            } else {
-                dropped.push(cell);
-                self.menu_set(slot, None);
-            }
+            let thrown = if button == 0 { 1 } else { cell.count };
+            dropped.push(cell.with_count(thrown));
+            self.menu_take(slot, &cell, thrown);
         }
     }
 
@@ -801,7 +839,7 @@ impl PlayerState {
                 if count >= max {
                     break;
                 }
-                if self.menu_place(k) == Place::Result {
+                if self.is_result(k) {
                     continue;
                 }
                 let Some(cell) = self.menu_get(k) else {
@@ -818,7 +856,7 @@ impl PlayerState {
                     continue;
                 }
                 count += prise;
-                self.menu_set(k, Some(cell.with_count(cell.count - prise)));
+                self.menu_take(k, &cell, prise);
             }
         }
         self.menu.cursor = Some(cursor.with_count(count));
@@ -867,7 +905,7 @@ mod tests {
     }
 
     fn set_window(player: &mut PlayerState, slot: i16, value: Option<ItemSlot>) {
-        player.window_set(slot, value);
+        player.set_window_slot(slot, stack_of(value));
     }
 
     #[test]
