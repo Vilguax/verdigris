@@ -10,6 +10,7 @@ use super::{
 };
 use crate::assault::Assault;
 use crate::player::{CROUCHING_HEIGHT, HALF_WIDTH, STANDING_HEIGHT};
+use crate::smash::Wave;
 use crate::vitals::DamageSource;
 
 const FIRST_PIECE: i8 = 2;
@@ -18,6 +19,7 @@ const FIRST_PIECE: i8 = 2;
 pub(crate) struct Target {
     pub(crate) uuid: u128,
     pub(crate) feet: [f64; 3],
+    pub(crate) on_ground: bool,
     height: f64,
     game_mode: i32,
 }
@@ -32,6 +34,7 @@ impl Target {
         Target {
             uuid,
             feet: [slot.x, slot.y, slot.z],
+            on_ground: slot.on_ground,
             height,
             game_mode: slot.game_mode,
         }
@@ -80,6 +83,12 @@ impl PlayerRegistry {
             .filter(|(_, slot)| slot.ready)
             .map(|(&uuid, slot)| Target::of(uuid, slot))
             .collect()
+    }
+
+    pub(crate) fn shove(&self, uuid: u128, wave: Wave) {
+        if let Some(sender) = self.sender_of(uuid) {
+            let _ = sender.send(Outbound::Control(ControlMsg::Shove(wave)));
+        }
     }
 
     pub(crate) fn assault(

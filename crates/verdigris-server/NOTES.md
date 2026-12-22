@@ -876,6 +876,13 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - Une hache pose 100 ticks de recharge (`Cooldowns`, par type d'objet) : le groupe du composant
   `use_cooldown` n'est pas lu.
 
+### Masse (`smash.rs`)
+
+- Un coup de masse après plus de 1,5 bloc de chute remet la chute de l'attaquant à zéro, le relance à
+  peine vers le haut et pousse les vivants à moins de 3,5 blocs de la cible (`ControlMsg::Shove`).
+  Chaque voisin calcule sa poussée depuis sa propre position et sa résistance au recul.
+- Écart : Bourrasque n'a aucun effet.
+
 ## Vie, faim et dégâts
 
 - `vitals.rs` est le modèle pur (aucune entrée-sortie) : jauges, filtre et recharge

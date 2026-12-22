@@ -65,6 +65,7 @@ mod registry;
 mod respawn;
 mod server_config;
 mod simulation;
+mod smash;
 mod storage;
 mod strike;
 mod surroundings;
@@ -2536,6 +2537,9 @@ async fn apply_outbound(
             amount,
             assault: Some(assault),
         }) => survival::withstand(stream, framing, session, &source, amount, &assault).await,
+        Outbound::Control(ControlMsg::Shove(wave)) => {
+            melee::shoved(stream, framing, session, wave).await
+        }
         Outbound::Control(ControlMsg::Outcome { ticket, verdict }) => {
             melee::settle(stream, framing, session, ticket, verdict).await
         }

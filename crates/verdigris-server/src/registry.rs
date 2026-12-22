@@ -26,6 +26,7 @@ use crate::orb_entity::ExperienceOrbs;
 use crate::orb_physics::Magnet;
 use crate::player::{EYE_HEIGHT, SNEAKING_EYE_HEIGHT};
 use crate::playerdata::PlayerStore;
+use crate::smash::Wave;
 use crate::time::move_to_marker;
 use crate::vitals::{DamageSource, MAX_AIR, MAX_HEALTH};
 use crate::weather::Weather;
@@ -91,6 +92,7 @@ pub enum ControlMsg {
         amount: f32,
         assault: Option<Arc<Assault>>,
     },
+    Shove(Wave),
     Outcome {
         ticket: u64,
         verdict: Verdict,

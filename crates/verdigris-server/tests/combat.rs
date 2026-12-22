@@ -967,3 +967,49 @@ async fn bouclier_casse_en_bloquant() {
     assert_eq!(lowest(&hurt), None, "aucun dégât");
     assert_eq!(using(&hurt, bob), Some(2));
 }
+
+#[tokio::test]
+async fn masse_en_chute_et_son_onde() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("mace", 0, &[]), &iron_suit()).await;
+    let (alice, carol) = (ring.alice.entity_id, ring.carol.entity_id);
+    ring.carol.move_to([1.5, FLOOR, 3.0]).await;
+    let [x, _, z] = SPAWN;
+    ring.alice.step([x, FLOOR + 3.0, z], false).await;
+    ring.alice.step([x, FLOOR + 1.0, z], false).await;
+    ring.settle().await;
+    let [own, hurt, thrown] = ring.strike().await;
+    let expected = [
+        "coup recu",
+        "son entity.player.hurt",
+        "son entity.player.attack.crit",
+        "animation 1",
+        "son item.mace.smash_ground",
+        "particules 14",
+    ];
+    assert_eq!(blows(&own), expected);
+    let amount = (6.0 + 2.0 * 4.0) * 1.5;
+    let share = (15.0f32 - amount / 2.0) / 25.0;
+    assert_eq!(lowest(&hurt), Some(20.0 - amount * (1.0 - share)));
+    let rebound = quantize_velocity([0.0, 0.01f32 as f64, 0.0]);
+    assert_eq!(motions(&own, alice)[0], rebound);
+    let mut dust = 2013i32.to_be_bytes().to_vec();
+    let packed = (3i64 << 12) | (-61i64 & 0xFFF);
+    dust.extend(packed.to_be_bytes());
+    dust.extend(750i32.to_be_bytes());
+    dust.push(0);
+    for frames in [&own, &hurt, &thrown] {
+        let events = of(frames, fight::LEVEL_EVENT);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].body, dust);
+    }
+    let lift = 0.7f32 as f64;
+    let wave = quantize_velocity([2.5 * lift, lift - 0.0784000015258789, 0.0]);
+    assert_eq!(motions(&thrown, carol)[0], wave);
+    assert!(!is_struck(&thrown, carol), "l'onde ne blesse pas");
+    assert_eq!(of(&own, cb::CONTAINER_SET_SLOT).len(), 1, "masse usée");
+
+    ring.alice.move_to(SPAWN).await;
+    let own = ring.alice.calm().await;
+    assert_eq!(lowest(&own), None, "la chute repart de zéro");
+}

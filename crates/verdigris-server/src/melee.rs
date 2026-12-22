@@ -5,27 +5,32 @@ use tracing::debug;
 
 use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::combat::{
-    ANIMATE_CRITICAL, ANIMATE_MAGIC_CRITICAL, PARTICLE_DAMAGE_INDICATOR, PARTICLE_SWEEP_ATTACK,
-    ParticleBurst, animate_payload, level_particles_payload, packet_ids::clientbound as ids,
+    ANIMATE_CRITICAL, ANIMATE_MAGIC_CRITICAL, LEVEL_EVENT_SMASH, PARTICLE_DAMAGE_INDICATOR,
+    PARTICLE_SWEEP_ATTACK, ParticleBurst, animate_payload, level_event_payload,
+    level_particles_payload, packet_ids::clientbound as ids,
 };
 use verdigris_protocol::combat_tables::{CombatTraits, WornSlot, combat_traits, is_sword};
 use verdigris_protocol::survival::{entity_event_payload, packet_ids};
-use verdigris_protocol::{Component, GameMode, PLAYER_ENTITY_TYPE, item_id_of_name};
+use verdigris_protocol::{
+    Component, GameMode, PLAYER_ENTITY_TYPE, item_id_of_name, set_entity_motion_payload,
+};
 
 use crate::assault::{Assault, Manner, Reply, Verdict};
 use crate::attributes::Attribute;
+use crate::death::block_of;
 use crate::dice::Luck;
 use crate::enchants::Enchants;
 use crate::knockback::{cosine, sine};
 use crate::player::{ItemSlot, PlayerState, index_to_menu_slot};
 use crate::registry::Target;
+use crate::smash::{self, REBOUND, Wave};
 use crate::strike::{Attack, Stroke, charge};
 use crate::surroundings;
 use crate::survival::{self, Noise, play_sound_to_all, rules, send, send_and_show};
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::{Attacker, DamageSource, Immersion};
 use crate::wear::{Worn, wear};
-use crate::{Framing, Session, frame_arc, kick, on_ground_flag, push_frame};
+use crate::{Framing, Session, frame_arc, kick, on_ground_flag, play_cb, push_frame};
 
 const INVALID_TARGET: &str = "multiplayer.disconnect.invalid_entity_attacked";
 const REFUSED: &str = "minecraft:entity.player.attack.nodamage";
@@ -38,6 +43,9 @@ const PATIENCE: i32 = 5;
 const PARTICLE_RANGE: f64 = 32.0;
 const SWEEP_AREA: [f64; 3] = [1.0, 0.25, 1.0];
 const SWEEP_RANGE: f64 = 9.0;
+const EVENT_RANGE: f64 = 64.0;
+const SMASH_DUST: i32 = 750;
+const UNDERFOOT: f64 = 1.0e-5;
 const FELT_DAMAGE: f32 = 2.0;
 const ATTACK_COST: f32 = 0.1;
 
@@ -375,6 +383,7 @@ async fn finish(
     }
     if stroke.critical && animate(stream, framing, session, ANIMATE_CRITICAL).await
         || stroke.bonus > 0.0 && animate(stream, framing, session, ANIMATE_MAGIC_CRITICAL).await
+        || smash(stream, framing, session, &engagement).await
         || wear_weapon(stream, framing, session, engagement.weapon.as_ref()).await
     {
         return true;
@@ -393,6 +402,78 @@ async fn finish(
         count,
     };
     burst(stream, framing, session, &hearts).await
+}
+
+async fn smash(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    engagement: &Engagement,
+) -> bool {
+    let Some(fall) = engagement.stroke.smash else {
+        return false;
+    };
+    let target = &engagement.target;
+    let motion = &mut session.player.fighter.motion;
+    motion.velocity[1] = REBOUND;
+    let rebound = set_entity_motion_payload(session.entity_id, motion.velocity);
+    let boom = Noise::of_player(smash::sound(target.on_ground, fall));
+    if send(stream, framing, play_cb::SET_ENTITY_MOTION, &rebound).await
+        || play_sound_to_all(stream, framing, session, boom).await
+    {
+        return true;
+    }
+    session.player.survival.fall.stop();
+    let [x, y, z] = target.feet;
+    let struck = block_of((x, y - UNDERFOOT, z));
+    let dust = level_event_payload(LEVEL_EVENT_SMASH, struck, SMASH_DUST, false);
+    let watchers = session
+        .registry
+        .players_within((x, y, z), EVENT_RANGE, session.uuid);
+    if !watchers.is_empty()
+        && let Some(frame) = frame_arc(ids::LEVEL_EVENT, &dust)
+    {
+        push_frame(&watchers, &frame);
+    }
+    if send(stream, framing, ids::LEVEL_EVENT, &dust).await {
+        return true;
+    }
+    let wave = Wave::of(target.feet, fall);
+    for other in session.registry.targets() {
+        let spared = other.uuid == session.uuid || other.uuid == target.uuid;
+        if !spared && wave.push(other.feet, 0.0).is_some() {
+            session.registry.shove(other.uuid, wave);
+        }
+    }
+    false
+}
+
+pub(crate) async fn shoved(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    wave: Wave,
+) -> bool {
+    let player = &mut session.player;
+    let hovers = player.mode == GameMode::Creative && player.flying;
+    if hovers || player.mode == GameMode::Spectator || player.survival.vitals.is_dead() {
+        return false;
+    }
+    let (x, y, z) = player.pos;
+    let resistance = player
+        .fighter
+        .attributes
+        .value(Attribute::KnockbackResistance);
+    let Some(push) = wave.push([x, y, z], resistance) else {
+        return false;
+    };
+    let motion = &mut player.fighter.motion;
+    for (speed, extra) in motion.velocity.iter_mut().zip(push) {
+        *speed += extra;
+    }
+    motion.pushed = true;
+    let payload = set_entity_motion_payload(session.entity_id, motion.velocity);
+    send(stream, framing, play_cb::SET_ENTITY_MOTION, &payload).await
 }
 
 fn sweep_arc(player: &PlayerState) -> ParticleBurst {

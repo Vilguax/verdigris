@@ -15,6 +15,7 @@ use crate::enchants::tests::enchanted;
 use crate::guard::{Effects, Gear, Report, Shield};
 use crate::motion::Motion;
 use crate::player::ItemSlot;
+use crate::smash::{REBOUND, Wave};
 use crate::strike::{Attack, Stroke, charge, delay};
 use crate::vitals::tests::{primed, readings};
 use crate::vitals::{Attacker, DamageSource, Rules, Vitals};
@@ -283,6 +284,7 @@ fn play(case: &Value) {
     motion.velocity = vector(&case["vitesse_a"]);
     let mut sprinting = flag(&case["sprint"]);
     let mut tired = 0.0;
+    let mut fall = number(&case["chute"]);
     let mut animals: Vec<Victim> = case["temoins0"]
         .as_array()
         .unwrap()
@@ -345,6 +347,16 @@ fn play(case: &Value) {
                     &mut animals,
                 );
             }
+            if let Some(height) = stroke.smash {
+                motion.velocity[1] = REBOUND;
+                fall = 0.0;
+                let wave = Wave::of(vector(&case["pos_v"]), height);
+                for (animal, shown) in animals.iter_mut().zip(case["temoins0"].as_array().unwrap())
+                {
+                    let push = wave.push(vector(&shown["pos"]), 0.0).unwrap_or_default();
+                    animal.velocity = [0, 1, 2].map(|axis| animal.velocity[axis] + push[axis]);
+                }
+            }
             if let Some(used) = used {
                 wear(&mut weapon, used.wear, &mut level);
             }
@@ -360,6 +372,7 @@ fn play(case: &Value) {
     assert_eq!(cooldown, whole(&result["invul"]), "{label} invul");
     assert_eq!(sprinting, flag(&result["sprint"]), "{label} sprint");
     assert_eq!(motion.velocity, vector(&result["vitesse_a"]), "{label}");
+    assert_eq!(fall, number(&result["chute"]), "{label} chute");
     assert_eq!(tired, wanted("epuisement"), "{label} epuisement");
     if died {
         return;
@@ -436,16 +449,9 @@ fn coups_du_serveur_officiel() {
     let data: Value = serde_json::from_str(CASES).unwrap();
     let cases = data["coups"].as_array().unwrap();
     assert_eq!(cases.len(), 125);
-    let mut played = 0;
     for case in cases {
-        let smashing = case["arme"] == "mace" && number(&case["chute"]) > 1.5;
-        if smashing {
-            continue;
-        }
         play(case);
-        played += 1;
     }
-    assert_eq!(played, 121);
 }
 
 #[test]
