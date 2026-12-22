@@ -14,6 +14,7 @@ use crate::play::{
     packet_ids as play_ids,
 };
 use crate::primitives::{read_i64, read_string, read_u16};
+use crate::survival;
 use crate::varint::read_var_int;
 use crate::{MAX_ADDRESS_LEN, MAX_STRING_LEN, State};
 
@@ -78,6 +79,7 @@ pub enum Serverbound {
     PlayCommandSuggestion { id: i32, text: String },
     ContainerClick(container::ContainerClick),
     ContainerClose(i32),
+    PlayClientCommand(i32),
     PlayIgnored { id: i32 },
 }
 
@@ -255,6 +257,10 @@ fn decode_play(id: i32, body: &[u8]) -> Result<Serverbound, ProtocolError> {
         Ok(Serverbound::ContainerClick(decode_container_click(body)?))
     } else if id == play_ids::serverbound::CONTAINER_CLOSE {
         Ok(Serverbound::ContainerClose(decode_container_close(body)?))
+    } else if id == survival::packet_ids::serverbound::CLIENT_COMMAND {
+        Ok(Serverbound::PlayClientCommand(
+            survival::decode_client_command(body)?,
+        ))
     } else {
         Ok(Serverbound::PlayIgnored { id })
     }
@@ -274,6 +280,18 @@ mod tests {
         write_u16(port, &mut body);
         write_var_int(next_state, &mut body);
         body
+    }
+
+    #[test]
+    fn demande_de_reapparition_reconnue() {
+        let mut body = Vec::new();
+        write_var_int(survival::packet_ids::serverbound::CLIENT_COMMAND, &mut body);
+        assert!(decode_serverbound(State::Play, &body).is_err());
+        write_var_int(survival::CLIENT_COMMAND_PERFORM_RESPAWN, &mut body);
+        assert_eq!(
+            decode_serverbound(State::Play, &body),
+            Ok(Serverbound::PlayClientCommand(0))
+        );
     }
 
     #[test]

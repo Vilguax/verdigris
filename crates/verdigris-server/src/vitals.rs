@@ -160,13 +160,17 @@ impl Vitals {
         self.health <= 0.0
     }
 
+    pub fn is_loading(&self) -> bool {
+        self.loading > 0
+    }
+
     pub fn finish_loading(&mut self) {
         self.loading = 0;
     }
 
     pub fn hurt(&mut self, source: &DamageSource, amount: f32, rules: Rules) -> Option<Blow> {
         let kind = damage_type(source.kind)?;
-        if self.loading > 0 || self.is_dead() {
+        if self.is_loading() || self.is_dead() {
             return None;
         }
         if rules.invulnerable() && !has_damage_tag(kind.id, TAG_BYPASSES_INVULNERABILITY) {

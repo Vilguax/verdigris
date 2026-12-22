@@ -1,13 +1,13 @@
 use tokio::net::TcpStream;
-use tracing::info;
+use tracing::{debug, info};
 
 use verdigris_protocol::damage::{GENERIC_KILL, damage_type};
 use verdigris_protocol::survival::{
-    ENTITY_EVENT_DEATH, ENTITY_EVENT_POOF, entity_event_payload, packet_ids,
-    player_combat_kill_payload,
+    DeathLocation, ENTITY_EVENT_DEATH, ENTITY_EVENT_POOF, OVERWORLD, entity_event_payload,
+    packet_ids, player_combat_kill_payload,
 };
 use verdigris_protocol::{
-    Arg, Component, GameMode, ItemStack, container_set_slot_payload, player_display_name,
+    Arg, BlockPos, Component, GameMode, ItemStack, container_set_slot_payload, player_display_name,
     remove_entities_payload, set_cursor_item_payload, system_chat_payload,
 };
 
@@ -70,6 +70,20 @@ fn spill(session: &Session<'_>, loot: Loot) {
     session.registry.items.burst(loot.eye, loot.stacks);
 }
 
+pub(crate) fn discard_inventory(player: &mut PlayerState) {
+    for stack in collect_loot(player).stacks {
+        debug!(player = %player.name, ?stack, "pile effacée à la réapparition");
+    }
+}
+
+pub(crate) fn block_of((x, y, z): (f64, f64, f64)) -> BlockPos {
+    BlockPos {
+        x: x.floor() as i32,
+        y: y.floor() as i32,
+        z: z.floor() as i32,
+    }
+}
+
 fn death_message(source: &DamageSource, name: &str, uuid: u128) -> Component {
     let key = damage_type(source.kind).map_or_else(
         || "death.attack.generic".to_owned(),
@@ -98,6 +112,10 @@ pub(crate) async fn die(
     {
         return true;
     }
+    session.survival.last_death = Some(DeathLocation {
+        dimension: OVERWORLD.to_owned(),
+        pos: block_of(session.player.pos),
+    });
     let collapse = entity_event_payload(entity_id, ENTITY_EVENT_DEATH);
     let id = packet_ids::clientbound::ENTITY_EVENT;
     send_and_show(stream, framing, session, id, &collapse).await
@@ -160,9 +178,16 @@ pub(crate) async fn vanish(
     let entity_id = session.entity_id;
     let smoke = entity_event_payload(entity_id, ENTITY_EVENT_POOF);
     let id = packet_ids::clientbound::ENTITY_EVENT;
-    if send_and_show(stream, framing, session, id, &smoke).await {
-        return true;
-    }
+    send_and_show(stream, framing, session, id, &smoke).await
+        || withdraw(stream, framing, session).await
+}
+
+pub(crate) async fn withdraw(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+) -> bool {
+    let entity_id = session.entity_id;
     let withdrawal = session.registry.withdraw(session.uuid);
     let removal = remove_entities_payload(&[entity_id]);
     if let Some(frame) = frame_arc(play_cb::REMOVE_ENTITIES, &removal) {

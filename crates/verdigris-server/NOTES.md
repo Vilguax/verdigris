@@ -676,3 +676,8 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   le chat et les commandes passent. `/kill` ne compte pas les cibles déjà mortes.
 - Blesser un autre joueur : `PlayerRegistry::hurt(uuid, source, montant)` dépose le
   coup dans sa session, qui seule modifie ses jauges.
+- Réapparition (`respawn.rs`) : point d'apparition exact, jauges neuves, position de
+  mort rappelée au client, paquets dans l'ordre capté sur le serveur officiel. Les
+  observateurs reçoivent un nouvel `add_entity` par `PlayerRegistry::reenter`.
+- Après une réapparition, mouvements et actions sont ignorés jusqu'à `player_loaded`
+  (60 ticks au plus) ; seul le changement de case de la barre passe.

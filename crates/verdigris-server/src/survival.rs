@@ -3,8 +3,8 @@ use tokio::time::{Duration, Instant};
 
 use verdigris_protocol::damage::{DamageEffects, damage_type};
 use verdigris_protocol::survival::{
-    DATA_INDEX_HEALTH, SOUND_SOURCE_PLAYERS, SoundAt, damage_event_payload, packet_ids,
-    set_experience_payload, set_health_payload, sound_payload,
+    DATA_INDEX_HEALTH, DeathLocation, SOUND_SOURCE_PLAYERS, SoundAt, damage_event_payload,
+    packet_ids, set_experience_payload, set_health_payload, sound_payload,
 };
 use verdigris_protocol::{
     EntityDataValue, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload, static_registry_id,
@@ -27,6 +27,8 @@ const DEATH_SOUND: &str = "minecraft:entity.player.death";
 pub(crate) struct Survival {
     pub(crate) vitals: Vitals,
     pub(crate) sprinting: bool,
+    pub(crate) last_death: Option<DeathLocation>,
+    respawned: bool,
     next_tick: Instant,
     announced: bool,
     public: PublicVitals,
@@ -37,10 +39,24 @@ impl Survival {
         Survival {
             vitals: Vitals::new(),
             sprinting: false,
+            last_death: None,
+            respawned: false,
             next_tick: Instant::now() + TICK,
             announced: false,
             public: PublicVitals::healthy(),
         }
+    }
+
+    pub(crate) fn renew(&mut self) {
+        self.vitals = Vitals::new();
+        self.sprinting = false;
+        self.respawned = true;
+        self.announced = true;
+        self.public = PublicVitals::healthy();
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.vitals.is_dead() || (self.respawned && self.vitals.is_loading())
     }
 
     fn due_ticks(&mut self, now: Instant) -> u32 {
@@ -58,7 +74,7 @@ impl Survival {
 }
 
 pub(crate) fn ignores(session: &Session<'_>, packet: &Serverbound) -> bool {
-    session.survival.vitals.is_dead()
+    session.survival.is_waiting()
         && matches!(
             packet,
             Serverbound::PlayMovePlayerPos(_)
@@ -71,7 +87,6 @@ pub(crate) fn ignores(session: &Session<'_>, packet: &Serverbound) -> bool {
                 | Serverbound::PlayPlayerInput(_)
                 | Serverbound::PlayUseItemOn(_)
                 | Serverbound::PlayUseItem(_)
-                | Serverbound::PlaySetCarriedItem(_)
                 | Serverbound::PlaySetCreativeModeSlot(_)
                 | Serverbound::PlayPickItemFromBlock(_)
                 | Serverbound::PlayPunch
@@ -383,6 +398,16 @@ mod tests {
         assert_eq!(survival.due_ticks(late), MAX_CATCH_UP_TICKS);
         assert_eq!(survival.due_ticks(late), 0);
         assert_eq!(survival.due_ticks(late + TICK), 1);
+    }
+
+    #[test]
+    fn attente_seulement_apres_la_mort_ou_la_reapparition() {
+        let mut survival = Survival::new();
+        assert!(survival.vitals.is_loading() && !survival.is_waiting());
+        survival.renew();
+        assert!(survival.is_waiting());
+        survival.vitals.finish_loading();
+        assert!(!survival.is_waiting());
     }
 
     #[test]

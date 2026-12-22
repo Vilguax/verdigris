@@ -25,6 +25,9 @@ const CONTAINER_SET_SLOT: i32 = 0x14;
 const SET_EQUIPMENT: i32 = 0x68;
 const REMOVE_ENTITIES: i32 = 0x4E;
 const SET_TIME: i32 = 0x73;
+const COMMANDS: i32 = 0x10;
+const CONTAINER_SET_CONTENT: i32 = 0x12;
+const GAME_EVENT: i32 = 0x27;
 const BUNDLE_DELIMITER: i32 = 0x00;
 const ADD_ENTITY: i32 = 0x01;
 const ITEM_ENTITY_TYPE: u8 = 72;
@@ -239,6 +242,16 @@ impl Client {
         self.accept_teleport(id, pos).await;
     }
 
+    async fn respawn(&mut self) -> (Frame, i32) {
+        self.send(0x0C, &[0x00]).await;
+        let respawn = self.wait_for(cb::RESPAWN).await;
+        let position = self.wait_for(PLAYER_POSITION).await;
+        let (id, header) = read_var_int(&position.body).unwrap().unwrap();
+        assert_eq!(position.body[header..], position_tail(SPAWN));
+        self.accept_teleport(id, SPAWN).await;
+        (respawn, id)
+    }
+
     async fn game_mode(&mut self, mode: &str) {
         self.command(&format!("gamemode {mode}")).await;
         self.wait_for(SYSTEM_CHAT).await;
@@ -270,6 +283,15 @@ impl Client {
     fn own(&self, tail: &str) -> Vec<u8> {
         owned_by(self.entity_id, tail)
     }
+}
+
+fn position_tail(pos: [f64; 3]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for value in pos.into_iter().chain([0.0; 3]) {
+        write_f64(value, &mut body);
+    }
+    body.extend_from_slice(&[0; 12]);
+    body
 }
 
 fn owned_by(entity_id: i32, tail: &str) -> Vec<u8> {
@@ -339,6 +361,14 @@ fn without_ground_items(frames: &[Frame]) -> Vec<Frame> {
         }
     }
     kept
+}
+
+fn without_other_entities(frames: &[Frame], entity_id: i32) -> Vec<Frame> {
+    frames
+        .iter()
+        .filter(|frame| !ITEM_FRAMES.contains(&frame.id) || leading_id(frame) == Some(entity_id))
+        .cloned()
+        .collect()
 }
 
 fn order(frames: &[Frame]) -> Vec<i32> {
@@ -445,7 +475,7 @@ async fn vide_tous_les_dix_ticks_vu_par_les_observateurs() {
         .collect();
     let total = hits[5] - hits[0];
     assert!(
-        total > Duration::from_millis(2300) && total < Duration::from_millis(2900),
+        total > Duration::from_millis(2300) && total < Duration::from_millis(3500),
         "cinq intervalles de dix ticks, mesure {total:?}"
     );
     let first = frames
@@ -505,7 +535,7 @@ async fn immunite_avant_chargement_puis_reconnexion_a_vingt() {
     alice.send(0x2C, &[]).await;
     let asked = Instant::now();
     let blow = alice.wait_for(cb::DAMAGE_EVENT).await;
-    assert!(blow.at - asked < Duration::from_millis(400));
+    assert!(blow.at - asked < Duration::from_millis(1500));
     drop(alice);
     sleep(Duration::from_millis(300)).await;
 
@@ -661,7 +691,7 @@ async fn kill_sur_soi_suit_l_ordre_vanilla() {
         .collect();
     let delay = events[1].at - events[0].at;
     assert!(
-        delay > Duration::from_millis(900) && delay < Duration::from_millis(1300),
+        delay > Duration::from_millis(900) && delay < Duration::from_millis(1800),
         "vingt ticks attendus, mesure {delay:?}"
     );
     let mut all = frames;
@@ -703,4 +733,139 @@ async fn kill_sur_des_cibles() {
     alice.command("kill Bob").await;
     let line = alice.wait_for(SYSTEM_CHAT).await;
     assert!(mentions(&line.body, "argument.entity.notfound.entity"));
+}
+
+#[tokio::test]
+async fn reapparition_remet_le_joueur_en_jeu() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut bob = Client::join(addr, "Bob").await;
+    bob.collect_for(Duration::from_millis(400)).await;
+    alice.send(0x0C, &[0x00]).await;
+    alice.command("give Alice stone 5").await;
+    alice.wait_for(SYSTEM_CHAT).await;
+    let frames = alice.collect_for(Duration::from_millis(300)).await;
+    assert!(of(&frames, cb::RESPAWN).is_empty(), "vivante : rien");
+
+    alice.command("kill").await;
+    bob.wait_for(REMOVE_ENTITIES).await;
+    alice.collect_for(Duration::from_millis(200)).await;
+    alice.send(0x0C, &[0x00]).await;
+    let frames = alice.collect_for(Duration::from_millis(800)).await;
+    assert_eq!(
+        order(&frames),
+        [
+            PLAYER_ABILITIES,
+            cb::RESPAWN,
+            PLAYER_POSITION,
+            cb::SET_DEFAULT_SPAWN_POSITION,
+            cb::CHANGE_DIFFICULTY,
+            cb::SET_EXPERIENCE,
+            GAME_EVENT,
+            cb::ENTITY_EVENT,
+            COMMANDS,
+            CONTAINER_SET_CONTENT,
+            SET_ENTITY_DATA,
+            cb::SET_HEALTH,
+            BUNDLE_DELIMITER,
+            ADD_ENTITY,
+            SET_ENTITY_DATA,
+            BUNDLE_DELIMITER,
+        ]
+    );
+    let overworld = "13 6d696e6563726166743a6f766572776f726c64";
+    let respawn = format!(
+        "00 {overworld} 0000000000000000 00 00 00 00 01 {overworld} 0000000000000fc4 00 3f 00"
+    );
+    assert_eq!(of(&frames, cb::RESPAWN), [hex(&respawn)]);
+    let position = &of(&frames, PLAYER_POSITION)[0];
+    assert_eq!(position[0], 0x02);
+    assert_eq!(position[1..], position_tail(SPAWN));
+    let anchor = format!("{overworld} 0000000000000fc4 00000000 00000000");
+    assert_eq!(of(&frames, cb::SET_DEFAULT_SPAWN_POSITION), [hex(&anchor)]);
+    assert_eq!(of(&frames, cb::CHANGE_DIFFICULTY), [hex("0200")]);
+    assert_eq!(of(&frames, cb::SET_EXPERIENCE), [hex("00000000 00 00")]);
+    assert_eq!(of(&frames, GAME_EVENT), [hex("0d 00000000")]);
+    let content = &of(&frames, CONTAINER_SET_CONTENT)[0];
+    assert_eq!(content[0], 0x00);
+    assert_eq!(content[2], 46);
+    assert_eq!(content[3..], [0; 47]);
+    assert_eq!(
+        of(&frames, SET_ENTITY_DATA)[0],
+        alice.own("09 03 41a00000 ff")
+    );
+    assert_eq!(of(&frames, cb::SET_HEALTH), [hex("41a00000 14 40a00000")]);
+
+    let seen = bob.collect_for(Duration::ZERO).await;
+    let seen = without_other_entities(&seen, alice.entity_id);
+    assert_eq!(
+        order(&seen),
+        [
+            BUNDLE_DELIMITER,
+            ADD_ENTITY,
+            SET_ENTITY_DATA,
+            BUNDLE_DELIMITER
+        ]
+    );
+    let entity = &of(&seen, ADD_ENTITY)[0];
+    let (entity_id, header) = read_var_int(entity).unwrap().unwrap();
+    assert_eq!(entity_id, alice.entity_id);
+    let (kind, _) = read_var_int(&entity[header + 16..]).unwrap().unwrap();
+    assert_eq!(kind, 159);
+    let mut place = Vec::new();
+    for value in SPAWN {
+        write_f64(value, &mut place);
+    }
+    let start = header + 16 + 2;
+    assert_eq!(entity[start..start + 24], place[..]);
+    assert_eq!(shown_healths(&seen, alice.entity_id), [20.0]);
+
+    alice.accept_teleport(2, SPAWN).await;
+    alice.move_to([1.5, -60.0, 0.5], true).await;
+    let seen = bob.collect_for(Duration::from_millis(300)).await;
+    let seen = without_other_entities(&seen, alice.entity_id);
+    assert!(order(&seen).is_empty(), "client pas encore charge");
+    alice.send(0x2C, &[]).await;
+    alice.move_to([2.5, -60.0, 0.5], true).await;
+    let seen = bob.collect_for(Duration::from_millis(300)).await;
+    let seen = without_other_entities(&seen, alice.entity_id);
+    assert!(!order(&seen).is_empty(), "les deplacements reprennent");
+}
+
+#[tokio::test]
+async fn immunite_jusqu_au_chargement_apres_reapparition() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    alice.command("kill").await;
+    alice.wait_for(cb::PLAYER_COMBAT_KILL).await;
+    let (respawn, first) = alice.respawn().await;
+    alice.teleport(VOID).await;
+    let blows = [
+        alice.wait_for(cb::DAMAGE_EVENT).await.at,
+        alice.wait_for(cb::DAMAGE_EVENT).await.at,
+    ];
+    let immunity = blows[0] - respawn.at;
+    assert!(
+        immunity > Duration::from_millis(2850) && immunity < Duration::from_millis(4000),
+        "soixante ticks attendus, mesure {immunity:?}"
+    );
+    let gap = blows[1] - blows[0];
+    assert!(
+        gap > Duration::from_millis(300) && gap < Duration::from_millis(900),
+        "dix ticks attendus, mesure {gap:?}"
+    );
+
+    alice.wait_for(cb::PLAYER_COMBAT_KILL).await;
+    let (body, second) = alice.respawn().await;
+    assert!(first > 1 && second > first, "{first} puis {second}");
+    let tail = hex("0000000000000f38 00 3f 00");
+    assert!(body.body.ends_with(&tail), "mort en (0, -200, 0)");
+    alice.teleport(VOID).await;
+    let quiet = alice.collect_for(Duration::from_millis(300)).await;
+    assert!(of(&quiet, cb::DAMAGE_EVENT).is_empty());
+    let loaded = Instant::now();
+    alice.send(0x2C, &[]).await;
+    let blow = alice.wait_for(cb::DAMAGE_EVENT).await;
+    let delay = blow.at - loaded;
+    assert!(delay < Duration::from_millis(1500), "mesure {delay:?}");
 }

@@ -32,6 +32,7 @@ mod properties;
 mod raycast;
 mod rcon;
 mod registry;
+mod respawn;
 mod server_config;
 mod storage;
 mod survival;
@@ -1109,6 +1110,7 @@ async fn dispatch(
         | Serverbound::PlayCommandSuggestion { .. }
         | Serverbound::ContainerClick(_)
         | Serverbound::ContainerClose(_)
+        | Serverbound::PlayClientCommand(_)
         | Serverbound::PlayIgnored { .. } => {
             Next::Terminate(REASON_LOGIN_UNEXPECTED_PACKET.to_owned())
         }
@@ -4103,6 +4105,9 @@ async fn handle_play_packet(
             emit_click_frames(stream, framing, state, &response.frames).await
         }
         Serverbound::ContainerClose(_) => close_menu(stream, framing, state, session).await,
+        Serverbound::PlayClientCommand(action) => {
+            respawn::handle_client_command(stream, framing, session, action).await
+        }
         Serverbound::PlayIgnored { id } => {
             trace_packet("paquet play ignoré", State::Play, id, 0);
             false

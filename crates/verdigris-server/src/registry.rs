@@ -815,6 +815,24 @@ impl PlayerRegistry {
         }
     }
 
+    pub fn reenter(&self, uuid: u128, pos: (f64, f64, f64)) {
+        let mut slots = self.slots.lock().unwrap();
+        let Some(slot) = slots.get_mut(&uuid) else {
+            return;
+        };
+        (slot.x, slot.y, slot.z) = pos;
+        slot.yaw = 0.0;
+        slot.pitch = 0.0;
+        slot.on_ground = false;
+        slot.sneaking = false;
+        slot.meta.flags = 0;
+        slot.meta.pose = Pose::Standing;
+        slot.meta.vitals = PublicVitals::healthy();
+        slot.meta.dirty &= !(1 << META_FLAGS | 1 << META_POSE);
+        slot.tracked = TrackedState::new(slot.entity_id, &slot.snapshot());
+        slot.ready = true;
+    }
+
     pub fn is_alive(&self, uuid: u128) -> bool {
         let slots = self.slots.lock().unwrap();
         slots
@@ -1457,7 +1475,7 @@ mod tests {
     }
 
     #[test]
-    fn withdraw_breaks_sight_both_ways_until_activation() {
+    fn withdraw_breaks_sight_both_ways_until_reentry() {
         let reg = registry();
         let (tx_a, _rx_a) = unbounded_channel();
         let (tx_b, _rx_b) = unbounded_channel();
@@ -1474,10 +1492,19 @@ mod tests {
         assert!(reg.tick(256).actions.is_empty());
         assert!(reg.withdraw(1).observers.is_empty());
         assert!(reg.withdraw(99).seen.is_empty());
-        reg.activate(1);
-        let actions = reg.tick(256).actions;
-        assert_eq!(actions.len(), 2);
-        assert!(actions.iter().all(|action| action.entered.len() == 1));
+        reg.publish_vitals(1, PublicVitals { health: 0.0 });
+        reg.apply_sprint(1, true);
+        reg.reenter(1, (4.5, -60.0, 4.5));
+        assert!(reg.is_alive(1));
+        let output = reg.tick(256);
+        assert!(output.meta.is_empty());
+        assert_eq!(output.actions.len(), 2);
+        assert!(
+            output
+                .actions
+                .iter()
+                .all(|action| action.entered.len() == 1 && action.moved.is_empty())
+        );
     }
 
     #[test]
