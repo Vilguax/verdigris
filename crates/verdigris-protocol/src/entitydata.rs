@@ -1,3 +1,4 @@
+use crate::play::{ItemStack, write_item_stack_no_components};
 use crate::varint::write_var_int;
 
 pub const ENTITY_DATA_TERMINATOR: u8 = 0xFF;
@@ -5,6 +6,7 @@ pub const ENTITY_DATA_TERMINATOR: u8 = 0xFF;
 pub const SERIALIZER_BYTE: u8 = 0;
 pub const SERIALIZER_INT: u8 = 1;
 pub const SERIALIZER_FLOAT: u8 = 3;
+pub const SERIALIZER_ITEM_STACK: u8 = 7;
 pub const SERIALIZER_BOOLEAN: u8 = 8;
 pub const SERIALIZER_POSE: u8 = 20;
 pub const SERIALIZER_HUMANOID_ARM: u8 = 42;
@@ -74,6 +76,18 @@ pub fn write_set_entity_data(buf: &mut Vec<u8>, entity_id: i32, entries: &[(u8, 
 pub fn set_entity_data_payload(entity_id: i32, entries: &[(u8, EntityDataValue)]) -> Vec<u8> {
     let mut payload = Vec::new();
     write_set_entity_data(&mut payload, entity_id, entries);
+    payload
+}
+
+pub const ITEM_ENTITY_STACK_INDEX: u8 = 8;
+
+pub fn item_entity_data_payload(entity_id: i32, stack: &ItemStack) -> Vec<u8> {
+    let mut payload = Vec::new();
+    write_var_int(entity_id, &mut payload);
+    payload.push(ITEM_ENTITY_STACK_INDEX);
+    payload.push(SERIALIZER_ITEM_STACK);
+    write_item_stack_no_components(*stack, &mut payload);
+    payload.push(ENTITY_DATA_TERMINATOR);
     payload
 }
 
@@ -194,6 +208,14 @@ mod tests {
         assert_eq!(
             payload,
             vec![0x05, 0x09, 0x03, 0x41, 0xA0, 0x00, 0x00, 0xFF]
+        );
+    }
+
+    #[test]
+    fn item_entity_data_matches_capture() {
+        assert_eq!(
+            item_entity_data_payload(0x7D, &ItemStack::Item { count: 1, item: 1 }),
+            vec![0x7D, 0x08, 0x07, 0x01, 0x01, 0x00, 0x00, 0xFF]
         );
     }
 }

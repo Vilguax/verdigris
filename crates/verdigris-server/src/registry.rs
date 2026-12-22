@@ -8,6 +8,7 @@ use verdigris_protocol::{
     TrackedState, chunk_coord, frame_entity_pass, set_entity_data_payload,
 };
 
+use crate::item_entity::ItemEntities;
 use crate::time::move_to_marker;
 use crate::weather::Weather;
 
@@ -293,7 +294,16 @@ fn entity_spawn_of(
     }
 }
 
+pub struct Watcher<'a> {
+    pub entity_id: i32,
+    pub x: f64,
+    pub z: f64,
+    pub sent_chunks: &'a HashSet<(i32, i32)>,
+    pub sender: &'a OutboundSender,
+}
+
 pub struct PlayerRegistry {
+    pub(crate) items: ItemEntities,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -331,6 +341,7 @@ impl PlayerRegistry {
         default_permission: u8,
     ) -> Self {
         PlayerRegistry {
+            items: ItemEntities::new(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,
@@ -945,6 +956,22 @@ impl PlayerRegistry {
         }
 
         TickOutput { actions, meta }
+    }
+
+    pub fn with_watchers<R>(&self, act: impl FnOnce(&[Watcher<'_>]) -> R) -> R {
+        let slots = self.slots.lock().unwrap();
+        let watchers: Vec<Watcher<'_>> = slots
+            .values()
+            .filter(|slot| slot.ready)
+            .map(|slot| Watcher {
+                entity_id: slot.entity_id,
+                x: slot.x,
+                z: slot.z,
+                sent_chunks: &slot.sent_chunks,
+                sender: &slot.sender,
+            })
+            .collect();
+        act(&watchers)
     }
 
     pub fn chat_targets(&self) -> Vec<OutboundSender> {

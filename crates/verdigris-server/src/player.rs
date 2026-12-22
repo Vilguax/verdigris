@@ -1,10 +1,10 @@
 use tracing::warn;
 use verdigris_protocol::{
-    AIR_STATE, BlockPos, BucketIds, Direction, GameMode, ItemStack, PickItemFromBlock,
+    AIR_STATE, Aabb, BlockPos, BucketIds, Direction, GameMode, ItemStack, PickItemFromBlock,
     PlayerAction, START_DESTROY_BLOCK, STOP_DESTROY_BLOCK, UseItem, UseItemOn, World,
     block_item_of_state, bucket_ids, horizontal_direction, is_air, is_filled_frame,
-    is_liquid_block, is_source_fluid, is_waterloggable, lava_source_state, property_of,
-    state_in_replaceable, state_to_block, water_source_state, with_property,
+    is_liquid_block, is_source_fluid, is_waterloggable, lava_source_state, max_stack_size,
+    property_of, state_in_replaceable, state_to_block, water_source_state, with_property,
 };
 
 use crate::container_menu;
@@ -24,6 +24,10 @@ pub const OP_PERMISSION_LEVEL: u8 = 4;
 
 pub const EYE_HEIGHT: f64 = 1.62;
 pub const SNEAKING_EYE_HEIGHT: f64 = 1.27;
+const STANDING_HEIGHT: f64 = 1.8;
+const CROUCHING_HEIGHT: f64 = 1.5;
+const HALF_WIDTH: f64 = 0.3;
+const OFFHAND_CASE: i16 = 45;
 pub const REACH_SQUARED: f64 = 64.0;
 pub const PICK_REACH_SQUARED: f64 = 81.0;
 pub const SURVIVAL_REACH: f64 = 4.5;
@@ -309,6 +313,15 @@ impl Inventory {
         }
     }
 
+    pub fn total_of(&self, item: i32) -> i32 {
+        self.slots
+            .iter()
+            .flatten()
+            .filter(|slot| slot.item == item)
+            .map(|slot| slot.count)
+            .sum()
+    }
+
     pub fn give(&mut self, item: i32, count: i32, max_stack: u8) -> Vec<usize> {
         let max_stack = max_stack as i32;
         let mut touched = Vec::new();
@@ -355,7 +368,7 @@ pub enum ActionResult {
     Respond {
         updates: Vec<(BlockPos, i32)>,
         changed: Vec<BlockPos>,
-        lost: Vec<ItemStack>,
+        lost: Vec<(BlockPos, ItemStack)>,
         ack: i32,
     },
     OpenMenu {
@@ -396,7 +409,7 @@ fn write_tracked(
     pos: BlockPos,
     state: u16,
     changed: &mut Vec<BlockPos>,
-    lost: &mut Vec<ItemStack>,
+    lost: &mut Vec<(BlockPos, ItemStack)>,
 ) -> i32 {
     let before = world.state_at(pos.x, pos.y, pos.z);
     let removed = world.set_state(pos.x, pos.y, pos.z, state);
@@ -404,7 +417,7 @@ fn write_tracked(
     if after != before {
         changed.push(pos);
     }
-    lost.extend(removed);
+    lost.extend(removed.into_iter().map(|stack| (pos, stack)));
     after as i32
 }
 
@@ -488,6 +501,84 @@ impl PlayerState {
             .collect();
         updates.sort_by_key(|update| update.menu_slot);
         updates
+    }
+
+    pub fn pick_up(&mut self, stack: ItemStack) -> (ItemStack, Vec<SlotUpdate>) {
+        let ItemStack::Item { item, count } = stack else {
+            return (ItemStack::Empty, Vec::new());
+        };
+        let limit = i32::from(max_stack_size(item));
+        let selected = index_to_menu_slot(self.inventory.selected);
+        let storage: Vec<i16> = (0..INVENTORY_SLOTS).map(index_to_menu_slot).collect();
+        let mut left = count;
+        let mut touched = Vec::new();
+        for case in [selected, OFFHAND_CASE]
+            .into_iter()
+            .chain(storage.iter().copied())
+        {
+            if left == 0 {
+                break;
+            }
+            if let ItemStack::Item {
+                item: held,
+                count: present,
+            } = self.window_slot(case)
+                && held == item
+                && present < limit
+            {
+                let added = left.min(limit - present);
+                left -= added;
+                self.set_window_slot(
+                    case,
+                    ItemStack::Item {
+                        item,
+                        count: present + added,
+                    },
+                );
+                touched.push(case);
+            }
+        }
+        for case in storage {
+            if left == 0 {
+                break;
+            }
+            if self.window_slot(case) == ItemStack::Empty {
+                let added = left.min(limit);
+                left -= added;
+                self.set_window_slot(case, ItemStack::Item { item, count: added });
+                touched.push(case);
+            }
+        }
+        if left == count && self.mode == GameMode::Creative {
+            left = 0;
+        }
+        let rest = if left > 0 {
+            ItemStack::Item { item, count: left }
+        } else {
+            ItemStack::Empty
+        };
+        let updates = touched
+            .into_iter()
+            .map(|case| SlotUpdate {
+                menu_slot: case,
+                stack: self.window_slot(case),
+            })
+            .collect();
+        (rest, updates)
+    }
+
+    pub fn reach_box(&self) -> Aabb {
+        let (x, y, z) = self.pos;
+        let height = if self.sneaking {
+            CROUCHING_HEIGHT
+        } else {
+            STANDING_HEIGHT
+        };
+        Aabb {
+            min: [x - HALF_WIDTH, y, z - HALF_WIDTH],
+            max: [x + HALF_WIDTH, y + height, z + HALF_WIDTH],
+        }
+        .inflate([1.0, 0.5, 1.0])
     }
 
     fn within_reach_squared(&self, pos: BlockPos, max_squared: f64) -> bool {
@@ -730,7 +821,7 @@ impl PlayerState {
         }
     }
 
-    fn bucket_eye(&self) -> [f64; 3] {
+    pub fn bucket_eye(&self) -> [f64; 3] {
         let height = if self.sneaking {
             SNEAKING_EYE_HEIGHT
         } else {
@@ -2543,7 +2634,9 @@ mod tests {
 
     fn lost_of(result: ActionResult) -> Vec<ItemStack> {
         match result {
-            ActionResult::Respond { lost, .. } => lost,
+            ActionResult::Respond { lost, .. } => {
+                lost.into_iter().map(|(_, stack)| stack).collect()
+            }
             other => panic!("attendu Respond, obtenu {other:?}"),
         }
     }
@@ -2768,5 +2861,50 @@ mod tests {
                 .block_entity_slots(target.x, target.y, target.z)
                 .is_none()
         );
+    }
+
+    fn stone(count: i32) -> ItemStack {
+        ItemStack::Item { item: 1, count }
+    }
+
+    #[test]
+    fn pick_up_fills_selected_then_offhand_then_storage() {
+        let mut player = PlayerState::with_mode("Alice", GameMode::Survival);
+        player.inventory.selected = 2;
+        player.set_window_slot(38, stone(60));
+        player.set_window_slot(45, stone(63));
+        player.set_window_slot(36, stone(62));
+        let (left, updates) = player.pick_up(stone(64));
+        assert_eq!(left, ItemStack::Empty);
+        let cases: Vec<(i16, ItemStack)> = updates.iter().map(|u| (u.menu_slot, u.stack)).collect();
+        assert_eq!(
+            cases,
+            [
+                (38, stone(64)),
+                (45, stone(64)),
+                (36, stone(64)),
+                (37, stone(57))
+            ]
+        );
+    }
+
+    #[test]
+    fn pick_up_leaves_what_does_not_fit_except_in_creative() {
+        for mode in [GameMode::Survival, GameMode::Creative] {
+            let mut player = PlayerState::with_mode("Alice", mode);
+            for case in 9..45 {
+                player.set_window_slot(case, ItemStack::Item { item: 2, count: 64 });
+            }
+            let kept = if mode == GameMode::Creative {
+                ItemStack::Empty
+            } else {
+                stone(10)
+            };
+            assert_eq!(player.pick_up(stone(10)), (kept, Vec::new()));
+            player.set_window_slot(40, stone(60));
+            let (left, updates) = player.pick_up(stone(10));
+            assert_eq!(left, stone(6));
+            assert_eq!(updates.len(), 1);
+        }
     }
 }

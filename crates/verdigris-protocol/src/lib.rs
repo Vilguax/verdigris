@@ -4,6 +4,7 @@ pub mod bucket_tables;
 pub mod chunk;
 pub mod chunkfile;
 pub mod clientbound;
+pub mod collision;
 pub mod commands;
 pub mod config;
 pub mod container;
@@ -27,6 +28,7 @@ pub mod status;
 pub mod text;
 pub mod tracking;
 pub mod varint;
+pub mod velocity;
 pub mod view;
 pub mod world;
 
@@ -69,15 +71,16 @@ pub use chunk::{
 };
 pub use chunkfile::{ChunkFileError, decode_chunk, encode_chunk};
 pub use clientbound::{
-    COMPRESSION_THRESHOLD, ENTITY_POSITION_SYNC_ID, EncodeError, MAX_NBT_STRING_BYTES,
-    MAX_OUTBOUND_PACKET_LEN, MOVE_ENTITY_POS_ID, MOVE_ENTITY_POS_ROT_ID, MOVE_ENTITY_ROT_ID,
-    NBT_TAG_STRING, PLAYER_ENTITY_TYPE, ROTATE_HEAD_ID, SET_COMPRESSION_ID, add_entity_payload,
-    build_compressed_packet, build_packet, bundle_delimiter_payload, config_disconnect_payload,
-    entity_position_sync, frame_entity_pass, login_disconnect_payload, move_entity_pos,
-    move_entity_pos_rot, move_entity_rot, remove_entities_payload, rotate_head,
-    set_compression_payload, set_entity_data_health_payload, text_component_nbt,
-    write_command_suggestions,
+    COMPRESSION_THRESHOLD, ENTITY_POSITION_SYNC_ID, EncodeError, EntityAppearance,
+    MAX_NBT_STRING_BYTES, MAX_OUTBOUND_PACKET_LEN, MOVE_ENTITY_POS_ID, MOVE_ENTITY_POS_ROT_ID,
+    MOVE_ENTITY_ROT_ID, NBT_TAG_STRING, PLAYER_ENTITY_TYPE, ROTATE_HEAD_ID, SET_COMPRESSION_ID,
+    add_entity_payload, build_compressed_packet, build_packet, bundle_delimiter_payload,
+    config_disconnect_payload, entity_position_sync, frame_entity_pass, login_disconnect_payload,
+    move_entity_pos, move_entity_pos_rot, move_entity_rot, remove_entities_payload, rotate_head,
+    set_compression_payload, set_entity_data_health_payload, set_entity_motion_payload,
+    take_item_entity_payload, text_component_nbt, write_command_suggestions,
 };
+pub use collision::{Aabb, collision_boxes};
 pub use commands::{
     ASK_SERVER, ArgParseError, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
     CHAT_TYPE_SAY_HOLDER, Completion, ENTITY_EVENT_PERMISSION_BASE, GAMEMODES,
@@ -99,8 +102,8 @@ pub use container::{
     set_player_inventory_payload,
 };
 pub use entitydata::{
-    EntityDataValue, HumanoidArm, Pose, append_entity_data_entries, set_entity_data_payload,
-    write_set_entity_data,
+    EntityDataValue, HumanoidArm, Pose, append_entity_data_entries, item_entity_data_payload,
+    set_entity_data_payload, write_set_entity_data,
 };
 pub use error::ProtocolError;
 pub use framing::{
@@ -183,6 +186,7 @@ pub use tracking::{
     EntitySnapshot, FORCE_SYNC_TICKS, MAX_TELEPORT_DELAY, POSITION_EPSILON_SQ, TrackedState,
 };
 pub use varint::{read_var_int, read_var_long, write_var_int, write_var_long};
+pub use velocity::{quantize_velocity, read_velocity, write_velocity};
 pub use view::{
     KEEP_RADIUS, LOAD_RADIUS, chebyshev, chunk_coord, chunks_to_forget, chunks_to_load,
 };

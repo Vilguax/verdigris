@@ -3,6 +3,8 @@ mod decoration;
 mod generator;
 mod give;
 mod interaction;
+mod item_entity;
+mod item_physics;
 mod level;
 mod menu;
 mod placement;
@@ -70,10 +72,10 @@ use verdigris_protocol::{
     set_chunk_cache_center_payload, set_compression_payload, set_equipment_payload,
     set_held_slot_payload, set_time_full, set_time_overworld_only, set_time_payload, status_json,
     status_response_payload, suggest_completions, swing_animation_payload, system_chat_payload,
-    tab_list_payload, time_already_at_marker_message, time_set_absolute_message,
-    time_set_marker_message, unknown_command_components, update_tags_payload,
-    validate_chat_content, validate_name, weather_set_message, write_chunk_payload,
-    write_command_suggestions, write_nbt, write_var_int,
+    tab_list_payload, take_item_entity_payload, time_already_at_marker_message,
+    time_set_absolute_message, time_set_marker_message, unknown_command_components,
+    update_tags_payload, validate_chat_content, validate_name, weather_set_message,
+    write_chunk_payload, write_command_suggestions, write_nbt, write_var_int,
 };
 use verdigris_protocol::{
     BlockPos, ClickType, ContainerClick, GAME_VERSION, WORLD_MAX_Y, WORLD_MIN_Y,
@@ -122,6 +124,7 @@ pub const CHAT_SPAM_THRESHOLD_ENV: &str = "VERDIGRIS_CHAT_SPAM_THRESHOLD";
 pub const COMMAND_SPAM_THRESHOLD_ENV: &str = "VERDIGRIS_COMMAND_SPAM_THRESHOLD";
 pub const DEFAULT_SPAM_SECONDS: u32 = 10;
 const COMMAND_PERMISSION_EXEMPT: u8 = 2;
+const CREATIVE_DROP_THRESHOLD: u32 = 1480;
 
 pub fn resolve_spam_threshold(value: Option<&str>) -> u32 {
     let seconds = match value {
@@ -743,6 +746,7 @@ where
             _ = entity_ticker.tick() => {
                 run_time_tick(&players);
                 run_entity_tick(&players, PLAY_THRESHOLD);
+                players.items.tick(&players, &world);
             }
             _ = &mut shutdown => break,
         }
@@ -1337,9 +1341,11 @@ struct Session<'a> {
     world: &'a Arc<World>,
     player: PlayerState,
     uuid: u128,
+    entity_id: i32,
     registry: Arc<PlayerRegistry>,
     next_teleport_id: i32,
     awaiting_teleport: Option<(i32, (f64, f64, f64))>,
+    drop_throttler: TickThrottler,
     rng: u64,
 }
 
@@ -1588,9 +1594,11 @@ async fn enter_play(
         world,
         player,
         uuid,
+        entity_id,
         registry: Arc::clone(registry),
         next_teleport_id: PLAY_TELEPORT_ID + 1,
         awaiting_teleport: None,
+        drop_throttler: TickThrottler::with_threshold(CREATIVE_DROP_THRESHOLD),
         rng: teleport::seed_rng(),
     };
     run_play(stream, framing, state, buf, chunk, keep_alive, rx, session).await;
@@ -1844,6 +1852,7 @@ async fn run_play(
             PlayStep::Throttle => {
                 chat.chat_throttler.tick();
                 chat.command_throttler.tick();
+                session.drop_throttler.tick();
                 if drain_socket(stream, buf, chunk) {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
@@ -1865,7 +1874,9 @@ async fn run_play(
                 {
                     return;
                 }
-                if sync_menu(stream, framing, *state, &mut session).await {
+                if sync_menu(stream, framing, *state, &mut session).await
+                    || pick_up_items(stream, framing, *state, &mut session).await
+                {
                     return;
                 }
                 if flush_suggestion(stream, framing, *state, &session, &mut suggest).await {
@@ -2085,7 +2096,7 @@ async fn apply_outbound(
         }
         Outbound::Control(ControlMsg::Give { item, count }) => {
             let max_stack = max_stack_size(item);
-            let updates = session.player.give_item(item, count, max_stack);
+            let updates = give_or_drop(session, item, count, max_stack);
             emit_slot_updates(stream, framing, state, &mut session.player, updates).await
         }
     }
@@ -2866,7 +2877,7 @@ async fn handle_give(
     let target_count = targets.len();
     for target in &targets {
         if target.uuid == session.uuid {
-            let updates = session.player.give_item(item.id, count, max_stack);
+            let updates = give_or_drop(session, item.id, count, max_stack);
             if emit_slot_updates(stream, framing, State::Play, &mut session.player, updates).await {
                 return true;
             }
@@ -2974,7 +2985,6 @@ enum Cause {
     Close,
     KeyboardDrop,
     CreativeDrop,
-    ContainerDestroyed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3193,18 +3203,81 @@ fn close_response(player: &mut PlayerState) -> CloseResponse {
     CloseResponse { frames, losses }
 }
 
-fn log_inventory_loss(name: &str, loss: &Loss) {
-    let (item, count) = match loss.stack {
-        ItemStack::Item { item, count } => (item, count),
-        ItemStack::Empty => (0, 0),
-    };
-    info!(
-        player = name,
-        item,
-        count,
-        cause = ?loss.cause,
-        "pile d'inventaire supprimée"
-    );
+fn throw_losses(registry: &PlayerRegistry, player: &PlayerState, losses: &[Loss]) {
+    for loss in losses {
+        debug!(player = %player.name, cause = ?loss.cause, "objet jeté");
+        registry
+            .items
+            .throw(player.bucket_eye(), player.yaw, player.pitch, loss.stack);
+    }
+}
+
+fn give_or_drop(
+    session: &mut Session<'_>,
+    item: i32,
+    count: i32,
+    max_stack: u8,
+) -> Vec<player::SlotUpdate> {
+    let before = session.player.inventory.total_of(item);
+    let updates = session.player.give_item(item, count, max_stack);
+    let mut left = count - (session.player.inventory.total_of(item) - before);
+    if session.player.mode == GameMode::Creative || max_stack == 0 {
+        return updates;
+    }
+    while left > 0 {
+        let part = left.min(i32::from(max_stack));
+        left -= part;
+        session.registry.items.throw(
+            session.player.bucket_eye(),
+            session.player.yaw,
+            session.player.pitch,
+            ItemStack::Item { item, count: part },
+        );
+    }
+    updates
+}
+
+async fn pick_up_items(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    session: &mut Session<'_>,
+) -> bool {
+    if session.player.mode == GameMode::Spectator {
+        return false;
+    }
+    let registry = Arc::clone(&session.registry);
+    let area = session.player.reach_box();
+    let mut picked = false;
+    for id in registry.items.within_reach(&area, session.entity_id) {
+        let mut updates = Vec::new();
+        let player = &mut session.player;
+        let Some(taken) = registry.items.take(id, session.entity_id, |stack| {
+            let (left, changed) = player.pick_up(stack);
+            updates = changed;
+            left
+        }) else {
+            continue;
+        };
+        picked = true;
+        let payload = take_item_entity_payload(id, session.entity_id, taken.amount);
+        if write_packet(stream, framing, state, play_cb::TAKE_ITEM_ENTITY, &payload)
+            .await
+            .is_err()
+            || emit_slot_updates(stream, framing, state, &mut session.player, updates).await
+        {
+            return true;
+        }
+        if let Some(frame) = taken.aftermath
+            && stream.write_all(&frame).await.is_err()
+        {
+            return true;
+        }
+    }
+    if picked {
+        sync_equipment(session);
+    }
+    false
 }
 
 async fn emit_click_frames(
@@ -3694,9 +3767,7 @@ async fn handle_play_packet(
         Serverbound::PlayPlayerAction(action) => match action.action {
             4 | 5 => {
                 let losses = session.player.drop_selected(action.action == 4);
-                for loss in &losses {
-                    log_inventory_loss(&session.player.name, loss);
-                }
+                throw_losses(&session.registry, &session.player, &losses);
                 false
             }
             7 => {
@@ -3705,7 +3776,7 @@ async fn handle_play_packet(
             }
             _ => {
                 let result = session.player.handle_player_action(session.world, action);
-                log_destroyed_containers(&session.player.name, &result);
+                scatter_containers(&session.registry, &result);
                 emit_interaction(
                     stream,
                     framing,
@@ -3732,7 +3803,7 @@ async fn handle_play_packet(
             {
                 return true;
             }
-            log_destroyed_containers(&session.player.name, &result);
+            scatter_containers(&session.registry, &result);
             let closed = emit_interaction(
                 stream,
                 framing,
@@ -3768,10 +3839,15 @@ async fn handle_play_packet(
             false
         }
         Serverbound::PlaySetCreativeModeSlot(set) => {
-            let losses = session.player.apply_creative_slot(set.slot, set.stack);
-            for loss in &losses {
-                log_inventory_loss(&session.player.name, loss);
+            if set.slot < 0 {
+                if session.drop_throttler.count() >= CREATIVE_DROP_THRESHOLD {
+                    debug!("jets créatifs trop rapides ignorés");
+                    return false;
+                }
+                session.drop_throttler.increment();
             }
+            let losses = session.player.apply_creative_slot(set.slot, set.stack);
+            throw_losses(&session.registry, &session.player, &losses);
             debug!(slot = set.slot, "case créative mise à jour");
             false
         }
@@ -3819,21 +3895,15 @@ async fn handle_play_packet(
         }
         Serverbound::ContainerClick(click) if session.player.menu.open.is_some() => {
             let response = container_menu::click(&mut session.player, session.world, &click);
-            for loss in &response.losses {
-                log_inventory_loss(&session.player.name, loss);
-            }
+            throw_losses(&session.registry, &session.player, &response.losses);
             emit_menu_frames(stream, framing, state, &response.frames).await
         }
         Serverbound::ContainerClick(click) => {
             let response = click_response(&mut session.player, &click);
-            for loss in &response.losses {
-                log_inventory_loss(&session.player.name, loss);
-            }
+            throw_losses(&session.registry, &session.player, &response.losses);
             emit_click_frames(stream, framing, state, &response.frames).await
         }
-        Serverbound::ContainerClose(_) => {
-            close_menu(stream, framing, state, &mut session.player).await
-        }
+        Serverbound::ContainerClose(_) => close_menu(stream, framing, state, session).await,
         Serverbound::PlayIgnored { id } => {
             trace_packet("paquet play ignoré", State::Play, id, 0);
             false
@@ -3867,12 +3937,10 @@ async fn close_menu(
     stream: &mut TcpStream,
     framing: &Framing,
     state: State,
-    player: &mut PlayerState,
+    session: &mut Session<'_>,
 ) -> bool {
-    let response = close_response(player);
-    for loss in &response.losses {
-        log_inventory_loss(&player.name, loss);
-    }
+    let response = close_response(&mut session.player);
+    throw_losses(&session.registry, &session.player, &response.losses);
     emit_close_frames(stream, framing, state, &response.frames).await
 }
 
@@ -3880,12 +3948,12 @@ async fn force_close_menu(
     stream: &mut TcpStream,
     framing: &Framing,
     state: State,
-    player: &mut PlayerState,
+    session: &mut Session<'_>,
     window_id: i32,
 ) -> bool {
     let frame = container_menu::MenuFrame::Close { window_id };
     emit_menu_frames(stream, framing, state, &[frame]).await
-        || close_menu(stream, framing, state, player).await
+        || close_menu(stream, framing, state, session).await
 }
 
 async fn open_block_menu(
@@ -3896,7 +3964,7 @@ async fn open_block_menu(
     pos: BlockPos,
 ) -> bool {
     if let Some(window_id) = session.player.menu.open.as_ref().map(|open| open.window_id)
-        && force_close_menu(stream, framing, state, &mut session.player, window_id).await
+        && force_close_menu(stream, framing, state, session, window_id).await
     {
         return true;
     }
@@ -3915,21 +3983,15 @@ async fn sync_menu(
             emit_menu_frames(stream, framing, state, &frames).await
         }
         container_menu::MenuSync::Invalid(window_id) => {
-            force_close_menu(stream, framing, state, &mut session.player, window_id).await
+            force_close_menu(stream, framing, state, session, window_id).await
         }
     }
 }
 
-fn log_destroyed_containers(name: &str, result: &player::ActionResult) {
+fn scatter_containers(registry: &PlayerRegistry, result: &player::ActionResult) {
     if let player::ActionResult::Respond { lost, .. } = result {
-        for &stack in lost {
-            log_inventory_loss(
-                name,
-                &Loss {
-                    stack,
-                    cause: Cause::ContainerDestroyed,
-                },
-            );
+        for &(pos, stack) in lost {
+            registry.items.scatter(pos, stack);
         }
     }
 }

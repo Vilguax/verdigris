@@ -2,9 +2,8 @@
 
 ## Commande /give
 
-- Verdigris n'a pas d'entité objet au sol ni de son de ramassage. Le surplus d'un
-  don qui ne tient pas dans les 36 cases de l'inventaire est donc perdu
-  silencieusement, contrairement au serveur vanilla qui ferait tomber l'objet au sol.
+- Le surplus d'un don qui ne tient pas dans les 36 cases tombe au sol devant le joueur.
+  En créatif il disparaît, comme sur vanilla.
 - Le plafond de refus est `max_stack_size x 100` (par exemple 1600 pour une perle de
   l'Ender dont la pile vaut 16). Au-delà, aucun inventaire n'est modifié et aucun
   paquet d'inventaire n'est émis.
@@ -219,8 +218,8 @@ barre `36..=44`, `9..=35` inchangé, `40` vers la main secondaire `45`.
 
 ### Marque de lancer déportée
 
-Le moteur ne fait pas tomber d'objet lui-même : il remplit `dropped`. L'appelant décidera plus tard
-du sort de ces piles (entité objet au sol absente, comme pour `give`).
+Le moteur ne fait pas tomber d'objet lui-même : il remplit `dropped`, et l'appelant en fait des
+entités (`throw_losses`).
 
 ### Cas qui produisent une pile à jeter
 
@@ -344,20 +343,18 @@ prédit au state courant qui suit un raccourci ne produit donc aucune trame et n
 ni un glisser en cours ; l'échange de main secondaire est déjà corrigé par ses deux
 `container_set_slot`.
 
-### Pertes journalisées (US6)
+### Objets jetés
 
 Toute pile de `dropped` (THROW, clic `-999`, débordement de SWAP en Survie, surplus à la fermeture),
-tout jet clavier Q et Ctrl+Q, et tout jet d'une case créative négative sont journalisés par une ligne
-de niveau info nommant le joueur, l'objet, la quantité et la cause. Le contenu d'un conteneur détruit suit la même règle. Rien d'autre : aucune entité objet
-au sol, aucun paquet objet, aucun message de chat. Cette règle sera retirée quand
-`VerdigrisEntiteObjet` fera tomber les objets.
+tout jet clavier Q et Ctrl+Q et tout jet d'une case créative négative deviennent une entité objet
+lancée depuis les yeux du joueur. Les jets créatifs sont limités à 1 480 points, 20 par jet, un point
+rendu par tick, comme sur vanilla.
 
 ### Écarts assumés
 
 Comme pour le moteur (D11, D12, D14), la case 0 n'est jamais poussée, les métadonnées d'objet ne sont
 pas comparées, et la pose de blocs en Survie consomme l'objet sans émettre de `container_set_slot`
-(le client prédit déjà la décrémentation). Les raccourcis de jet n'animent pas le bras, ne limitent
-pas le débit, et une case créative portant un objet inconnu est ignorée là où vanilla coupe la
+(le client prédit déjà la décrémentation). Les raccourcis de jet n'animent pas le bras, et une case créative portant un objet inconnu est ignorée là où vanilla coupe la
 connexion.
 
 ## Conteneurs (D5, D11, D12)
@@ -399,3 +396,23 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 
 Écarts assumés : aucun résultat d'établi (pas encore de recettes), un coffre s'ouvre même sous un bloc
 plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont émis.
+
+## Objets au sol
+
+- `item_physics.rs` est pur : un pas de simulation à partir d'une fonction qui donne l'état d'un bloc.
+  `item_entity.rs` tient les entités, leurs spectateurs, la synchronisation et le ramassage.
+- La trajectoire est identique au bit près à celle du serveur officiel sur 51 cas mesurés
+  (`tests-data/item-physics.json`) : sols, dalles, escaliers, barrières, glaces, slime, lit, sable des
+  âmes, miel, toile, neige poudreuse, eau et lave calmes. Le client rejoue les mêmes calculs, donc
+  aucune correction visible. Le frottement est calculé en f32 puis appliqué en f64 : passer tout en
+  f64 suffit à dériver.
+- Rebond : `(|v| + f × 0,04) × (1 − 0,02 × f) × e`, `f` étant la part du trajet parcourue avant l'impact,
+  `e` valant 0,8 sur le slime et 0,6 sur un lit. Pas de rebond sous 0,04 de vitesse.
+- La simulation part de la vitesse déjà quantifiée pour le réseau, celle que le client a reçue.
+- Une entité n'avance et ne vieillit que si un joueur a son chunk. Elle disparaît à 6 000 ticks.
+- Un conteneur cassé éclate chaque pile en paquets de 10 à 30, tous au même point, ramassables tout de
+  suite : mesuré sur le serveur officiel.
+- Le ramassage se fait dans la session du joueur, sous le verrou des entités : deux joueurs ne peuvent
+  pas prendre la même unité. Un objet n'est ramassable qu'un tick après avoir été montré.
+- Manquent : la destruction dans la lave, le feu et les cactus, les colonnes de bulles, le courant de
+  l'eau, la sauvegarde des entités (perdues à l'arrêt du serveur).

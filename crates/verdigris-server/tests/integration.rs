@@ -4931,6 +4931,19 @@ async fn expect_silence(client: &mut TcpStream, buf: &mut Vec<u8>, label: &str) 
     assert!(quiet.is_none(), "{label}");
 }
 
+const ITEM_ENTITY_FRAMES: [i32; 8] = [0x00, 0x01, 0x23, 0x36, 0x37, 0x4E, 0x65, 0x67];
+
+async fn expect_only_ground_items(client: &mut TcpStream, buf: &mut Vec<u8>, label: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match try_read_compressed_frame(client, buf, left).await {
+            Some((id, _)) => assert!(ITEM_ENTITY_FRAMES.contains(&id), "{label}: {id:#04x}"),
+            None => return,
+        }
+    }
+}
+
 async fn read_set_slot(
     client: &mut TcpStream,
     buf: &mut Vec<u8>,
@@ -4941,20 +4954,24 @@ async fn read_set_slot(
 }
 
 #[tokio::test]
-async fn t11_keyboard_drops_are_silent_and_empty_the_selection() {
-    let (mut client, mut buf, _dirt) = survival_player_with_dirt("Alice").await;
+async fn t11_keyboard_drops_fall_to_the_ground_and_empty_the_selection() {
+    let (mut client, mut buf, dirt) = survival_player_with_dirt("Alice").await;
 
     client
         .write_all(&compressed_player_action_frame(5, shortcut_pos(), 1, 0))
         .await
         .unwrap();
-    expect_silence(&mut client, &mut buf, "Q muet").await;
+    let single = next_ground_item(&mut client, &mut buf).await;
+    assert_eq!(single.stack, Some((dirt, 1)));
+    expect_only_ground_items(&mut client, &mut buf, "Q sans trame de menu").await;
 
     client
         .write_all(&compressed_player_action_frame(4, shortcut_pos(), 1, 0))
         .await
         .unwrap();
-    expect_silence(&mut client, &mut buf, "Ctrl+Q muet").await;
+    let rest = next_ground_item(&mut client, &mut buf).await;
+    assert_eq!(rest.stack, Some((dirt, 9)));
+    expect_only_ground_items(&mut client, &mut buf, "Ctrl+Q sans trame de menu").await;
 
     client
         .write_all(&compressed_container_click_frame(
@@ -4968,8 +4985,7 @@ async fn t11_keyboard_drops_are_silent_and_empty_the_selection() {
         ))
         .await
         .unwrap();
-    let (id, body) = read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(id, 0x12, "resynchronisation par set_content");
+    let body = read_skipping_until_id(&mut client, &mut buf, 0x12).await;
     let (window, state_id, items, carried) = read_container_content(&body);
     assert_eq!(window, 0);
     assert_eq!(state_id, 3, "state tiré après join(1) et give(2)");
@@ -5129,10 +5145,12 @@ async fn t14_creative_slot_writes_and_rejections() {
         .write_all(&compressed_container_click_frame(0, 1, 20, 0, 0, &[], None))
         .await
         .unwrap();
-    expect_silence(
+    let thrown = next_ground_item(&mut client, &mut buf).await;
+    assert_eq!(thrown.stack, Some((stone, 64)), "case -1 jetée au sol");
+    expect_only_ground_items(
         &mut client,
         &mut buf,
-        "cases créatives et clic prédit muets",
+        "cases créatives et clic prédit sans trame de menu",
     )
     .await;
 
@@ -5148,8 +5166,7 @@ async fn t14_creative_slot_writes_and_rejections() {
         ))
         .await
         .unwrap();
-    let (id, body) = read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(id, 0x12);
+    let body = read_skipping_until_id(&mut client, &mut buf, 0x12).await;
     let (window, state_id, items, carried) = read_container_content(&body);
     assert_eq!(window, 0);
     assert_eq!(state_id, 2);
@@ -5173,7 +5190,7 @@ async fn t14_creative_slot_writes_and_rejections() {
         .write_all(&compressed_set_creative_mode_slot_frame(9, stone, 1))
         .await
         .unwrap();
-    expect_silence(&mut client, &mut buf, "hors créatif: case créative muette").await;
+    expect_only_ground_items(&mut client, &mut buf, "hors créatif: case créative muette").await;
 
     client
         .write_all(&compressed_container_click_frame(
@@ -5187,8 +5204,7 @@ async fn t14_creative_slot_writes_and_rejections() {
         ))
         .await
         .unwrap();
-    let (id, body) = read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(id, 0x12);
+    let body = read_skipping_until_id(&mut client, &mut buf, 0x12).await;
     let (_window, state_id, items, carried) = read_container_content(&body);
     assert_eq!(state_id, 3);
     assert_eq!(items[1], Some((stone, 1)));
@@ -5349,7 +5365,7 @@ async fn containers_reach_late_joiners_until_broken_in_survival_over_tcp() {
 }
 
 #[tokio::test]
-async fn filled_container_survives_restart_and_breaks_silently_over_tcp() {
+async fn filled_container_survives_restart_and_scatters_when_broken_over_tcp() {
     let base = unique_world_dir();
     let store = Arc::new(ChunkStore::new(&base));
     let chest_item = item_id_of_name("minecraft:chest").unwrap();
@@ -5408,11 +5424,16 @@ async fn filled_container_survives_restart_and_breaks_silently_over_tcp() {
     assert_eq!(read_block_update(&body), (chest, 0));
     let (id, _) = next_frame_except_keep_alive(&mut client, &mut buf).await;
     assert_eq!(id, 0x04);
-    while let Some((id, _)) =
-        try_read_compressed_frame(&mut client, &mut buf, Duration::from_millis(200)).await
-    {
-        assert_eq!(id, 0x2D, "seul un keep-alive peut suivre la casse");
+    let mut fallen = std::collections::BTreeMap::new();
+    while fallen.values().sum::<i32>() < 65 {
+        let (item, count) = next_ground_item(&mut client, &mut buf).await.stack.unwrap();
+        *fallen.entry(item).or_insert(0) += count;
     }
+    let sword = item_id_of_name("minecraft:diamond_sword").unwrap();
+    assert_eq!(
+        fallen,
+        std::collections::BTreeMap::from([(1, 64), (sword, 1)])
+    );
     stop.send(()).unwrap();
     handle.await.unwrap();
 
@@ -5508,5 +5529,143 @@ async fn shared_chest_syncs_viewers_and_closes_when_broken_over_tcp() {
     for (client, buf) in [(&mut alice, &mut buf_a), (&mut bob, &mut buf_b)] {
         let body = read_skipping_until_id(client, buf, 0x11).await;
         assert_eq!(body, [1], "la fenêtre du coffre cassé se ferme");
+    }
+}
+
+struct GroundItem {
+    entity_id: i32,
+    pos: [f64; 3],
+    stack: ItemSpec,
+}
+
+async fn next_ground_item(client: &mut TcpStream, buf: &mut Vec<u8>) -> GroundItem {
+    let (entity_id, rest) = loop {
+        let body = read_skipping_until_id(client, buf, 0x01).await;
+        let (entity_id, used) = read_var_int(&body).unwrap().unwrap();
+        if body[used + 16] == 72 {
+            break (entity_id, body[used + 16..].to_vec());
+        }
+    };
+    let pos = std::array::from_fn(|axis| {
+        f64::from_be_bytes(rest[1 + axis * 8..9 + axis * 8].try_into().unwrap())
+    });
+    let (id, data) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(id, 0x65, "les données suivent l'apparition");
+    let (described, used) = read_var_int(&data).unwrap().unwrap();
+    assert_eq!(described, entity_id);
+    assert_eq!(data[used..used + 2], [0x08, 0x07]);
+    let mut cursor = &data[used + 2..];
+    let stack = read_item_stack_nc(&mut cursor);
+    assert_eq!(cursor, [0xFF]);
+    assert_eq!(read_one_compressed_frame(client, buf).await.0, 0x00);
+    GroundItem {
+        entity_id,
+        pos,
+        stack,
+    }
+}
+
+async fn resting_place(client: &mut TcpStream, buf: &mut Vec<u8>, entity_id: i32) -> [f64; 3] {
+    loop {
+        let body = read_skipping_until_id(client, buf, 0x23).await;
+        let (id, used) = read_var_int(&body).unwrap().unwrap();
+        if id == entity_id && body.last() == Some(&1) {
+            return std::array::from_fn(|axis| {
+                f64::from_be_bytes(
+                    body[used + 1 + axis * 8..used + 9 + axis * 8]
+                        .try_into()
+                        .unwrap(),
+                )
+            });
+        }
+    }
+}
+
+#[tokio::test]
+async fn thrown_item_is_seen_by_all_then_picked_up_over_tcp() {
+    let (addr, mut alice, mut buf_a, mut bob, mut buf_b) = two_players_in_play().await;
+    for frame in [
+        compressed_set_creative_mode_slot_frame(36, 1, 5),
+        compressed_set_carried_item_frame(0),
+        compressed_player_action_frame(5, BlockPos { x: 0, y: 0, z: 0 }, 0, 0),
+    ] {
+        alice.write_all(&frame).await.unwrap();
+    }
+    let thrown = next_ground_item(&mut alice, &mut buf_a).await;
+    assert_eq!(thrown.stack, Some((1, 1)));
+    assert!((thrown.pos[1] - (-60.0 + 1.62 - 0.3)).abs() < 1e-9);
+    let seen = next_ground_item(&mut bob, &mut buf_b).await;
+    assert_eq!((seen.entity_id, seen.pos), (thrown.entity_id, thrown.pos));
+
+    let landed = resting_place(&mut alice, &mut buf_a, thrown.entity_id).await;
+    assert_eq!(landed[1], -60.0, "posé exactement sur le sol");
+    assert!((2.5..5.5).contains(&landed[2]), "{landed:?}");
+    assert_eq!(
+        resting_place(&mut bob, &mut buf_b, thrown.entity_id).await,
+        landed
+    );
+
+    let mut carol = TcpStream::connect(addr).await.unwrap();
+    let mut buf_c = Vec::new();
+    drive_to_play_named(&mut carol, &mut buf_c, "Carol").await;
+    let late = next_ground_item(&mut carol, &mut buf_c).await;
+    assert_eq!(late.pos[1], landed[1]);
+    assert!(late.pos[2] >= landed[2], "l'objet a glissé vers l'avant");
+    assert_eq!(
+        late.entity_id, thrown.entity_id,
+        "un nouveau venu voit l'objet"
+    );
+
+    alice
+        .write_all(&compressed_move_player_pos_frame(0.5, -60.0, landed[2], 1))
+        .await
+        .unwrap();
+    let take = read_skipping_until_id(&mut alice, &mut buf_a, 0x7F).await;
+    let (taken, used) = read_var_int(&take).unwrap().unwrap();
+    assert_eq!(taken, thrown.entity_id);
+    assert_eq!(take.last(), Some(&1), "une unité ramassée");
+    let collector = read_var_int(&take[used..]).unwrap().unwrap().0;
+    assert_ne!(collector, taken);
+    let (id, slot) = read_one_compressed_frame(&mut alice, &mut buf_a).await;
+    assert_eq!(id, 0x14, "la case suit le ramassage");
+    assert_eq!(read_container_set_slot(&slot).1, 36);
+    assert_eq!(read_container_set_slot(&slot).2, Some((1, 5)));
+    let (id, removed) = read_one_compressed_frame(&mut alice, &mut buf_a).await;
+    assert_eq!((id, parse_remove_entities(&removed)), (0x4E, vec![taken]));
+
+    assert_eq!(
+        read_skipping_until_id(&mut bob, &mut buf_b, 0x7F).await,
+        take
+    );
+    let removed = read_skipping_until_id(&mut bob, &mut buf_b, 0x4E).await;
+    assert_eq!(parse_remove_entities(&removed), vec![taken]);
+}
+
+#[tokio::test]
+async fn broken_chest_scatters_its_content_over_tcp() {
+    let (_addr, mut alice, mut buf_a, mut bob, mut buf_b) = two_players_in_play().await;
+    let chest_item = item_id_of_name("minecraft:chest").unwrap();
+    let chest = BlockPos { x: 3, y: -60, z: 3 };
+    for frame in [
+        compressed_set_creative_mode_slot_frame(36, chest_item, 1),
+        compressed_set_creative_mode_slot_frame(37, 1, 64),
+        compressed_set_carried_item_frame(0),
+        compressed_use_item_on_frame(BlockPos { x: 3, y: -61, z: 3 }, 1, 1),
+        compressed_use_item_on_frame(chest, 1, 2),
+        compressed_container_click_frame(1, 1, 55, 0, 1, &[(0, Some((1, 64))), (55, None)], None),
+        compressed_player_action_frame(0, chest, 1, 3),
+    ] {
+        alice.write_all(&frame).await.unwrap();
+    }
+    for (client, buf) in [(&mut alice, &mut buf_a), (&mut bob, &mut buf_b)] {
+        let mut total = 0;
+        while total < 64 {
+            let item = next_ground_item(client, buf).await;
+            let (id, count) = item.stack.unwrap();
+            assert_eq!(id, 1);
+            assert!((3.1..3.9).contains(&item.pos[0]) && (3.1..3.9).contains(&item.pos[2]));
+            total += count;
+        }
+        assert_eq!(total, 64, "rien ne se perd ni ne se duplique");
     }
 }

@@ -4,6 +4,7 @@ use crate::clientbound::{
 use crate::primitives::{fits_i16, pack_degrees, quantize};
 
 pub const POSITION_EPSILON_SQ: f64 = 7.6293945e-6;
+pub const PLAYER_UPDATE_INTERVAL: i32 = 2;
 pub const FORCE_SYNC_TICKS: i32 = 60;
 pub const MAX_TELEPORT_DELAY: i32 = 400;
 
@@ -65,13 +66,20 @@ impl TrackedState {
     }
 
     pub fn on_tick(&mut self, cur: &EntitySnapshot, out: &mut Vec<u8>) -> bool {
-        if self.tick_count % 2 != 0 {
-            self.tick_count += 1;
-            return false;
+        let due = self.is_due(PLAYER_UPDATE_INTERVAL);
+        self.advance(due, cur, out);
+        due && !out.is_empty()
+    }
+
+    pub fn is_due(&self, interval: i32) -> bool {
+        self.tick_count % interval == 0
+    }
+
+    pub fn advance(&mut self, due: bool, cur: &EntitySnapshot, out: &mut Vec<u8>) {
+        if due {
+            self.run_pass(cur, out);
         }
-        self.run_pass(cur, out);
         self.tick_count += 1;
-        !out.is_empty()
     }
 
     fn run_pass(&mut self, cur: &EntitySnapshot, out: &mut Vec<u8>) {

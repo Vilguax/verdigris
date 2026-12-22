@@ -76,7 +76,10 @@ Hors périmètre : le format région vanilla `.mca`, les joueurs, les inventaire
 | `crates/verdigris-protocol/data/26.3/worldgen.json` | Réglages de bruit de l'overworld, fonctions de densité, bruits, règles de matériaux, climat des biomes et points climatiques des biomes (rapport `biome_parameters`, une ligne par point dans l'ordre température, humidité, continentalité, érosion, profondeur, bizarrerie, décalage) de la 26.3 |
 | `tools/datagen.py` | Génère `network.json`, `gameplay.json` (types de dégâts et leurs étiquettes, composants food et consumable des aliments), `features.json` (placed features, features, fournisseurs d'état, features par biome et par étape), `blocks.json` (états de bloc, propriétés, objets, taille de pile maximale et case d'équipement de chaque objet tirées du rapport des composants), `worldgen.json` et `crafting.json` (toutes les recettes triées par identifiant avec catégorie, groupe et display ids du livre, durées de combustion au four et en haut fourneau ou fumoir, restes de fabrication, ensembles de propriétés, critères de déblocage des recettes) à partir du générateur de données officiel |
 | `tools/PhysicsProbe.java` | Sonde qui interroge le `server.jar` officiel et exporte, pour chaque état de bloc dans l'ordre des identifiants, ses propriétés physiques absentes des rapports du générateur : air, liquide, solide historique, remplaçable, rendu solide, faces de support (pleine, centrale, rigide), faces de collision et d'occlusion par direction, fluide et niveau, lumière émise et atténuation, dureté, résistance aux explosions, friction, facteurs de vitesse et de saut, boîte de collision. `datagen.py` en tire `physics.json` |
+| `tools/CollisionProbe.java` | Sonde qui exporte, pour chaque état de bloc, les boîtes de collision exactes, la friction, le facteur de vitesse et le fluide. Sa sortie est `collision.json` |
+| `tools/oracle_items.py` | Lance un serveur officiel, y lâche des objets sur 51 surfaces et relève leur position à chaque tick |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
+| `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
 | `tests-data/oracle-1a` | Relief vanilla de référence : 40 chunks, solide ou non solide bloc par bloc |
 | `tests-data/oracle-1b` | Relief et aquifères vanilla : 64 chunks, air, solide, eau ou lave bloc par bloc |
 | `tests-data/oracle-biomes` | Biomes vanilla : 64 chunks couvrant 21 biomes, un identifiant réseau par cellule de 4 × 4 × 4 blocs |
@@ -100,6 +103,8 @@ javac -cp "versions/26.3/server-26.3.jar;libraries/..." -d probe tools/PhysicsPr
 java -cp "versions/26.3/server-26.3.jar;libraries/...;probe" PhysicsProbe sonde.json
 python tools/datagen.py generated server.jar crates/verdigris-protocol/data/26.3/network.json sonde.json
 ```
+
+`collision.json` sort directement de `CollisionProbe`, compilée de la même façon.
 
 Le `server.jar` n'est pas inclus dans ce dépôt. Le générateur de la 26.3 demande Java 25.
 

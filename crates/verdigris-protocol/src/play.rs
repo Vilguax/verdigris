@@ -43,7 +43,9 @@ pub mod packet_ids {
         pub const ADD_ENTITY: i32 = 0x01;
         pub const REMOVE_ENTITIES: i32 = 0x4E;
         pub const SET_ENTITY_DATA: i32 = 0x65;
+        pub const SET_ENTITY_MOTION: i32 = 0x67;
         pub const SET_EQUIPMENT: i32 = 0x68;
+        pub const TAKE_ITEM_ENTITY: i32 = 0x7F;
         pub const SWING_ANIMATION: i32 = 0x7B;
         pub const SYSTEM_CHAT: i32 = 0x7C;
         pub const PLAYER_CHAT: i32 = 0x42;

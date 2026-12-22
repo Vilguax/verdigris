@@ -2,6 +2,7 @@ use crate::framing::{encode_compressed_frame, encode_frame};
 use crate::primitives::{write_f32, write_f64, write_i16, write_string, write_u16};
 use crate::text::{Component, write_nbt};
 use crate::varint::{read_var_int, write_var_int};
+use crate::velocity::write_velocity;
 use crate::{MAX_PACKET_LEN, MAX_STRING_LEN};
 
 pub const MAX_OUTBOUND_PACKET_LEN: usize = MAX_PACKET_LEN;
@@ -34,18 +35,63 @@ pub fn add_entity_payload(
     y_head_rot: u8,
     data: i32,
 ) -> Vec<u8> {
+    EntityAppearance {
+        entity_id,
+        uuid,
+        entity_type,
+        pos: [x, y, z],
+        velocity: [0.0; 3],
+        pitch: x_rot,
+        yaw: y_rot,
+        head_yaw: y_head_rot,
+        data,
+    }
+    .payload()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EntityAppearance {
+    pub entity_id: i32,
+    pub uuid: u128,
+    pub entity_type: i32,
+    pub pos: [f64; 3],
+    pub velocity: [f64; 3],
+    pub pitch: u8,
+    pub yaw: u8,
+    pub head_yaw: u8,
+    pub data: i32,
+}
+
+impl EntityAppearance {
+    pub fn payload(&self) -> Vec<u8> {
+        let mut payload = Vec::new();
+        write_var_int(self.entity_id, &mut payload);
+        payload.extend_from_slice(&self.uuid.to_be_bytes());
+        write_var_int(self.entity_type, &mut payload);
+        for value in self.pos {
+            write_f64(value, &mut payload);
+        }
+        write_velocity(self.velocity, &mut payload);
+        payload.push(self.pitch);
+        payload.push(self.yaw);
+        payload.push(self.head_yaw);
+        write_var_int(self.data, &mut payload);
+        payload
+    }
+}
+
+pub fn set_entity_motion_payload(entity_id: i32, velocity: [f64; 3]) -> Vec<u8> {
     let mut payload = Vec::new();
     write_var_int(entity_id, &mut payload);
-    payload.extend_from_slice(&uuid.to_be_bytes());
-    write_var_int(entity_type, &mut payload);
-    write_f64(x, &mut payload);
-    write_f64(y, &mut payload);
-    write_f64(z, &mut payload);
-    payload.push(0x00);
-    payload.push(x_rot);
-    payload.push(y_rot);
-    payload.push(y_head_rot);
-    write_var_int(data, &mut payload);
+    write_velocity(velocity, &mut payload);
+    payload
+}
+
+pub fn take_item_entity_payload(entity_id: i32, collector: i32, amount: i32) -> Vec<u8> {
+    let mut payload = Vec::new();
+    write_var_int(entity_id, &mut payload);
+    write_var_int(collector, &mut payload);
+    write_var_int(amount, &mut payload);
     payload
 }
 
@@ -634,5 +680,44 @@ mod tests {
         assert_eq!(len, 65532);
         assert_eq!(payload.len(), 3 + 65532);
         assert_eq!(len % 6, 0);
+    }
+
+    #[test]
+    fn moving_entity_matches_capture() {
+        let captured = [0x61, 0xfa, 0xa5, 0xa5, 0x21, 0x35];
+        let (velocity, _) = crate::velocity::read_velocity(&captured).unwrap();
+        let payload = EntityAppearance {
+            entity_id: 0x7D,
+            uuid: 0xf00f_d77d_2bbc_478d_8960_3c74_f65a_b424,
+            entity_type: 72,
+            pos: [0.5, 100.32, 0.5],
+            velocity,
+            pitch: 0,
+            yaw: 0x2d,
+            head_yaw: 0,
+            data: 0,
+        }
+        .payload();
+        assert_eq!(
+            payload[..17],
+            [
+                0x7d, 0xf0, 0x0f, 0xd7, 0x7d, 0x2b, 0xbc, 0x47, 0x8d, 0x89, 0x60, 0x3c, 0x74, 0xf6,
+                0x5a, 0xb4, 0x24,
+            ]
+        );
+        assert_eq!(payload[17], 0x48);
+        assert_eq!(
+            payload[42..],
+            [0x61, 0xfa, 0xa5, 0xa5, 0x21, 0x35, 0x00, 0x2d, 0x00, 0x00]
+        );
+    }
+
+    #[test]
+    fn motion_and_take_payloads() {
+        assert_eq!(set_entity_motion_payload(0x37, [0.0; 3]), vec![0x37, 0x00]);
+        assert_eq!(
+            take_item_entity_payload(0x36, 0x49, 30),
+            vec![0x36, 0x49, 0x1e]
+        );
     }
 }

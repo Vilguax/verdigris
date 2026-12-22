@@ -36,7 +36,7 @@ pub fn try_complete(
     q: BlockPos,
     out: &mut Vec<(BlockPos, i32)>,
     changed: &mut Vec<BlockPos>,
-    lost: &mut Vec<ItemStack>,
+    lost: &mut Vec<(BlockPos, ItemStack)>,
 ) {
     let mut origins = [ORIGIN_ZERO; RING_SIZE];
     let mut valid = 0usize;
@@ -63,7 +63,7 @@ pub fn try_complete(
             if world.state_at(cell.x, cell.y, cell.z) != before {
                 changed.push(cell);
             }
-            lost.extend(removed);
+            lost.extend(removed.into_iter().map(|stack| (cell, stack)));
             out.push((cell, portal));
         }
     }
