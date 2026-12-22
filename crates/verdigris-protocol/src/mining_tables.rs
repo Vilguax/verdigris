@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::sync::OnceLock;
 
-const COLUMNS: [&str; 7] = [
+const COLUMNS: [&str; 8] = [
     "flags",
     "faces",
     "fluid",
@@ -10,6 +10,7 @@ const COLUMNS: [&str; 7] = [
     "light_emission",
     "light_dampening",
     "destroy_speed",
+    "explosion_resistance",
 ];
 const REQUIRES_CORRECT_TOOL: &str = "requires_correct_tool";
 const WATER_FLUIDS: [&str; 2] = ["minecraft:water", "minecraft:flowing_water"];
@@ -23,14 +24,14 @@ struct RawData {
 }
 
 type RawState = (
+    u32,
     u64,
-    IgnoredAny,
-    usize,
+    u8,
     u8,
     IgnoredAny,
     IgnoredAny,
     f32,
-    IgnoredAny,
+    f32,
     IgnoredAny,
     IgnoredAny,
     IgnoredAny,
@@ -38,10 +39,15 @@ type RawState = (
 );
 
 #[derive(Debug, Clone, Copy)]
-struct MiningState {
+pub(crate) struct MiningState {
     destroy_speed: f32,
     requires_correct_tool: bool,
     water_amount: u8,
+    pub(crate) flags: u32,
+    pub(crate) faces: u64,
+    pub(crate) fluid: u8,
+    pub(crate) fluid_amount: u8,
+    pub(crate) explosion_resistance: f32,
 }
 
 static DATA: OnceLock<Vec<MiningState>> = OnceLock::new();
@@ -72,17 +78,24 @@ fn data() -> &'static [MiningState] {
         raw.states
             .iter()
             .map(
-                |&(flags, _, fluid, amount, _, _, destroy_speed, _, _, _, _, _)| MiningState {
-                    destroy_speed,
-                    requires_correct_tool: flags & (1 << tool_bit) != 0,
-                    water_amount: if water[fluid] { amount } else { 0 },
+                |&(flags, faces, fluid, amount, _, _, hardness, resistance, _, _, _, _)| {
+                    MiningState {
+                        destroy_speed: hardness,
+                        requires_correct_tool: flags & (1 << tool_bit) != 0,
+                        water_amount: if water[usize::from(fluid)] { amount } else { 0 },
+                        flags,
+                        faces,
+                        fluid,
+                        fluid_amount: amount,
+                        explosion_resistance: resistance,
+                    }
                 },
             )
             .collect()
     })
 }
 
-fn entry(state: i32) -> Option<&'static MiningState> {
+pub(crate) fn entry(state: i32) -> Option<&'static MiningState> {
     usize::try_from(state)
         .ok()
         .and_then(|index| data().get(index))

@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use crate::blockentity::{BlockEntity, CONTAINER_SLOTS, block_entity_type};
 use crate::blocks::{block_of_state, default_state_of_name, with_property};
 use crate::chunk::{ChunkColumn, MIN_Y, WORLD_HEIGHT, block_index};
 use crate::furnace::RecipesUsed;
 use crate::play::{BlockPos, ItemStack, PlayError, plains_biome_id};
+use crate::ticks::WorldTicks;
 
 pub const BEDROCK: &str = "minecraft:bedrock";
 pub const DIRT: &str = "minecraft:dirt";
@@ -110,6 +111,20 @@ impl Drop for GenerationPermit<'_> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockEdit {
+    pub pos: BlockPos,
+    pub before: u16,
+    pub after: u16,
+    pub author: i32,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Replaced {
+    pub before: u16,
+    pub contents: Vec<ItemStack>,
+}
+
 struct WorldInner {
     cache: HashMap<(i32, i32), ChunkSlot>,
     dirty: HashSet<(i32, i32)>,
@@ -122,6 +137,8 @@ pub struct World {
     limit: Option<GenerationLimit>,
     inner: Mutex<WorldInner>,
     spilled: Mutex<Vec<(BlockPos, RecipesUsed)>>,
+    edits: Mutex<Vec<BlockEdit>>,
+    ticks: Mutex<WorldTicks>,
 }
 
 impl World {
@@ -136,6 +153,8 @@ impl World {
                 furnaces: HashSet::new(),
             }),
             spilled: Mutex::new(Vec::new()),
+            edits: Mutex::default(),
+            ticks: Mutex::default(),
         }
     }
 
@@ -150,6 +169,8 @@ impl World {
                 furnaces: HashSet::new(),
             }),
             spilled: Mutex::new(Vec::new()),
+            edits: Mutex::default(),
+            ticks: Mutex::default(),
         }
     }
 
@@ -188,6 +209,10 @@ impl World {
             self.generator.generate(chunk_x, chunk_z)
         };
         reconcile_block_entities(&mut column);
+        let asleep = std::mem::take(&mut column.ticks);
+        if !asleep.is_empty() {
+            self.ticks().restore((chunk_x, chunk_z), asleep);
+        }
         if column
             .block_entities()
             .any(|(_, _, _, entity)| entity.furnace().is_some())
@@ -214,21 +239,65 @@ impl World {
         if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&y) {
             return Vec::new();
         }
+        let column = self.chunk(x.div_euclid(16), z.div_euclid(16));
+        self.replace_state(&column, BlockPos { x, y, z }, state)
+            .contents
+    }
+
+    pub fn place_state(&self, pos: BlockPos, state: u16, author: i32) -> Replaced {
+        if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&pos.y) {
+            return Replaced::default();
+        }
+        let column = self.chunk(pos.x.div_euclid(16), pos.z.div_euclid(16));
+        let mut edits = self.edits();
+        let replaced = self.replace_state(&column, pos, state);
+        if replaced.before != state {
+            edits.push(BlockEdit {
+                pos,
+                before: replaced.before,
+                after: state,
+                author,
+            });
+        }
+        replaced
+    }
+
+    pub fn edits(&self) -> MutexGuard<'_, Vec<BlockEdit>> {
+        self.edits.lock().unwrap()
+    }
+
+    pub fn ticks(&self) -> MutexGuard<'_, WorldTicks> {
+        self.ticks.lock().unwrap()
+    }
+
+    pub fn loaded_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<SharedChunk> {
+        self.inner
+            .lock()
+            .unwrap()
+            .cache
+            .get(&(chunk_x, chunk_z))
+            .and_then(|slot| slot.get().cloned())
+    }
+
+    pub fn replace_state(&self, column: &SharedChunk, pos: BlockPos, state: u16) -> Replaced {
+        let BlockPos { x, y, z } = pos;
+        if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&y) {
+            return Replaced::default();
+        }
         let chunk_x = x.div_euclid(16);
         let chunk_z = z.div_euclid(16);
-        let column = self.chunk(chunk_x, chunk_z);
         let lx = x.rem_euclid(16) as u8;
         let lz = z.rem_euclid(16) as u8;
         let mut cooked = RecipesUsed::new();
         let mut furnace = false;
-        let removed = {
+        let (before, contents) = {
             let mut column = column.lock().unwrap();
             let rel = (y - WORLD_MIN_Y) as usize;
             let index = block_index(lx as usize, rel % 16, lz as usize);
             let old = column.sections[rel / 16].states[index];
             column.sections[rel / 16].states[index] = state;
             if block_of_state(old as i32) == block_of_state(state as i32) {
-                Vec::new()
+                (old, Vec::new())
             } else {
                 let mut removed = Vec::new();
                 if let Some(entity) = column.remove_block_entity(lx, y, lz) {
@@ -245,20 +314,19 @@ impl World {
                     furnace = entity.furnace().is_some();
                     column.insert_block_entity(lx, y, lz, entity);
                 }
-                removed
+                (old, removed)
             }
         };
         if furnace {
             self.remember_furnace(chunk_x, chunk_z);
         }
         if !cooked.is_empty() {
-            self.spilled
-                .lock()
-                .unwrap()
-                .push((BlockPos { x, y, z }, cooked));
+            self.spilled.lock().unwrap().push((pos, cooked));
         }
-        self.mark_dirty(chunk_x, chunk_z);
-        removed
+        if before != state {
+            self.mark_dirty(chunk_x, chunk_z);
+        }
+        Replaced { before, contents }
     }
 
     pub fn block_entity_slots(
@@ -404,6 +472,7 @@ impl World {
                 let ChunkColumn {
                     sections,
                     block_entities,
+                    ..
                 } = &mut *column;
                 for (&(x, z, y), entity) in block_entities.iter_mut() {
                     let Some(tick) = entity.tick_furnace() else {
@@ -454,7 +523,8 @@ impl World {
             if let Some(slot) = inner.cache.get(&(x, z))
                 && let Some(shared) = slot.get()
             {
-                let column = shared.lock().unwrap().clone();
+                let mut column = shared.lock().unwrap().clone();
+                column.ticks = self.ticks().save((x, z));
                 out.push((x, z, column));
             }
         }
@@ -489,6 +559,7 @@ fn reconcile_block_entities(column: &mut ChunkColumn) {
     let ChunkColumn {
         sections,
         block_entities,
+        ..
     } = column;
     let mut expected = HashMap::new();
     for (section_index, section) in sections.iter().enumerate() {

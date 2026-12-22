@@ -26,6 +26,7 @@ pub mod furnace;
 pub mod gamemode;
 pub mod interaction_tables;
 pub mod item_tables;
+pub mod level_packets;
 pub mod light;
 pub mod login;
 pub mod loot_tables;
@@ -35,6 +36,7 @@ pub mod nbt_scan;
 pub mod nbtfile;
 pub mod network;
 pub mod packets;
+pub mod physics_tables;
 pub mod placement_tables;
 pub mod play;
 pub mod playerlist;
@@ -46,6 +48,7 @@ pub mod static_registries;
 pub mod status;
 pub mod survival;
 pub mod text;
+pub mod ticks;
 pub mod tracking;
 pub mod varint;
 pub mod velocity;
@@ -227,7 +230,10 @@ pub use velocity::{quantize_velocity, read_velocity, write_velocity};
 pub use view::{
     KEEP_RADIUS, LOAD_RADIUS, chebyshev, chunk_coord, chunks_to_forget, chunks_to_load,
 };
-pub use world::{ChunkGenerator, ChunkLoader, FlatGenerator, WORLD_MAX_Y, WORLD_MIN_Y, World};
+pub use world::{
+    BlockEdit, ChunkGenerator, ChunkLoader, FlatGenerator, SharedChunk, WORLD_MAX_Y, WORLD_MIN_Y,
+    World,
+};
 
 #[cfg(test)]
 mod tests {

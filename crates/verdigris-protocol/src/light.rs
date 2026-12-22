@@ -115,6 +115,7 @@ mod tests {
                 })
                 .collect(),
             block_entities: std::collections::BTreeMap::new(),
+            ticks: Default::default(),
         }
     }
 

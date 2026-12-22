@@ -177,7 +177,11 @@
 
 ## Fichier de chunk (block entities, D6/D9/D10)
 
-- Le format disque est en version 3 : la version 2 décrite ci-dessous, plus la différence de composants
+- Le format disque est en version 4 : la version 3 plus deux listes de ticks planifiés à la fin du corps,
+  blocs puis fluides : `VarInt` du nombre, puis par tick l'octet `x << 4 | z`, le `y` en `i16`, le bloc
+  ou le fluide en `VarInt`, le délai restant en `VarInt`, la priorité sur un octet. L'ordre de la liste
+  est l'ordre de planification et départage deux ticks de même date.
+- Version 3 : la version 2 décrite ci-dessous, plus la différence de composants
   de chaque pile après sa quantité, au format du paquet créatif (longueurs comprises). Une pile nue
   ajoute deux octets nuls. Des composants mal formés donnent `Corrupt`. Le corps décompressé est limité
   à 256 Mio, parce que des piles créatives peuvent peser plusieurs mégaoctets chacune.
@@ -191,7 +195,7 @@
   en `VarInt`, un `VarInt` du nombre de cases non vides, puis chaque case non vide
   en ordre croissant sous la forme case `u8`, objet `VarInt`, quantité `VarInt`.
   Les cases vides sont omises. L'ordre des entrées suit la clé locale x, z, puis y.
-- `decode_chunk` lit toujours les versions 1, 2 et 3. Une version 1 rend une colonne
+- `decode_chunk` lit toujours les versions 1 à 3, sans ticks. Une version 1 rend une colonne
   sans aucune block entity, même si un état conteneur est présent : c'est le monde
   qui recrée la block entity en mémoire au chargement (D6). Toute autre version
   rend `WrongFormatVersion { found }`.
@@ -203,8 +207,8 @@
   `Corrupt` ; un corps coupé donne `Truncated` ou `Corrupt`. Un état conteneur
   sans entrée n'est pas une erreur, la réparation au chargement s'en charge.
 - Pas de migration sur disque : un fichier v1 propre est lu tel quel et n'est
-  jamais réécrit par la seule lecture. Il ne passe en v3 que lorsqu'une écriture
-  d'état ou de contenu resalit le chunk, puis via `flush_dirty`.
+  jamais réécrit par la seule lecture. Il ne passe en v4 que lorsqu'une écriture
+  d'état, de contenu ou de tick resalit le chunk, puis via `flush_dirty`.
 
 ## Titre de l'écran (`open_screen_payload`)
 
@@ -234,3 +238,14 @@
 - `player_combat_kill` : les champs du composant NBT ne sortent pas dans le même
   ordre que chez vanilla. Le test compare la taille (248 octets) et le contenu,
   pas l'ordre des clés, que le client ignore.
+
+## Ticks planifiés (`ticks.rs`) et propriétés physiques (`physics_tables.rs`)
+
+- `WorldTicks` tient deux files, blocs et fluides. Ordre d'exécution : priorité, puis ordre de
+  planification, à travers tous les chunks retenus ; dans un chunk, la date passe d'abord.
+  `collect` retire au plus 65 536 ticks et garde la liste du tour (`runs_this_round`).
+- Les ticks lus d'un fichier dorment, délai compris, jusqu'au premier tour où leur chunk est actif.
+- `World::set_state` écrit sans prévenir personne ; `World::place_state` note aussi le changement
+  dans le journal que la simulation du serveur relit ; `loaded_chunk` ne génère jamais.
+- `physics_tables.rs` lit `physics.json` : fluide d'un état, faces porteuses, bloc remplaçable, tick
+  aléatoire, résistance aux explosions, et `wall_blocks`, qui dit si deux formes ferment un passage.

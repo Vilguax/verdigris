@@ -7,6 +7,7 @@ use crate::light::{compute_chunk_light, write_light};
 use crate::network::network_data;
 use crate::play::ItemStack;
 use crate::primitives::{write_i16, write_i32, write_i64, write_u16};
+use crate::ticks::SavedTicks;
 use crate::varint::write_var_int;
 
 pub const SECTION_COUNT: usize = 24;
@@ -223,6 +224,7 @@ impl Section {
 pub struct ChunkColumn {
     pub sections: Vec<Section>,
     pub(crate) block_entities: BTreeMap<(u8, u8, i32), BlockEntity>,
+    pub ticks: SavedTicks,
 }
 
 impl ChunkColumn {
@@ -230,6 +232,7 @@ impl ChunkColumn {
         ChunkColumn {
             sections: (0..SECTION_COUNT).map(|_| Section::air(biome)).collect(),
             block_entities: BTreeMap::new(),
+            ticks: SavedTicks::default(),
         }
     }
 
@@ -237,6 +240,7 @@ impl ChunkColumn {
         ChunkColumn {
             sections,
             block_entities: BTreeMap::new(),
+            ticks: SavedTicks::default(),
         }
     }
 

@@ -654,7 +654,7 @@ pub fn decode_client_information(body: &[u8]) -> Result<ClientInformation, Proto
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BlockPos {
     pub x: i32,
     pub y: i32,
