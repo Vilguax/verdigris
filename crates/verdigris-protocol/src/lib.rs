@@ -101,7 +101,7 @@ pub use commands::{
     command_usage, command_usages, command_visible, commands_payload, context_component,
     decode_command_suggestion, entity_event_permission_payload, parse_gamemode, parse_integer,
     parse_resource_location, parse_time, parse_vec3, root_command_names, suggest_completions,
-    unknown_command_components,
+    syntax_error_components, unknown_command_components,
 };
 pub use component_shape::{component_name, component_type_id};
 pub use components::{ComponentIds, ItemComponents, component_ids};

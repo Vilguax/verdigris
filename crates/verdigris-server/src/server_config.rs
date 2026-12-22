@@ -427,6 +427,13 @@ pub(crate) fn read_properties(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
+pub(crate) fn store_white_list(root: &Path, active: bool) -> io::Result<()> {
+    let path = root.join(PROPERTIES_FILE);
+    let mut properties = Properties::parse(&read_properties(&path)?.unwrap_or_default());
+    properties.set(KEY_WHITE_LIST, if active { "true" } else { "false" });
+    replace_file(&path, properties.render().as_bytes())
+}
+
 impl ServerConfig {
     pub fn load(root: &Path) -> io::Result<Self> {
         ServerConfig::load_with(root, &|name| std::env::var_os(name))

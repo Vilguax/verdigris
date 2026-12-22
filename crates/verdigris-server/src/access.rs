@@ -1,5 +1,5 @@
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -9,15 +9,15 @@ use verdigris_protocol::{Arg, Component, MAX_PERMISSION_LEVEL};
 
 use crate::dates::Date;
 use crate::listfile::{Layout, ListEntry, ListFile, read_text, read_uuid, uuid_value};
-use crate::server_config::{OPS_FILE, WHITELIST_FILE};
+use crate::server_config::{OPS_FILE, PROPERTIES_FILE, WHITELIST_FILE, store_white_list};
 
 pub const USERCACHE_FILE: &str = "usercache.json";
 pub const BANNED_PLAYERS_FILE: &str = "banned-players.json";
 pub const BANNED_IPS_FILE: &str = "banned-ips.json";
 const FOREVER: &str = "forever";
 const UNKNOWN_SOURCE: &str = "(Unknown)";
-const DISCONNECT_NOT_WHITELISTED: &str = "multiplayer.disconnect.not_whitelisted";
-const DISCONNECT_BANNED: &str = "multiplayer.disconnect.banned";
+pub(crate) const DISCONNECT_NOT_WHITELISTED: &str = "multiplayer.disconnect.not_whitelisted";
+pub(crate) const DISCONNECT_BANNED: &str = "multiplayer.disconnect.banned";
 const DISCONNECT_BANNED_IP: &str = "multiplayer.disconnect.banned_ip";
 const DEFAULT_REASON: &str = "multiplayer.disconnect.banned.reason.default";
 const MAX_CACHED_USERS: usize = 1000;
@@ -36,6 +36,10 @@ fn read_profile(object: &Map<String, Value>) -> Option<Profile> {
 }
 
 impl Profile {
+    fn is_named(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
+    }
+
     fn fields(&self) -> Vec<(&'static str, Value)> {
         vec![
             ("uuid", uuid_value(self.uuid)),
@@ -67,6 +71,22 @@ pub(crate) struct BanDetails {
 }
 
 impl BanDetails {
+    pub(crate) fn new(source: &str, reason: Option<String>) -> Self {
+        BanDetails {
+            created: Date::now(),
+            source: source.to_owned(),
+            expires: None,
+            reason,
+        }
+    }
+
+    pub(crate) fn reason(&self) -> Arg {
+        match &self.reason {
+            Some(reason) => Arg::Str(reason.clone()),
+            None => Arg::Comp(Box::new(Component::translate(DEFAULT_REASON))),
+        }
+    }
+
     fn read(object: &Map<String, Value>, now: Date) -> Self {
         let date = |name| object.get(name)?.as_str().and_then(Date::parse);
         BanDetails {
@@ -90,11 +110,7 @@ impl BanDetails {
     }
 
     fn refusal(&self, key: &str) -> Component {
-        let reason = match &self.reason {
-            Some(reason) => Arg::Str(reason.clone()),
-            None => Arg::Comp(Box::new(Component::translate(DEFAULT_REASON))),
-        };
-        let mut refusal = Component::translate(format!("{key}.reason")).with(reason);
+        let mut refusal = Component::translate(format!("{key}.reason")).with(self.reason());
         if let Some(expires) = &self.expires {
             refusal.extra.push(
                 Component::translate(format!("{key}.expiration"))
@@ -245,6 +261,8 @@ pub struct AccessLists {
     lists: Mutex<Lists>,
     users_queued: AtomicBool,
     white_list: AtomicBool,
+    enforced: bool,
+    root: PathBuf,
 }
 
 impl AccessLists {
@@ -268,12 +286,23 @@ impl AccessLists {
             lists: Mutex::new(lists),
             users_queued: AtomicBool::new(false),
             white_list: AtomicBool::new(true),
+            enforced: false,
+            root: root.to_owned(),
         }
     }
 
     pub fn with_white_list(self, active: bool) -> Self {
         self.white_list.store(active, Ordering::Relaxed);
         self
+    }
+
+    pub fn with_enforcement(mut self, enforced: bool) -> Self {
+        self.enforced = enforced;
+        self
+    }
+
+    pub(crate) fn enforced(&self) -> bool {
+        self.enforced
     }
 
     pub(crate) fn listed_count(&self) -> usize {
@@ -285,8 +314,7 @@ impl AccessLists {
         if let Some(ban) = lists.bans.find(|ban| ban.profile.uuid == uuid) {
             return Some(ban.details.refusal(DISCONNECT_BANNED));
         }
-        let listed = || lists.listed.find(|profile| profile.uuid == uuid).is_some();
-        if self.white_list.load(Ordering::Relaxed) && !op && !listed() {
+        if !self.white_list_allows(&lists, uuid, op) {
             return Some(Component::translate(DISCONNECT_NOT_WHITELISTED));
         }
         let address = address.to_canonical();
@@ -296,6 +324,16 @@ impl AccessLists {
             .map(|ban| ban.details.refusal(DISCONNECT_BANNED_IP))
     }
 
+    fn white_list_allows(&self, lists: &Lists, uuid: u128, op: bool) -> bool {
+        !self.white_list.load(Ordering::Relaxed)
+            || op
+            || lists.listed.find(|profile| profile.uuid == uuid).is_some()
+    }
+
+    pub(crate) fn listed(&self, uuid: u128, op: bool) -> bool {
+        self.white_list_allows(&self.lists.lock().unwrap(), uuid, op)
+    }
+
     pub(crate) fn op(&self, uuid: u128) -> Option<OpEntry> {
         let lists = self.lists.lock().unwrap();
         lists.ops.find(|op| op.profile.uuid == uuid).cloned()
@@ -303,6 +341,96 @@ impl AccessLists {
 
     pub(crate) fn op_count(&self) -> usize {
         self.lists.lock().unwrap().ops.live().count()
+    }
+
+    pub(crate) fn cached(&self, name: &str) -> Option<Profile> {
+        let lists = self.lists.lock().unwrap();
+        let user = lists.users.find(|user| user.profile.is_named(name))?;
+        Some(user.profile.clone())
+    }
+
+    pub(crate) fn op_named(&self, name: &str) -> Option<Profile> {
+        let lists = self.lists.lock().unwrap();
+        let op = lists.ops.find(|op| op.profile.is_named(name))?;
+        Some(op.profile.clone())
+    }
+
+    pub(crate) fn ban_named(&self, name: &str) -> Option<Profile> {
+        let lists = self.lists.lock().unwrap();
+        let ban = lists.bans.find(|ban| ban.profile.is_named(name))?;
+        Some(ban.profile.clone())
+    }
+
+    pub(crate) fn listed_named(&self, name: &str) -> Option<Profile> {
+        let lists = self.lists.lock().unwrap();
+        lists.listed.find(|listed| listed.is_named(name)).cloned()
+    }
+
+    pub(crate) fn listed_names(&self) -> Vec<String> {
+        let lists = self.lists.lock().unwrap();
+        let names = lists.listed.live().map(|profile| profile.name.clone());
+        names.collect()
+    }
+
+    pub(crate) fn bans(&self) -> Vec<Ban> {
+        self.lists.lock().unwrap().bans.live().cloned().collect()
+    }
+
+    pub(crate) fn ip_bans(&self) -> Vec<IpBan> {
+        self.lists.lock().unwrap().ip_bans.live().cloned().collect()
+    }
+
+    pub(crate) fn ban(&self, ban: Ban) -> bool {
+        self.update(|lists| &mut lists.bans, |bans| bans.add(ban))
+    }
+
+    pub(crate) fn pardon(&self, uuid: u128) -> bool {
+        self.update(
+            |lists| &mut lists.bans,
+            |bans| bans.remove(|ban| ban.profile.uuid == uuid),
+        )
+    }
+
+    pub(crate) fn ban_ip(&self, ban: IpBan) -> bool {
+        self.update(|lists| &mut lists.ip_bans, |bans| bans.add(ban))
+    }
+
+    pub(crate) fn pardon_ip(&self, ip: IpAddr) -> bool {
+        self.update(
+            |lists| &mut lists.ip_bans,
+            |bans| bans.remove(|ban| ban.ip == ip),
+        )
+    }
+
+    pub(crate) fn list(&self, profile: Profile) -> bool {
+        self.update(|lists| &mut lists.listed, |listed| listed.add(profile))
+    }
+
+    pub(crate) fn unlist(&self, uuid: u128) -> bool {
+        self.update(
+            |lists| &mut lists.listed,
+            |listed| listed.remove(|profile| profile.uuid == uuid),
+        )
+    }
+
+    pub(crate) fn reload_white_list(&self) {
+        let _writing = self.writer.lock().unwrap();
+        self.lists.lock().unwrap().listed.reload();
+    }
+
+    pub(crate) fn switch_white_list(&self, active: bool) -> bool {
+        let _writing = self.writer.lock().unwrap();
+        if self.white_list.swap(active, Ordering::Relaxed) == active {
+            return false;
+        }
+        if let Err(err) = store_white_list(&self.root, active) {
+            error!(
+                active,
+                erreur = %err,
+                "white-list non écrit dans {PROPERTIES_FILE}, le changement ne vaut que jusqu'à l'arrêt"
+            );
+        }
+        true
     }
 
     pub fn add_op(&self, uuid: u128, name: &str, level: u8) -> bool {
@@ -496,6 +624,28 @@ mod tests {
             assert_eq!(root.read(OPS_FILE), OPS);
             assert_eq!(root.read("ops.json.rejete"), text);
         }
+    }
+
+    #[test]
+    fn switching_the_white_list_rewrites_only_its_key() {
+        let root = Root::new();
+        root.write(
+            PROPERTIES_FILE,
+            "# note\nmotd=Bonjour\nwhite-list=false\ninconnue=1\n",
+        );
+        let lists = AccessLists::load(&root.0).with_white_list(false);
+        assert!(!lists.switch_white_list(false), "déjà inactive");
+        assert!(lists.listed(TESTEUR, false));
+        assert!(lists.switch_white_list(true));
+        assert!(!lists.listed(TESTEUR, false) && lists.listed(TESTEUR, true));
+        assert_eq!(
+            root.read(PROPERTIES_FILE),
+            "# note\nmotd=Bonjour\nwhite-list=true\ninconnue=1\n"
+        );
+        fs::remove_file(root.0.join(PROPERTIES_FILE)).unwrap();
+        fs::create_dir_all(root.0.join(PROPERTIES_FILE)).unwrap();
+        assert!(lists.switch_white_list(false));
+        assert!(lists.listed(TESTEUR, false), "vaut en mémoire");
     }
 
     #[test]

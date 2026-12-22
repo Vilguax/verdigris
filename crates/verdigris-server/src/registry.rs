@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -175,6 +176,7 @@ struct Slot {
     last_swing_start_tick: Option<u64>,
     digging: Option<BlockPos>,
     permission_level: u8,
+    address: Option<IpAddr>,
     sender: OutboundSender,
 }
 
@@ -475,6 +477,18 @@ impl PlayerRegistry {
             .any(|entry| entry.eq_ignore_ascii_case(name))
     }
 
+    pub(crate) fn is_op(&self, uuid: u128, name: &str) -> bool {
+        self.is_named_op(name)
+            || self
+                .access
+                .as_ref()
+                .is_some_and(|access| access.op(uuid).is_some())
+    }
+
+    pub(crate) fn op_level(&self) -> u8 {
+        self.op_level
+    }
+
     pub fn permission_for(&self, name: &str) -> u8 {
         if self.is_named_op(name) {
             self.op_level
@@ -630,6 +644,7 @@ impl PlayerRegistry {
                 last_swing_start_tick: None,
                 digging: None,
                 permission_level: 0,
+                address: None,
                 sender,
             },
         );
@@ -1156,6 +1171,16 @@ impl PlayerRegistry {
             slot.permission_level = level;
             (slot.entity_id, slot.sender.clone())
         })
+    }
+
+    pub(crate) fn set_address(&self, uuid: u128, address: IpAddr) {
+        if let Some(slot) = self.slots.lock().unwrap().get_mut(&uuid) {
+            slot.address = Some(address);
+        }
+    }
+
+    pub(crate) fn address_of(&self, uuid: u128) -> Option<IpAddr> {
+        self.slots.lock().unwrap().get(&uuid)?.address
     }
 
     pub fn players(&self) -> Vec<PlayerHandle> {

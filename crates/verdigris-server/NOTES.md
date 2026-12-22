@@ -72,6 +72,21 @@
 - Écarts : l'adresse bannie est comparée entière (vanilla coupe au premier `:` et ne bannit
   pas une IPv6) ; un joueur qui se remplace lui-même n'est pas compté sur un serveur plein.
 
+## Commandes d'administration (`admin.rs`)
+
+- `execute` reçoit une `Source` (nom, UUID) et rend chaque ligne par une fermeture : en jeu
+  elle pousse dans la file du joueur. `Line::Announced` part aussi aux autres opérateurs
+  connectés (`chat.type.admin`), `Line::Private` non ; un échec ne s'annonce pas.
+- Les changements de liste passent par `spawn_blocking` et la session attend la réponse :
+  deux commandes du même joueur gardent leur ordre.
+- Une cible est cherchée parmi les connectés, puis dans `usercache.json`, sinon c'est l'UUID
+  hors ligne du nom tapé. Pour retirer une entrée, la liste elle-même passe en premier.
+- `/ban-ip <joueur>` lit l'adresse gardée dans la case du registre. `login_control::refusal`
+  est revu juste avant l'entrée en jeu : un ban posé pendant le chargement compte.
+- Écarts : hors ligne vanilla cherche l'UUID officiel d'un nom inconnu, ici jamais de réseau ;
+  `/deop` ne retire pas un nom de `VERDIGRIS_OPS`, qui garde son niveau ; pas de sélecteur
+  (`@a`) dans ces commandes, et les anciennes (`gamemode`, `time`...) ne s'annoncent pas.
+
 ## Commande /give
 
 - Le surplus d'un don qui ne tient pas dans les 36 cases tombe au sol devant le joueur.
@@ -97,6 +112,7 @@
   préserve l'invariance octet pour octet des sous-arbres des commandes existantes.
   La conformité réelle côté client est validée par le scénario d'intégration TCP
   Alice/Bob qui exécute `/give` avec un flux client complet.
+- Les commandes d'administration suivent la même règle, après `kill` (`add_list_commands`).
 
 ## Ordonnancement de la génération des chunks
 

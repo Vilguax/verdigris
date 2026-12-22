@@ -63,9 +63,11 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 
 Les variables d'environnement `VERDIGRIS_GAMEMODE`, `VERDIGRIS_WORLD`, `VERDIGRIS_SEED` et `VERDIGRIS_GENERATOR` priment sur `gamemode`, `level-name`, `level-seed` et `level-type`. `VERDIGRIS_OPS` (pseudos séparés par des virgules) et `VERDIGRIS_DEFAULT_PERMISSION` (niveau des autres joueurs, `0` par défaut) n'ont pas d'équivalent dans le fichier.
 
-Les opérateurs durables sont dans `ops.json`, au format vanilla : un joueur prend le `level` de son entrée (0 à 4), sinon `op-permission-level` s'il est dans `VERDIGRIS_OPS`, sinon le niveau par défaut. Une modification à la main est prise en compte au redémarrage. `usercache.json` retient un mois les pseudos déjà venus et leur UUID.
+Les opérateurs durables sont dans `ops.json`, au format vanilla : un joueur prend le `level` de son entrée (0 à 4), sinon `op-permission-level` s'il est dans `VERDIGRIS_OPS`, sinon le niveau par défaut. Une modification à la main est prise en compte au redémarrage (`/whitelist reload` relit `whitelist.json` sans redémarrer). `usercache.json` retient un mois les pseudos déjà venus et leur UUID.
 
 Avant d'entrer, un joueur passe les contrôles de vanilla dans le même ordre : `banned-players.json`, liste blanche (`whitelist.json`, opérateurs exemptés), `banned-ips.json`, puis `max-players` (exempté si son entrée d'opérateur porte `bypassesPlayerLimit`). Un pseudo déjà connecté est remplacé par la nouvelle connexion, qui reprend sa position. Le serveur ne vérifiant pas encore les comptes, ces listes protègent un pseudo, pas une identité.
+
+Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla : `/op`, `/deop`, `/ban`, `/ban-ip`, `/pardon`, `/pardon-ip`, `/banlist` et `/whitelist on|off|list|reload|add|remove`. Chaque changement est écrit aussitôt, y compris `white-list` dans `server.properties`, et annoncé aux autres opérateurs connectés. Un joueur jamais venu est accepté : son UUID hors ligne est calculé depuis le nom tel que tapé, donc avec ses majuscules.
 
 ## Génération du monde
 

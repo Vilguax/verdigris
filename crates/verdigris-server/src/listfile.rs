@@ -120,9 +120,9 @@ impl<E: ListEntry> ListFile<E> {
     }
 
     pub(crate) fn remove(&mut self, unwanted: impl Fn(&E) -> bool) -> bool {
-        let before = self.entries.len();
+        let found = self.find(&unwanted).is_some();
         self.entries.retain(|entry| !unwanted(entry));
-        self.entries.len() != before
+        found
     }
 
     pub(crate) fn pending_write(&self) -> PendingWrite {

@@ -11,6 +11,7 @@ pub const PARSER_INTEGER: i32 = 3;
 pub const PARSER_LONG: i32 = 4;
 pub const PARSER_STRING: i32 = 5;
 pub const PARSER_ENTITY: i32 = 6;
+pub const PARSER_GAME_PROFILE: i32 = 7;
 pub const PARSER_VEC3: i32 = 10;
 pub const PARSER_ITEM_STACK: i32 = 14;
 pub const PARSER_MESSAGE: i32 = 20;
@@ -39,6 +40,7 @@ pub const ASK_SERVER: &str = "minecraft:ask_server";
 pub const ENTITY_EVENT_PERMISSION_BASE: u8 = 24;
 pub const MAX_PERMISSION_LEVEL: u8 = 4;
 pub const RESTRICTED_LEVEL: u8 = 2;
+const ADMIN_LEVEL: u8 = 3;
 
 pub const CHAT_TYPE_CHAT_HOLDER: i32 = 1;
 pub const CHAT_TYPE_MSG_INCOMING_HOLDER: i32 = 3;
@@ -64,6 +66,7 @@ pub enum Parser {
     StringWord,
     Message,
     Entity { flags: u8 },
+    GameProfile,
     GameMode,
     Vec3,
     ItemStack,
@@ -78,6 +81,7 @@ impl Parser {
             Parser::StringGreedy | Parser::StringWord => PARSER_STRING,
             Parser::Message => PARSER_MESSAGE,
             Parser::Entity { .. } => PARSER_ENTITY,
+            Parser::GameProfile => PARSER_GAME_PROFILE,
             Parser::GameMode => PARSER_GAMEMODE,
             Parser::Vec3 => PARSER_VEC3,
             Parser::ItemStack => PARSER_ITEM_STACK,
@@ -96,6 +100,7 @@ impl Parser {
             Parser::StringWord => write_var_int(STRING_SINGLE_WORD, out),
             Parser::Entity { flags } => out.push(flags),
             Parser::Message => {}
+            Parser::GameProfile => {}
             Parser::GameMode => {}
             Parser::Vec3 => {}
             Parser::ItemStack => {}
@@ -314,7 +319,41 @@ fn full_tree() -> Vec<Node> {
     let kill = b.literal(root, "kill", 2, true);
     b.argument(kill, "targets", Parser::Entity { flags: 0 }, 2, true, false);
 
+    add_list_commands(&mut b);
+
     b.nodes
+}
+
+fn add_list_commands(b: &mut Builder) {
+    let level = ADMIN_LEVEL;
+    let (word, message) = (Parser::StringWord, Parser::Message);
+    for (name, target, parser, reason) in [
+        ("op", "targets", Parser::GameProfile, false),
+        ("deop", "targets", Parser::GameProfile, false),
+        ("ban", "targets", Parser::GameProfile, true),
+        ("ban-ip", "target", word, true),
+        ("pardon", "targets", Parser::GameProfile, false),
+        ("pardon-ip", "target", word, false),
+    ] {
+        let command = b.literal(0, name, level, false);
+        let target = b.argument(command, target, parser, level, true, false);
+        if reason {
+            b.argument(target, "reason", message, level, true, false);
+        }
+    }
+
+    let banlist = b.literal(0, "banlist", level, true);
+    b.literal(banlist, "ips", level, true);
+    b.literal(banlist, "players", level, true);
+
+    let whitelist = b.literal(0, "whitelist", level, false);
+    for name in ["on", "off", "list", "reload"] {
+        b.literal(whitelist, name, level, true);
+    }
+    for name in ["add", "remove"] {
+        let change = b.literal(whitelist, name, level, false);
+        b.argument(change, "targets", Parser::GameProfile, level, true, false);
+    }
 }
 
 fn flags_for(node: &Node) -> u8 {
@@ -607,7 +646,9 @@ fn collect_candidates<'a>(
             NodeKind::Argument => match nodes[child].parser {
                 Some(Parser::GameMode) => push_prefixed(&GAMEMODES, word, out),
                 Some(Parser::ResourceLocation) => push_resources(&TIME_MARKERS, word, out),
-                Some(Parser::Entity { .. }) => push_prefixed(players, word, out),
+                Some(Parser::Entity { .. } | Parser::GameProfile) => {
+                    push_prefixed(players, word, out)
+                }
                 _ => {}
             },
             NodeKind::Root => {}
@@ -747,13 +788,17 @@ fn red(inner: Component) -> Component {
 }
 
 pub fn unknown_command_components(input: &str, cursor: usize) -> Vec<Component> {
+    syntax_error_components("command.unknown.command", input, cursor)
+}
+
+pub fn syntax_error_components(key: &str, input: &str, cursor: usize) -> Vec<Component> {
     let first = Component {
         content: Content::Text(String::new()),
         style: Style {
             color: Some("red".to_owned()),
             ..Style::default()
         },
-        extra: vec![Component::translate("command.unknown.command")],
+        extra: vec![Component::translate(key)],
     };
     vec![first, context_component(input, cursor)]
 }
@@ -922,6 +967,43 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "{expected} manquant");
         }
+    }
+
+    #[test]
+    fn list_commands_start_at_level_three() {
+        let admin = &root_command_names(3)[13..];
+        assert_eq!(
+            admin,
+            [
+                "op",
+                "deop",
+                "ban",
+                "ban-ip",
+                "pardon",
+                "pardon-ip",
+                "banlist",
+                "whitelist"
+            ]
+        );
+        assert_eq!(root_command_names(2).len(), 13);
+        assert!(!command_visible(2, "op") && command_visible(3, "op"));
+        assert_eq!(
+            command_usage(3, "ban").unwrap(),
+            "/ban <targets> [<reason>]"
+        );
+        assert_eq!(
+            command_usage(3, "banlist").unwrap(),
+            "/banlist [(ips|players)]"
+        );
+        let payload = commands_payload(3);
+        let mut profile = vec![0x06, 0x00, 0x07];
+        profile.extend_from_slice(b"targets");
+        profile.push(0x07);
+        assert_eq!(occurrences(&payload, &profile), 5, "sans propriété");
+        let mut out = Vec::new();
+        let found = suggest_completions("/whitelist add Te", &["Testeur"], &mut out);
+        assert!(found.is_some());
+        assert_eq!(out, ["Testeur"]);
     }
 
     #[test]
@@ -1418,8 +1500,27 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "help", "list", "msg", "tell", "w", "say", "gamemode", "give", "teleport", "tp",
-                "time", "weather", "kill",
+                "help",
+                "list",
+                "msg",
+                "tell",
+                "w",
+                "say",
+                "gamemode",
+                "give",
+                "teleport",
+                "tp",
+                "time",
+                "weather",
+                "kill",
+                "op",
+                "deop",
+                "ban",
+                "ban-ip",
+                "pardon",
+                "pardon-ip",
+                "banlist",
+                "whitelist",
             ],
             "les littéraux racine gardent leur ordre, teleport/tp non déplacés"
         );

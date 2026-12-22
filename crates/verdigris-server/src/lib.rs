@@ -1,4 +1,5 @@
 mod access;
+mod admin;
 mod compression;
 mod container_menu;
 mod craft_menu;
@@ -623,7 +624,9 @@ where
     let store = Arc::new(ChunkStore::new(config.world_dir.clone()));
     let (kind, seed) = (config.generator, config.seed);
     compression::configure(config.network_compression_threshold);
-    let access = AccessLists::load(&config.root).with_white_list(config.white_list);
+    let access = AccessLists::load(&config.root)
+        .with_white_list(config.white_list)
+        .with_enforcement(config.enforce_whitelist);
     server_config::announce_whitelist(&config, access.listed_count(), access.op_count());
 
     let requested = LevelConfig {
@@ -1636,6 +1639,9 @@ async fn enter_play(
         return;
     }
 
+    let Ok(peer) = stream.peer_addr() else {
+        return;
+    };
     let (tx, rx) = unbounded_channel::<Outbound>();
     let seat = player.seat.take();
     let register = || {
@@ -1649,19 +1655,26 @@ async fn enter_play(
             tx,
         )
     };
-    let snapshot = match seat {
-        None => register(),
-        Some(seat) => match seat.settle(register) {
-            Some(snapshot) => snapshot,
-            None => {
-                let mut payload = Vec::new();
-                write_nbt(&mut payload, &login_control::duplicate_login());
-                let packet = Some((packet_ids::play::DISCONNECT, payload));
-                close_with(stream, framing, *state, packet).await;
-                return;
-            }
+    let entry = match login_control::refusal(registry, uuid, &player.name, peer.ip()) {
+        Some(reason) => Err(reason),
+        None => match seat {
+            None => Ok(register()),
+            Some(seat) => seat
+                .settle(register)
+                .ok_or_else(login_control::duplicate_login),
         },
     };
+    let snapshot = match entry {
+        Ok(snapshot) => snapshot,
+        Err(reason) => {
+            let mut payload = Vec::new();
+            write_nbt(&mut payload, &reason);
+            let packet = Some((packet_ids::play::DISCONNECT, payload));
+            close_with(stream, framing, *state, packet).await;
+            return;
+        }
+    };
+    registry.set_address(uuid, peer.ip().to_canonical());
     registry.update_sent_chunks(uuid, &view.sent);
     registry.set_appearance(uuid, player.skin, arm_of(player.main_hand_left));
     registry.set_orientation(uuid, player.yaw, player.pitch, false);
@@ -2629,11 +2642,31 @@ async fn execute_command(
         }
         "time" => handle_time(stream, framing, session, remainder(command, name)).await,
         "weather" => handle_weather(stream, framing, session, remainder(command, name)).await,
+        name if admin::handles(name) => {
+            administer(session, command).await;
+            false
+        }
         _ => {
             warn!(command = name, "commande sans exécuteur enregistré");
             false
         }
     }
+}
+
+async fn administer(session: &Session<'_>, command: &str) {
+    let Some(sender) = session.registry.sender_of(session.uuid) else {
+        return;
+    };
+    let source = admin::Source {
+        name: session.player.name.clone(),
+        uuid: Some(session.uuid),
+    };
+    admin::execute(&session.registry, &source, command, |line| {
+        if let Some(frame) = system_chat_frame(&line) {
+            let _ = sender.send(Outbound::Frame(frame));
+        }
+    })
+    .await;
 }
 
 fn remainder<'a>(command: &'a str, name: &str) -> &'a str {

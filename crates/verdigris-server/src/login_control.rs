@@ -75,23 +75,30 @@ impl Drop for Seat {
     }
 }
 
+pub(crate) fn refusal(
+    registry: &PlayerRegistry,
+    uuid: u128,
+    name: &str,
+    address: IpAddr,
+) -> Option<Component> {
+    let op = registry.is_op(uuid, name);
+    registry.access()?.refusal(uuid, op, address)
+}
+
 pub(crate) async fn admit(
     registry: &PlayerRegistry,
     uuid: u128,
     name: &str,
     address: IpAddr,
 ) -> Result<Seat, Box<Component>> {
-    let mut limit = None;
-    if let Some(access) = registry.access() {
-        let op = access.op(uuid);
-        let exempt = op.is_some() || registry.is_named_op(name);
-        if let Some(reason) = access.refusal(uuid, exempt, address) {
-            return Err(Box::new(reason));
-        }
-        if !op.is_some_and(|op| op.bypasses_player_limit) {
-            limit = Some(usize::try_from(registry.max_players()).unwrap_or(0));
-        }
+    if let Some(reason) = refusal(registry, uuid, name, address) {
+        return Err(Box::new(reason));
     }
+    let limited = registry.access().is_some_and(|access| {
+        let op = access.op(uuid);
+        !op.is_some_and(|op| op.bypasses_player_limit)
+    });
+    let limit = limited.then(|| usize::try_from(registry.max_players()).unwrap_or(0));
     let seat = registry
         .seats
         .take(uuid, limit, || registry.uuids())
