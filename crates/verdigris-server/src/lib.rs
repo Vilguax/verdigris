@@ -34,6 +34,7 @@ mod portal;
 mod properties;
 mod raycast;
 mod rcon;
+mod recipe_book;
 mod registry;
 mod respawn;
 mod server_config;
@@ -91,6 +92,7 @@ use tracing_subscriber::EnvFilter;
 
 use verdigris_protocol::component_json::login_refusal_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
+use verdigris_protocol::recipe_display::update_recipes_payload;
 use verdigris_protocol::survival::packet_ids::clientbound as survival_ids;
 use verdigris_protocol::survival::{RELEASE_USE_ITEM, SpawnInfo, change_difficulty_payload};
 use verdigris_protocol::{
@@ -1123,6 +1125,9 @@ async fn dispatch(
         | Serverbound::PlayClientCommand(_)
         | Serverbound::PlayChangeDifficulty(_)
         | Serverbound::PlayLockDifficulty(_)
+        | Serverbound::PlaceRecipe(_)
+        | Serverbound::ChangeBookSettings(_)
+        | Serverbound::SeenRecipe(_)
         | Serverbound::PlayIgnored { .. } => {
             Next::Terminate(REASON_LOGIN_UNEXPECTED_PACKET.to_owned())
         }
@@ -1580,6 +1585,14 @@ async fn enter_play(
         return;
     }
 
+    let recipes = update_recipes_payload();
+    if write_packet(stream, framing, *state, play_cb::UPDATE_RECIPES, recipes)
+        .await
+        .is_err()
+    {
+        return;
+    }
+
     let uuid = offline_uuid(&player.name);
     player.permission_level = registry.level_of(uuid, &player.name);
     let permission_level = player.permission_level;
@@ -1605,6 +1618,9 @@ async fn enter_play(
     .await
     .is_err()
     {
+        return;
+    }
+    if emit_book_frames(stream, framing, *state, &player.book.greeting()).await {
         return;
     }
 
@@ -4150,6 +4166,14 @@ async fn handle_play_packet(
         Serverbound::PlayLockDifficulty(locked) => {
             difficulty::handle_lock(stream, framing, session, locked).await
         }
+        Serverbound::ChangeBookSettings(change) => {
+            session.player.book.configure(change);
+            false
+        }
+        Serverbound::SeenRecipe(display) => {
+            session.player.book.see(display);
+            false
+        }
         Serverbound::PlayIgnored { id } => {
             trace_packet("paquet play ignoré", State::Play, id, 0);
             false
@@ -4170,6 +4194,23 @@ async fn emit_menu_frames(
     for frame in frames {
         let (id, payload) = frame.encode();
         if write_packet(stream, framing, state, id, &payload)
+            .await
+            .is_err()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+async fn emit_book_frames(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    frames: &[recipe_book::BookFrame],
+) -> bool {
+    for (id, payload) in frames {
+        if write_packet(stream, framing, state, *id, payload)
             .await
             .is_err()
         {

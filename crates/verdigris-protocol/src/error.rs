@@ -25,6 +25,7 @@ pub enum ProtocolError {
     UnknownComponentType(i32),
     InvalidComponentValue,
     InvalidItemId(i32),
+    InvalidRecipeBookType(i32),
     UnknownPacketId { state: State, id: i32 },
 }
 
@@ -62,6 +63,7 @@ impl core::fmt::Display for ProtocolError {
             ProtocolError::UnknownComponentType(id) => write!(f, "unknown component type {id}"),
             ProtocolError::InvalidComponentValue => write!(f, "invalid component value"),
             ProtocolError::InvalidItemId(id) => write!(f, "invalid item id {id}"),
+            ProtocolError::InvalidRecipeBookType(ty) => write!(f, "invalid recipe book type {ty}"),
             ProtocolError::UnknownPacketId { state, id } => {
                 write!(f, "unknown packet id {id} in state {state:?}")
             }

@@ -22,6 +22,8 @@ use verdigris_server::{
 
 #[path = "composants/fourneaux.rs"]
 mod fourneaux;
+#[path = "composants/livre.rs"]
+mod livre;
 
 const THRESHOLD: usize = 256;
 const CORPUS: &str = include_str!("../../verdigris-protocol/tests/data/components-26.3.txt");
@@ -107,6 +109,12 @@ struct Client {
 
 impl Client {
     async fn join(addr: SocketAddr, name: &str) -> Self {
+        let mut client = Self::enter(addr, name).await;
+        client.until(clientbound::TAB_LIST).await;
+        client
+    }
+
+    async fn enter(addr: SocketAddr, name: &str) -> Self {
         let mut client = Client {
             stream: TcpStream::connect(addr).await.unwrap(),
             buf: Vec::new(),
@@ -138,7 +146,6 @@ impl Client {
         }
         client.until(0x03).await;
         client.send(0x03, &[]).await;
-        client.until(clientbound::TAB_LIST).await;
         client
     }
 

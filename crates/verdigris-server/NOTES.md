@@ -568,6 +568,13 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - `tests/composants.rs` rejoue des séquences capturées sur un serveur officiel
   (`tests/data/fabrication-26.3.txt`, clics et réponses octet pour octet).
 
+## Livre de recettes (`recipe_book.rs`)
+
+- `PlayerState::book` tient les recettes connues, celles en surbrillance et les huit réglages, par indice
+  de `recipe_book()`. À l'entrée en jeu partent `update_recipes`, puis `recipe_book_settings` et
+  `recipe_book_add` avec remplacement ; un joueur nouveau reçoit un livre vide.
+- `recipe_book_seen_recipe` retire la surbrillance, `recipe_book_change_settings` mémorise. Rien ne répond.
+
 ## Objets au sol
 
 - `item_physics.rs` est pur : un pas de simulation à partir d'une fonction qui donne l'état d'un bloc.

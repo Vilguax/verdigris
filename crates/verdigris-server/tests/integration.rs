@@ -406,6 +406,7 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
         "creative demandé: flags 0x0D, flying_speed 0.05, walking_speed 0.1"
     );
 
+    consume_update_recipes(&mut client, &mut buf).await;
     let (commands_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(
         commands_id, 0x10,
@@ -416,6 +417,7 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
         entity_event_id, 0x22,
         "Commands is followed by Entity Event (permission level)"
     );
+    consume_recipe_book(&mut client, &mut buf).await;
 
     let (position_id, position_body) = read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(
@@ -744,15 +746,29 @@ fn compressed_keep_alive_frame(id: i64) -> Vec<u8> {
     encode_compressed_frame(&body, CLIENT_THRESHOLD)
 }
 
+async fn consume_update_recipes(client: &mut TcpStream, buf: &mut Vec<u8>) {
+    let (id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(id, 0x88, "Update Recipes 0x88");
+}
+
+async fn consume_recipe_book(client: &mut TcpStream, buf: &mut Vec<u8>) {
+    let settings = read_one_compressed_frame(client, buf).await;
+    assert_eq!(settings, (0x4D, vec![0; 8]), "Recipe Book Settings 0x4D");
+    let book = read_one_compressed_frame(client, buf).await;
+    assert_eq!(book, (0x4B, vec![0, 1]), "Recipe Book Add 0x4B");
+}
+
 async fn consume_empty_world(client: &mut TcpStream, buf: &mut Vec<u8>) {
     let (login_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(login_id, 0x32);
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
+    consume_update_recipes(client, buf).await;
     let (commands_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(commands_id, 0x10, "Commands 0x10");
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22, "Entity Event 0x22");
+    consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
     let (game_event_id, _) = read_one_compressed_frame(client, buf).await;
@@ -1590,10 +1606,12 @@ async fn consume_world_only(client: &mut TcpStream, buf: &mut Vec<u8>) {
     assert_eq!(login_id, 0x32);
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
+    consume_update_recipes(client, buf).await;
     let (commands_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(commands_id, 0x10, "Commands 0x10");
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22, "Entity Event 0x22");
+    consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
     let (game_event_id, _) = read_one_compressed_frame(client, buf).await;
@@ -1748,10 +1766,12 @@ async fn consume_world_capturing_entity_id(client: &mut TcpStream, buf: &mut Vec
     let entity_id = login_entity_id(&login_body);
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
+    consume_update_recipes(client, buf).await;
     let (commands_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(commands_id, 0x10, "Commands 0x10");
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22, "Entity Event 0x22");
+    consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
     let (game_event_id, _) = read_one_compressed_frame(client, buf).await;
@@ -3328,10 +3348,12 @@ async fn consume_join_clear(client: &mut TcpStream, buf: &mut Vec<u8>) -> (i64, 
     assert_eq!(login_id, 0x32);
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
+    consume_update_recipes(client, buf).await;
     let (commands_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(commands_id, 0x10);
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22);
+    consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
     let (game_event_id, game_event_body) = read_one_compressed_frame(client, buf).await;
@@ -3365,10 +3387,12 @@ async fn consume_join_rain(client: &mut TcpStream, buf: &mut Vec<u8>) {
     assert_eq!(login_id, 0x32);
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
+    consume_update_recipes(client, buf).await;
     let (commands_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(commands_id, 0x10);
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22);
+    consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
     let (game_event_id, game_event_body) = read_one_compressed_frame(client, buf).await;
@@ -3855,6 +3879,7 @@ async fn commands_packet_precedes_entity_event_and_filters_for_level_zero() {
     let (abilities_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(abilities_id, 0x41);
 
+    consume_update_recipes(&mut client, &mut buf).await;
     let (commands_id, commands_body) = read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(
         commands_id, 0x10,
@@ -3870,6 +3895,7 @@ async fn commands_packet_precedes_entity_event_and_filters_for_level_zero() {
     let (entity_event_id, entity_event_body) =
         read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(entity_event_id, 0x22, "puis le niveau de permission");
+    consume_recipe_book(&mut client, &mut buf).await;
     assert_eq!(
         *entity_event_body.last().unwrap(),
         24,
@@ -4404,10 +4430,12 @@ async fn collect_world_chunks(
     assert_eq!(login_id, 0x32);
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
+    consume_update_recipes(client, buf).await;
     let (commands_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(commands_id, 0x10);
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22);
+    consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
     let (game_event_id, _) = read_one_compressed_frame(client, buf).await;
@@ -4708,7 +4736,7 @@ async fn t1_join_inventory_content_is_fifty_empty_bytes() {
     let mut buf = Vec::new();
     drive_to_play(&mut client, &mut buf).await;
 
-    for want in [0x32, 0x41, 0x10, 0x22, 0x49, 0x27, 0x73] {
+    for want in [0x32, 0x41, 0x88, 0x10, 0x22, 0x4D, 0x4B, 0x49, 0x27, 0x73] {
         let (id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
         assert_eq!(id, want, "séquence de connexion");
     }

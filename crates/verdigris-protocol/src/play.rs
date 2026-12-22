@@ -40,6 +40,10 @@ pub mod packet_ids {
         pub const BLOCK_DESTRUCTION: i32 = 0x05;
         pub const CONTAINER_SET_DATA: i32 = 0x13;
         pub const CONTAINER_SET_SLOT: i32 = 0x14;
+        pub const PLACE_GHOST_RECIPE: i32 = 0x40;
+        pub const RECIPE_BOOK_ADD: i32 = 0x4B;
+        pub const RECIPE_BOOK_SETTINGS: i32 = 0x4D;
+        pub const UPDATE_RECIPES: i32 = 0x88;
         pub const SET_HELD_SLOT: i32 = 0x6B;
         pub const PLAYER_INFO_UPDATE: i32 = 0x47;
         pub const PLAYER_INFO_REMOVE: i32 = 0x46;
@@ -93,6 +97,9 @@ pub mod packet_ids {
         pub const COMMAND_SUGGESTION: i32 = 0x0F;
         pub const CONTAINER_CLICK: i32 = 0x12;
         pub const CONTAINER_CLOSE: i32 = 0x13;
+        pub const PLACE_RECIPE: i32 = 0x27;
+        pub const RECIPE_BOOK_CHANGE_SETTINGS: i32 = 0x2F;
+        pub const RECIPE_BOOK_SEEN_RECIPE: i32 = 0x30;
     }
 }
 

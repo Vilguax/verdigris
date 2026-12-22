@@ -11,6 +11,7 @@ use crate::static_registries::{MOB_EFFECT_REGISTRY, static_registry_id};
 use crate::varint::write_var_int;
 
 const ITEM_REGISTRY: &str = "minecraft:item";
+const TRIM_PATTERN_REGISTRY: &str = "minecraft:trim_pattern";
 const STEW_EFFECTS: &str = "minecraft:suspicious_stew_effects";
 const MAX_GRID_SIDE: usize = 3;
 const MAX_MATERIALS: i32 = 8;
@@ -228,10 +229,33 @@ pub enum FireworkShape {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct SmithingRecipe {
+pub struct SmithingSlots {
     pub template: Ingredient,
     pub base: Ingredient,
     pub addition: Ingredient,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct TrimPattern(i32);
+
+impl TrimPattern {
+    pub fn id(self) -> i32 {
+        self.0
+    }
+}
+
+impl TryFrom<String> for TrimPattern {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, String> {
+        let mut registries = network_data().registries.iter();
+        registries
+            .find(|registry| registry.id == TRIM_PATTERN_REGISTRY)
+            .and_then(|registry| registry.entry_id(&name))
+            .map(Self)
+            .ok_or_else(|| format!("motif d'armure inconnu {name}"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -328,9 +352,17 @@ pub enum RecipeKind {
         result: RecipeResult,
     },
     #[serde(rename = "minecraft:smithing_transform")]
-    SmithingTransform(SmithingRecipe),
+    SmithingTransform {
+        #[serde(flatten)]
+        slots: SmithingSlots,
+        result: RecipeResult,
+    },
     #[serde(rename = "minecraft:smithing_trim")]
-    SmithingTrim(SmithingRecipe),
+    SmithingTrim {
+        #[serde(flatten)]
+        slots: SmithingSlots,
+        pattern: TrimPattern,
+    },
     #[serde(rename = "minecraft:brewing")]
     Brewing { input: i32, reagent: i32 },
 }
@@ -351,6 +383,37 @@ impl RecipeKind {
                 | Self::RepairItem
                 | Self::ShieldDecoration { .. }
         )
+    }
+
+    pub fn requirements(&self) -> Vec<&Ingredient> {
+        match self {
+            Self::Shaped(shaped) => (0..shaped.height)
+                .flat_map(|y| (0..shaped.width).map(move |x| (x, y)))
+                .filter_map(|(x, y)| shaped.ingredient(x, y))
+                .collect(),
+            Self::Shapeless { ingredients, .. } => ingredients.iter().collect(),
+            Self::Transmute(recipe) => {
+                let materials = std::iter::repeat_n(&recipe.material, recipe.max as usize);
+                std::iter::once(&recipe.input).chain(materials).collect()
+            }
+            Self::Dye { target, dye, .. } => vec![target, dye],
+            Self::Imbue {
+                source, material, ..
+            } => {
+                let mut cells = vec![material; MAX_GRID_SIDE * MAX_GRID_SIDE];
+                cells[MAX_GRID_SIDE * MAX_GRID_SIDE / 2] = source;
+                cells
+            }
+            Self::Smelting(cooking)
+            | Self::Blasting(cooking)
+            | Self::Smoking(cooking)
+            | Self::CampfireCooking(cooking) => vec![&cooking.ingredient],
+            Self::Stonecutting { ingredient, .. } => vec![ingredient],
+            Self::SmithingTransform { slots, .. } | Self::SmithingTrim { slots, .. } => {
+                vec![&slots.template, &slots.base, &slots.addition]
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn check(&self) -> Result<(), String> {
@@ -478,6 +541,7 @@ struct RawBook {
 pub struct RecipeBook {
     server_jar_sha1: String,
     recipes: Vec<Recipe>,
+    display_owners: Vec<usize>,
     fuels: HashMap<i32, Fuel>,
     remainders: HashMap<i32, i32>,
     property_sets: BTreeMap<String, Vec<i32>>,
@@ -561,8 +625,12 @@ impl RecipeBook {
                 return Err(format!("déblocage de {} sans condition", unlock.recipe));
             }
         }
+        let owners = raw.recipes.iter().enumerate();
         Ok(Self {
             server_jar_sha1: raw.server_jar_sha1,
+            display_owners: owners
+                .flat_map(|(index, recipe)| recipe.displays.iter().map(move |_| index))
+                .collect(),
             recipes: raw.recipes,
             fuels,
             remainders,
@@ -579,12 +647,19 @@ impl RecipeBook {
         &self.recipes
     }
 
-    pub fn recipe(&self, id: &str) -> Option<&Recipe> {
-        let index = self
-            .recipes
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.recipes
             .binary_search_by(|recipe| recipe.id.as_str().cmp(id))
-            .ok()?;
-        self.recipes.get(index)
+            .ok()
+    }
+
+    pub fn recipe(&self, id: &str) -> Option<&Recipe> {
+        self.recipes.get(self.index_of(id)?)
+    }
+
+    pub fn index_of_display(&self, display: i32) -> Option<usize> {
+        let display = usize::try_from(display).ok()?;
+        self.display_owners.get(display).copied()
     }
 
     pub fn fuels(&self) -> &HashMap<i32, Fuel> {
@@ -660,8 +735,11 @@ mod tests {
         assert_eq!(count(|k| matches!(k, RecipeKind::Blasting(_))), 25);
         assert_eq!(count(|k| matches!(k, RecipeKind::Smoking(_))), 9);
         assert_eq!(count(|k| matches!(k, RecipeKind::CampfireCooking(_))), 9);
-        assert_eq!(count(|k| matches!(k, RecipeKind::SmithingTransform(_))), 12);
-        assert_eq!(count(|k| matches!(k, RecipeKind::SmithingTrim(_))), 18);
+        assert_eq!(
+            count(|k| matches!(k, RecipeKind::SmithingTransform { .. })),
+            12
+        );
+        assert_eq!(count(|k| matches!(k, RecipeKind::SmithingTrim { .. })), 18);
         assert_eq!(count(|k| matches!(k, RecipeKind::Brewing { .. })), 279);
         let displays: usize = book.recipes().iter().map(|r| r.displays.len()).sum();
         assert_eq!(displays, 1746);

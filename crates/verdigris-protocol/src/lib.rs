@@ -39,6 +39,7 @@ pub mod play;
 pub mod playerlist;
 pub mod portal_tables;
 pub mod primitives;
+pub mod recipe_display;
 pub mod recipes;
 pub mod static_registries;
 pub mod status;

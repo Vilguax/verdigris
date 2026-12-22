@@ -325,7 +325,10 @@ def crafting_doc(generated, static, server_jar):
         if kind == "minecraft:stonecutting":
             return {"ingredient": ingredient(rid, d["ingredient"]), "result": stack(rid, d["result"])}
         if kind in ("minecraft:smithing_transform", "minecraft:smithing_trim"):
-            return {s: ingredient(rid, d[s]) for s in SMITHING_SLOTS}
+            slots = {s: ingredient(rid, d[s]) for s in SMITHING_SLOTS}
+            extra = {"result": stack(rid, d["result"])} if kind == "minecraft:smithing_transform" else {
+                "pattern": d["pattern"]}
+            return slots | extra
         if kind == "minecraft:brewing":
             return {"input": item(rid, d["input"]["item"]), "reagent": item(rid, d["reagent"]["item"])}
         if kind in SPECIAL_INGREDIENTS:

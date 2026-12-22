@@ -139,6 +139,16 @@
 - Si aucune recette ne correspond plus au calcul des restes, chaque case rend une copie de son contenu,
   comme vanilla. L'appelant ne doit donc demander les restes que d'une grille qui donne un résultat.
 
+## Paquets du livre de recettes (`recipe_display.rs`)
+
+- `write_entry` écrit un affichage à partir de la recette seule : les 1746 entrées et `update_recipes`
+  sont comparés octet pour octet à une capture d'un serveur officiel (`tests/data/recipe-displays-26.3.bin`,
+  `update-recipes-26.3.bin`). Une recette sans `displays` n'apparaît jamais dans le livre.
+- Un ingrédient venu d'un tag part avec le nom du tag, les autres avec leurs identifiants d'objets.
+- L'indice d'une recette dans `recipe_book()` suit l'ordre alphabétique, donc aussi celui des affichages.
+  `map_cloning` en a huit, `index_of_display` les ramène tous à la même recette.
+- `RecipeKind::requirements` donne les ingrédients de placement, dans l'ordre des cases.
+
 ## Fourneaux (`furnace.rs`)
 
 - Logique pure : `Furnace::tick` fait avancer d'un tick les trois cases et l'état de cuisson. La règle vient

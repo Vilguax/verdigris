@@ -14,6 +14,10 @@ use crate::play::{
     packet_ids as play_ids,
 };
 use crate::primitives::{read_i64, read_string, read_u16};
+use crate::recipe_display::{
+    ChangeBookSettings, PlaceRecipe, decode_change_book_settings, decode_place_recipe,
+    decode_seen_recipe,
+};
 use crate::survival;
 use crate::varint::read_var_int;
 use crate::{MAX_ADDRESS_LEN, MAX_STRING_LEN, State};
@@ -82,6 +86,9 @@ pub enum Serverbound {
     PlayClientCommand(i32),
     PlayChangeDifficulty(i32),
     PlayLockDifficulty(bool),
+    PlaceRecipe(PlaceRecipe),
+    ChangeBookSettings(ChangeBookSettings),
+    SeenRecipe(i32),
     PlayIgnored { id: i32 },
 }
 
@@ -271,6 +278,14 @@ fn decode_play(id: i32, body: &[u8]) -> Result<Serverbound, ProtocolError> {
         Ok(Serverbound::PlayLockDifficulty(
             survival::decode_lock_difficulty(body)?,
         ))
+    } else if id == play_ids::serverbound::PLACE_RECIPE {
+        Ok(Serverbound::PlaceRecipe(decode_place_recipe(body)?))
+    } else if id == play_ids::serverbound::RECIPE_BOOK_CHANGE_SETTINGS {
+        Ok(Serverbound::ChangeBookSettings(
+            decode_change_book_settings(body)?,
+        ))
+    } else if id == play_ids::serverbound::RECIPE_BOOK_SEEN_RECIPE {
+        Ok(Serverbound::SeenRecipe(decode_seen_recipe(body)?))
     } else {
         Ok(Serverbound::PlayIgnored { id })
     }
