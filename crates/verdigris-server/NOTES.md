@@ -693,3 +693,12 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   sur 64 blocs au plus. `/tp` garde la distance, comme le serveur officiel.
 - Mesuré sur le serveur officiel : le bloc de slime ne blesse pas non plus un joueur
   accroupi, et la pointe `sulfur_spike` se comporte comme un bloc ordinaire.
+- Posture : debout, accroupi ou à plat ventre, choisie en fin de tick selon la place.
+  Elle fixe la boîte du corps et la hauteur des yeux de la survie. Sans elle, un joueur
+  qui rampe sous un bloc étoufferait. Elle n'est pas diffusée aux observateurs, et la
+  nage au sprint reste traitée comme la station debout.
+- Suffocation : un cube plein étouffe, sauf verre, feuilles, grilles de cuivre, racines
+  de palétuvier et fleur de chorus ; boue, sable des âmes, chemin et terre labourée
+  étouffent aussi. Liste mesurée sur le serveur officiel (glace, slime et barrière
+  étouffent, contrairement à ce que laissait croire le drapeau d'occlusion).
+- Noyade : air de 300 à -19, un point par tick, 2 PV quand il atteindrait -20.

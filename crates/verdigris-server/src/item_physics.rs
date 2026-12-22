@@ -100,6 +100,20 @@ fn slide(axis: usize, bounds: &Aabb, obstacles: &[Aabb], wanted: f64) -> f64 {
     allowed
 }
 
+pub fn fluid_height(
+    at: [i32; 3],
+    kind: FluidKind,
+    state: &impl Fn([i32; 3]) -> i32,
+) -> Option<f64> {
+    let level = fluid_level(state(at)).filter(|level| level.kind == kind)?;
+    let above = state([at[0], at[1] + 1, at[2]]);
+    if fluid_level(above).is_some_and(|above| above.kind == kind) {
+        Some(1.0)
+    } else {
+        Some(f64::from(f32::from(level.amount) / 9.0))
+    }
+}
+
 pub fn fluid_depth(bounds: &Aabb, kind: FluidKind, state: &impl Fn([i32; 3]) -> i32) -> f64 {
     let low = bounds.min.map(|v| v + 0.001);
     let high = bounds.max.map(|v| v - 0.001);
@@ -107,18 +121,9 @@ pub fn fluid_depth(bounds: &Aabb, kind: FluidKind, state: &impl Fn([i32; 3]) -> 
     for x in cell(low[0])..high[0].ceil() as i32 {
         for y in cell(low[1])..high[1].ceil() as i32 {
             for z in cell(low[2])..high[2].ceil() as i32 {
-                let Some(level) = fluid_level(state([x, y, z])).filter(|level| level.kind == kind)
-                else {
-                    continue;
-                };
-                let covered =
-                    fluid_level(state([x, y + 1, z])).is_some_and(|above| above.kind == kind);
-                let height = if covered {
-                    1.0
-                } else {
-                    f64::from(f32::from(level.amount) / 9.0)
-                };
-                depth = depth.max(f64::from(y) + height - low[1]);
+                if let Some(height) = fluid_height([x, y, z], kind, state) {
+                    depth = depth.max(f64::from(y) + height - low[1]);
+                }
             }
         }
     }

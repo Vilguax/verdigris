@@ -1,20 +1,148 @@
-use verdigris_protocol::collision::{Aabb, FluidKind, collision_boxes};
-use verdigris_protocol::{World, is_air};
+use verdigris_protocol::collision::{Aabb, FluidKind, collision_boxes, is_full_collision};
+use verdigris_protocol::{World, is_air, state_to_block};
 
 use crate::fall::{FallPlace, breaks_fall, slows_body};
-use crate::item_physics::{cell, fluid_depth};
+use crate::item_physics::{cell, fluid_depth, fluid_height};
+use crate::player::{
+    CROUCHING_HEIGHT, EYE_HEIGHT, HALF_WIDTH, SNEAKING_EYE_HEIGHT, STANDING_HEIGHT,
+};
 use crate::raycast::cast_ray;
+use crate::vitals::Immersion;
 
 const FAR: f64 = 3.0e7;
 const GROUND_DEPTH: f64 = 0.2;
 const SUPPORT_DEPTH: f64 = 1.0e-6;
 const SWEEP_LIMIT: f64 = 64.0;
+const CRAWLING_HEIGHT: f64 = 0.6;
+const CRAWLING_EYE_HEIGHT: f64 = 0.4;
+const HEAD_HALF_WIDTH: f64 = HALF_WIDTH * 0.8;
+const HEAD_HALF_HEIGHT: f64 = 5.0e-7;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Posture {
+    #[default]
+    Standing,
+    Crouching,
+    Crawling,
+}
+
+impl Posture {
+    fn height(self) -> f64 {
+        match self {
+            Posture::Standing => STANDING_HEIGHT,
+            Posture::Crouching => CROUCHING_HEIGHT,
+            Posture::Crawling => CRAWLING_HEIGHT,
+        }
+    }
+
+    fn eye_height(self) -> f64 {
+        match self {
+            Posture::Standing => EYE_HEIGHT,
+            Posture::Crouching => SNEAKING_EYE_HEIGHT,
+            Posture::Crawling => CRAWLING_EYE_HEIGHT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stance {
+    pub feet: [f64; 3],
+    pub posture: Posture,
+}
+
+impl Stance {
+    pub fn is_reachable(&self) -> bool {
+        is_reachable(self.feet)
+    }
+
+    fn bounds(&self) -> Aabb {
+        let [x, y, z] = self.feet;
+        Aabb {
+            min: [x - HALF_WIDTH, y, z - HALF_WIDTH],
+            max: [x + HALF_WIDTH, y + self.posture.height(), z + HALF_WIDTH],
+        }
+    }
+
+    fn eye(&self) -> [f64; 3] {
+        let [x, y, z] = self.feet;
+        [x, y + self.posture.eye_height(), z]
+    }
+
+    fn fits(&self, posture: Posture, state: &impl Fn([i32; 3]) -> i32) -> bool {
+        let body = Stance { posture, ..*self }.bounds();
+        !collides(&body, state)
+    }
+
+    pub fn settle(&self, sneaking: bool, state: &impl Fn([i32; 3]) -> i32) -> Posture {
+        let wanted = if sneaking {
+            Posture::Crouching
+        } else {
+            Posture::Standing
+        };
+        if !self.is_reachable() || self.fits(wanted, state) {
+            wanted
+        } else if !self.fits(Posture::Crawling, state) {
+            self.posture
+        } else if self.fits(Posture::Crouching, state) {
+            Posture::Crouching
+        } else {
+            Posture::Crawling
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Surroundings {
-    pub in_water: bool,
+    pub water: Immersion,
     pub climbing: Option<FallPlace>,
     pub slowed: bool,
+    pub stifled: bool,
+}
+
+fn collides(body: &Aabb, state: &impl Fn([i32; 3]) -> i32) -> bool {
+    let body = body.inflate([-SUPPORT_DEPTH; 3]);
+    let mut reach = body;
+    reach.min[1] -= 1.0;
+    touched(&reach).any(|at| {
+        let corner = at.map(f64::from);
+        collision_boxes(state(at))
+            .iter()
+            .any(|part| part.offset(corner).intersects(&body))
+    })
+}
+
+pub fn suffocates(state: i32) -> bool {
+    if is_air(state) {
+        return false;
+    }
+    let name = state_to_block(state).name.as_str();
+    let sunken = matches!(
+        name,
+        "minecraft:mud" | "minecraft:soul_sand" | "minecraft:dirt_path" | "minecraft:farmland"
+    );
+    let airy = name.ends_with("_leaves")
+        || name.ends_with("glass")
+        || name.ends_with("copper_grate")
+        || matches!(name, "minecraft:mangrove_roots" | "minecraft:chorus_flower");
+    sunken || is_full_collision(state) && !airy
+}
+
+fn stifles(eye: [f64; 3], state: &impl Fn([i32; 3]) -> i32) -> bool {
+    let head =
+        Aabb { min: eye, max: eye }.inflate([HEAD_HALF_WIDTH, HEAD_HALF_HEIGHT, HEAD_HALF_WIDTH]);
+    let low = head.min.map(cell);
+    let high = head.max.map(cell);
+    let mut cells = (low[0]..=high[0]).flat_map(|x| {
+        (low[1]..=high[1]).flat_map(move |y| (low[2]..=high[2]).map(move |z| [x, y, z]))
+    });
+    cells.any(|at| {
+        let found = state(at);
+        let corner = at.map(f64::from);
+        suffocates(found)
+            && collision_boxes(found)
+                .iter()
+                .any(|part| part.offset(corner).intersects(&head))
+    })
 }
 
 pub fn loaded_states(world: &World) -> impl Fn([i32; 3]) -> i32 + '_ {
@@ -31,18 +159,30 @@ pub fn is_reachable(pos: [f64; 3]) -> bool {
     pos.iter().all(|value| value.abs() < FAR)
 }
 
-pub fn in_water(bounds: &Aabb, state: &impl Fn([i32; 3]) -> i32) -> bool {
-    fluid_depth(bounds, FluidKind::Water, state) > 0.0
+pub fn immersion(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> Immersion {
+    if fluid_depth(&stance.bounds(), FluidKind::Water, state) <= 0.0 {
+        return Immersion::Dry;
+    }
+    let eye = stance.eye();
+    let at = eye.map(cell);
+    let covered = fluid_height(at, FluidKind::Water, state)
+        .is_some_and(|height| eye[1] < f64::from(at[1]) + height);
+    if covered && state_to_block(state(at)).name != "minecraft:bubble_column" {
+        Immersion::Submerged
+    } else {
+        Immersion::Wading
+    }
 }
 
-pub fn survey(bounds: &Aabb, feet: [f64; 3], state: &impl Fn([i32; 3]) -> i32) -> Surroundings {
-    if !is_reachable(feet) {
+pub fn survey(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> Surroundings {
+    if !stance.is_reachable() {
         return Surroundings::default();
     }
     Surroundings {
-        in_water: in_water(bounds, state),
-        climbing: FallPlace::climbable(state(feet.map(cell))),
-        slowed: touched(bounds).any(|at| slows_body(state(at))),
+        water: immersion(stance, state),
+        climbing: FallPlace::climbable(state(stance.feet.map(cell))),
+        slowed: touched(&stance.bounds()).any(|at| slows_body(state(at))),
+        stifled: stifles(stance.eye(), state),
     }
 }
 
@@ -67,17 +207,19 @@ pub fn crossed(from: [f64; 3], to: [f64; 3], state: &impl Fn([i32; 3]) -> i32) -
     Some(state([hit.pos.x, hit.pos.y, hit.pos.z]))
 }
 
-pub fn ground(bounds: &Aabb, feet: [f64; 3], state: &impl Fn([i32; 3]) -> i32) -> i32 {
+pub fn ground(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> i32 {
+    let feet = stance.feet;
     let below = state([feet[0], feet[1] - GROUND_DEPTH, feet[2]].map(cell));
     if is_air(below) {
-        supporting(bounds, feet, state)
+        supporting(stance, state)
     } else {
         below
     }
 }
 
-fn supporting(bounds: &Aabb, feet: [f64; 3], state: &impl Fn([i32; 3]) -> i32) -> i32 {
-    let mut sole = *bounds;
+fn supporting(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> i32 {
+    let feet = stance.feet;
+    let mut sole = stance.bounds();
     sole.min[1] = feet[1] - SUPPORT_DEPTH;
     sole.max[1] = feet[1];
     let mut reach = sole;
@@ -102,17 +244,17 @@ fn supporting(bounds: &Aabb, feet: [f64; 3], state: &impl Fn([i32; 3]) -> i32) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::player::PlayerState;
-    use verdigris_protocol::{GameMode, default_state_of_name};
+    use verdigris_protocol::{default_state_of_name, state_with};
 
     fn block(name: &str) -> i32 {
         default_state_of_name(name).expect(name)
     }
 
-    fn bounds(feet: [f64; 3]) -> Aabb {
-        let mut player = PlayerState::with_mode("Alice", GameMode::Survival);
-        player.pos = (feet[0], feet[1], feet[2]);
-        player.bounds()
+    fn at(x: f64, y: f64, z: f64) -> Stance {
+        Stance {
+            feet: [x, y, z],
+            posture: Posture::Standing,
+        }
     }
 
     fn only(target: [i32; 3], placed: i32) -> impl Fn([i32; 3]) -> i32 {
@@ -128,15 +270,13 @@ mod tests {
         world.chunk(0, 0);
         assert_ne!(states([0, -61, 0]), 0);
         let water = block("minecraft:water");
-        for feet in [
-            [f64::NAN, 0.0, 0.0],
-            [0.0, f64::INFINITY, 0.0],
-            [0.0, -1.0e300, 0.0],
+        for stance in [
+            at(f64::NAN, 0.0, 0.0),
+            at(0.0, f64::INFINITY, 0.0),
+            at(0.0, -1.0e300, 0.0),
         ] {
-            assert_eq!(
-                survey(&bounds(feet), feet, &|_| water),
-                Surroundings::default()
-            );
+            assert_eq!(survey(&stance, &|_| water), Surroundings::default());
+            assert_eq!(stance.settle(false, &|_| water), Posture::Standing);
         }
     }
 
@@ -149,15 +289,136 @@ mod tests {
                 0
             }
         };
-        let wet = |y: f64| in_water(&bounds([0.5, y, 0.5]), &flat);
-        assert!(wet(0.0) && wet(0.85));
-        assert!(!wet(0.9) && !wet(1.0) && !wet(-1.85));
+        let water = |y: f64| immersion(&at(0.5, y, 0.5), &flat);
+        for y in [0.0, 0.85, -0.7, -1.7] {
+            assert_eq!(water(y), Immersion::Wading, "{y}");
+        }
+        for y in [0.9, 1.0, -1.85] {
+            assert_eq!(water(y), Immersion::Dry, "{y}");
+        }
+        for y in [-1.6, -1.0, -0.74] {
+            assert_eq!(water(y), Immersion::Submerged, "{y}");
+        }
+    }
+
+    #[test]
+    fn oeil_sous_l_eau_selon_la_posture_et_le_bloc() {
+        let column = |name| {
+            let filled = block(name);
+            move |at: [i32; 3]| if at[1] < 2 { filled } else { 0 }
+        };
+        let look = |y: f64, posture, name| {
+            let feet = [0.5, y, 0.5];
+            immersion(&Stance { feet, posture }, &column(name))
+        };
+        let water = "minecraft:water";
+        assert_eq!(look(0.4, Posture::Standing, water), Immersion::Wading);
+        assert_eq!(look(0.4, Posture::Crouching, water), Immersion::Submerged);
+        assert_eq!(look(1.4, Posture::Crawling, water), Immersion::Submerged);
+        let bubbles = "minecraft:bubble_column";
+        assert_eq!(look(0.0, Posture::Standing, bubbles), Immersion::Wading);
+        let kelp = "minecraft:kelp_plant";
+        assert_eq!(look(0.0, Posture::Standing, kelp), Immersion::Submerged);
+    }
+
+    #[test]
+    fn blocs_qui_etouffent_comme_mesure() {
+        for name in [
+            "stone",
+            "ice",
+            "frosted_ice",
+            "packed_ice",
+            "slime_block",
+            "barrier",
+            "beacon",
+            "shulker_box",
+            "mud",
+            "soul_sand",
+            "dirt_path",
+            "farmland",
+            "magma_block",
+            "redstone_block",
+            "observer",
+            "piston",
+            "spawner",
+            "trial_spawner",
+            "vault",
+            "sand",
+            "hay_block",
+        ] {
+            assert!(suffocates(block(&format!("minecraft:{name}"))), "{name}");
+        }
+        for name in [
+            "air",
+            "glass",
+            "white_stained_glass",
+            "tinted_glass",
+            "oak_leaves",
+            "honey_block",
+            "copper_grate",
+            "waxed_copper_grate",
+            "chorus_flower",
+            "mangrove_roots",
+            "sculk_shrieker",
+            "composter",
+            "enchanting_table",
+            "oak_slab",
+            "oak_stairs",
+            "powder_snow",
+            "azalea",
+            "water",
+        ] {
+            assert!(!suffocates(block(&format!("minecraft:{name}"))), "{name}");
+        }
+        let slab = state_to_block(block("minecraft:oak_slab")).id;
+        assert!(suffocates(state_with(slab, &[("type", "double")]).unwrap()));
+        let piston = state_to_block(block("minecraft:piston")).id;
+        let open = state_with(piston, &[("extended", "true")]).unwrap();
+        assert!(!suffocates(open));
+    }
+
+    #[test]
+    fn tete_dans_un_mur() {
+        let stone = block("minecraft:stone");
+        let stifled = |x: f64, name: &str| {
+            let wall = block(name);
+            let states = move |at: [i32; 3]| if at[0] == 1 { wall } else { 0 };
+            survey(&at(x, 0.0, 0.5), &states).stifled
+        };
+        assert!(stifled(1.5, "minecraft:stone") && stifled(0.8, "minecraft:stone"));
+        assert!(!stifled(0.75, "minecraft:stone"));
+        assert!(!stifled(1.5, "minecraft:glass"));
+        let below = survey(&at(0.5, 0.0, 0.5), &only([0, 0, 0], stone));
+        assert!(!below.stifled);
+    }
+
+    #[test]
+    fn posture_reduite_quand_la_tete_ne_passe_pas() {
+        let stone = block("minecraft:stone");
+        let settled = |stance: Stance, sneaking, height: i32| {
+            stance.settle(sneaking, &move |at: [i32; 3]| {
+                if at[1] == height { stone } else { 0 }
+            })
+        };
+        let standing = at(0.5, 0.0, 0.5);
+        assert_eq!(settled(standing, false, 2), Posture::Standing);
+        assert_eq!(settled(standing, true, 2), Posture::Crouching);
+        assert_eq!(settled(standing, false, 1), Posture::Crawling);
+        assert_eq!(settled(standing, true, 1), Posture::Crawling);
+        assert_eq!(settled(standing, false, 0), Posture::Standing);
+        assert_eq!(settled(at(0.5, 0.4, 0.5), false, 2), Posture::Crouching);
+        let crawling = Stance {
+            posture: Posture::Crawling,
+            ..standing
+        };
+        assert_eq!(settled(crawling, false, 0), Posture::Crawling);
+        assert_eq!(settled(crawling, false, 2), Posture::Standing);
+        assert!(!survey(&crawling, &only([0, 1, 0], stone)).stifled);
     }
 
     #[test]
     fn echelle_et_toile_autour_du_joueur() {
-        let feet = [0.5, 0.0, 0.5];
-        let around = |target, name| survey(&bounds(feet), feet, &only(target, block(name)));
+        let around = |target, name| survey(&at(0.5, 0.0, 0.5), &only(target, block(name)));
         let ladder = around([0, 0, 0], "minecraft:ladder");
         assert_eq!(ladder.climbing, Some(FallPlace::Ladder));
         assert_eq!(
@@ -190,7 +451,7 @@ mod tests {
             [1, 0, 0] => hay,
             _ => 0,
         };
-        let under = |x: f64, y: f64, z: f64| ground(&bounds([x, y, z]), [x, y, z], &states);
+        let under = |x: f64, y: f64, z: f64| ground(&at(x, y, z), &states);
         assert_eq!(under(0.9, 1.0, 0.5), stone);
         assert_eq!(under(1.1, 1.0, 0.5), hay);
         assert_eq!(under(2.2, 1.0, 0.5), hay);
@@ -198,7 +459,7 @@ mod tests {
         assert_eq!(under(2.5, 1.0, 0.5), 0);
         assert_eq!(under(0.5, 3.0, 0.5), 0);
         let fence = block("minecraft:oak_fence");
-        let feet = [0.5, 1.5, 0.5];
-        assert_eq!(ground(&bounds(feet), feet, &only([0, 0, 0], fence)), fence);
+        let post = only([0, 0, 0], fence);
+        assert_eq!(ground(&at(0.5, 1.5, 0.5), &post), fence);
     }
 }

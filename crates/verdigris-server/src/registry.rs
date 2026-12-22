@@ -17,7 +17,7 @@ use crate::item_entity::ItemEntities;
 use crate::login_control::Seats;
 use crate::playerdata::PlayerStore;
 use crate::time::move_to_marker;
-use crate::vitals::{DamageSource, MAX_HEALTH};
+use crate::vitals::{DamageSource, MAX_AIR, MAX_HEALTH};
 use crate::weather::Weather;
 
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
@@ -96,6 +96,7 @@ pub fn accepts_swing(last_start: Option<u64>, now: u64, duration: u64) -> bool {
 }
 
 const META_FLAGS: u8 = 0;
+const META_AIR: u8 = 1;
 const META_POSE: u8 = 6;
 const META_HEALTH: u8 = 9;
 const META_ARM: u8 = 15;
@@ -106,11 +107,15 @@ const SPRINT_FLAG: u8 = 0x08;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PublicVitals {
     pub health: f32,
+    pub air: i32,
 }
 
 impl PublicVitals {
     pub fn healthy() -> Self {
-        PublicVitals { health: MAX_HEALTH }
+        PublicVitals {
+            health: MAX_HEALTH,
+            air: MAX_AIR,
+        }
     }
 }
 
@@ -141,6 +146,9 @@ impl PlayerMeta {
         if self.flags != 0 {
             out.push((META_FLAGS, EntityDataValue::Byte(self.flags as i8)));
         }
+        if self.vitals.air != MAX_AIR {
+            out.push((META_AIR, EntityDataValue::VarInt(self.vitals.air)));
+        }
         if self.pose != Pose::Standing {
             out.push((META_POSE, EntityDataValue::Pose(self.pose)));
         }
@@ -153,6 +161,9 @@ impl PlayerMeta {
 
     fn replace_vitals(&mut self, next: PublicVitals) -> Vec<(u8, EntityDataValue)> {
         let mut changed = Vec::new();
+        if next.air != self.vitals.air {
+            changed.push((META_AIR, EntityDataValue::VarInt(next.air)));
+        }
         if next.health != self.vitals.health {
             changed.push((META_HEALTH, EntityDataValue::Float(next.health)));
         }
@@ -1506,7 +1517,13 @@ mod tests {
         assert!(reg.tick(256).actions.is_empty());
         assert!(reg.withdraw(1).observers.is_empty());
         assert!(reg.withdraw(99).seen.is_empty());
-        reg.publish_vitals(1, PublicVitals { health: 0.0 });
+        reg.publish_vitals(
+            1,
+            PublicVitals {
+                health: 0.0,
+                ..PublicVitals::healthy()
+            },
+        );
         reg.apply_sprint(1, true);
         reg.reenter(1, (4.5, -60.0, 4.5));
         assert!(reg.is_alive(1));
@@ -1535,7 +1552,13 @@ mod tests {
                 if received == source && amount == 3.0
         ));
         assert!(reg.is_alive(1));
-        reg.publish_vitals(1, PublicVitals { health: 0.0 });
+        reg.publish_vitals(
+            1,
+            PublicVitals {
+                health: 0.0,
+                ..PublicVitals::healthy()
+            },
+        );
         assert!(!reg.is_alive(1));
         assert!(!reg.is_alive(2));
     }

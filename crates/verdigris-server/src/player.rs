@@ -26,9 +26,9 @@ pub const OP_PERMISSION_LEVEL: u8 = 4;
 
 pub const EYE_HEIGHT: f64 = 1.62;
 pub const SNEAKING_EYE_HEIGHT: f64 = 1.27;
-const STANDING_HEIGHT: f64 = 1.8;
-const CROUCHING_HEIGHT: f64 = 1.5;
-const HALF_WIDTH: f64 = 0.3;
+pub const STANDING_HEIGHT: f64 = 1.8;
+pub const CROUCHING_HEIGHT: f64 = 1.5;
+pub const HALF_WIDTH: f64 = 0.3;
 const OFFHAND_CASE: i16 = 45;
 pub const REACH_SQUARED: f64 = 64.0;
 pub const PICK_REACH_SQUARED: f64 = 81.0;
@@ -539,7 +539,7 @@ impl PlayerState {
         (rest, updates)
     }
 
-    pub fn bounds(&self) -> Aabb {
+    pub fn reach_box(&self) -> Aabb {
         let (x, y, z) = self.pos;
         let height = if self.sneaking {
             CROUCHING_HEIGHT
@@ -550,10 +550,7 @@ impl PlayerState {
             min: [x - HALF_WIDTH, y, z - HALF_WIDTH],
             max: [x + HALF_WIDTH, y + height, z + HALF_WIDTH],
         }
-    }
-
-    pub fn reach_box(&self) -> Aabb {
-        self.bounds().inflate([1.0, 0.5, 1.0])
+        .inflate([1.0, 0.5, 1.0])
     }
 
     fn within_reach_squared(&self, pos: BlockPos, max_squared: f64) -> bool {

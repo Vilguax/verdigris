@@ -10,10 +10,13 @@ use tokio::time::{Duration, Instant, sleep, timeout};
 
 use verdigris_protocol::survival::packet_ids::clientbound as cb;
 use verdigris_protocol::{
-    GameMode, decode_compressed_frame, decode_frame, encode_compressed_frame, encode_frame,
-    item_id_of_name, read_var_int, write_f32, write_f64, write_string, write_u16, write_var_int,
+    GameMode, World, decode_compressed_frame, decode_frame, default_state_of_name,
+    encode_compressed_frame, encode_frame, item_id_of_name, read_var_int, write_f32, write_f64,
+    write_string, write_u16, write_var_int,
 };
-use verdigris_server::{ChunkStore, KeepAliveConfig, PlayerRegistry, run_with_registry};
+use verdigris_server::{
+    ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
+};
 
 const THRESHOLD: usize = 256;
 const PLAYER_POSITION: i32 = 0x49;
@@ -56,9 +59,27 @@ async fn start_server() -> SocketAddr {
 }
 
 async fn start_server_with(players: PlayerRegistry) -> SocketAddr {
+    serve(players, fresh_store()).await
+}
+
+async fn start_server_on(blocks: &[([i32; 3], &str)]) -> SocketAddr {
+    let store = fresh_store();
+    let world = World::flat().unwrap();
+    for &([x, y, z], name) in blocks {
+        let state = default_state_of_name(&format!("minecraft:{name}")).expect(name);
+        world.set_state(x, y, z, state as u16);
+    }
+    flush_dirty(&world, &store);
+    serve(players(), store).await
+}
+
+fn fresh_store() -> Arc<ChunkStore> {
     let index = WORLDS.fetch_add(1, Ordering::Relaxed);
     let dir = format!("verdigris-survie-{}-{index}", std::process::id());
-    let store = Arc::new(ChunkStore::new(std::env::temp_dir().join(dir)));
+    Arc::new(ChunkStore::new(std::env::temp_dir().join(dir)))
+}
+
+async fn serve(players: PlayerRegistry, store: Arc<ChunkStore>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -1036,4 +1057,114 @@ async fn chute_mortelle_selon_la_hauteur() {
     bob.fall(40).await;
     let frames = bob.collect_for(Duration::from_millis(300)).await;
     assert!(of(&frames, cb::DAMAGE_EVENT).is_empty(), "createur");
+}
+
+fn airs(frames: &[Frame], entity_id: i32) -> Vec<i32> {
+    let prefix = owned_by(entity_id, "01 01");
+    of(frames, SET_ENTITY_DATA)
+        .iter()
+        .filter_map(|body| body.strip_prefix(&prefix[..]))
+        .map(|rest| read_var_int(rest).unwrap().unwrap().0)
+        .collect()
+}
+
+#[tokio::test]
+async fn noyade_apres_seize_secondes_puis_reprise_d_air() {
+    let pool = [-60, -59, -58].map(|y| ([4, y, 0], "water"));
+    let addr = start_server_on(&pool).await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut bob = Client::join(addr, "Bob").await;
+    bob.collect_for(Duration::from_millis(300)).await;
+    alice.teleport([4.5, -60.0, 0.5]).await;
+    let mut frames = Vec::new();
+    while frames
+        .last()
+        .is_none_or(|frame: &Frame| frame.id != cb::SET_HEALTH)
+    {
+        frames.push(alice.next().await);
+    }
+    frames.push(alice.wait_for(SET_ENTITY_DATA).await);
+    let expected: Vec<i32> = (-19..300).rev().chain([0]).collect();
+    assert_eq!(airs(&frames, alice.entity_id), expected);
+    assert_eq!(
+        of(&frames, SET_ENTITY_DATA).last(),
+        Some(&alice.own("01 01 00 09 03 41900000 ff"))
+    );
+    let bubbles = [alice.entity_id.to_be_bytes().as_slice(), &[67]].concat();
+    let drowned: Vec<Frame> = frames[frames.len() - 4..].to_vec();
+    assert_eq!(
+        order(&drowned),
+        [
+            cb::ENTITY_EVENT,
+            cb::DAMAGE_EVENT,
+            cb::SET_HEALTH,
+            SET_ENTITY_DATA
+        ]
+    );
+    assert_eq!(drowned[0].body, bubbles);
+    assert_eq!(drowned[1].body, alice.own("06 00 00 00"));
+    assert_eq!(drowned[2].body, hex("41900000 14 40a00000"));
+
+    alice.teleport(SPAWN).await;
+    let frames = alice.collect_for(Duration::from_millis(500)).await;
+    let recovered = airs(&frames, alice.entity_id);
+    assert!(recovered.len() > 4);
+    assert!(
+        recovered.windows(2).all(|pair| pair[1] - pair[0] == 4),
+        "{recovered:?}"
+    );
+
+    let seen = bob.collect_for(Duration::ZERO).await;
+    assert_eq!(airs(&seen, alice.entity_id)[..320], expected);
+    assert!(of(&seen, cb::ENTITY_EVENT).contains(&bubbles));
+    assert_eq!(sound_ids(&seen), [1318]);
+}
+
+#[tokio::test]
+async fn suffocation_seulement_dans_un_bloc_qui_etouffe() {
+    let addr = start_server_on(&[
+        ([4, -60, 0], "stone"),
+        ([4, -59, 0], "stone"),
+        ([6, -60, 0], "glass"),
+        ([6, -59, 0], "glass"),
+        ([8, -59, 0], "stone"),
+    ])
+    .await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut blows = Vec::new();
+    for (x, mode) in [
+        (4.5, "survival"),
+        (6.5, "survival"),
+        (8.5, "survival"),
+        (4.5, "spectator"),
+    ] {
+        alice.command(&format!("gamemode {mode}")).await;
+        alice.teleport([x, -60.0, 0.5]).await;
+        let frames = alice.collect_for(Duration::from_millis(1300)).await;
+        alice.teleport(SPAWN).await;
+        alice.collect_for(Duration::from_millis(600)).await;
+        let bodies = of(&frames, cb::DAMAGE_EVENT);
+        assert!(bodies.iter().all(|body| *body == alice.own("16 00 00 00")));
+        blows.push(bodies.len());
+    }
+    assert!((2..=3).contains(&blows[0]), "{blows:?}");
+    assert_eq!(blows[1..], [0, 1, 0], "verre, tete seule, spectateur");
+}
+
+#[tokio::test]
+async fn echelle_et_eau_arretent_la_chute() {
+    let mut blocks = vec![([4, -60, 0], "water")];
+    blocks.extend((-60..-55).map(|y| ([6, y, 0], "ladder")));
+    let addr = start_server_on(&blocks).await;
+    let mut alice = Client::join(addr, "Alice").await;
+    for x in [4.5, 6.5, 8.5] {
+        alice.teleport([x, -48.0, 0.5]).await;
+        for step in 1..=6 {
+            let y = -48.0 - 2.0 * f64::from(step);
+            alice.move_to([x, y, 0.5], step == 6).await;
+        }
+        let frames = alice.collect_for(Duration::from_millis(300)).await;
+        let expected = usize::from(x == 8.5);
+        assert_eq!(of(&frames, cb::DAMAGE_EVENT).len(), expected, "{x}");
+    }
 }

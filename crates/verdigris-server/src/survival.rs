@@ -3,19 +3,23 @@ use tokio::time::{Duration, Instant};
 
 use verdigris_protocol::damage::{DamageEffects, damage_type};
 use verdigris_protocol::survival::{
-    DATA_INDEX_HEALTH, DeathLocation, SOUND_SOURCE_PLAYERS, SoundAt, damage_event_payload,
-    packet_ids, set_experience_payload, set_health_payload, sound_payload,
+    DATA_INDEX_HEALTH, DeathLocation, ENTITY_EVENT_DROWN_PARTICLES, SOUND_SOURCE_PLAYERS, SoundAt,
+    damage_event_payload, entity_event_payload, packet_ids, set_experience_payload,
+    set_health_payload, sound_payload,
 };
 use verdigris_protocol::{
-    EntityDataValue, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload, static_registry_id,
+    EntityDataValue, GameMode, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload,
+    static_registry_id,
 };
 
 use crate::death;
 use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
 use crate::registry::{OutboundSender, PublicVitals};
-use crate::surroundings::{self, Surroundings};
+use crate::surroundings::{self, Posture, Stance, Surroundings};
 use crate::teleport::next_rand;
-use crate::vitals::{BLOCK_COST, Blow, DamageSource, Env, Event, Gauges, Movement, Rules, Vitals};
+use crate::vitals::{
+    BLOCK_COST, Blow, DamageSource, Env, Event, Gauges, Immersion, Movement, Rules, Vitals,
+};
 use crate::{
     Framing, PlayerView, Session, State, frame_arc, on_ground_flag, play_cb, push_frame,
     write_packet,
@@ -29,6 +33,7 @@ const DEATH_SOUND: &str = "minecraft:entity.player.death";
 pub(crate) struct Survival {
     pub(crate) vitals: Vitals,
     pub(crate) fall: Fall,
+    posture: Posture,
     pub(crate) sprinting: bool,
     pub(crate) last_death: Option<DeathLocation>,
     respawned: bool,
@@ -42,6 +47,7 @@ impl Survival {
         Survival {
             vitals: Vitals::new(),
             fall: Fall::default(),
+            posture: Posture::default(),
             sprinting: false,
             last_death: None,
             respawned: false,
@@ -54,6 +60,7 @@ impl Survival {
     pub(crate) fn renew(&mut self) {
         self.vitals = Vitals::new();
         self.fall = Fall::default();
+        self.posture = Posture::default();
         self.sprinting = false;
         self.respawned = true;
         self.announced = true;
@@ -126,6 +133,7 @@ impl Step {
                 was_on_ground: self.was_on_ground,
                 on_ground: on_ground_flag(view.flags),
                 sprinting,
+                water: Immersion::Dry,
             })
     }
 }
@@ -136,19 +144,37 @@ pub(crate) async fn moved(
     session: &mut Session<'_>,
     step: &Step,
 ) -> bool {
-    let Some(movement) = step.to_view(&session.view, session.survival.sprinting) else {
+    let Some(mut movement) = step.to_view(&session.view, session.survival.sprinting) else {
         return false;
     };
+    let stance = stance(session);
+    if !(surroundings::is_reachable(step.from) && stance.is_reachable()) {
+        session.survival.fall.stop();
+        return false;
+    }
+    if movement.delta != [0.0; 3] {
+        let states = surroundings::loaded_states(session.world);
+        movement.water = surroundings::immersion(&stance, &states);
+    }
     let rules = rules(session);
     session.survival.vitals.moved(&movement, rules);
-    match fallen(session, step.from, &movement) {
+    match fallen(session, &stance, step.from, &movement) {
         Some((distance, ground)) => land(stream, framing, session, distance, ground).await,
         None => false,
     }
 }
 
+fn stance(session: &Session<'_>) -> Stance {
+    let (x, y, z) = session.player.pos;
+    Stance {
+        feet: [x, y, z],
+        posture: session.survival.posture,
+    }
+}
+
 fn fallen(
     session: &mut Session<'_>,
+    stance: &Stance,
     from: [f64; 3],
     movement: &Movement,
 ) -> Option<(f64, Landing)> {
@@ -160,26 +186,19 @@ fn fallen(
         }
         return None;
     }
-    let (x, y, z) = session.player.pos;
-    let feet = [x, y, z];
-    if !(surroundings::is_reachable(from) && surroundings::is_reachable(feet)) {
+    if movement.water != Immersion::Dry {
         fall.stop();
         return None;
     }
-    let bounds = session.player.bounds();
     let states = surroundings::loaded_states(session.world);
-    if surroundings::in_water(&bounds, &states) {
-        fall.stop();
-        return None;
-    }
-    if let Some(soft) = surroundings::crossed(from, feet, &states) {
+    if let Some(soft) = surroundings::crossed(from, stance.feet, &states) {
         match FallPlace::climbable(soft) {
             Some(place) => fall.hold(place),
             None => fall.stop(),
         }
     }
     let distance = fall.moved(dy, movement.on_ground)?;
-    let ground = surroundings::ground(&bounds, feet, &states);
+    let ground = surroundings::ground(stance, &states);
     Some((distance, Landing::on(ground)))
 }
 
@@ -342,10 +361,18 @@ async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'
             return true;
         }
     }
-    let around = survey(session);
+    let stance = stance(session);
+    let around = {
+        let states = surroundings::loaded_states(session.world);
+        let around = surroundings::survey(&stance, &states);
+        session.survival.posture = stance.settle(session.player.sneaking, &states);
+        around
+    };
     settle(&mut session.survival.fall, &around, session.player.flying);
     let env = Env {
-        y: session.player.pos.1,
+        y: stance.feet[1],
+        submerged: around.water == Immersion::Submerged,
+        stifled: around.stifled && session.player.mode != GameMode::Spectator,
     };
     let rules = rules(session);
     let mut events = Vec::new();
@@ -354,6 +381,11 @@ async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'
         let closed = match event {
             Event::Struck { source, blow } => {
                 show_blow(stream, framing, session, &source, blow).await
+            }
+            Event::Bubbles => {
+                let id = packet_ids::clientbound::ENTITY_EVENT;
+                let bubbles = entity_event_payload(session.entity_id, ENTITY_EVENT_DROWN_PARTICLES);
+                send_and_show(stream, framing, session, id, &bubbles).await
             }
             Event::Vanished => death::vanish(stream, framing, session).await,
         };
@@ -364,17 +396,11 @@ async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'
     publish(stream, framing, session).await
 }
 
-fn survey(session: &Session<'_>) -> Surroundings {
-    let (x, y, z) = session.player.pos;
-    let states = surroundings::loaded_states(session.world);
-    surroundings::survey(&session.player.bounds(), [x, y, z], &states)
-}
-
 fn settle(fall: &mut Fall, around: &Surroundings, flying: bool) {
     if let Some(place) = around.climbing {
         fall.hold(place);
     }
-    if around.in_water || around.slowed || flying {
+    if around.water != Immersion::Dry || around.slowed || flying {
         fall.stop();
     }
 }
@@ -480,6 +506,7 @@ pub(crate) async fn publish_data(
 ) -> bool {
     let public = PublicVitals {
         health: session.survival.vitals.health(),
+        air: session.survival.vitals.air(),
     };
     if session.survival.public == public {
         return false;
@@ -543,7 +570,7 @@ mod tests {
         assert_eq!(after(dry, false), 8.0);
         assert_eq!(after(dry, true), 0.0);
         let water = Surroundings {
-            in_water: true,
+            water: Immersion::Wading,
             ..dry
         };
         let web = Surroundings {

@@ -26,6 +26,12 @@ pub const HURT_COOLDOWN_GUARD: i32 = 10;
 pub const LOADING_TICKS: i32 = 60;
 pub const VOID_Y: f64 = (WORLD_MIN_Y - 64) as f64;
 pub const VOID_DAMAGE: f32 = 4.0;
+pub const MAX_AIR: i32 = 300;
+pub const DROWNING_AIR: i32 = -20;
+pub const AIR_RECOVERY: i32 = 4;
+pub const DROWNING_DAMAGE: f32 = 2.0;
+pub const SUFFOCATION_DAMAGE: f32 = 1.0;
+pub const WATER_COST_PER_METER: f32 = 0.01;
 pub const VANISH_TICKS: u32 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,9 +87,19 @@ pub struct Blow {
     pub died: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Immersion {
+    #[default]
+    Dry,
+    Wading,
+    Submerged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Env {
     pub y: f64,
+    pub submerged: bool,
+    pub stifled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,12 +108,30 @@ pub struct Movement {
     pub was_on_ground: bool,
     pub on_ground: bool,
     pub sprinting: bool,
+    pub water: Immersion,
 }
 
 impl Movement {
     fn horizontal_centimeters(&self) -> i32 {
         let [dx, _, dz] = self.delta;
         ((dx * dx + dz * dz).sqrt() as f32 * 100.0).round() as i32
+    }
+
+    fn centimeters(&self) -> i32 {
+        let [dx, dy, dz] = self.delta;
+        ((dx * dx + dy * dy + dz * dz).sqrt() as f32 * 100.0).round() as i32
+    }
+
+    fn cost(&self) -> f32 {
+        let (rate, centimeters) = match self.water {
+            Immersion::Submerged => (WATER_COST_PER_METER, self.centimeters()),
+            Immersion::Wading => (WATER_COST_PER_METER, self.horizontal_centimeters()),
+            Immersion::Dry if self.on_ground && self.sprinting => {
+                (SPRINT_COST_PER_METER, self.horizontal_centimeters())
+            }
+            Immersion::Dry => return 0.0,
+        };
+        rate * centimeters as f32 * 0.01
     }
 
     fn is_jump(&self) -> bool {
@@ -108,6 +142,7 @@ impl Movement {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
     Struck { source: DamageSource, blow: Blow },
+    Bubbles,
     Vanished,
 }
 
@@ -126,6 +161,7 @@ pub struct Vitals {
     saturation: f32,
     exhaustion: f32,
     food_timer: i32,
+    air: i32,
     age: u32,
     hurt_cooldown: i32,
     last_hurt: f32,
@@ -143,6 +179,7 @@ impl Vitals {
             saturation: START_SATURATION,
             exhaustion: 0.0,
             food_timer: 0,
+            air: MAX_AIR,
             age: 0,
             hurt_cooldown: 0,
             last_hurt: 0.0,
@@ -154,6 +191,10 @@ impl Vitals {
 
     pub fn health(&self) -> f32 {
         self.health
+    }
+
+    pub fn air(&self) -> i32 {
+        self.air
     }
 
     pub fn is_dead(&self) -> bool {
@@ -242,10 +283,7 @@ impl Vitals {
             };
             self.exhaust(cost, rules);
         }
-        if movement.on_ground && movement.sprinting {
-            let centimeters = movement.horizontal_centimeters() as f32;
-            self.exhaust(SPRINT_COST_PER_METER * centimeters * 0.01, rules);
-        }
+        self.exhaust(movement.cost(), rules);
     }
 
     pub fn tick(&mut self, env: &Env, rules: Rules, events: &mut Vec<Event>) {
@@ -261,6 +299,13 @@ impl Vitals {
         if env.y < VOID_Y {
             self.strike(damage::OUT_OF_WORLD, VOID_DAMAGE, rules, events);
         }
+        if env.stifled {
+            self.strike(damage::IN_WALL, SUFFOCATION_DAMAGE, rules, events);
+        }
+        if self.is_dead() {
+            return;
+        }
+        self.breathe(env.submerged, rules, events);
         if self.is_dead() {
             return;
         }
@@ -269,6 +314,19 @@ impl Vitals {
             self.recover_in_peace();
         }
         self.digest(rules, events);
+    }
+
+    fn breathe(&mut self, submerged: bool, rules: Rules, events: &mut Vec<Event>) {
+        if !submerged || rules.invulnerable() {
+            self.air = (self.air + AIR_RECOVERY).min(MAX_AIR);
+            return;
+        }
+        self.air -= 1;
+        if self.air <= DROWNING_AIR {
+            self.air = 0;
+            events.push(Event::Bubbles);
+            self.strike(damage::DROWN, DROWNING_DAMAGE, rules, events);
+        }
     }
 
     fn recover_in_peace(&mut self) {
@@ -353,7 +411,9 @@ impl Vitals {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use verdigris_protocol::damage::{FALL, GENERIC_KILL, LAVA, OUT_OF_WORLD, STARVE};
+    use verdigris_protocol::damage::{
+        DROWN, FALL, GENERIC_KILL, IN_WALL, LAVA, OUT_OF_WORLD, STARVE,
+    };
 
     fn rules(mode: GameMode) -> Rules {
         Rules {
@@ -387,10 +447,17 @@ mod tests {
         }
     }
 
+    fn at(y: f64) -> Env {
+        Env {
+            y,
+            ..Env::default()
+        }
+    }
+
     fn pass(vitals: &mut Vitals, ticks: usize, rules: Rules) -> Vec<Event> {
         let mut events = Vec::new();
         for _ in 0..ticks {
-            vitals.tick(&Env { y: 0.0 }, rules, &mut events);
+            vitals.tick(&Env::default(), rules, &mut events);
         }
         events
     }
@@ -401,6 +468,7 @@ mod tests {
             was_on_ground: ground.0,
             on_ground: ground.1,
             sprinting,
+            water: Immersion::Dry,
         }
     }
 
@@ -412,7 +480,7 @@ mod tests {
         let mut blows = Vec::new();
         for tick in 1..=ticks {
             let mut events = Vec::new();
-            vitals.tick(&Env { y: -200.0 }, rules(mode), &mut events);
+            vitals.tick(&at(-200.0), rules(mode), &mut events);
             if matches!(events[..], [Event::Struck { .. }]) {
                 blows.push((tick, vitals.health()));
             }
@@ -456,11 +524,11 @@ mod tests {
         let mut vitals = loaded();
         for y in [-128.0, -100.0, f64::NAN] {
             let mut events = Vec::new();
-            vitals.tick(&Env { y }, survival(), &mut events);
+            vitals.tick(&at(y), survival(), &mut events);
             assert!(events.is_empty());
         }
         let mut events = Vec::new();
-        vitals.tick(&Env { y: -128.01 }, survival(), &mut events);
+        vitals.tick(&at(-128.01), survival(), &mut events);
         assert_eq!(
             events,
             vec![Event::Struck {
@@ -736,6 +804,116 @@ mod tests {
         assert_eq!(cost(step(0.004, 0.0, (true, true), true)), 0.0);
         assert!((cost(step(0.127, 0.0, (true, true), true)) - 0.013).abs() < 1e-6);
         assert_eq!(cost(step(1e6, 0.0, (true, true), true)), MAX_EXHAUSTION);
+    }
+
+    #[test]
+    fn epuisement_dans_l_eau() {
+        let cost = |delta: [f64; 3], water: Immersion| {
+            let mut vitals = loaded();
+            let movement = Movement {
+                delta,
+                water,
+                ..step(0.0, 0.0, (true, true), true)
+            };
+            vitals.moved(&movement, survival());
+            vitals.exhaustion
+        };
+        for (water, expected) in [
+            (Immersion::Submerged, 0.05),
+            (Immersion::Wading, 0.03),
+            (Immersion::Dry, 0.3),
+        ] {
+            assert!((cost([3.0, 4.0, 0.0], water) - expected).abs() < 1e-6);
+        }
+    }
+
+    fn submerged_ticks(vitals: &mut Vitals, ticks: usize, rules: Rules) -> Vec<(usize, Event)> {
+        let env = Env {
+            submerged: true,
+            ..Env::default()
+        };
+        let mut seen = Vec::new();
+        for tick in 1..=ticks {
+            let mut events = Vec::new();
+            vitals.tick(&env, rules, &mut events);
+            seen.extend(events.into_iter().map(|event| (tick, event)));
+        }
+        seen
+    }
+
+    #[test]
+    fn noyade_au_tick_320_puis_tous_les_vingt() {
+        let mut vitals = hungry(10);
+        assert!(submerged_ticks(&mut vitals, 1, survival()).is_empty());
+        assert_eq!(vitals.air(), 299);
+        assert!(submerged_ticks(&mut vitals, 318, survival()).is_empty());
+        assert_eq!(vitals.air(), -19);
+        let seen = submerged_ticks(&mut vitals, 41, survival());
+        let blow = Event::Struck {
+            source: DamageSource::environment(DROWN),
+            blow: Blow {
+                full: true,
+                died: false,
+            },
+        };
+        assert_eq!(
+            seen,
+            [
+                (1, Event::Bubbles),
+                (1, blow),
+                (21, Event::Bubbles),
+                (21, blow),
+                (41, Event::Bubbles),
+                (41, blow),
+            ]
+        );
+        assert_eq!((vitals.health(), vitals.air()), (14.0, 0));
+    }
+
+    #[test]
+    fn air_repris_par_quatre_hors_de_l_eau() {
+        let mut vitals = loaded();
+        submerged_ticks(&mut vitals, 309, survival());
+        let mut airs = Vec::new();
+        for _ in 0..4 {
+            pass(&mut vitals, 1, survival());
+            airs.push(vitals.air());
+        }
+        assert_eq!(airs, [-5, -1, 3, 7]);
+        pass(&mut vitals, 80, survival());
+        assert_eq!(vitals.air(), MAX_AIR);
+    }
+
+    #[test]
+    fn createur_et_spectateur_respirent_sous_l_eau() {
+        for mode in [GameMode::Creative, GameMode::Spectator] {
+            let mut vitals = loaded();
+            assert!(submerged_ticks(&mut vitals, 400, rules(mode)).is_empty());
+            assert_eq!(vitals.air(), MAX_AIR);
+        }
+    }
+
+    #[test]
+    fn suffocation_tous_les_dix_ticks_jusqu_a_la_mort() {
+        let env = Env {
+            stifled: true,
+            ..Env::default()
+        };
+        let mut vitals = Vitals {
+            health: 2.0,
+            ..hungry(10)
+        };
+        let mut blows = Vec::new();
+        for tick in 1..=30 {
+            let mut events = Vec::new();
+            vitals.tick(&env, survival(), &mut events);
+            if let [Event::Struck { source, .. }] = events[..] {
+                assert_eq!(source.kind, IN_WALL);
+                blows.push(tick);
+            }
+        }
+        assert_eq!(blows, [1, 11]);
+        assert!(vitals.is_dead());
     }
 
     #[test]
