@@ -307,13 +307,21 @@ impl ItemEntities {
     }
 
     pub fn drop_from_block(&self, from: BlockPos, stack: ItemStack) {
+        let pos = {
+            let mut store = self.lock();
+            let mut around = || (unit(&mut store.rng) * 2.0 - 1.0) * BLOCK_DROP_SPREAD;
+            [
+                f64::from(from.x) + 0.5 + around(),
+                f64::from(from.y) + 0.5 + around() - ITEM_SIZE / 2.0,
+                f64::from(from.z) + 0.5 + around(),
+            ]
+        };
+        self.pop(pos, stack);
+    }
+
+    pub fn pop(&self, pos: [f64; 3], stack: ItemStack) {
         let mut store = self.lock();
         let mut around = |spread: f64| (unit(&mut store.rng) * 2.0 - 1.0) * spread;
-        let pos = [
-            f64::from(from.x) + 0.5 + around(BLOCK_DROP_SPREAD),
-            f64::from(from.y) + 0.5 + around(BLOCK_DROP_SPREAD) - ITEM_SIZE / 2.0,
-            f64::from(from.z) + 0.5 + around(BLOCK_DROP_SPREAD),
-        ];
         let velocity = [
             around(BLOCK_DROP_SPEED),
             BLOCK_DROP_LIFT,

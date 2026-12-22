@@ -17,7 +17,7 @@ use crate::placement::twin_to_break;
 use crate::player::{ActionResult, CREATIVE_REACH, PlayerState, SURVIVAL_REACH, write_tracked};
 use crate::registry::PlayerRegistry;
 use crate::teleport::seed_rng;
-use crate::{Framing, Session, diffuse_block_changes, frame_arc, on_ground_flag, write_packet};
+use crate::{Framing, Session, frame_arc, on_ground_flag, write_packet};
 
 const TICK: Duration = Duration::from_millis(50);
 const STOP_THRESHOLD: f32 = 0.7;
@@ -200,11 +200,18 @@ impl Outcome {
         self.updates.push((pos, state_at(world, pos)));
     }
 
-    fn break_block(&mut self, world: &World, pos: BlockPos) {
+    fn break_block(&mut self, world: &World, author: i32, pos: BlockPos) {
         let state = world.state_at(pos.x, pos.y, pos.z);
         let twin = twin_to_break(world, pos, state);
         for target in [Some(pos), twin].into_iter().flatten() {
-            let after = write_tracked(world, target, AIR_STATE, &mut self.changed, &mut self.lost);
+            let after = write_tracked(
+                world,
+                author,
+                target,
+                AIR_STATE,
+                &mut self.changed,
+                &mut self.lost,
+            );
             self.updates.push((target, after));
         }
     }
@@ -286,7 +293,7 @@ impl PlayerState {
         if harmless {
             outcome.resync(world, action.pos);
         } else {
-            outcome.break_block(world, action.pos);
+            outcome.break_block(world, self.entity_id, action.pos);
         }
     }
 
@@ -338,7 +345,7 @@ impl PlayerState {
         let tool = self.held_item();
         self.digging.harvest(world, pos, tool);
         self.digging.mined += 1;
-        outcome.break_block(world, pos);
+        outcome.break_block(world, self.entity_id, pos);
     }
 }
 
@@ -398,12 +405,6 @@ pub(crate) async fn tick(
             return true;
         }
     }
-    diffuse_block_changes(
-        &session.registry,
-        session.world,
-        session.uuid,
-        &outcome.changed,
-    );
     false
 }
 

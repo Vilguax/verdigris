@@ -4431,11 +4431,43 @@ async fn next_diffused_block_update(client: &mut TcpStream, buf: &mut Vec<u8>) -
     read_block_update(&body)
 }
 
+async fn next_diffused_pair(client: &mut TcpStream, buf: &mut Vec<u8>) -> Vec<(BlockPos, i32)> {
+    let mut changes = Vec::new();
+    while changes.len() < 2 {
+        match read_one_compressed_frame(client, buf).await {
+            (0x08, body) => changes.push(read_block_update(&body)),
+            (0x56, body) => changes.extend(read_section_blocks_update(&body)),
+            _ => {}
+        }
+    }
+    changes.sort_by_key(|(pos, _)| pos.y);
+    changes
+}
+
+fn read_section_blocks_update(body: &[u8]) -> Vec<(BlockPos, i32)> {
+    let section = i64::from_be_bytes(body[..8].try_into().unwrap());
+    let corner = BlockPos {
+        x: (section >> 42) as i32 * 16,
+        y: (section << 44 >> 44) as i32 * 16,
+        z: (section << 22 >> 42) as i32 * 16,
+    };
+    let (count, used) = read_var_int(&body[8..]).unwrap().unwrap();
+    let mut rest = &body[8 + used..];
+    (0..count)
+        .map(|_| {
+            let (entry, used) = read_var_int(rest).unwrap().unwrap();
+            rest = &rest[used..];
+            let pos = corner.offset(entry >> 8 & 15, entry & 15, entry >> 4 & 15);
+            (pos, entry >> 12)
+        })
+        .collect()
+}
+
 async fn assert_no_diffused_block_update(client: &mut TcpStream, buf: &mut Vec<u8>) {
     while let Some((id, _)) =
         try_read_compressed_frame(client, buf, Duration::from_millis(300)).await
     {
-        assert_ne!(id, 0x08, "diffusion de bloc inattendue");
+        assert!(![0x08, 0x56].contains(&id), "diffusion de bloc inattendue");
     }
 }
 
@@ -4524,7 +4556,7 @@ async fn block_change_diffuses_only_effective_writes_over_tcp() {
 }
 
 #[tokio::test]
-async fn door_lifecycle_diffuses_both_halves_in_order_over_tcp() {
+async fn door_lifecycle_diffuses_both_halves_over_tcp() {
     let (_addr, mut alice, mut buf_a, mut bob, _buf_b) = two_players_in_play().await;
     let door_item =
         block_item_of_state(default_state_of_name("minecraft:oak_door").unwrap()).unwrap();
@@ -4540,30 +4572,23 @@ async fn door_lifecycle_diffuses_both_halves_in_order_over_tcp() {
 
     let place = compressed_use_item_on_frame(ground, 1, 1);
     bob.write_all(&place).await.unwrap();
-    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
-    assert_eq!(pos, lower, "pose: moitie basse d'abord");
-    assert_eq!(property_of(state, "half"), Some("lower"));
-    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
-    assert_eq!(pos, upper, "pose: moitie haute ensuite");
-    assert_eq!(property_of(state, "half"), Some("upper"));
+    let halves = next_diffused_pair(&mut alice, &mut buf_a).await;
+    assert_eq!([halves[0].0, halves[1].0], [lower, upper], "pose");
+    assert_eq!(property_of(halves[0].1, "half"), Some("lower"));
+    assert_eq!(property_of(halves[1].1, "half"), Some("upper"));
 
     let open = compressed_use_item_on_frame(lower, 1, 2);
     bob.write_all(&open).await.unwrap();
-    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
-    assert_eq!(pos, lower);
-    assert_eq!(property_of(state, "open"), Some("true"));
-    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
-    assert_eq!(pos, upper);
-    assert_eq!(property_of(state, "open"), Some("true"));
+    let halves = next_diffused_pair(&mut alice, &mut buf_a).await;
+    assert_eq!([halves[0].0, halves[1].0], [lower, upper], "ouverture");
+    for (_, state) in halves {
+        assert_eq!(property_of(state, "open"), Some("true"));
+    }
 
     let break_top = compressed_player_action_frame(0, upper, 1, 3);
     bob.write_all(&break_top).await.unwrap();
-    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
-    assert_eq!(pos, upper, "casse par le haut: moitie haute d'abord");
-    assert_eq!(state, 0);
-    let (pos, state) = next_diffused_block_update(&mut alice, &mut buf_a).await;
-    assert_eq!(pos, lower, "casse par le haut: moitie basse ensuite");
-    assert_eq!(state, 0);
+    let halves = next_diffused_pair(&mut alice, &mut buf_a).await;
+    assert_eq!(halves, [(lower, 0), (upper, 0)], "casse par le haut");
 }
 
 #[tokio::test]

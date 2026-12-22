@@ -3,6 +3,8 @@ use verdigris_protocol::{
     end_portal_state, is_frame_facing,
 };
 
+use crate::player::write_tracked;
+
 const ORIGIN_ZERO: BlockPos = BlockPos { x: 0, y: 0, z: 0 };
 
 pub fn ring_at(origin: BlockPos) -> [BlockPos; RING_SIZE] {
@@ -33,6 +35,7 @@ pub fn is_valid_ring(world: &World, origin: BlockPos) -> bool {
 
 pub fn try_complete(
     world: &World,
+    author: i32,
     q: BlockPos,
     out: &mut Vec<(BlockPos, i32)>,
     changed: &mut Vec<BlockPos>,
@@ -58,12 +61,7 @@ pub fn try_complete(
             if out[start..].iter().any(|&(pos, _)| pos == cell) {
                 continue;
             }
-            let before = world.state_at(cell.x, cell.y, cell.z);
-            let removed = world.set_state(cell.x, cell.y, cell.z, portal as u16);
-            if world.state_at(cell.x, cell.y, cell.z) != before {
-                changed.push(cell);
-            }
-            lost.extend(removed.into_iter().map(|stack| (cell, stack)));
+            write_tracked(world, author, cell, portal as u16, changed, lost);
             out.push((cell, portal));
         }
     }
@@ -116,7 +114,7 @@ mod tests {
         let mut out = Vec::new();
         let mut changed = Vec::new();
         let mut lost = Vec::new();
-        try_complete(world, q, &mut out, &mut changed, &mut lost);
+        try_complete(world, 0, q, &mut out, &mut changed, &mut lost);
         assert_eq!(out.len(), changed.len());
         assert!(lost.is_empty());
         out

@@ -1,0 +1,273 @@
+mod bubbles;
+mod fluids;
+mod level;
+mod reactions;
+#[cfg(test)]
+mod tests;
+mod ticking;
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
+
+use verdigris_protocol::chunk::SECTION_COUNT;
+use verdigris_protocol::level_packets::{
+    LEVEL_EVENT_ID, SECTION_BLOCKS_UPDATE_ID, level_event_payload, section_blocks_update_payload,
+};
+use verdigris_protocol::physics_tables::ticks_randomly;
+use verdigris_protocol::play::packet_ids::clientbound as play_cb;
+use verdigris_protocol::{
+    BlockPos, ChunkColumn, MIN_Y, World, block_of_state, block_update_payload, chebyshev,
+    chunk_coord,
+};
+use verdigris_worldgen::lcg::Lcg;
+use verdigris_worldgen::xoroshiro::Xoroshiro;
+
+use self::level::{Effect, Level, Place, SectionChanges};
+use self::ticking::{TickingSections, Walk};
+use crate::registry::{Outbound, PlayerRegistry};
+use crate::teleport::seed_rng;
+use crate::{PLAY_SIMULATION_DISTANCE, frame_arc, push_frame};
+
+const PLANNED_RADIUS: i32 = PLAY_SIMULATION_DISTANCE + 1;
+const RANDOM_TICK_SPEED: usize = 3;
+const SURVEYS_PER_TICK: usize = 32;
+const EVENT_RANGE: f64 = 64.0;
+const NOBODY: u128 = 0;
+const RECENT_TICKS: i64 = 20;
+
+struct Outcome {
+    changes: SectionChanges,
+    effects: Vec<Effect>,
+}
+
+pub(crate) struct Simulation {
+    rng: Lcg,
+    loot: Xoroshiro,
+    walk: Walk,
+    sections: TickingSections,
+    recent: [HashSet<Place>; 2],
+    random_tick_speed: usize,
+}
+
+impl Simulation {
+    pub(crate) fn new() -> Self {
+        Simulation::seeded(seed_rng() as i64)
+    }
+
+    fn seeded(seed: i64) -> Self {
+        let mut rng = Lcg::from_seed(seed);
+        Simulation {
+            walk: Walk(rng.fork().next_int()),
+            loot: Xoroshiro::from_seed(rng.fork().next_long()),
+            rng,
+            sections: TickingSections::default(),
+            recent: Default::default(),
+            random_tick_speed: RANDOM_TICK_SPEED,
+        }
+    }
+
+    pub(crate) fn tick(&mut self, registry: &PlayerRegistry, world: &World) {
+        let players: Vec<(i32, i32)> = registry.with_watchers(|watchers| {
+            watchers
+                .iter()
+                .map(|watcher| (chunk_coord(watcher.x), chunk_coord(watcher.z)))
+                .collect()
+        });
+        let outcome = self.advance(world, registry.time_snapshot().0, &players);
+        broadcast_changes(registry, world, &outcome.changes);
+        for effect in outcome.effects {
+            deliver(registry, effect);
+        }
+    }
+
+    fn advance(&mut self, world: &World, now: i64, players: &[(i32, i32)]) -> Outcome {
+        let mut edits = world.edits();
+        let mut level = Level::new(world, &mut self.sections, &mut self.rng, &mut self.loot);
+        world.ticks().now = now - 1;
+        for edit in edits.drain(..) {
+            level.follow_edit(&edit);
+        }
+        world.ticks().now = now;
+        let near = |chunk| {
+            players
+                .iter()
+                .any(|&player| chebyshev(player, chunk) <= PLANNED_RADIUS)
+        };
+        run_block_ticks(&mut level, &near);
+        run_fluid_ticks(&mut level, &near);
+        if self.random_tick_speed > 0 {
+            run_random_ticks(&mut level, &mut self.walk, players, self.random_tick_speed);
+        }
+        let (mut changes, effects) = (level.changes, level.effects);
+        self.include_shaken_authors(&mut changes, now);
+        Outcome { changes, effects }
+    }
+
+    fn include_shaken_authors(&mut self, changes: &mut SectionChanges, now: i64) {
+        if now % RECENT_TICKS == 0 {
+            self.recent.swap(0, 1);
+            self.recent[0].clear();
+        }
+        for (&section, blocks) in changes {
+            for (&local, author) in blocks {
+                let place = (section, local);
+                if author.is_none() {
+                    self.recent[0].insert(place);
+                } else if self.recent.iter().any(|recent| recent.contains(&place)) {
+                    *author = None;
+                }
+            }
+        }
+    }
+}
+
+fn run_block_ticks(level: &mut Level<'_>, near: &dyn Fn((i32, i32)) -> bool) {
+    for tick in level.due(|ticks| &mut ticks.blocks, near) {
+        level.ticks().blocks.started(tick);
+        let state = level.state(tick.pos);
+        if block_of_state(i32::from(state)) == i32::from(tick.kind) {
+            reactions::block_tick(level, tick.pos, state);
+        }
+    }
+}
+
+fn run_fluid_ticks(level: &mut Level<'_>, near: &dyn Fn((i32, i32)) -> bool) {
+    for tick in level.due(|ticks| &mut ticks.fluids, near) {
+        level.ticks().fluids.started(tick);
+        if let Some(fluid) = level.fluid(tick.pos)
+            && fluid.type_id() == tick.kind
+        {
+            fluids::tick(level, tick.pos, fluid);
+        }
+    }
+}
+
+fn run_random_ticks(level: &mut Level<'_>, walk: &mut Walk, players: &[(i32, i32)], speed: usize) {
+    let radius = -PLAY_SIMULATION_DISTANCE..=PLAY_SIMULATION_DISTANCE;
+    let chunks: BTreeSet<(i32, i32)> = players
+        .iter()
+        .flat_map(|&(x, z)| {
+            let columns = radius.clone();
+            radius
+                .clone()
+                .flat_map(move |dx| columns.clone().map(move |dz| (x + dx, z + dz)))
+        })
+        .collect();
+    let mut surveys = SURVEYS_PER_TICK;
+    for chunk in chunks {
+        if !level.knows_ticking(chunk) {
+            if surveys == 0 || !level.surrounded(chunk) {
+                continue;
+            }
+            surveys -= 1;
+            level.survey_ticking(chunk);
+        }
+        for section in 0..SECTION_COUNT {
+            if level.ticking_blocks(chunk, section) == 0 {
+                continue;
+            }
+            for _ in 0..speed {
+                let pos = walk.next(chunk, section);
+                let state = level.state(pos);
+                if ticks_randomly(i32::from(state)) {
+                    reactions::random_tick(level, pos, state);
+                }
+            }
+        }
+    }
+}
+
+fn section_frame(
+    column: &ChunkColumn,
+    section: (i32, i32, i32),
+    blocks: impl Iterator<Item = u16>,
+) -> Option<Arc<[u8]>> {
+    let corner = BlockPos {
+        x: section.0 * 16,
+        y: section.1 * 16,
+        z: section.2 * 16,
+    };
+    let within = |local: u16| [local >> 8, local & 15, local >> 4 & 15].map(i32::from);
+    let blocks: Vec<(u16, u16)> = blocks
+        .map(|local| {
+            let [x, y, z] = within(local);
+            let height = (corner.y - MIN_Y + y) as usize;
+            (local, column.state_at(x as usize, height, z as usize))
+        })
+        .collect();
+    match blocks[..] {
+        [] => None,
+        [(local, state)] => {
+            let [x, y, z] = within(local);
+            let payload = block_update_payload(corner.offset(x, y, z), i32::from(state));
+            frame_arc(play_cb::BLOCK_UPDATE, &payload)
+        }
+        _ => {
+            let payload = section_blocks_update_payload(section, &blocks);
+            frame_arc(SECTION_BLOCKS_UPDATE_ID, &payload)
+        }
+    }
+}
+
+struct SectionFrames {
+    chunk: (i32, i32),
+    whole: Option<Arc<[u8]>>,
+    without_own: BTreeMap<i32, Option<Arc<[u8]>>>,
+}
+
+fn section_frames(world: &World, changes: &SectionChanges) -> Vec<SectionFrames> {
+    let frames = changes.iter().filter_map(|(&section, blocks)| {
+        let chunk = world.loaded_chunk(section.0, section.2)?;
+        let column = chunk.lock().unwrap();
+        let without = |own: i32| {
+            let others = blocks.iter().filter(|&(_, author)| *author != Some(own));
+            section_frame(&column, section, others.map(|(&local, _)| local))
+        };
+        let authors: BTreeSet<i32> = blocks.values().copied().flatten().collect();
+        Some(SectionFrames {
+            chunk: (section.0, section.2),
+            whole: section_frame(&column, section, blocks.keys().copied()),
+            without_own: authors.into_iter().map(|own| (own, without(own))).collect(),
+        })
+    });
+    frames.collect()
+}
+
+fn broadcast_changes(registry: &PlayerRegistry, world: &World, changes: &SectionChanges) {
+    if changes.is_empty() {
+        return;
+    }
+    let sections = section_frames(world, changes);
+    registry.with_watchers(|watchers| {
+        for watcher in watchers {
+            for section in &sections {
+                let frame = section
+                    .without_own
+                    .get(&watcher.entity_id)
+                    .unwrap_or(&section.whole);
+                if let Some(frame) = frame
+                    && watcher.sent_chunks.contains(&section.chunk)
+                {
+                    let _ = watcher.sender.send(Outbound::Frame(Arc::clone(frame)));
+                }
+            }
+        }
+    });
+}
+
+fn deliver(registry: &PlayerRegistry, effect: Effect) {
+    match effect {
+        Effect::Event { kind, pos, data } => {
+            let corner = (f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
+            let near = registry.players_within(corner, EVENT_RANGE, NOBODY);
+            if near.is_empty() {
+                return;
+            }
+            if let Some(frame) = frame_arc(LEVEL_EVENT_ID, &level_event_payload(kind, pos, data)) {
+                push_frame(&near, &frame);
+            }
+        }
+        Effect::Drop { at, stack } => registry.items.pop(at, stack),
+        Effect::Spill { from, stack } => registry.items.scatter(from, stack),
+    }
+}

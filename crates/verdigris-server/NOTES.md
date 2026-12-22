@@ -275,21 +275,16 @@ protocole. Le générateur `flat` reste inchangé.
 
 ## Diffusion des changements de bloc
 
-- Destinataires : tous les autres joueurs enregistrés dont `Slot.sent_chunks` contient le chunk
-  du bloc modifié, spectateurs compris, sans limite de distance. Le joueur qui agit n'est jamais
-  destinataire : son flux reste identique octet pour octet (`BLOCK_UPDATE` issus de `updates` puis
-  `BLOCK_CHANGED_ACK`). Les sept tests TCP de pose/casse/porte/portail valident cette invariance.
-- Seule une modification effective diffuse. `player.rs` n'inscrit dans `changed` que les positions
-  dont `set_state` a produit un état différent (relecture avant/après), dans l'ordre d'écriture :
-  casse et sa moitié jumelle, pose simple, fusion, paire porte/lit/plante, bascules d'interaction,
-  cadre de portail puis les neuf cellules intérieures, cible de seau. Casse d'air, casse refusée,
-  pose refusée, écriture hors monde et resync inchangé ne diffusent pas.
-- Cohérence : `PlayerRegistry::diffuse_block_changes` tient le `Mutex` du registre (verrou `L`)
-  pour tout l'appel. Pour chaque position il relit l'état du monde sous ce verrou (le `Mutex` de
-  colonne du monde est alors imbriqué, ordre `L` puis colonne), construit une seule trame
-  `BLOCK_UPDATE` compressée au seuil de jeu, puis la clone vers la file de chaque destinataire.
-  Les files sont FIFO par joueur : pour deux modifications concurrentes d'une même position, chaque
-  destinataire reçoit les états dans l'ordre des écritures et finit sur l'état final.
+- Une session écrit par `player::write_tracked`, donc `World::place_state`, qui note le changement et son
+  auteur (`PlayerState::entity_id`) dans un journal. La boucle du monde le relit au tick suivant et
+  envoie l'état courant à tous les joueurs dont `Slot.sent_chunks` contient le chunk : un
+  `block_update` pour un changement dans la section, un `section_blocks_update` au-delà. La boucle du
+  monde est la seule à diffuser : l'ordre de ses trames suit celui des états.
+- L'auteur ne reçoit que sa réponse directe (`updates` puis `BLOCK_CHANGED_ACK`), sauf si autre chose a
+  touché la case dans le même tick ou dans les 20 à 40 ticks précédents (eau, lave, autre joueur) :
+  une trame plus ancienne peut encore attendre dans sa file, il reçoit alors aussi l'état final.
+- Une écriture sans effet (casse d'air, pose refusée, hors monde) n'entre pas au journal.
+- `diffuse_block_changes` ne sert plus qu'aux fourneaux, qui changent d'état dans la boucle du monde.
 - Atomicité chunk / diffusion (D7) : `Slot.sent_chunks` n'est plus l'ensemble planifié mais
   l'ensemble des chunks dont la trame a réellement été déposée. `update_chunks` appelle
   `sync_sent_chunks` sous `L` avant d'émettre la moindre trame, inscrivant les chunks chargés et
@@ -305,11 +300,40 @@ protocole. Le générateur `flat` reste inchangé.
   diffusion résiduelle vers un chunk absent du client est sans effet.
 - Le chargement initial d'un joueur précède son enregistrement : aucune diffusion ne le vise encore.
   Ses chunks initiaux sont semés dans `sent_chunks` juste après `register`.
-- Écart vanilla assumé : vanilla envoie aussi la diffusion au joueur initiateur (qui l'ignore), pas
-  Verdigris.
-- Hors tâche : sons et particules (décision 29). Vanilla accompagne ces changements de `level_event`
-  2001 (casse) et de sons de pose, de porte et de seau. Aucun encodeur correspondant n'existe dans
-  verdigris-protocol (D9) : rien n'est émis pour l'instant.
+- Manquent : l'événement 2001 quand un joueur casse un bloc, les sons de pose et de porte.
+
+## Simulation des blocs (`simulation/`)
+
+- `Simulation::tick` tourne dans la boucle du monde, juste après l'heure. Ordre d'un tick : journal des
+  joueurs, ticks de blocs, ticks de fluides, ticks aléatoires, puis diffusion. Les précipitations de
+  vanilla passent avant les ticks aléatoires d'un chunk : leur place est dans `run_random_ticks`.
+- `level.rs` donne `Level`, le seul accès au monde pendant ce tick :
+  - `state`, `fluid`, `is_loaded` : lecture, air dans un chunk absent, `void_air` hors hauteur ;
+  - `set_block(pos, état, drapeaux)` : écrit, planifie, prévient les voisins. `PLACE` (3) est la pose
+    ordinaire, `CLIENTS` (2) ne prévient pas les voisins, `FIXED_SHAPES` (16) coupe les mises à jour
+    de forme. Rend faux si rien n'a changé ;
+  - `schedule_block(pos, bloc, délai, priorité)`, `schedule_fluid` : un seul tick en attente par case
+    et par bloc, le premier gagne ; sauvés avec le chunk ;
+  - `drop_loot`, `pop_item`, `level_event` : effets livrés après le tick ;
+  - `rng` : le générateur du monde (48 bits de Java), `loot` : celui des tables de butin.
+- `reactions.rs` est le point de branchement d'un bloc : `placed`, `neighbor_changed`, `reshaped` (rend
+  le nouvel état, l'air détruit le bloc avec son butin), `block_tick`, `random_tick`. Ajouter un
+  bloc = une branche dans la fonction voulue vers son module, comme `fluids.rs` et `bubbles.rs`.
+- Les réactions sont dépilées dans l'ordre officiel : voisins ouest, est, bas, haut, nord, sud ;
+  formes ouest, est, nord, sud, bas, haut ; ce qui naît d'une réaction passe avant la suivante.
+  Profondeur de forme 512, un million de réactions en chaîne au plus.
+- Une session n'appelle jamais `Level` : elle passe par `write_tracked`, et les réactions
+  tournent au tick suivant. `World::set_state` écrit sans réaction (outils, tests).
+- Verrous : journal, puis registre ou cache ou colonne, puis ticks. Le journal reste tenu pendant tout
+  le calcul : une session qui pose attend la fin du tick.
+- Un chunk absent n'est jamais généré. Un chunk ne reçoit ses ticks planifiés que si ses huit voisins
+  sont chargés et qu'un joueur est à 9 chunks au plus ; ticks aléatoires à 8 chunks, 3 par section.
+  Les comptes par section (`ticking.rs`) évitent de tirer dans une section sans bloc concerné.
+- Une source posée par la génération ne coule qu'à la première mise à jour voisine, comme vanilla.
+- Eau, lave, blocs gorgés et colonnes de bulles : 144 arènes tirées au hasard, 24 instants chacune,
+  identiques au serveur officiel (`tests-data/fluids.json`, `tools/oracle_fluids.py`).
+- Manquent : les supports (torche, plante, rail sans appui) et les formes de clôture, de mur ou
+  d'escalier après un changement voisin ; les précipitations.
 
 ## Fenêtre d'inventaire et moteur de clic
 

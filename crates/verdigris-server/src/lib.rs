@@ -43,6 +43,7 @@ mod recipe_book;
 mod registry;
 mod respawn;
 mod server_config;
+mod simulation;
 mod storage;
 mod surroundings;
 mod survival;
@@ -81,6 +82,7 @@ use registry::{
     OutboundSender, PlayerHandle, allocate_entity_id,
 };
 pub use server_config::{OPS_FILE, PROPERTIES_FILE, Secret, ServerConfig, WHITELIST_FILE};
+use simulation::Simulation;
 pub use storage::{
     CHUNKS_SUBDIR, ChunkStore, DEFAULT_WORLD_DIR, DiskLoader, LoadOutcome, REJECTED_SUFFIX,
     WORLD_ENV, world_dir,
@@ -812,6 +814,7 @@ where
     gen_ticker.tick().await;
     let mut entity_ticker = TickClock::start();
     entity_ticker.tick().await;
+    let mut simulation = Simulation::new();
     tokio::pin!(shutdown);
     let mut requests = players.core.attach();
 
@@ -851,6 +854,7 @@ where
             }
             _ = entity_ticker.tick() => {
                 run_time_tick(&players);
+                simulation.tick(&players, &world);
                 run_entity_tick(&players, compression::threshold());
                 players.items.tick(&players, &world);
                 furnaces::tick(&players, &world);
@@ -1536,6 +1540,7 @@ async fn enter_play(
     };
     player.pos = (spawn[0], spawn[1], spawn[2]);
     let entity_id = allocate_entity_id();
+    player.entity_id = entity_id;
     info!(player = %player.name, entity_id, mode = %player.mode, "entrée en jeu du joueur");
 
     let login = match SpawnInfo::overworld(player.mode.game_type()) {
@@ -4071,16 +4076,7 @@ async fn handle_play_packet(
                 let result = session.player.handle_player_action(session.world, action);
                 digging::publish(&mut session.player, &session.registry, session.uuid);
                 scatter_containers(&session.registry, &result);
-                emit_interaction(
-                    stream,
-                    framing,
-                    state,
-                    session.world,
-                    &session.registry,
-                    session.uuid,
-                    result,
-                )
-                .await
+                emit_interaction(stream, framing, state, result).await
             }
         },
         Serverbound::PlayUseItemOn(use_item_on) => {
@@ -4098,16 +4094,7 @@ async fn handle_play_packet(
                 return true;
             }
             scatter_containers(&session.registry, &result);
-            let closed = emit_interaction(
-                stream,
-                framing,
-                state,
-                session.world,
-                &session.registry,
-                session.uuid,
-                result,
-            )
-            .await;
+            let closed = emit_interaction(stream, framing, state, result).await;
             if !closed && hand == 0 && placed {
                 broadcast_swing(session);
             }
@@ -4118,17 +4105,7 @@ async fn handle_play_packet(
                 return true;
             }
             let result = session.player.handle_use_item(session.world, use_item);
-            emit_use_item(
-                stream,
-                framing,
-                state,
-                session.world,
-                &session.registry,
-                session.uuid,
-                &mut session.player,
-                result,
-            )
-            .await
+            emit_use_item(stream, framing, state, &mut session.player, result).await
         }
         Serverbound::PlaySetCarriedItem(set) => {
             let before = session.player.inventory.selected;
@@ -4351,9 +4328,6 @@ async fn emit_interaction(
     stream: &mut TcpStream,
     framing: &Framing,
     state: State,
-    world: &World,
-    registry: &PlayerRegistry,
-    actor: u128,
     result: player::ActionResult,
 ) -> bool {
     match result {
@@ -4371,12 +4345,7 @@ async fn emit_interaction(
         )
         .await
         .is_err(),
-        player::ActionResult::Respond {
-            updates,
-            changed,
-            ack,
-            ..
-        } => {
+        player::ActionResult::Respond { updates, ack, .. } => {
             for (pos, block_state) in updates {
                 if write_packet(
                     stream,
@@ -4391,7 +4360,6 @@ async fn emit_interaction(
                     return true;
                 }
             }
-            diffuse_block_changes(registry, world, actor, &changed);
             write_packet(
                 stream,
                 framing,
@@ -4458,14 +4426,10 @@ async fn emit_pick(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn emit_use_item(
     stream: &mut TcpStream,
     framing: &Framing,
     state: State,
-    world: &World,
-    registry: &PlayerRegistry,
-    actor: u128,
     player_state: &mut PlayerState,
     result: player::UseItemResult,
 ) -> bool {
@@ -4504,7 +4468,6 @@ async fn emit_use_item(
                     return true;
                 }
             }
-            diffuse_block_changes(registry, world, actor, &response.changed);
             write_packet(
                 stream,
                 framing,

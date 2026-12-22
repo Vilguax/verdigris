@@ -385,18 +385,18 @@ fn ack_only(ack: i32) -> UseItemResult {
 
 pub(crate) fn write_tracked(
     world: &World,
+    author: i32,
     pos: BlockPos,
     state: u16,
     changed: &mut Vec<BlockPos>,
     lost: &mut Vec<(BlockPos, ItemStack)>,
 ) -> i32 {
-    let before = world.state_at(pos.x, pos.y, pos.z);
-    let removed = world.set_state(pos.x, pos.y, pos.z, state);
+    let replaced = world.place_state(pos, state, author);
     let after = world.state_at(pos.x, pos.y, pos.z);
-    if after != before {
+    if after != replaced.before {
         changed.push(pos);
     }
-    lost.extend(removed.into_iter().map(|stack| (pos, stack)));
+    lost.extend(replaced.contents.into_iter().map(|stack| (pos, stack)));
     after as i32
 }
 
@@ -415,6 +415,7 @@ fn full_bucket_stops(state: i32) -> bool {
 }
 
 pub struct PlayerState {
+    pub entity_id: i32,
     pub name: String,
     pub mode: GameMode,
     pub flying: bool,
@@ -440,6 +441,7 @@ impl PlayerState {
     pub fn with_mode(name: &str, mode: GameMode) -> Self {
         let flying = (mode.abilities_flags() & 0x02) != 0;
         PlayerState {
+            entity_id: 0,
             name: name.to_owned(),
             mode,
             flying,
@@ -632,7 +634,14 @@ impl PlayerState {
         let mut lost = Vec::new();
         for &(delta, new_state) in outcome.changes() {
             let pos = p.offset(delta.x, delta.y, delta.z);
-            let written = write_tracked(world, pos, new_state as u16, &mut changed, &mut lost);
+            let written = write_tracked(
+                world,
+                self.entity_id,
+                pos,
+                new_state as u16,
+                &mut changed,
+                &mut lost,
+            );
             updates.push((pos, written));
         }
         if outcome.consume_eye() && self.mode == GameMode::Survival {
@@ -644,7 +653,14 @@ impl PlayerState {
             && pos == p
             && is_filled_frame(new_state)
         {
-            portal::try_complete(world, p, &mut updates, &mut changed, &mut lost);
+            portal::try_complete(
+                world,
+                self.entity_id,
+                p,
+                &mut updates,
+                &mut changed,
+                &mut lost,
+            );
         }
 
         Some(ActionResult::Respond {
@@ -698,7 +714,14 @@ impl PlayerState {
                 state,
                 resync,
             } => {
-                write_tracked(world, write, state as u16, &mut changed, &mut lost);
+                write_tracked(
+                    world,
+                    self.entity_id,
+                    write,
+                    state as u16,
+                    &mut changed,
+                    &mut lost,
+                );
                 if self.mode == GameMode::Survival {
                     self.inventory.consume_one(self.inventory.selected);
                 }
@@ -706,7 +729,14 @@ impl PlayerState {
             }
             Placement::PlacePair { writes, resync } => {
                 for (pos, state) in writes {
-                    write_tracked(world, pos, state as u16, &mut changed, &mut lost);
+                    write_tracked(
+                        world,
+                        self.entity_id,
+                        pos,
+                        state as u16,
+                        &mut changed,
+                        &mut lost,
+                    );
                 }
                 if self.mode == GameMode::Survival {
                     self.inventory.consume_one(self.inventory.selected);
@@ -845,6 +875,7 @@ impl PlayerState {
         let mut touched = Vec::new();
         let written = write_tracked(
             world,
+            self.entity_id,
             hit.pos,
             new_state as u16,
             &mut touched,
@@ -906,7 +937,14 @@ impl PlayerState {
 
         let (pos, new_state) = target;
         let mut touched = Vec::new();
-        let written = write_tracked(world, pos, new_state as u16, &mut touched, &mut Vec::new());
+        let written = write_tracked(
+            world,
+            self.entity_id,
+            pos,
+            new_state as u16,
+            &mut touched,
+            &mut Vec::new(),
+        );
         let changed = self.inventory.empty_bucket(self.mode, bids.empty);
         UseItemResult::Respond(UseItemResponse {
             updates: vec![(pos, written)],
@@ -919,6 +957,7 @@ impl PlayerState {
     #[cfg(test)]
     pub fn with_inventory(mode: GameMode, pos: (f64, f64, f64), inventory: Inventory) -> Self {
         PlayerState {
+            entity_id: 0,
             name: "test".to_owned(),
             mode,
             flying: false,
