@@ -223,6 +223,29 @@ impl Client {
         self.wait_for(SYSTEM_CHAT).await;
     }
 
+    async fn walk_east(&mut self, from: f64, meters: u32) {
+        for step in 1..=meters {
+            self.move_to([from + f64::from(step), -60.0, 0.5], true)
+                .await;
+        }
+    }
+
+    async fn move_to(&mut self, pos: [f64; 3], on_ground: bool) {
+        let mut body = Vec::new();
+        for value in pos {
+            write_f64(value, &mut body);
+        }
+        body.push(u8::from(on_ground));
+        self.send(0x1E, &body).await;
+        self.send(0x0D, &[]).await;
+    }
+
+    async fn sprint(&mut self) {
+        let mut body = var_int(self.entity_id);
+        body.extend_from_slice(&[0x01, 0x00]);
+        self.send(0x2A, &body).await;
+    }
+
     fn own(&self, tail: &str) -> Vec<u8> {
         owned_by(self.entity_id, tail)
     }
@@ -241,6 +264,37 @@ fn of(frames: &[Frame], id: i32) -> Vec<Vec<u8>> {
         .map(|frame| frame.body.clone())
         .collect()
 }
+
+fn healths(frames: &[Frame]) -> Vec<f32> {
+    of(frames, cb::SET_HEALTH)
+        .iter()
+        .map(|body| f32::from_be_bytes(body[..4].try_into().unwrap()))
+        .collect()
+}
+
+fn shown_healths(frames: &[Frame], entity_id: i32) -> Vec<f32> {
+    let prefix = owned_by(entity_id, "09 03");
+    of(frames, SET_ENTITY_DATA)
+        .iter()
+        .filter_map(|body| body.strip_prefix(prefix.as_slice()))
+        .map(|rest| f32::from_be_bytes(rest[..4].try_into().unwrap()))
+        .collect()
+}
+
+fn assert_close(values: &[f32], expected: &[f32]) {
+    let close = values
+        .iter()
+        .zip(expected)
+        .all(|(value, wanted)| (value - wanted).abs() < 1e-3);
+    assert!(
+        values.len() == expected.len() && close,
+        "{values:?} au lieu de {expected:?}"
+    );
+}
+
+const VOID_HEALTHS: [f32; 11] = [
+    16.0, 16.8333, 12.8333, 13.5, 9.5, 10.0, 6.0, 6.5, 2.5, 2.8333, 0.0,
+];
 
 fn sound_ids(frames: &[Frame]) -> Vec<i32> {
     of(frames, cb::SOUND)
@@ -290,30 +344,21 @@ async fn vide_tous_les_dix_ticks_vu_par_les_observateurs() {
         client.collect_for(Duration::ZERO).await;
     }
 
-    let mut fall = Vec::new();
-    for value in [0.5, -129.0, 0.5] {
-        write_f64(value, &mut fall);
-    }
-    fall.push(0);
-    alice.send(0x1E, &fall).await;
-    let frames = alice.collect_for(Duration::from_millis(3000)).await;
+    alice.move_to([0.5, -129.0, 0.5], false).await;
+    let frames = alice.collect_for(Duration::from_millis(3500)).await;
 
     let blow = alice.own("20 00 00 00");
-    assert_eq!(of(&frames, cb::DAMAGE_EVENT), vec![blow.clone(); 5]);
-    let expected: Vec<Vec<u8>> = ["41800000", "41400000", "41000000", "40800000", "00000000"]
-        .iter()
-        .map(|health| hex(&format!("{health} 14 40a00000")))
-        .collect();
-    assert_eq!(of(&frames, cb::SET_HEALTH), expected);
+    assert_eq!(of(&frames, cb::DAMAGE_EVENT), vec![blow.clone(); 6]);
+    assert_close(&healths(&frames), &VOID_HEALTHS);
     let hits: Vec<Instant> = frames
         .iter()
         .filter(|frame| frame.id == cb::DAMAGE_EVENT)
         .map(|frame| frame.at)
         .collect();
-    let total = hits[4] - hits[0];
+    let total = hits[5] - hits[0];
     assert!(
-        total > Duration::from_millis(1800) && total < Duration::from_millis(2400),
-        "quatre intervalles de dix ticks, mesure {total:?}"
+        total > Duration::from_millis(2300) && total < Duration::from_millis(2900),
+        "cinq intervalles de dix ticks, mesure {total:?}"
     );
     let first = frames
         .iter()
@@ -325,20 +370,16 @@ async fn vide_tous_les_dix_ticks_vu_par_les_observateurs() {
     assert!(sound_ids(&frames).is_empty());
 
     let seen = bob.collect_for(Duration::ZERO).await;
-    assert_eq!(of(&seen, cb::DAMAGE_EVENT), vec![blow.clone(); 5]);
-    assert_eq!(sound_ids(&seen), [1317, 1317, 1317, 1317, 1316]);
+    assert_eq!(of(&seen, cb::DAMAGE_EVENT), vec![blow.clone(); 6]);
+    assert_eq!(sound_ids(&seen), [1317, 1317, 1317, 1317, 1317, 1316]);
     assert_eq!(
         of(&seen, cb::SOUND)[0][..15],
         hex("a50a 07 00000004 fffffbf8 00000004")[..15]
     );
-    let healths: Vec<Vec<u8>> = ["41800000", "41400000", "41000000", "40800000", "00000000"]
-        .iter()
-        .map(|health| alice.own(&format!("09 03 {health} ff")))
-        .collect();
-    assert_eq!(of(&seen, SET_ENTITY_DATA), healths);
+    assert_close(&shown_healths(&seen, alice.entity_id), &VOID_HEALTHS);
 
     let far = carol.collect_for(Duration::ZERO).await;
-    assert_eq!(of(&far, cb::DAMAGE_EVENT), vec![blow; 5]);
+    assert_eq!(of(&far, cb::DAMAGE_EVENT), vec![blow; 6]);
     assert!(sound_ids(&far).is_empty());
 }
 
@@ -349,16 +390,13 @@ async fn createur_et_spectateur_meurent_dans_le_vide() {
         let mut alice = Client::join(addr, "Alice").await;
         alice.game_mode(mode).await;
         alice.teleport(VOID).await;
-        let frames = alice.collect_for(Duration::from_millis(3000)).await;
+        let frames = alice.collect_for(Duration::from_millis(3500)).await;
         assert_eq!(
             of(&frames, cb::DAMAGE_EVENT),
-            vec![alice.own("20 00 00 00"); 5],
+            vec![alice.own("20 00 00 00"); 6],
             "{mode}"
         );
-        assert_eq!(
-            of(&frames, cb::SET_HEALTH).last(),
-            Some(&hex("00000000 14 40a00000"))
-        );
+        assert_close(&healths(&frames), &VOID_HEALTHS);
     }
 }
 
@@ -381,4 +419,48 @@ async fn immunite_avant_chargement_puis_reconnexion_a_vingt() {
         alice.wait_for(cb::SET_HEALTH).await.body,
         hex("41a00000 14 40a00000")
     );
+}
+
+#[tokio::test]
+async fn sprinter_vide_la_saturation_puis_la_faim() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    alice.sprint().await;
+    alice.walk_east(0.5, 210).await;
+    assert_eq!(
+        alice.wait_for(cb::SET_HEALTH).await.body,
+        hex("41a00000 14 00000000")
+    );
+    alice.walk_east(210.5, 35).await;
+    assert_eq!(
+        alice.wait_for(cb::SET_HEALTH).await.body,
+        hex("41a00000 13 00000000")
+    );
+}
+
+#[tokio::test]
+async fn createur_sprinte_sans_fatigue() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    alice.game_mode("creative").await;
+    alice.sprint().await;
+    alice.walk_east(0.5, 300).await;
+    alice.command("list").await;
+    alice.wait_for(SYSTEM_CHAT).await;
+    let frames = alice.collect_for(Duration::from_millis(500)).await;
+    assert!(of(&frames, cb::SET_HEALTH).is_empty());
+}
+
+#[tokio::test]
+async fn regeneration_rapide_apres_un_coup_de_vide() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    alice.teleport(VOID).await;
+    alice.wait_for(cb::DAMAGE_EVENT).await;
+    alice.teleport(SPAWN).await;
+    let frames = alice.collect_for(Duration::from_millis(4500)).await;
+    let healths = healths(&frames);
+    let expected = [16.8333, 17.5, 18.0, 18.5, 18.8333, 19.0, 19.1667, 19.3333];
+    assert!(healths.len() >= expected.len(), "{healths:?}");
+    assert_close(&healths[..expected.len()], &expected);
 }

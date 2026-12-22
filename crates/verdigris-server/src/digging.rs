@@ -53,6 +53,7 @@ pub struct Digging {
     dig: Option<Dig>,
     stages: Vec<CrackStage>,
     drops: Vec<(BlockPos, ItemStack)>,
+    mined: u32,
     rng: Xoroshiro,
 }
 
@@ -65,6 +66,7 @@ impl Default for Digging {
             dig: None,
             stages: Vec::new(),
             drops: Vec::new(),
+            mined: 0,
             rng: Xoroshiro::from_seed(seed_rng() as i64),
         }
     }
@@ -82,6 +84,10 @@ impl Digging {
     pub fn observe(&mut self, now: u64, on_ground: bool) {
         self.now = now;
         self.on_ground = on_ground;
+    }
+
+    pub fn take_mined(&mut self) -> u32 {
+        std::mem::take(&mut self.mined)
     }
 
     pub fn abandon(&mut self) {
@@ -323,6 +329,7 @@ impl PlayerState {
     fn mine(&mut self, world: &World, pos: BlockPos, outcome: &mut Outcome) {
         let tool = self.held_item();
         self.digging.harvest(world, pos, tool);
+        self.digging.mined += 1;
         outcome.break_block(world, pos);
     }
 }
@@ -571,6 +578,25 @@ mod tests {
         assert_eq!(state_at(&world, HERE), state("stone"));
         assert_eq!(wait(&mut player, &world, 22), Some(vec![(HERE, 0)]));
         assert_eq!(state_at(&world, HERE), 0);
+    }
+
+    #[test]
+    fn each_block_mined_in_survival_is_counted_once() {
+        let tool = Some("wooden_pickaxe");
+        for (mode, stop, mined) in [
+            (GameMode::Survival, 22, 1),
+            (GameMode::Survival, 10, 1),
+            (GameMode::Creative, 22, 0),
+        ] {
+            let world = stone_world();
+            let mut player = holding(mode, tool);
+            act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+            act(&mut player, &world, stop, STOP_DESTROY_BLOCK, HERE);
+            wait(&mut player, &world, 23);
+            assert_eq!(state_at(&world, HERE), 0);
+            assert_eq!(player.digging.take_mined(), mined, "{mode:?} {stop}");
+            assert_eq!(player.digging.take_mined(), 0);
+        }
     }
 
     #[test]

@@ -12,8 +12,11 @@ use verdigris_protocol::{
 
 use crate::registry::{OutboundSender, PublicVitals};
 use crate::teleport::next_rand;
-use crate::vitals::{Blow, DamageSource, Env, Event, Gauges, Rules, Vitals};
-use crate::{Framing, Session, State, frame_arc, play_cb, push_frame, write_packet};
+use crate::vitals::{BLOCK_COST, Blow, DamageSource, Env, Event, Gauges, Movement, Rules, Vitals};
+use crate::{
+    Framing, PlayerView, Session, State, frame_arc, on_ground_flag, play_cb, push_frame,
+    write_packet,
+};
 
 const TICK: Duration = Duration::from_millis(50);
 const MAX_CATCH_UP_TICKS: u32 = 20;
@@ -22,6 +25,7 @@ const DEATH_SOUND: &str = "minecraft:entity.player.death";
 
 pub(crate) struct Survival {
     pub(crate) vitals: Vitals,
+    pub(crate) sprinting: bool,
     next_tick: Instant,
     announced: bool,
     public: PublicVitals,
@@ -31,6 +35,7 @@ impl Survival {
     pub(crate) fn new() -> Self {
         Survival {
             vitals: Vitals::new(),
+            sprinting: false,
             next_tick: Instant::now() + TICK,
             announced: false,
             public: PublicVitals::healthy(),
@@ -48,6 +53,51 @@ impl Survival {
             due += 1;
         }
         due
+    }
+}
+
+pub(crate) struct Step {
+    from: [f64; 3],
+    was_on_ground: bool,
+}
+
+impl Step {
+    pub(crate) fn from_view(view: &PlayerView) -> Self {
+        Step {
+            from: [view.x, view.y, view.z],
+            was_on_ground: on_ground_flag(view.flags),
+        }
+    }
+
+    fn to_view(&self, view: &PlayerView, sprinting: bool) -> Option<Movement> {
+        let delta = [
+            view.x - self.from[0],
+            view.y - self.from[1],
+            view.z - self.from[2],
+        ];
+        delta
+            .iter()
+            .all(|value| value.is_finite())
+            .then_some(Movement {
+                delta,
+                was_on_ground: self.was_on_ground,
+                on_ground: on_ground_flag(view.flags),
+                sprinting,
+            })
+    }
+}
+
+pub(crate) fn moved(session: &mut Session<'_>, step: &Step) {
+    if let Some(movement) = step.to_view(&session.view, session.survival.sprinting) {
+        let rules = rules(session);
+        session.survival.vitals.moved(&movement, rules);
+    }
+}
+
+fn tire_from_mining(session: &mut Session<'_>) {
+    let rules = rules(session);
+    for _ in 0..session.player.digging.take_mined() {
+        session.survival.vitals.exhaust(BLOCK_COST, rules);
     }
 }
 
@@ -138,6 +188,7 @@ pub(crate) async fn advance(
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
+    tire_from_mining(session);
     for _ in 0..session.survival.due_ticks(Instant::now()) {
         if tick(stream, framing, session).await {
             return true;

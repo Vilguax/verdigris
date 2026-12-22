@@ -3880,12 +3880,14 @@ async fn handle_play_packet(
             if session.awaiting_teleport.is_some() {
                 return false;
             }
+            let step = survival::Step::from_view(&session.view);
             session.view.apply_pos(&m);
             session.player.pos = (m.x, m.y, m.z);
             session
                 .registry
                 .set_position(session.uuid, m.x, m.y, m.z, on_ground_flag(m.flags));
             session.view.log_position("déplacement");
+            survival::moved(session, &step);
             follow_player(stream, framing, state, session).await
         }
         Serverbound::PlayMovePlayerPosRot(m) => {
@@ -3896,6 +3898,7 @@ async fn handle_play_packet(
                 debug!("rotation non finie ignorée");
                 return false;
             }
+            let step = survival::Step::from_view(&session.view);
             session.view.apply_pos_rot(&m);
             session.player.pos = (m.x, m.y, m.z);
             session.player.yaw = m.yaw;
@@ -3905,6 +3908,7 @@ async fn handle_play_packet(
                 .registry
                 .set_position(session.uuid, m.x, m.y, m.z, on_ground_flag(m.flags));
             session.view.log_position("déplacement et rotation");
+            survival::moved(session, &step);
             follow_player(stream, framing, state, session).await
         }
         Serverbound::PlayMovePlayerRot(m) => {
@@ -4051,8 +4055,12 @@ async fn handle_play_packet(
         }
         Serverbound::PlayPlayerCommand(command) => {
             match command.action {
-                1 => session.registry.apply_sprint(session.uuid, true),
-                2 => session.registry.apply_sprint(session.uuid, false),
+                1 | 2 => {
+                    session.survival.sprinting = command.action == 1;
+                    session
+                        .registry
+                        .apply_sprint(session.uuid, command.action == 1);
+                }
                 _ => debug!(
                     entity = command.entity_id,
                     action = command.action,

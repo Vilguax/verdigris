@@ -626,7 +626,8 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   garde la casse en cours pour que `PlayGuard` l'efface à la déconnexion.
 - `Digging::abandon` termine la casse : appelé au changement de mode, à appeler aussi à la mort.
 - `PlayerState::mine` est le seul endroit qui retire un bloc miné en survie. Le butin y est lu avant la
-  suppression, tant que le bloc et son jumeau sont là. L'expérience, l'usure et la faim s'y branchent.
+  suppression, tant que le bloc et son jumeau sont là. L'expérience et l'usure s'y branchent.
+  Le compte des blocs minés (`take_mined`) nourrit l'épuisement au tick de survie suivant.
 - `publish` envoie les fissures puis pose le butin au sol par `ItemEntities::drop_from_block` : centre du
   bloc ±0,25, 0,125 plus bas, vitesse (±0,1 ; 0,2 ; ±0,1), ramassable après 10 ticks. Le contenu d'un
   conteneur reste éparpillé à part, par `scatter`.
@@ -655,3 +656,12 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   chaque connexion.
 - Immunité tant que le client n'a pas envoyé `player_loaded`, 60 ticks au plus.
   Écart : à la connexion les paquets du joueur restent acceptés pendant ce délai.
+- Faim : `Vitals::digest` suit l'ordre vanilla (épuisement au-delà de 4, puis une
+  seule branche parmi régénération rapide, lente et famine), en `f32`. La suite
+  captée depuis 9 PV est comparée au bit près dans les tests.
+- L'épuisement d'une action (sprint, saut, casse, coup reçu) épargne créatif et
+  spectateur ; celui de la régénération s'applique à tous, comme dans `digest`.
+- Sprint : 240 blocs parcourus un par un donnent un peu moins de 24 d'épuisement en
+  `f32`, donc le premier point de faim tombe au 241e.
+- En peaceful la régénération paisible (1 PV par seconde) s'ajoute à la régénération
+  rapide quand la faim est pleine et la saturation non nulle.

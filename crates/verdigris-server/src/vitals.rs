@@ -9,6 +9,18 @@ use crate::difficulty::Difficulty;
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_FOOD: i32 = 20;
 pub const START_SATURATION: f32 = 5.0;
+pub const MAX_SATURATION: f32 = 20.0;
+pub const MAX_EXHAUSTION: f32 = 40.0;
+pub const EXHAUSTION_STEP: f32 = 4.0;
+pub const FAST_REGENERATION_TICKS: i32 = 10;
+pub const SLOW_REGENERATION_TICKS: i32 = 80;
+pub const SLOW_REGENERATION_FOOD: i32 = 18;
+pub const SLOW_REGENERATION_COST: f32 = 6.0;
+pub const STARVATION_TICKS: i32 = 80;
+pub const SPRINT_COST_PER_METER: f32 = 0.1;
+pub const JUMP_COST: f32 = 0.05;
+pub const SPRINT_JUMP_COST: f32 = 0.2;
+pub const BLOCK_COST: f32 = 0.005;
 pub const HURT_COOLDOWN: i32 = 20;
 pub const HURT_COOLDOWN_GUARD: i32 = 10;
 pub const LOADING_TICKS: i32 = 60;
@@ -74,6 +86,25 @@ pub struct Env {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Movement {
+    pub delta: [f64; 3],
+    pub was_on_ground: bool,
+    pub on_ground: bool,
+    pub sprinting: bool,
+}
+
+impl Movement {
+    fn horizontal_centimeters(&self) -> i32 {
+        let [dx, _, dz] = self.delta;
+        ((dx * dx + dz * dz).sqrt() as f32 * 100.0).round() as i32
+    }
+
+    fn is_jump(&self) -> bool {
+        self.was_on_ground && !self.on_ground && self.delta[1] > 0.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
     Struck { source: DamageSource, blow: Blow },
 }
@@ -91,6 +122,9 @@ pub struct Vitals {
     absorption: f32,
     food: i32,
     saturation: f32,
+    exhaustion: f32,
+    food_timer: i32,
+    age: u32,
     hurt_cooldown: i32,
     last_hurt: f32,
     loading: i32,
@@ -104,6 +138,9 @@ impl Vitals {
             absorption: 0.0,
             food: MAX_FOOD,
             saturation: START_SATURATION,
+            exhaustion: 0.0,
+            food_timer: 0,
+            age: 0,
             hurt_cooldown: 0,
             last_hurt: 0.0,
             loading: LOADING_TICKS,
@@ -151,17 +188,56 @@ impl Vitals {
             amount
         };
         self.last_hurt = amount;
-        self.lose_health(applied);
+        if self.lose_health(applied) {
+            self.exhaust(kind.exhaustion, rules);
+        }
         Some(Blow {
             full: !guarded,
             died: self.is_dead(),
         })
     }
 
-    fn lose_health(&mut self, amount: f32) {
+    fn lose_health(&mut self, amount: f32) -> bool {
         let absorbed = amount.min(self.absorption);
         self.absorption -= absorbed;
-        self.health = (self.health - (amount - absorbed)).clamp(0.0, MAX_HEALTH);
+        let lost = amount - absorbed;
+        self.health = (self.health - lost).clamp(0.0, MAX_HEALTH);
+        lost > 0.0
+    }
+
+    fn heal(&mut self, amount: f32) {
+        if !self.is_dead() {
+            self.health = (self.health + amount).min(MAX_HEALTH);
+        }
+    }
+
+    fn is_wounded(&self) -> bool {
+        self.health > 0.0 && self.health < MAX_HEALTH
+    }
+
+    pub fn exhaust(&mut self, amount: f32, rules: Rules) {
+        if !rules.invulnerable() {
+            self.tire(amount);
+        }
+    }
+
+    fn tire(&mut self, amount: f32) {
+        self.exhaustion = (self.exhaustion + amount).min(MAX_EXHAUSTION);
+    }
+
+    pub fn moved(&mut self, movement: &Movement, rules: Rules) {
+        if movement.is_jump() {
+            let cost = if movement.sprinting {
+                SPRINT_JUMP_COST
+            } else {
+                JUMP_COST
+            };
+            self.exhaust(cost, rules);
+        }
+        if movement.on_ground && movement.sprinting {
+            let centimeters = movement.horizontal_centimeters() as f32;
+            self.exhaust(SPRINT_COST_PER_METER * centimeters * 0.01, rules);
+        }
     }
 
     pub fn tick(&mut self, env: &Env, rules: Rules, events: &mut Vec<Event>) {
@@ -169,6 +245,72 @@ impl Vitals {
         self.hurt_cooldown = (self.hurt_cooldown - 1).max(0);
         if env.y < VOID_Y {
             self.strike(damage::OUT_OF_WORLD, VOID_DAMAGE, rules, events);
+        }
+        if self.is_dead() {
+            return;
+        }
+        self.age = self.age.wrapping_add(1);
+        if rules.difficulty == Difficulty::Peaceful {
+            self.recover_in_peace();
+        }
+        self.digest(rules, events);
+    }
+
+    fn recover_in_peace(&mut self) {
+        if self.age.is_multiple_of(20) {
+            self.heal(1.0);
+            if self.saturation < MAX_SATURATION {
+                self.saturation = (self.saturation + 1.0).min(MAX_SATURATION);
+            }
+        }
+        if self.age.is_multiple_of(10) {
+            self.food = (self.food + 1).min(MAX_FOOD);
+        }
+    }
+
+    fn digest(&mut self, rules: Rules, events: &mut Vec<Event>) {
+        if self.exhaustion > EXHAUSTION_STEP {
+            self.exhaustion -= EXHAUSTION_STEP;
+            if self.saturation > 0.0 {
+                self.saturation = (self.saturation - 1.0).max(0.0);
+            } else if rules.difficulty != Difficulty::Peaceful {
+                self.food = (self.food - 1).max(0);
+            }
+        }
+        if self.is_wounded() && self.food >= MAX_FOOD && self.saturation > 0.0 {
+            if self.timer_reaches(FAST_REGENERATION_TICKS) {
+                let spent = self.saturation.min(SLOW_REGENERATION_COST);
+                self.heal(spent / SLOW_REGENERATION_COST);
+                self.tire(spent);
+            }
+        } else if self.is_wounded() && self.food >= SLOW_REGENERATION_FOOD {
+            if self.timer_reaches(SLOW_REGENERATION_TICKS) {
+                self.heal(1.0);
+                self.tire(SLOW_REGENERATION_COST);
+            }
+        } else if self.food <= 0 {
+            if self.timer_reaches(STARVATION_TICKS) && self.starvation_hurts(rules.difficulty) {
+                self.strike(damage::STARVE, 1.0, rules, events);
+            }
+        } else {
+            self.food_timer = 0;
+        }
+    }
+
+    fn timer_reaches(&mut self, ticks: i32) -> bool {
+        self.food_timer += 1;
+        let reached = self.food_timer >= ticks;
+        if reached {
+            self.food_timer = 0;
+        }
+        reached
+    }
+
+    fn starvation_hurts(&self, difficulty: Difficulty) -> bool {
+        match difficulty {
+            Difficulty::Hard => true,
+            Difficulty::Normal => self.health > 1.0,
+            Difficulty::Peaceful | Difficulty::Easy => self.health > 10.0,
         }
     }
 
@@ -196,7 +338,7 @@ impl Vitals {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use verdigris_protocol::damage::{FALL, GENERIC_KILL, LAVA, OUT_OF_WORLD};
+    use verdigris_protocol::damage::{FALL, GENERIC_KILL, LAVA, OUT_OF_WORLD, STARVE};
 
     fn rules(mode: GameMode) -> Rules {
         Rules {
@@ -213,6 +355,38 @@ mod tests {
         let mut vitals = Vitals::new();
         vitals.finish_loading();
         vitals
+    }
+
+    fn hungry(food: i32) -> Vitals {
+        Vitals {
+            food,
+            saturation: 0.0,
+            ..loaded()
+        }
+    }
+
+    fn in_difficulty(difficulty: Difficulty) -> Rules {
+        Rules {
+            mode: GameMode::Survival,
+            difficulty,
+        }
+    }
+
+    fn pass(vitals: &mut Vitals, ticks: usize, rules: Rules) -> Vec<Event> {
+        let mut events = Vec::new();
+        for _ in 0..ticks {
+            vitals.tick(&Env { y: 0.0 }, rules, &mut events);
+        }
+        events
+    }
+
+    fn step(dx: f64, dy: f64, ground: (bool, bool), sprinting: bool) -> Movement {
+        Movement {
+            delta: [dx, dy, 0.0],
+            was_on_ground: ground.0,
+            on_ground: ground.1,
+            sprinting,
+        }
     }
 
     fn hurt(vitals: &mut Vitals, kind: i32, amount: f32, rules: Rules) -> Option<Blow> {
@@ -253,7 +427,7 @@ mod tests {
             GameMode::Creative,
             GameMode::Spectator,
         ] {
-            let mut vitals = loaded();
+            let mut vitals = hungry(10);
             assert_eq!(
                 void_blows(&mut vitals, mode, 80),
                 vec![(1, 16.0), (11, 12.0), (21, 8.0), (31, 4.0), (41, 0.0)]
@@ -305,7 +479,7 @@ mod tests {
 
     #[test]
     fn recharge_garde_le_plus_fort() {
-        let mut vitals = loaded();
+        let mut vitals = hungry(10);
         assert!(hurt(&mut vitals, FALL, 4.0, survival()).is_some_and(|blow| blow.full));
         assert_eq!(hurt(&mut vitals, FALL, 4.0, survival()), None);
         assert_eq!(hurt(&mut vitals, FALL, 3.0, survival()), None);
@@ -319,11 +493,9 @@ mod tests {
         );
         assert_eq!(vitals.health(), 13.0);
         assert_eq!(hurt(&mut vitals, FALL, 6.0, survival()), None);
-        for _ in 0..9 {
-            vitals.tick(&Env { y: 0.0 }, survival(), &mut Vec::new());
-        }
+        pass(&mut vitals, 9, survival());
         assert_eq!(hurt(&mut vitals, FALL, 1.0, survival()), None);
-        vitals.tick(&Env { y: 0.0 }, survival(), &mut Vec::new());
+        pass(&mut vitals, 1, survival());
         assert!(hurt(&mut vitals, FALL, 1.0, survival()).is_some_and(|blow| blow.full));
         assert_eq!(vitals.health(), 12.0);
     }
@@ -349,9 +521,7 @@ mod tests {
             None,
             "joueur pas encore charge"
         );
-        for _ in 0..LOADING_TICKS {
-            vitals.tick(&Env { y: 0.0 }, survival(), &mut Vec::new());
-        }
+        pass(&mut vitals, LOADING_TICKS as usize, survival());
         for amount in [0.0, -3.0, f32::NAN] {
             assert_eq!(hurt(&mut vitals, FALL, amount, survival()), None);
         }
@@ -366,7 +536,10 @@ mod tests {
 
     #[test]
     fn sans_player_loaded_le_vide_attend_soixante_ticks() {
-        let mut vitals = Vitals::new();
+        let mut vitals = Vitals {
+            food: 10,
+            ..Vitals::new()
+        };
         let blows = void_blows(&mut vitals, GameMode::Survival, 80);
         assert_eq!(blows.first(), Some(&(60, 16.0)));
         assert_eq!(blows.get(1), Some(&(70, 12.0)));
@@ -416,6 +589,151 @@ mod tests {
             vitals.hurt(&source, 6.0, rules);
             assert_eq!(vitals.health(), expected);
         }
+    }
+
+    #[test]
+    fn regeneration_rapide_identique_a_la_capture() {
+        let mut vitals = Vitals {
+            health: 9.0,
+            ..loaded()
+        };
+        let mut sent = Vec::new();
+        for _ in 0..8 {
+            pass(&mut vitals, 9, survival());
+            let before = vitals.health;
+            pass(&mut vitals, 1, survival());
+            assert!(vitals.health > before);
+            sent.push((vitals.health.to_bits(), vitals.saturation));
+        }
+        assert_eq!(
+            sent,
+            [
+                (0x411d_5555, 5.0),
+                (0x4128_0000, 4.0),
+                (0x4130_0000, 3.0),
+                (0x4138_0000, 3.0),
+                (0x413d_5555, 2.0),
+                (0x4140_0000, 1.0),
+                (0x4142_aaab, 1.0),
+                (0x4145_5556, 1.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn regeneration_lente_a_partir_de_dix_huit() {
+        let mut vitals = Vitals {
+            health: 10.0,
+            ..hungry(18)
+        };
+        pass(&mut vitals, 79, survival());
+        assert_eq!(vitals.health, 10.0);
+        pass(&mut vitals, 1, survival());
+        assert_eq!((vitals.health, vitals.exhaustion), (11.0, 6.0));
+        pass(&mut vitals, 1, survival());
+        assert_eq!((vitals.food, vitals.exhaustion), (17, 2.0));
+        pass(&mut vitals, 200, survival());
+        assert_eq!(vitals.health, 11.0);
+    }
+
+    #[test]
+    fn famine_selon_la_difficulte() {
+        for (difficulty, floor) in [
+            (Difficulty::Easy, 10.0),
+            (Difficulty::Normal, 1.0),
+            (Difficulty::Hard, 0.0),
+        ] {
+            let mut vitals = hungry(0);
+            let events = pass(&mut vitals, 80, in_difficulty(difficulty));
+            assert_eq!(vitals.health, 19.0);
+            assert!(matches!(
+                events[..],
+                [Event::Struck { source, .. }] if source.kind == STARVE
+            ));
+            pass(&mut vitals, 80 * 30, in_difficulty(difficulty));
+            assert_eq!(vitals.health, floor);
+        }
+    }
+
+    #[test]
+    fn peaceful_ne_perd_jamais_de_faim() {
+        let peaceful = in_difficulty(Difficulty::Peaceful);
+        let mut vitals = Vitals {
+            exhaustion: 40.0,
+            health: 5.0,
+            ..hungry(3)
+        };
+        for tick in 1..=200 {
+            let before = vitals.food;
+            pass(&mut vitals, 1, peaceful);
+            assert!(vitals.food >= before, "tick {tick}");
+        }
+        assert_eq!(vitals.food, 20);
+        assert!(vitals.health > 14.0);
+    }
+
+    #[test]
+    fn peaceful_soigne_un_par_seconde_hors_regeneration() {
+        let mut vitals = Vitals {
+            health: 5.0,
+            ..hungry(1)
+        };
+        pass(&mut vitals, 19, in_difficulty(Difficulty::Peaceful));
+        assert_eq!((vitals.health, vitals.food), (5.0, 2));
+        pass(&mut vitals, 1, in_difficulty(Difficulty::Peaceful));
+        assert_eq!((vitals.health, vitals.food), (6.0, 3));
+        assert_eq!(vitals.saturation, 1.0);
+    }
+
+    #[test]
+    fn sprint_de_quarante_et_un_metres() {
+        let mut vitals = loaded();
+        for _ in 0..41 {
+            vitals.moved(&step(1.0, 0.0, (true, true), true), survival());
+            pass(&mut vitals, 1, survival());
+        }
+        pass(&mut vitals, 1, survival());
+        assert_eq!((vitals.saturation, vitals.food), (4.0, 20));
+    }
+
+    #[test]
+    fn epuisement_du_saut_et_de_la_marche() {
+        let cost = |movement: Movement| {
+            let mut vitals = loaded();
+            vitals.moved(&movement, survival());
+            vitals.exhaustion
+        };
+        assert_eq!(cost(step(0.0, 0.42, (true, false), false)), 0.05);
+        assert_eq!(cost(step(0.3, 0.42, (true, false), true)), 0.2);
+        assert_eq!(cost(step(1.0, 0.0, (true, true), false)), 0.0);
+        assert_eq!(cost(step(1.0, 0.0, (false, false), true)), 0.0);
+        assert_eq!(cost(step(0.0, -0.4, (true, false), false)), 0.0);
+        assert_eq!(cost(step(0.004, 0.0, (true, true), true)), 0.0);
+        assert!((cost(step(0.127, 0.0, (true, true), true)) - 0.013).abs() < 1e-6);
+        assert_eq!(cost(step(1e6, 0.0, (true, true), true)), MAX_EXHAUSTION);
+    }
+
+    #[test]
+    fn createur_sans_epuisement() {
+        for mode in [GameMode::Creative, GameMode::Spectator] {
+            let mut vitals = loaded();
+            vitals.moved(&step(300.0, 0.0, (true, true), true), rules(mode));
+            vitals.exhaust(BLOCK_COST, rules(mode));
+            assert_eq!(vitals.exhaustion, 0.0);
+        }
+    }
+
+    #[test]
+    fn epuisement_du_type_de_degats() {
+        let mut vitals = loaded();
+        hurt(&mut vitals, FALL, 2.0, survival());
+        assert_eq!(vitals.exhaustion, 0.0);
+        hurt(&mut vitals, LAVA, 4.0, survival());
+        assert_eq!(vitals.exhaustion, 0.1);
+        let mut shielded = loaded();
+        shielded.absorption = 8.0;
+        hurt(&mut shielded, LAVA, 4.0, survival());
+        assert_eq!(shielded.exhaustion, 0.0);
     }
 
     #[test]
