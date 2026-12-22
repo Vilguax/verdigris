@@ -118,6 +118,7 @@ pub(crate) async fn die(
     {
         return true;
     }
+    session.survival.drop_meal();
     session.survival.last_death = Some(DeathLocation {
         dimension: OVERWORLD.to_owned(),
         pos: block_of(session.player.pos),

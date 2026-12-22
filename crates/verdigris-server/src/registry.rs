@@ -99,6 +99,7 @@ pub fn accepts_swing(last_start: Option<u64>, now: u64, duration: u64) -> bool {
 const META_FLAGS: u8 = 0;
 const META_AIR: u8 = 1;
 const META_POSE: u8 = 6;
+const META_LIVING_FLAGS: u8 = 8;
 const META_HEALTH: u8 = 9;
 const META_ARM: u8 = 15;
 const META_SKIN: u8 = 16;
@@ -110,6 +111,7 @@ pub struct PublicVitals {
     pub health: f32,
     pub air: i32,
     pub burning: bool,
+    pub using_item: u8,
 }
 
 impl PublicVitals {
@@ -118,6 +120,7 @@ impl PublicVitals {
             health: MAX_HEALTH,
             air: MAX_AIR,
             burning: false,
+            using_item: 0,
         }
     }
 }
@@ -155,6 +158,10 @@ impl PlayerMeta {
         if self.pose != Pose::Standing {
             out.push((META_POSE, EntityDataValue::Pose(self.pose)));
         }
+        if self.vitals.using_item != 0 {
+            let flags = self.vitals.using_item as i8;
+            out.push((META_LIVING_FLAGS, EntityDataValue::Byte(flags)));
+        }
         out.push((META_HEALTH, EntityDataValue::Float(self.vitals.health)));
         if self.arm != HumanoidArm::Right {
             out.push((META_ARM, EntityDataValue::HumanoidArm(self.arm)));
@@ -170,6 +177,10 @@ impl PlayerMeta {
         }
         if next.air != self.vitals.air {
             changed.push((META_AIR, EntityDataValue::VarInt(next.air)));
+        }
+        if next.using_item != self.vitals.using_item {
+            let flags = next.using_item as i8;
+            changed.push((META_LIVING_FLAGS, EntityDataValue::Byte(flags)));
         }
         if next.health != self.vitals.health {
             changed.push((META_HEALTH, EntityDataValue::Float(next.health)));
@@ -219,6 +230,7 @@ struct Slot {
     observers: HashSet<i32>,
     meta: PlayerMeta,
     mainhand: ItemStack,
+    offhand: ItemStack,
     last_swing_start_tick: Option<u64>,
     digging: Option<BlockPos>,
     permission_level: u8,
@@ -273,6 +285,7 @@ pub struct EntitySpawn {
     pub pitch_byte: u8,
     pub meta_payload: Vec<u8>,
     pub mainhand: ItemStack,
+    pub offhand: ItemStack,
 }
 
 pub struct ObserverActions {
@@ -368,6 +381,7 @@ fn entity_spawn_of(
         pitch_byte: slot.tracked.base_pitch_byte(),
         meta_payload,
         mainhand: slot.mainhand.clone(),
+        offhand: slot.offhand.clone(),
     }
 }
 
@@ -696,20 +710,32 @@ impl PlayerRegistry {
         uuid: u128,
         item: ItemStack,
     ) -> Option<(i32, Vec<OutboundSender>)> {
+        self.update_held(uuid, item, |slot| &mut slot.mainhand)
+    }
+
+    pub fn update_offhand(
+        &self,
+        uuid: u128,
+        item: ItemStack,
+    ) -> Option<(i32, Vec<OutboundSender>)> {
+        self.update_held(uuid, item, |slot| &mut slot.offhand)
+    }
+
+    fn update_held(
+        &self,
+        uuid: u128,
+        item: ItemStack,
+        hand: impl Fn(&mut Slot) -> &mut ItemStack,
+    ) -> Option<(i32, Vec<OutboundSender>)> {
         let mut slots = self.slots.lock().unwrap();
-        let slot = slots.get(&uuid)?;
-        if slot.mainhand == item {
+        let slot = slots.get_mut(&uuid)?;
+        if *hand(slot) == item {
             return None;
         }
+        *hand(slot) = item;
         let entity_id = slot.entity_id;
         let observers = slot.observers.clone();
-        slots.get_mut(&uuid).unwrap().mainhand = item;
-        let senders = slots
-            .values()
-            .filter(|slot| observers.contains(&slot.entity_id))
-            .map(|slot| slot.sender.clone())
-            .collect();
-        Some((entity_id, senders))
+        Some((entity_id, observer_senders(&slots, &observers)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -764,6 +790,7 @@ impl PlayerRegistry {
                 observers: HashSet::new(),
                 meta: PlayerMeta::new(),
                 mainhand: ItemStack::Empty,
+                offhand: ItemStack::Empty,
                 last_swing_start_tick: None,
                 digging: None,
                 permission_level: 0,

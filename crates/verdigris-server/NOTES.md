@@ -708,3 +708,10 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   le magma blessent sans enflammer.
 - Le bit « en feu » partage l'octet de l'accroupi et du sprint : il passe par
   `PublicVitals`, jamais par les drapeaux du registre.
+- Manger (`eating.rs`) : la main du paquet désigne la pile, chaque main a la sienne. Un
+  repas s'arrête au relâchement, à la mort, si la pile change, et au changement de case
+  pour la main principale seulement. Bruits de mastication aux voisins (source 7), bruit
+  final (source 6) et rot à tous, comme mesuré sur le serveur officiel.
+- Le reste d'un repas (bol, fiole) prend la main vide, sinon l'inventaire, sinon il
+  tombe au sol. Les effets des aliments ne sont pas appliqués, et un composant
+  `food` ou `consumable` modifié par `/give` est ignoré.

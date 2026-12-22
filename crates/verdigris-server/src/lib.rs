@@ -9,6 +9,7 @@ mod death;
 mod decoration;
 mod difficulty;
 mod digging;
+mod eating;
 mod english;
 mod fall;
 mod furnaces;
@@ -89,8 +90,8 @@ use tracing_subscriber::EnvFilter;
 
 use verdigris_protocol::component_json::login_refusal_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
-use verdigris_protocol::survival::change_difficulty_payload;
 use verdigris_protocol::survival::packet_ids::clientbound as survival_ids;
+use verdigris_protocol::survival::{RELEASE_USE_ITEM, change_difficulty_payload};
 use verdigris_protocol::{
     Arg, CHAT_TYPE_CHAT_HOLDER, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
     CHAT_TYPE_SAY_HOLDER, Chat, Component, EncodeError, FlatGenerator, GAME_EVENT_WAIT_FOR_CHUNKS,
@@ -349,11 +350,15 @@ fn spawn_bundle(spawn: &EntitySpawn) -> Vec<Arc<[u8]>> {
     if let Some(frame) = frame_arc(play_cb::SET_ENTITY_DATA, &spawn.meta_payload) {
         frames.push(frame);
     }
-    if let ItemStack::Item { count, .. } = &spawn.mainhand
-        && *count > 0
+    let held: Vec<(i8, ItemStack)> = [(0, &spawn.mainhand), (1, &spawn.offhand)]
+        .into_iter()
+        .filter(|(_, item)| matches!(item, ItemStack::Item { count, .. } if *count > 0))
+        .map(|(hand, item)| (hand, item.clone()))
+        .collect();
+    if !held.is_empty()
         && let Some(frame) = frame_arc(
             play_cb::SET_EQUIPMENT,
-            &set_equipment_payload(spawn.entity_id, &[(0, spawn.mainhand.clone())]),
+            &set_equipment_payload(spawn.entity_id, &held),
         )
     {
         frames.push(frame);
@@ -3829,9 +3834,16 @@ fn broadcast_swing(session: &Session<'_>) {
 }
 
 fn sync_equipment(session: &Session<'_>) {
-    let item = mainhand_stack(&session.player);
-    let Some((entity_id, senders)) = session.registry.update_mainhand(session.uuid, item.clone())
-    else {
+    let main = mainhand_stack(&session.player);
+    let shown = session.registry.update_mainhand(session.uuid, main.clone());
+    show_held(shown, 0, main);
+    let off = session.player.window_slot(45);
+    let shown = session.registry.update_offhand(session.uuid, off.clone());
+    show_held(shown, 1, off);
+}
+
+fn show_held(shown: Option<(i32, Vec<OutboundSender>)>, hand: i8, item: ItemStack) {
+    let Some((entity_id, senders)) = shown else {
         return;
     };
     if senders.is_empty() {
@@ -3839,7 +3851,7 @@ fn sync_equipment(session: &Session<'_>) {
     }
     if let Some(frame) = frame_arc(
         play_cb::SET_EQUIPMENT,
-        &set_equipment_payload(entity_id, &[(0, item)]),
+        &set_equipment_payload(entity_id, &[(hand, item)]),
     ) {
         push_frame(&senders, &frame);
     }
@@ -3974,6 +3986,7 @@ async fn handle_play_packet(
                 throw_losses(&session.registry, &session.player, &losses);
                 false
             }
+            RELEASE_USE_ITEM => eating::stop(stream, framing, session).await,
             7 => {
                 let writes = session.player.swap_offhand();
                 emit_slot_writes(stream, framing, state, &writes).await
@@ -4026,6 +4039,9 @@ async fn handle_play_packet(
             closed
         }
         Serverbound::PlayUseItem(use_item) => {
+            if eating::start(stream, framing, session, &use_item).await {
+                return true;
+            }
             let result = session.player.handle_use_item(session.world, use_item);
             emit_use_item(
                 stream,
@@ -4040,9 +4056,11 @@ async fn handle_play_packet(
             .await
         }
         Serverbound::PlaySetCarriedItem(set) => {
+            let before = session.player.inventory.selected;
             session.player.inventory.set_carried(set.slot);
             debug!(slot = set.slot, "case active mise à jour");
-            false
+            before != session.player.inventory.selected
+                && eating::change_slot(stream, framing, session).await
         }
         Serverbound::PlaySetCreativeModeSlot(set) => {
             if set.slot < 0 {

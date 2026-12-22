@@ -33,6 +33,7 @@ const COMMANDS: i32 = 0x10;
 const CONTAINER_SET_CONTENT: i32 = 0x12;
 const GAME_EVENT: i32 = 0x27;
 const BUNDLE_DELIMITER: i32 = 0x00;
+const BLOCK_CHANGED_ACK: i32 = 0x04;
 const ADD_ENTITY: i32 = 0x01;
 const ITEM_ENTITY_TYPE: u8 = 72;
 const ITEM_FRAMES: [i32; 7] = [
@@ -1270,4 +1271,153 @@ async fn feu_braises_et_magma() {
     let kinds = blows(&frames, alice.entity_id);
     assert_eq!(kinds[..3], [0x15, 0x15, 0x1F]);
     assert_eq!(fire_flags(&frames, alice.entity_id), [true]);
+}
+
+const USING: u8 = 0x01;
+const OFF_HAND: u8 = 0x02;
+
+impl Client {
+    async fn use_item(&mut self, hand: u8, sequence: u8) {
+        self.send(0x43, &[hand, sequence, 0, 0, 0, 0, 0, 0, 0, 0])
+            .await;
+    }
+
+    async fn give(&mut self, item: &str) {
+        self.command(&format!("give @s {item}")).await;
+        self.wait_for(SYSTEM_CHAT).await;
+        self.collect_for(Duration::from_millis(200)).await;
+    }
+
+    async fn player_action(&mut self, action: u8) {
+        self.send(0x29, &[action, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            .await;
+    }
+}
+
+fn hand_flags(frames: &[Frame], entity_id: i32) -> Vec<u8> {
+    let prefix = owned_by(entity_id, "08 00");
+    of(frames, SET_ENTITY_DATA)
+        .iter()
+        .filter_map(|body| body.strip_prefix(&prefix[..]))
+        .map(|rest| rest[0])
+        .collect()
+}
+
+#[tokio::test]
+async fn pain_mange_en_trente_deux_ticks_sous_les_yeux_d_un_voisin() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut bob = Client::join(addr, "Bob").await;
+    alice.sprint().await;
+    alice.walk_east(0.5, 245).await;
+    alice.teleport(SPAWN).await;
+    alice.give("bread 2").await;
+    let frames = alice.collect_for(Duration::from_millis(400)).await;
+    assert!(of(&frames, cb::DAMAGE_EVENT).is_empty());
+    bob.collect_for(Duration::ZERO).await;
+
+    alice.use_item(0, 1).await;
+    let begun = alice.wait_for(SET_ENTITY_DATA).await;
+    assert_eq!(begun.body, alice.own("08 00 01 ff"));
+    assert_eq!(alice.next().await.id, BLOCK_CHANGED_ACK);
+    let done = alice.wait_for(cb::ENTITY_EVENT).await;
+    let took = done.at - begun.at;
+    assert!(
+        took > Duration::from_millis(1450) && took < Duration::from_millis(2600),
+        "trente deux ticks attendus, mesure {took:?}"
+    );
+    let complete = [alice.entity_id.to_be_bytes().as_slice(), &[9]].concat();
+    assert_eq!(done.body, complete);
+    let frames = alice.collect_for(Duration::from_millis(400)).await;
+    assert_eq!(
+        order(&frames),
+        [
+            cb::SOUND,
+            cb::SOUND,
+            cb::SET_HEALTH,
+            SET_ENTITY_DATA,
+            CONTAINER_SET_SLOT
+        ]
+    );
+    assert_eq!(sound_ids(&frames), [703, 1315]);
+    assert_eq!(of(&frames, cb::SET_HEALTH), [hex("41a00000 14 40c00000")]);
+    assert_eq!(hand_flags(&frames, alice.entity_id), [0]);
+    let slot = &of(&frames, CONTAINER_SET_SLOT)[0];
+    assert!(slot.ends_with(&hex("0024 01 ab08 00 00")), "{slot:02x?}");
+
+    let seen = bob.collect_for(Duration::ZERO).await;
+    assert_eq!(sound_ids(&seen), [vec![703; 8], vec![1315]].concat());
+    let sources: Vec<u8> = of(&seen, cb::SOUND).iter().map(|body| body[2]).collect();
+    assert_eq!(sources, [7, 7, 7, 7, 7, 7, 7, 6, 7]);
+    assert_eq!(hand_flags(&seen, alice.entity_id), [USING, 0]);
+    assert!(of(&seen, cb::ENTITY_EVENT).is_empty());
+    let shown = alice.own("00 01 ab08 00 00");
+    assert_eq!(of(&seen, SET_EQUIPMENT), [shown]);
+}
+
+#[tokio::test]
+async fn repas_refuse_ou_interrompu() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    alice.give("bread 2").await;
+    alice.use_item(0, 1).await;
+    let frames = alice.collect_for(Duration::from_millis(400)).await;
+    assert!(
+        hand_flags(&frames, alice.entity_id).is_empty(),
+        "faim pleine"
+    );
+    assert_eq!(of(&frames, BLOCK_CHANGED_ACK), [[1]]);
+
+    alice.send(0x36, &[0, 1]).await;
+    alice.give("golden_apple 2").await;
+    alice.send(0x36, &[0, 1]).await;
+    for (sequence, gesture) in ["relache", "case", "mort"].into_iter().enumerate() {
+        alice.use_item(0, sequence as u8 + 2).await;
+        alice.collect_for(Duration::from_millis(400)).await;
+        match gesture {
+            "relache" => alice.player_action(6).await,
+            "case" => alice.send(0x36, &[0, 0]).await,
+            _ => alice.command("kill").await,
+        }
+        let frames = alice.collect_for(Duration::from_millis(400)).await;
+        let flags = hand_flags(&frames, alice.entity_id);
+        assert_eq!(flags.last().or(Some(&0)), Some(&0), "{gesture}");
+        assert!(sound_ids(&frames).is_empty(), "{gesture}");
+        if gesture != "mort" {
+            assert_eq!(flags, [0], "{gesture}");
+            assert!(of(&frames, CONTAINER_SET_SLOT).is_empty(), "{gesture}");
+        }
+        alice.send(0x36, &[0, 1]).await;
+    }
+    let frames = alice.collect_for(Duration::from_millis(1800)).await;
+    assert!(sound_ids(&frames).is_empty(), "aucun repas ne se termine");
+}
+
+#[tokio::test]
+async fn pomme_doree_en_main_secondaire() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut bob = Client::join(addr, "Bob").await;
+    alice.give("golden_apple 2").await;
+    alice.player_action(7).await;
+    alice.collect_for(Duration::from_millis(300)).await;
+    let apple = alice.own("01 02 cc08 00 00");
+    let seen = bob.collect_for(Duration::ZERO).await;
+    assert_eq!(of(&seen, SET_EQUIPMENT).last(), Some(&apple));
+
+    alice.use_item(0, 1).await;
+    let frames = alice.collect_for(Duration::from_millis(300)).await;
+    assert!(hand_flags(&frames, alice.entity_id).is_empty(), "main vide");
+    alice.use_item(1, 2).await;
+    alice.send(0x36, &[0, 4]).await;
+    alice.wait_for(cb::ENTITY_EVENT).await;
+    let frames = alice.collect_for(Duration::from_millis(400)).await;
+    assert_eq!(hand_flags(&frames, alice.entity_id), [OFF_HAND]);
+    let slot = &of(&frames, CONTAINER_SET_SLOT)[0];
+    assert!(slot.ends_with(&hex("002d 01 cc08 00 00")), "{slot:02x?}");
+    let seen = bob.collect_for(Duration::ZERO).await;
+    assert_eq!(
+        hand_flags(&seen, alice.entity_id),
+        [USING | OFF_HAND, OFF_HAND]
+    );
 }

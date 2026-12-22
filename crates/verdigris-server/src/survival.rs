@@ -3,9 +3,9 @@ use tokio::time::{Duration, Instant};
 
 use verdigris_protocol::damage::{DamageEffects, damage_type};
 use verdigris_protocol::survival::{
-    DATA_INDEX_HEALTH, DeathLocation, ENTITY_EVENT_DROWN_PARTICLES, SOUND_SOURCE_PLAYERS, SoundAt,
-    damage_event_payload, entity_event_payload, packet_ids, set_experience_payload,
-    set_health_payload, sound_payload,
+    DATA_INDEX_HEALTH, DeathLocation, ENTITY_EVENT_DROWN_PARTICLES, LIVING_FLAG_USING_ITEM,
+    SOUND_SOURCE_PLAYERS, SoundAt, damage_event_payload, entity_event_payload, packet_ids,
+    set_experience_payload, set_health_payload, sound_payload,
 };
 use verdigris_protocol::{
     EntityDataValue, GameMode, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload,
@@ -13,6 +13,7 @@ use verdigris_protocol::{
 };
 
 use crate::death;
+use crate::eating::{self, Meal};
 use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
 use crate::registry::{OutboundSender, PublicVitals};
 use crate::surroundings::{self, Posture, Stance, Surroundings};
@@ -33,6 +34,8 @@ const DEATH_SOUND: &str = "minecraft:entity.player.death";
 pub(crate) struct Survival {
     pub(crate) vitals: Vitals,
     pub(crate) fall: Fall,
+    pub(crate) meal: Option<Meal>,
+    pub(crate) using_item: u8,
     posture: Posture,
     pub(crate) sprinting: bool,
     pub(crate) last_death: Option<DeathLocation>,
@@ -47,6 +50,8 @@ impl Survival {
         Survival {
             vitals: Vitals::new(),
             fall: Fall::default(),
+            meal: None,
+            using_item: 0,
             posture: Posture::default(),
             sprinting: false,
             last_death: None,
@@ -60,11 +65,18 @@ impl Survival {
     pub(crate) fn renew(&mut self) {
         self.vitals = Vitals::new();
         self.fall = Fall::default();
+        self.meal = None;
+        self.using_item = 0;
         self.posture = Posture::default();
         self.sprinting = false;
         self.respawned = true;
         self.announced = true;
         self.public = PublicVitals::healthy();
+    }
+
+    pub(crate) fn drop_meal(&mut self) {
+        self.meal = None;
+        self.using_item &= !LIVING_FLAG_USING_ITEM;
     }
 
     fn is_waiting(&self) -> bool {
@@ -215,8 +227,7 @@ async fn land(
     if !felt {
         return false;
     }
-    let listeners = neighbours(session);
-    play_sound(session, landing_noise(amount), &listeners);
+    play_sound_to_others(session, landing_noise(amount));
     let source = DamageSource::environment(ground.kind);
     hurt(stream, framing, session, &source, amount as f32).await
 }
@@ -228,15 +239,15 @@ fn tire_from_mining(session: &mut Session<'_>) {
     }
 }
 
-struct Noise {
-    event: &'static str,
-    source: i32,
-    volume: f32,
-    pitch: f32,
+pub(crate) struct Noise {
+    pub(crate) event: &'static str,
+    pub(crate) source: i32,
+    pub(crate) volume: f32,
+    pub(crate) pitch: f32,
 }
 
 impl Noise {
-    fn of_player(event: &'static str) -> Self {
+    pub(crate) fn of_player(event: &'static str) -> Self {
         Noise {
             event,
             source: SOUND_SOURCE_PLAYERS,
@@ -269,22 +280,23 @@ fn rules(session: &Session<'_>) -> Rules {
     }
 }
 
-fn random_unit(rng: &mut u64) -> f32 {
+pub(crate) fn random_unit(rng: &mut u64) -> f32 {
     (next_rand(rng) >> 40) as f32 / (1u32 << 24) as f32
 }
 
-fn play_sound(session: &mut Session<'_>, noise: Noise, listeners: &[OutboundSender]) {
+pub(crate) fn play_sound_to_others(session: &mut Session<'_>, noise: Noise) {
+    let listeners = neighbours(session);
     if listeners.is_empty() {
         return;
     }
     if let Some(sound) = sound_of(session, noise)
         && let Some(frame) = frame_arc(packet_ids::clientbound::SOUND, &sound)
     {
-        push_frame(listeners, &frame);
+        push_frame(&listeners, &frame);
     }
 }
 
-async fn play_sound_to_all(
+pub(crate) async fn play_sound_to_all(
     stream: &mut TcpStream,
     framing: &Framing,
     session: &mut Session<'_>,
@@ -384,6 +396,9 @@ async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'
         if announce(stream, framing, session).await {
             return true;
         }
+    }
+    if eating::advance(stream, framing, session).await {
+        return true;
     }
     let stance = stance(session);
     let sneaking = session.player.sneaking;
@@ -507,8 +522,7 @@ async fn show_full_blow(
         return true;
     }
     let effects = damage_type(source.kind).map_or(DamageEffects::Hurt, |kind| kind.effects);
-    let listeners = neighbours(session);
-    play_sound(session, hurt_noise(effects, died), &listeners);
+    play_sound_to_others(session, hurt_noise(effects, died));
     false
 }
 
@@ -564,6 +578,7 @@ pub(crate) async fn publish_data(
         health: session.survival.vitals.health(),
         air: session.survival.vitals.air(),
         burning: session.survival.vitals.is_burning(),
+        using_item: session.survival.using_item,
     };
     if session.survival.public == public {
         return false;

@@ -209,6 +209,15 @@ impl Vitals {
         self.health
     }
 
+    pub fn food(&self) -> i32 {
+        self.food
+    }
+
+    pub fn eat(&mut self, nutrition: i32, saturation: f32) {
+        self.food = (self.food + nutrition).min(MAX_FOOD);
+        self.saturation = (self.saturation + saturation).min(self.food as f32);
+    }
+
     pub fn air(&self) -> i32 {
         self.air
     }
@@ -984,6 +993,17 @@ mod tests {
         }
         assert_eq!(blows, [1, 11]);
         assert!(vitals.is_dead());
+    }
+
+    #[test]
+    fn repas_borne_par_la_faim() {
+        let mut vitals = hungry(4);
+        vitals.eat(5, 6.0);
+        assert_eq!((vitals.food, vitals.saturation), (9, 6.0));
+        vitals.eat(1, 14.4);
+        assert_eq!((vitals.food, vitals.saturation), (10, 10.0));
+        vitals.eat(15, 0.5);
+        assert_eq!((vitals.food, vitals.saturation), (20, 10.5));
     }
 
     fn trace(vitals: &mut Vitals, env: Env, ticks: usize) -> Vec<(usize, i32)> {
