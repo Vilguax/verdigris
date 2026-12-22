@@ -6,16 +6,17 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::time::{Duration, Instant, timeout, timeout_at};
+use tokio::time::{Duration, Instant, sleep, timeout, timeout_at};
 
 use verdigris_protocol::combat::packet_ids::clientbound as fight;
+use verdigris_protocol::combat::packet_ids::serverbound::ATTACK;
 use verdigris_protocol::play::packet_ids::{clientbound as cb, serverbound as sb};
 use verdigris_protocol::survival::packet_ids::clientbound as life;
 use verdigris_protocol::{
     GameMode, ItemComponents, ItemStack, SOUND_EVENT_REGISTRY, World, component_type_id,
     decode_compressed_frame, decode_frame, default_state_of_name, encode_compressed_frame,
-    encode_frame, item_id_of_name, network_data, read_var_int, static_registry_name, write_f64,
-    write_string, write_u16, write_var_int,
+    encode_frame, item_id_of_name, network_data, packet_ids, quantize_velocity, read_var_int,
+    read_velocity, static_registry_name, write_f64, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
@@ -23,6 +24,9 @@ use verdigris_server::{
 
 const THRESHOLD: usize = 256;
 const CLIENT_TICK_END: i32 = 0x0D;
+const PLAYER_ATTACK: u8 = 34;
+const THORNS: u8 = 44;
+const RECHARGED: Duration = Duration::from_millis(1500);
 const DEADLINE: Duration = Duration::from_secs(30);
 const QUIET: Duration = Duration::from_millis(400);
 const FLOOR: f64 = -60.0;
@@ -36,6 +40,10 @@ const HOTBAR: i16 = 36;
 static WORLDS: AtomicU32 = AtomicU32::new(0);
 
 async fn start(blocks: &[([i32; 3], &str)]) -> SocketAddr {
+    start_with(blocks, true).await
+}
+
+async fn start_with(blocks: &[([i32; 3], &str)], pvp: bool) -> SocketAddr {
     let index = WORLDS.fetch_add(1, Ordering::Relaxed);
     let dir = format!("verdigris-combat-{}-{index}", std::process::id());
     let store = Arc::new(ChunkStore::new(std::env::temp_dir().join(dir)));
@@ -46,7 +54,8 @@ async fn start(blocks: &[([i32; 3], &str)]) -> SocketAddr {
     }
     flush_dirty(&world, &store);
     let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
-        .with_gamemode(GameMode::Survival);
+        .with_gamemode(GameMode::Survival)
+        .with_pvp(pvp);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -81,6 +90,10 @@ impl Frame {
             }
             life::ENTITY_EVENT => return format!("evenement {}", self.body[4]),
             life::DAMAGE_EVENT => "coup recu",
+            fight::HURT_ANIMATION => "secousse",
+            fight::LEVEL_PARTICLES => return format!("particules {}", self.leading()),
+            fight::ANIMATE => return format!("animation {}", self.tail()[0]),
+            cb::SWING_ANIMATION => "balancement",
             life::SET_HEALTH => "jauges",
             cb::SET_ENTITY_DATA => "etat",
             cb::SET_ENTITY_MOTION => "vitesse",
@@ -236,13 +249,33 @@ impl Client {
     }
 
     async fn move_to(&mut self, pos: [f64; 3]) {
+        self.step(pos, true).await;
+    }
+
+    async fn step(&mut self, pos: [f64; 3], on_ground: bool) {
         let mut body = Vec::new();
         for value in pos {
             write_f64(value, &mut body);
         }
-        body.push(1);
+        body.push(u8::from(on_ground));
         self.send(sb::MOVE_PLAYER_POS, &body).await;
         self.send(CLIENT_TICK_END, &[]).await;
+    }
+
+    async fn hit(&mut self, target: i32) {
+        self.send(ATTACK, &var_int(target)).await;
+        self.send(sb::PUNCH, &[]).await;
+        self.send(CLIENT_TICK_END, &[]).await;
+    }
+
+    async fn sprint(&mut self) {
+        let mut body = var_int(self.entity_id);
+        body.extend([1, 0]);
+        self.send(sb::PLAYER_COMMAND, &body).await;
+    }
+
+    async fn hold(&mut self, index: u8) {
+        self.send(sb::SET_CARRIED_ITEM, &[0, index]).await;
     }
 
     async fn equip(&mut self, items: &[(i16, ItemStack)]) {
@@ -408,4 +441,405 @@ async fn balancement_selon_l_objet_tenu() {
     assert_eq!(swing.tail(), [0, 1, 6]);
     let mine = alice.calm().await;
     assert!(of(&mine, cb::SWING_ANIMATION).is_empty(), "rien à soi-même");
+}
+
+const FRONT: [f64; 3] = [0.5, FLOOR, 3.0];
+const ASIDE: [f64; 3] = [8.5, FLOOR, 0.5];
+
+struct Ring {
+    alice: Client,
+    bob: Client,
+    carol: Client,
+}
+
+impl Ring {
+    async fn new(addr: SocketAddr, weapon: ItemStack, suit: &[(i16, ItemStack)]) -> Ring {
+        let mut ring = Ring {
+            alice: Client::join(addr, "Alice", SPAWN).await,
+            bob: Client::join(addr, "Bob", FRONT).await,
+            carol: Client::join(addr, "Carol", ASIDE).await,
+        };
+        ring.alice.equip(&[(HOTBAR, weapon)]).await;
+        ring.bob.equip(suit).await;
+        ring.rest().await;
+        ring
+    }
+
+    async fn rest(&mut self) {
+        sleep(RECHARGED).await;
+        self.settle().await;
+    }
+
+    async fn settle(&mut self) -> [Vec<Frame>; 3] {
+        [
+            self.alice.calm().await,
+            self.bob.calm().await,
+            self.carol.calm().await,
+        ]
+    }
+
+    async fn strike(&mut self) -> [Vec<Frame>; 3] {
+        self.alice.hit(self.bob.entity_id).await;
+        self.settle().await
+    }
+}
+
+fn blows(frames: &[Frame]) -> Vec<String> {
+    let kept = frames.iter().filter(|frame| {
+        matches!(
+            frame.id,
+            life::SOUND
+                | life::ENTITY_EVENT
+                | life::DAMAGE_EVENT
+                | fight::HURT_ANIMATION
+                | fight::LEVEL_PARTICLES
+                | fight::ANIMATE
+                | cb::SWING_ANIMATION
+        )
+    });
+    kept.map(Frame::label).collect()
+}
+
+fn motions(frames: &[Frame], entity_id: i32) -> Vec<[f64; 3]> {
+    of(frames, cb::SET_ENTITY_MOTION)
+        .into_iter()
+        .filter(|frame| frame.leading() == entity_id)
+        .map(|frame| read_velocity(frame.tail()).unwrap().0)
+        .collect()
+}
+
+fn lowest(frames: &[Frame]) -> Option<f32> {
+    of(frames, life::SET_HEALTH)
+        .into_iter()
+        .map(|frame| f32::from_be_bytes(frame.body[..4].try_into().unwrap()))
+        .min_by(f32::total_cmp)
+}
+
+fn is_struck(frames: &[Frame], entity_id: i32) -> bool {
+    of(frames, life::DAMAGE_EVENT)
+        .iter()
+        .any(|frame| frame.leading() == entity_id)
+}
+
+#[tokio::test]
+async fn coup_plein_vu_par_les_trois() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("diamond_sword", 0, &[]), &[]).await;
+    let (alice, bob) = (ring.alice.entity_id, ring.bob.entity_id);
+    let [own, hurt, seen] = ring.strike().await;
+    let common = [
+        "son entity.player.attack.sweep",
+        "particules 77",
+        "particules 14",
+    ];
+    let watched = ["coup recu", "son entity.player.hurt"];
+    assert_eq!(blows(&own), [&watched[..], &common].concat());
+    assert_eq!(
+        blows(&seen),
+        [&watched[..], &common, &["balancement"]].concat()
+    );
+    let felt = ["coup recu", "secousse"];
+    assert_eq!(
+        blows(&hurt),
+        [&felt[..], &common, &["balancement"]].concat()
+    );
+
+    let blow = of(&hurt, life::DAMAGE_EVENT)[0];
+    let author = var_int(alice + 1);
+    let mut expected = var_int(bob);
+    expected.push(PLAYER_ATTACK);
+    expected.extend([&author[..], &author, &[0]].concat());
+    assert_eq!(blow.body, expected);
+    let shake = of(&hurt, fight::HURT_ANIMATION)[0];
+    let angle = f32::from_be_bytes(shake.tail().try_into().unwrap());
+    assert!((angle + 90.0).abs() < 1.0e-4, "{angle}");
+    let thrown = quantize_velocity([0.0, 0.36080000519752503, 0.4000000059604645]);
+    assert_eq!(motions(&hurt, bob), [thrown], "une seule poussée, directe");
+    let rest = quantize_velocity([0.0, -0.0784000015258789, 0.0]);
+    assert_eq!(motions(&seen, bob), [rest], "les témoins gardent le repos");
+    assert_eq!(lowest(&hurt), Some(13.0));
+    assert_eq!(lowest(&own), None);
+    let worn = of(&own, cb::CONTAINER_SET_SLOT);
+    assert_eq!(worn.len(), 1, "épée usée une fois");
+    let shown = of(&seen, cb::SET_EQUIPMENT);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].leading(), alice);
+}
+
+#[tokio::test]
+async fn coup_de_sprint() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("diamond_sword", 0, &[]), &[]).await;
+    let (alice, bob) = (ring.alice.entity_id, ring.bob.entity_id);
+    ring.alice.sprint().await;
+    ring.settle().await;
+    let [own, hurt, seen] = ring.strike().await;
+    let expected = [
+        "son entity.player.attack.knockback",
+        "coup recu",
+        "son entity.player.hurt",
+        "son entity.player.attack.strong",
+        "particules 14",
+    ];
+    assert_eq!(blows(&own), expected);
+    assert_eq!(blows(&hurt)[..3], [expected[0], expected[1], "secousse"]);
+    let thrown = motions(&hurt, bob);
+    let far = quantize_velocity([0.0, 0.4, 0.7000000029802322]);
+    assert_eq!(thrown, [far]);
+    let stopped = of(&seen, cb::SET_ENTITY_DATA);
+    let stopped = stopped.iter().filter(|frame| frame.leading() == alice);
+    assert_eq!(stopped.count(), 1, "le sprint est coupé");
+}
+
+#[tokio::test]
+async fn coup_critique_en_retombant() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("diamond_sword", 0, &[]), &[]).await;
+    let [x, _, z] = SPAWN;
+    ring.alice.step([x, FLOOR + 1.0, z], false).await;
+    ring.alice.step([x, FLOOR + 0.5, z], false).await;
+    let [own, hurt, _] = ring.strike().await;
+    let expected = [
+        "coup recu",
+        "son entity.player.hurt",
+        "son entity.player.attack.crit",
+        "animation 1",
+        "particules 14",
+    ];
+    assert_eq!(blows(&own), expected);
+    assert_eq!(lowest(&hurt), Some(20.0 - 10.5));
+}
+
+#[tokio::test]
+async fn balayage_du_voisin() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("diamond_sword", 0, &[]), &[]).await;
+    ring.carol.move_to([1.5, FLOOR, 3.0]).await;
+    ring.settle().await;
+    let [own, hurt, swept] = ring.strike().await;
+    let expected = [
+        "coup recu",
+        "son entity.player.hurt",
+        "son entity.player.attack.sweep",
+        "coup recu",
+        "son entity.player.hurt",
+        "particules 77",
+        "particules 14",
+    ];
+    assert_eq!(blows(&own), expected);
+    assert_eq!((lowest(&hurt), lowest(&swept)), (Some(13.0), Some(19.0)));
+    assert_eq!(of(&swept, fight::HURT_ANIMATION).len(), 1);
+    let carol = ring.carol.entity_id;
+    let own_motion = motions(&swept, carol);
+    assert_eq!(own_motion, motions(&own, carol), "même poussée pour tous");
+    assert_eq!(own_motion.len(), 1);
+    assert!(own_motion[0][1] > 0.35 && own_motion[0][2] > 0.4);
+}
+
+#[tokio::test]
+async fn coup_partiel_puis_coup_refuse() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("diamond_sword", 0, &[]), &[]).await;
+    ring.alice.hold(1).await;
+    ring.rest().await;
+    ring.alice.hit(ring.bob.entity_id).await;
+    ring.alice.wait_for(life::DAMAGE_EVENT).await;
+    ring.alice.hold(0).await;
+    sleep(Duration::from_millis(150)).await;
+    ring.alice.hit(ring.bob.entity_id).await;
+    ring.alice.hit(ring.bob.entity_id).await;
+    let [own, hurt, _] = ring.settle().await;
+    let sounds = [
+        "son entity.player.attack.strong",
+        "son entity.player.attack.weak",
+        "son entity.player.attack.nodamage",
+    ];
+    let heard: Vec<String> = blows(&own)
+        .into_iter()
+        .filter(|label| label.contains("attack"))
+        .collect();
+    assert_eq!(heard, sounds);
+    assert_eq!(
+        of(&hurt, life::DAMAGE_EVENT).len(),
+        1,
+        "un seul coup entier"
+    );
+    let left = lowest(&hurt).unwrap();
+    assert!(
+        left < 19.0 && left > 18.0,
+        "seule la différence compte : {left}"
+    );
+}
+
+#[tokio::test]
+async fn cibles_refusees_sans_effet() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("diamond_sword", 0, &[]), &[]).await;
+    let bob = ring.bob.entity_id;
+    let only_swing = ["balancement"];
+    ring.bob.move_to([0.5, FLOOR, 7.0]).await;
+    ring.settle().await;
+    let [own, hurt, seen] = ring.strike().await;
+    assert_eq!(blows(&own), Vec::<String>::new(), "hors de portée");
+    assert_eq!(
+        (blows(&hurt), blows(&seen)),
+        (blows(&seen), vec![only_swing[0].to_owned()])
+    );
+    ring.bob.move_to([0.5, FLOOR, 6.7]).await;
+    ring.settle().await;
+    let [_, hurt, _] = ring.strike().await;
+    assert!(is_struck(&hurt, bob), "à portée");
+
+    for unknown in [bob + 1000, -1, i32::MAX] {
+        ring.alice.hit(unknown).await;
+        let [own, _, seen] = ring.settle().await;
+        assert_eq!(blows(&own), Vec::<String>::new(), "cible {unknown}");
+        assert_eq!(blows(&seen), only_swing);
+    }
+
+    ring.alice.command("gamemode spectator Bob").await;
+    ring.rest().await;
+    let [own, hurt, _] = ring.strike().await;
+    assert_eq!(blows(&own), ["son entity.player.attack.nodamage"]);
+    assert!(!is_struck(&hurt, bob));
+    ring.alice.command("gamemode creative Bob").await;
+    ring.rest().await;
+    let [own, _, _] = ring.strike().await;
+    assert_eq!(blows(&own), ["son entity.player.attack.nodamage"]);
+}
+
+#[tokio::test]
+async fn mort_puis_cible_morte() {
+    let addr = start(&[]).await;
+    let sword = item("netherite_sword", 0, &[("sharpness", 60)]);
+    let mut ring = Ring::new(addr, sword, &[]).await;
+    ring.alice.hit(ring.bob.entity_id).await;
+    let own = ring
+        .alice
+        .wait_until(|frame| frame.id == fight::ANIMATE)
+        .await;
+    assert_eq!(own.tail(), [2], "enchantement visible");
+    sleep(Duration::from_millis(200)).await;
+    ring.alice.hit(ring.bob.entity_id).await;
+    let refused = ring
+        .alice
+        .wait_until(|frame| frame.id == life::SOUND && frame.label().contains("attack"))
+        .await;
+    assert_eq!(refused.label(), "son entity.player.attack.nodamage");
+    let hurt = ring.bob.calm().await;
+    assert_eq!(lowest(&hurt), Some(0.0));
+    assert_eq!(of(&hurt, life::PLAYER_COMBAT_KILL).len(), 1);
+}
+
+#[tokio::test]
+async fn combat_interdit_par_la_regle() {
+    let addr = start_with(&[], false).await;
+    let mut ring = Ring::new(addr, item("diamond_sword", 0, &[]), &[]).await;
+    let [own, hurt, _] = ring.strike().await;
+    assert_eq!(blows(&own), ["son entity.player.attack.nodamage"]);
+    assert_eq!(lowest(&hurt), None);
+}
+
+#[tokio::test]
+async fn attaquer_soi_ou_un_objet_au_sol_deconnecte() {
+    let addr = start(&[]).await;
+    let mut alice = Client::join(addr, "Alice", SPAWN).await;
+    let mut bob = Client::join(addr, "Bob", ASIDE).await;
+    alice.equip(&[(HOTBAR, item("dirt", 0, &[]))]).await;
+    let mut drop = var_int(4);
+    drop.extend([0; 9]);
+    drop.push(1);
+    alice.send(sb::PLAYER_ACTION, &drop).await;
+    let dropped = bob.wait_for(cb::ADD_ENTITY).await;
+    let dropped = if dropped.leading() == alice.entity_id {
+        bob.wait_for(cb::ADD_ENTITY).await
+    } else {
+        dropped
+    };
+    alice.hit(dropped.leading()).await;
+    let refused = |frame: Frame| {
+        let text = String::from_utf8_lossy(&frame.body).into_owned();
+        assert!(text.contains("multiplayer.disconnect.invalid_entity_attacked"));
+    };
+    refused(alice.wait_for(packet_ids::play::DISCONNECT).await);
+    let own_id = bob.entity_id;
+    bob.hit(own_id).await;
+    refused(bob.wait_for(packet_ids::play::DISCONNECT).await);
+}
+
+#[tokio::test]
+async fn arme_usee_puis_cassee() {
+    let addr = start(&[]).await;
+    let mut ring = Ring::new(addr, item("diamond_axe", 1559, &[]), &[]).await;
+    let [own, hurt, seen] = ring.strike().await;
+    let expected = [
+        "coup recu",
+        "son entity.player.hurt",
+        "son entity.player.attack.strong",
+        "evenement 47",
+        "particules 14",
+    ];
+    assert_eq!(blows(&own), expected);
+    assert_eq!(lowest(&hurt), Some(11.0));
+    let emptied = of(&own, cb::CONTAINER_SET_SLOT);
+    assert_eq!(emptied.last().unwrap().body.last(), Some(&0));
+    let bare = of(&own, fight::UPDATE_ATTRIBUTES);
+    assert_eq!(bare.len(), 1, "vitesse d'attaque rendue");
+    assert_eq!(of(&seen, cb::SET_EQUIPMENT).len(), 1);
+    ring.rest().await;
+    let [own, _, _] = ring.strike().await;
+    assert_eq!(blows(&own), expected[..3], "poing nu, sans éclat");
+}
+
+#[tokio::test]
+async fn aura_de_feu_recul_et_armure() {
+    let addr = start(&[]).await;
+    let sword = item("iron_sword", 0, &[("fire_aspect", 1), ("knockback", 1)]);
+    let mut ring = Ring::new(addr, sword, &iron_suit()).await;
+    let [_, hurt, seen] = ring.strike().await;
+    let bob = ring.bob.entity_id;
+    let far = quantize_velocity([0.0, 0.4, 0.7000000029802322]);
+    assert_eq!(motions(&hurt, bob), [far]);
+    let flags = of(&seen, cb::SET_ENTITY_DATA);
+    let flags: Vec<&[u8]> = flags
+        .iter()
+        .filter(|frame| frame.leading() == bob)
+        .map(|frame| frame.tail())
+        .collect();
+    assert!(
+        flags.iter().any(|tail| tail.starts_with(&[0, 0, 1])),
+        "{flags:?}"
+    );
+    let first = of(&hurt, life::SET_HEALTH)[0];
+    let left = f32::from_be_bytes(first.body[..4].try_into().unwrap());
+    let share = (15.0f32 - 6.0 / 2.0) / 25.0;
+    assert_eq!(left, 20.0 - 6.0 * (1.0 - share));
+}
+
+#[tokio::test]
+async fn epines_rendues_a_l_attaquant() {
+    let addr = start(&[]).await;
+    let chest = item("diamond_chestplate", 0, &[("thorns", 7)]);
+    let mut ring = Ring::new(addr, item("stick", 0, &[]), &[(CHEST, chest)]).await;
+    let (alice, bob) = (ring.alice.entity_id, ring.bob.entity_id);
+    let [own, hurt, _] = ring.strike().await;
+    let expected = [
+        "coup recu",
+        "son entity.player.hurt",
+        "son entity.player.attack.strong",
+        "coup recu",
+        "secousse",
+        "son enchant.thorns.hit",
+    ];
+    assert_eq!(blows(&own), expected);
+    let back = of(&own, life::DAMAGE_EVENT)[1];
+    assert_eq!((back.leading(), back.tail()[0]), (alice, THORNS));
+    let left = lowest(&own).unwrap();
+    assert!((15.0..=19.0).contains(&left), "{left}");
+    let pushed = motions(&own, alice);
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed, motions(&hurt, alice), "vitesse gardée et montrée");
+    assert!(pushed[0][2] < -0.39);
+    assert_eq!(of(&hurt, cb::CONTAINER_SET_SLOT).len(), 1, "plastron usé");
+    assert_eq!(motions(&hurt, bob).len(), 1);
 }

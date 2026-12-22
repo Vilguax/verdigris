@@ -347,6 +347,10 @@ impl ItemEntities {
         });
     }
 
+    pub fn bounds_of(&self, id: i32) -> Option<Aabb> {
+        Some(self.lock().items.get(&id)?.body.bounds())
+    }
+
     pub fn within_reach(&self, area: &Aabb, collector: i32) -> Vec<i32> {
         let store = self.lock();
         store

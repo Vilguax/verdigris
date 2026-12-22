@@ -1,11 +1,104 @@
-use verdigris_protocol::ItemStack;
-use verdigris_protocol::combat::AttributeSnapshot;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use super::{OutboundSender, PlayerRegistry, observer_senders};
+use verdigris_protocol::collision::Aabb;
+use verdigris_protocol::combat::AttributeSnapshot;
+use verdigris_protocol::{ItemStack, Pose};
+
+use super::{
+    ControlMsg, Outbound, OutboundSender, PlayerRegistry, Slot, is_spectator, observer_senders,
+};
+use crate::assault::Assault;
+use crate::player::{CROUCHING_HEIGHT, HALF_WIDTH, STANDING_HEIGHT};
+use crate::vitals::DamageSource;
 
 const FIRST_PIECE: i8 = 2;
 
+#[derive(Debug, Clone)]
+pub(crate) struct Target {
+    pub(crate) uuid: u128,
+    pub(crate) feet: [f64; 3],
+    height: f64,
+    game_mode: i32,
+}
+
+impl Target {
+    fn of(uuid: u128, slot: &Slot) -> Self {
+        let height = if slot.meta.pose == Pose::Crouching {
+            CROUCHING_HEIGHT
+        } else {
+            STANDING_HEIGHT
+        };
+        Target {
+            uuid,
+            feet: [slot.x, slot.y, slot.z],
+            height,
+            game_mode: slot.game_mode,
+        }
+    }
+
+    pub(crate) fn bounds(&self) -> Aabb {
+        let [x, y, z] = self.feet;
+        Aabb {
+            min: [x - HALF_WIDTH, y, z - HALF_WIDTH],
+            max: [x + HALF_WIDTH, y + self.height, z + HALF_WIDTH],
+        }
+    }
+
+    pub(crate) fn middle(&self) -> [f64; 3] {
+        let [x, y, z] = self.feet;
+        [x, y + self.height * 0.5, z]
+    }
+
+    pub(crate) fn is_spectator(&self) -> bool {
+        is_spectator(self.game_mode)
+    }
+}
+
 impl PlayerRegistry {
+    pub fn with_pvp(self, allowed: bool) -> Self {
+        self.pvp.store(allowed, Ordering::Relaxed);
+        self
+    }
+
+    pub(crate) fn pvp(&self) -> bool {
+        self.pvp.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn target(&self, entity_id: i32) -> Option<Target> {
+        let slots = self.slots.lock().unwrap();
+        slots
+            .iter()
+            .find(|(_, slot)| slot.ready && slot.entity_id == entity_id)
+            .map(|(&uuid, slot)| Target::of(uuid, slot))
+    }
+
+    pub(crate) fn targets(&self) -> Vec<Target> {
+        let slots = self.slots.lock().unwrap();
+        slots
+            .iter()
+            .filter(|(_, slot)| slot.ready)
+            .map(|(&uuid, slot)| Target::of(uuid, slot))
+            .collect()
+    }
+
+    pub(crate) fn assault(
+        &self,
+        uuid: u128,
+        source: DamageSource,
+        amount: f32,
+        assault: Arc<Assault>,
+    ) {
+        let Some(sender) = self.sender_of(uuid) else {
+            return;
+        };
+        let _ = sender.send(Outbound::Control(ControlMsg::Hurt {
+            source,
+            amount,
+            assault: Some(assault),
+        }));
+    }
+
     pub(crate) fn update_armor(
         &self,
         uuid: u128,

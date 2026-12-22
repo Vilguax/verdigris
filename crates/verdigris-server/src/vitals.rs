@@ -148,7 +148,7 @@ impl Movement {
         rate * centimeters as f32 * 0.01
     }
 
-    fn is_jump(&self) -> bool {
+    pub fn is_jump(&self) -> bool {
         self.was_on_ground && !self.on_ground && self.delta[1] > 0.0
     }
 }
@@ -259,6 +259,12 @@ impl Vitals {
 
     pub fn is_burning(&self) -> bool {
         self.fire > 0
+    }
+
+    pub fn ignite(&mut self, ticks: i32) {
+        if !self.is_dead() {
+            self.fire = self.fire.max(ticks);
+        }
     }
 
     pub fn is_dead(&self) -> bool {
@@ -547,12 +553,32 @@ impl Vitals {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use verdigris_protocol::damage::{
         CAMPFIRE, DROWN, FALL, GENERIC_KILL, HOT_FLOOR, IN_FIRE, IN_WALL, LAVA, ON_FIRE,
         OUT_OF_WORLD, STARVE,
     };
+
+    pub(crate) fn primed(health: f32, absorption: f32, cooldown: i32, last: f32) -> Vitals {
+        Vitals {
+            health,
+            absorption,
+            hurt_cooldown: cooldown,
+            last_hurt: last,
+            loading: 0,
+            ..Vitals::new()
+        }
+    }
+
+    pub(crate) fn readings(vitals: &Vitals) -> (f32, f32, i32, f32) {
+        (
+            vitals.absorption,
+            vitals.exhaustion,
+            vitals.hurt_cooldown,
+            vitals.last_hurt,
+        )
+    }
 
     struct Bare;
 

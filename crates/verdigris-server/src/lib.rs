@@ -1,9 +1,12 @@
 mod access;
 mod accounts;
 mod admin;
+mod assault;
 mod attributes;
 mod buckets;
 mod chest_loot;
+#[cfg(test)]
+mod combat_cases;
 mod compression;
 mod condition;
 mod console;
@@ -32,15 +35,18 @@ mod item_entity;
 mod item_hazards;
 mod item_physics;
 mod item_slot;
+mod knockback;
 mod level;
 mod listfile;
 mod login;
 mod login_control;
 mod loot;
 mod loot_items;
+mod melee;
 mod menu;
 mod mining;
 mod mining_gear;
+mod motion;
 mod orb_entity;
 mod orb_physics;
 mod persistence;
@@ -59,6 +65,7 @@ mod respawn;
 mod server_config;
 mod simulation;
 mod storage;
+mod strike;
 mod surroundings;
 mod survival;
 mod teleport;
@@ -2345,6 +2352,9 @@ async fn pump_inbound(
     suggest: &mut SuggestState,
 ) -> bool {
     loop {
+        if session.player.fighter.engagements.is_waiting() {
+            return false;
+        }
         match decode_compressed_frame(buf, threshold) {
             Ok(Some((body, consumed))) => {
                 buf.drain(..consumed);
@@ -2515,8 +2525,18 @@ async fn apply_outbound(
             false
         }
         Outbound::Control(ControlMsg::Disconnect { .. }) => true,
-        Outbound::Control(ControlMsg::Hurt { source, amount }) => {
-            survival::hurt(stream, framing, session, &source, amount).await
+        Outbound::Control(ControlMsg::Hurt {
+            source,
+            amount,
+            assault: None,
+        }) => survival::hurt(stream, framing, session, &source, amount).await,
+        Outbound::Control(ControlMsg::Hurt {
+            source,
+            amount,
+            assault: Some(assault),
+        }) => survival::withstand(stream, framing, session, &source, amount, &assault).await,
+        Outbound::Control(ControlMsg::Outcome { ticket, verdict }) => {
+            melee::settle(stream, framing, session, ticket, verdict).await
         }
     }
 }
@@ -4247,14 +4267,7 @@ async fn handle_play_packet(
         }
         Serverbound::PlayPlayerCommand(command) => {
             match command.action {
-                1 | 2 => {
-                    session.player.survival.sprinting = command.action == 1;
-                    let attributes = &mut session.player.fighter.attributes;
-                    attributes.sprint(command.action == 1);
-                    session
-                        .registry
-                        .apply_sprint(session.uuid, command.action == 1);
-                }
+                1 | 2 => melee::set_sprinting(session, command.action == 1),
                 _ => debug!(
                     entity = command.entity_id,
                     action = command.action,
@@ -4276,9 +4289,16 @@ async fn handle_play_packet(
         }
         Serverbound::PlayPunch => {
             broadcast_swing(session);
+            session.player.fighter.strength = 0;
             false
         }
-        Serverbound::PlayAttack { .. } | Serverbound::PlayClientTickEnd => false,
+        Serverbound::PlayAttack { entity_id } => {
+            melee::attack(stream, framing, session, entity_id).await
+        }
+        Serverbound::PlayClientTickEnd => {
+            session.player.fighter.motion.end_client_tick();
+            false
+        }
         Serverbound::ContainerClick(click) if session.player.menu.open.is_some() => {
             let response = container_menu::click(&mut session.player, session.world, &click);
             throw_losses(&session.registry, &session.player, &response.losses);
@@ -4642,6 +4662,14 @@ async fn disconnect(stream: &mut TcpStream, framing: &Framing, state: State, rea
         State::Handshaking | State::Status => None,
     };
     close_with(stream, framing, state, packet).await;
+}
+
+async fn kick(stream: &mut TcpStream, framing: &Framing, reason: &Component) {
+    info!(reason = ?reason.content, "déconnexion en jeu");
+    let mut payload = Vec::new();
+    write_nbt(&mut payload, reason);
+    let packet = Some((packet_ids::play::DISCONNECT, payload));
+    close_with(stream, framing, State::Play, packet).await;
 }
 
 async fn refuse_login(stream: &mut TcpStream, framing: &Framing, reason: &Component) {

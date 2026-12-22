@@ -1,17 +1,20 @@
-use tokio::net::TcpStream;
-
 use verdigris_protocol::combat::{packet_ids, update_attributes_payload};
 use verdigris_protocol::combat_tables::{SwingStyle, WornSlot, combat_traits};
-use verdigris_protocol::{GameMode, ItemStack, set_equipment_payload};
+use verdigris_protocol::{GameMode, ItemStack, set_entity_motion_payload, set_equipment_payload};
 
 use crate::attributes::Attributes;
 use crate::guard::Effects;
 use crate::item_slot::stack_of;
+use crate::melee::Engagements;
 use crate::menu::MenuSlots;
+use crate::motion::{Audience, Medium, Motion};
 use crate::player::{Inventory, ItemSlot, PlayerState, SlotUpdate, index_to_menu_slot};
-use crate::survival::{Noise, play_sound_to_all, send_and_show};
+use crate::survival::{Noise, play_sound_to_all, send_and_show, show};
+use crate::teleport::seed_rng;
+use crate::transport::ClientStream as TcpStream;
 use crate::{
-    Framing, Session, State, emit_slot_updates, frame_arc, play_cb, push_frame, sync_equipment,
+    Framing, Session, State, emit_slot_updates, frame_arc, on_ground_flag, play_cb, push_frame,
+    sync_equipment,
 };
 
 const EVERY_SLOT: [WornSlot; 6] = [
@@ -48,6 +51,11 @@ fn item_in<'a>(
 pub(crate) struct Fighter {
     pub(crate) attributes: Attributes,
     pub(crate) effects: Effects,
+    pub(crate) motion: Motion,
+    pub(crate) strength: i32,
+    pub(crate) engagements: Engagements,
+    pub(crate) own_rng: u64,
+    held: Option<i32>,
     worn: [Option<ItemSlot>; 6],
     scuffed: Vec<i16>,
     settled: bool,
@@ -58,6 +66,11 @@ impl Fighter {
         Fighter {
             attributes: Attributes::new(),
             effects: Effects::default(),
+            motion: Motion::default(),
+            strength: 0,
+            engagements: Engagements::default(),
+            own_rng: seed_rng(),
+            held: None,
             worn: [const { None }; 6],
             scuffed: Vec::new(),
             settled: false,
@@ -67,7 +80,23 @@ impl Fighter {
     pub(crate) fn renew(&mut self) {
         self.attributes = Attributes::new();
         self.effects = Effects::default();
+        self.motion = Motion::default();
+        self.strength = 0;
         self.settled = false;
+    }
+
+    pub(crate) fn scuff(&mut self, case: i16) {
+        if !self.scuffed.contains(&case) {
+            self.scuffed.push(case);
+        }
+    }
+
+    fn recharge(&mut self, held: Option<i32>) {
+        self.strength = self.strength.saturating_add(1);
+        if self.held != held {
+            self.held = held;
+            self.strength = 0;
+        }
     }
 
     fn dress(&mut self, inventory: &Inventory, menu: &MenuSlots) -> Vec<WornSlot> {
@@ -101,9 +130,7 @@ pub(crate) fn case_of(player: &PlayerState, worn: WornSlot) -> i16 {
 pub(crate) fn mark_worn(player: &mut PlayerState, places: &[WornSlot]) {
     for &worn in places {
         let case = case_of(player, worn);
-        if !player.fighter.scuffed.contains(&case) {
-            player.fighter.scuffed.push(case);
-        }
+        player.fighter.scuff(case);
     }
 }
 
@@ -118,6 +145,9 @@ pub(crate) async fn tick(
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
+    if publish_motion(stream, framing, session).await {
+        return true;
+    }
     let scuffed = std::mem::take(&mut session.player.fighter.scuffed);
     let updates = scuffed.iter().map(|&case| SlotUpdate {
         menu_slot: case,
@@ -144,7 +174,41 @@ pub(crate) async fn tick(
         }
     }
     show_worn(session, &changed);
+    let held = item_in(
+        &session.player.inventory,
+        &session.player.menu,
+        WornSlot::MainHand,
+    );
+    let held = held.map(|item| item.item);
+    session.player.fighter.recharge(held);
+    session.player.fighter.engagements.tick();
     publish_attributes(stream, framing, session).await
+}
+
+async fn publish_motion(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+) -> bool {
+    let news = session.player.fighter.motion.take_news();
+    let medium = Medium {
+        on_ground: on_ground_flag(session.view.flags),
+        in_water: session.player.survival.in_water,
+        flying: session.player.flying,
+    };
+    session.player.fighter.motion.step(medium);
+    let Some((audience, velocity)) = news else {
+        return false;
+    };
+    let payload = set_entity_motion_payload(session.entity_id, velocity);
+    let id = play_cb::SET_ENTITY_MOTION;
+    match audience {
+        Audience::Everyone => send_and_show(stream, framing, session, id, &payload).await,
+        Audience::Others => {
+            show(session, id, &payload);
+            false
+        }
+    }
 }
 
 fn fitting_sounds(player: &PlayerState, changed: &[WornSlot], scuffed: &[i16]) -> Vec<String> {

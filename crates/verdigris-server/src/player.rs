@@ -559,17 +559,21 @@ impl PlayerState {
         (rest, updates)
     }
 
+    pub(crate) fn height(&self) -> f64 {
+        if self.sneaking {
+            CROUCHING_HEIGHT
+        } else {
+            STANDING_HEIGHT
+        }
+    }
+
     pub fn reach_box(&self) -> Aabb {
         self.body_box().inflate([1.0, 0.5, 1.0])
     }
 
     pub fn body_box(&self) -> Aabb {
         let (x, y, z) = self.pos;
-        let height = if self.sneaking {
-            CROUCHING_HEIGHT
-        } else {
-            STANDING_HEIGHT
-        };
+        let height = self.height();
         Aabb {
             min: [x - HALF_WIDTH, y, z - HALF_WIDTH],
             max: [x + HALF_WIDTH, y + height, z + HALF_WIDTH],

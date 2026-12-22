@@ -19,6 +19,8 @@ const ARMOR_FLOOR: f32 = 0.2;
 const RESISTANCE_STEP: i32 = 5;
 const HELMET_SHARE: f32 = 0.75;
 const WEAR_SHARE: f32 = 4.0;
+const THORNS_SPREAD: f32 = 4.0;
+const THORNS_WEAR: i32 = 2;
 
 pub trait Guard {
     fn shrugs_off(&mut self, source: &DamageSource) -> bool;
@@ -42,6 +44,7 @@ pub(crate) struct Gear<'a> {
     pub(crate) pieces: &'a mut [Option<ItemSlot>; 4],
     pub(crate) attributes: &'a mut Attributes,
     pub(crate) effects: Effects,
+    pub(crate) breach: f32,
     pub(crate) wears_out: bool,
     pub(crate) dice: &'a mut dyn Dice,
     pub(crate) report: Report,
@@ -77,6 +80,21 @@ impl Gear<'_> {
         }
     }
 
+    pub(crate) fn prick(&mut self) -> Vec<f32> {
+        let mut pains = Vec::new();
+        for (place, index) in WornSlot::ARMOR.into_iter().zip([3, 2, 1, 0]) {
+            if !Enchants::of(self.pieces[index].as_ref()).pricks(self.dice) {
+                continue;
+            }
+            pains.push(1.0 + self.dice.float() * THORNS_SPREAD);
+            if self.wears_out {
+                let worn = wear(&mut self.pieces[index], THORNS_WEAR, self.dice);
+                self.note(place, worn);
+            }
+        }
+        pains
+    }
+
     fn armor(&mut self, source: &DamageSource, amount: f32) -> f32 {
         if self.wears_out {
             for place in WornSlot::ARMOR {
@@ -87,7 +105,11 @@ impl Gear<'_> {
         let toughness = self.attributes.value(Attribute::ArmorToughness) as f32;
         let give = 2.0 + toughness / 4.0;
         let held = clamp(armor - amount / give, armor * ARMOR_FLOOR, ARMOR_CAP);
-        amount * (1.0 - held / ARMOR_SCALE)
+        let mut share = held / ARMOR_SCALE;
+        if self.breach != 0.0 {
+            share = (share + self.breach).clamp(0.0, 1.0);
+        }
+        amount * (1.0 - share)
     }
 
     fn enchantments(&self, kind: i32) -> f32 {
@@ -189,6 +211,7 @@ mod tests {
                 pieces: &mut self.pieces,
                 attributes: &mut self.attributes,
                 effects: self.effects,
+                breach: 0.0,
                 wears_out: true,
                 dice: &mut dice,
                 report: Report::default(),

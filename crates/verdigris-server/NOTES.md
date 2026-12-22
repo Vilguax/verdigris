@@ -850,6 +850,23 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - `Fighter.effects` est l'accroche du lot effets : niveau de Résistance et résistance au feu, à zéro ici.
 - `mark_worn` note une case usée par le serveur : renvoyée au tick suivant, sans son d'équipement.
 
+## Corps à corps (`melee.rs`, `strike.rs`, `assault.rs`, `knockback.rs`, `motion.rs`)
+
+- L'attaquant valide (cible connue, portée depuis sa propre position, type de cible) et calcule le
+  coup avec `Attack::stroke`. La tâche de la victime le reçoit par `PlayerRegistry::assault`,
+  applique tout, envoie ses paquets, puis répond par `ControlMsg::Outcome`. Sons, balayage, usure de
+  l'arme et particules partent à la réponse : l'ordre vu par les témoins est celui de vanilla.
+- En attendant la réponse, l'attaquant ne lit plus ses paquets, 5 ticks au plus. Un `Assault` détruit
+  sans réponse répond « refusé » : aucune attente sans fin.
+- Un joueur frappé garde côté serveur sa vitesse d'avant le coup ; le recul n'existe que chez son
+  client. Un coup partiel, un balayage et les épines, eux, changent la vitesse du serveur.
+- `Motion` rejoue la vitesse que vanilla garde pour un joueur (gravité, frottement, saut) : elle entre
+  dans le calcul du recul. Le saut fait partie de ce qui est montré aux témoins.
+- Les coups de `tests-data/coups.json` passent par `Attack::stroke`, `receive` et `wear`, au bit près.
+- `PlayerRegistry::with_pvp` attend la règle de jeu `minecraft:pvp`, vraie par défaut.
+- Écarts : deux positions sans `client_tick_end` ne déconnectent pas ; la vitesse d'un joueur blessé
+  par son environnement n'est pas envoyée.
+
 ## Vie, faim et dégâts
 
 - `vitals.rs` est le modèle pur (aucune entrée-sortie) : jauges, filtre et recharge

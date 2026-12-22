@@ -1,0 +1,140 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use verdigris_protocol::damage::{TAG_NO_IMPACT, TAG_NO_KNOCKBACK, has_damage_tag};
+
+use crate::attributes::Attribute;
+use crate::dice::Dice;
+use crate::guard::Gear;
+use crate::knockback::{BASE_KNOCKBACK, Push, behind, pushed, tilt};
+use crate::registry::{ControlMsg, Outbound, OutboundSender};
+use crate::vitals::{Blow, DamageSource, Rules, Vitals};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Manner {
+    Strike { shove: f32 },
+    Sweep,
+    Thorns,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Verdict {
+    pub(crate) accepted: bool,
+    pub(crate) lost: f32,
+}
+
+#[derive(Debug)]
+pub(crate) struct Reply {
+    pub(crate) sender: OutboundSender,
+    pub(crate) ticket: u64,
+}
+
+#[derive(Debug)]
+pub struct Assault {
+    pub(crate) author: u128,
+    pub(crate) origin: [f64; 3],
+    pub(crate) yaw: f32,
+    pub(crate) manner: Manner,
+    pub(crate) breach: f32,
+    pub(crate) ignition: i32,
+    pub(crate) reply: Option<Reply>,
+    pub(crate) answered: AtomicBool,
+}
+
+impl Assault {
+    pub(crate) fn answer(&self, verdict: Verdict) {
+        let Some(reply) = &self.reply else {
+            return;
+        };
+        if !self.answered.swap(true, Ordering::Relaxed) {
+            let ticket = reply.ticket;
+            let outcome = ControlMsg::Outcome { ticket, verdict };
+            let _ = reply.sender.send(Outbound::Control(outcome));
+        }
+    }
+}
+
+impl Drop for Assault {
+    fn drop(&mut self) {
+        self.answer(Verdict::default());
+    }
+}
+
+pub(crate) struct Body<'a> {
+    pub(crate) velocity: &'a mut [f64; 3],
+    pub(crate) feet: [f64; 3],
+    pub(crate) facing: f32,
+    pub(crate) on_ground: bool,
+    pub(crate) keeps_push: bool,
+    pub(crate) dice: &'a mut dyn Dice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Reception {
+    pub(crate) blow: Option<Blow>,
+    pub(crate) verdict: Verdict,
+    pub(crate) tilt: Option<f32>,
+    pub(crate) thrown: Option<[f64; 3]>,
+    pub(crate) bumped: bool,
+    pub(crate) pushed: bool,
+}
+
+impl Body<'_> {
+    fn push(&mut self, force: f32, toward: [f64; 2], resistance: f64) -> bool {
+        let push = Push {
+            force: f64::from(force),
+            toward,
+        };
+        let moved = pushed(*self.velocity, self.on_ground, &push, resistance, self.dice);
+        if let Some(velocity) = moved {
+            *self.velocity = velocity;
+        }
+        moved.is_some()
+    }
+}
+
+pub(crate) fn receive(
+    vitals: &mut Vitals,
+    gear: &mut Gear<'_>,
+    body: &mut Body<'_>,
+    source: &DamageSource,
+    amount: f32,
+    assault: &Assault,
+    rules: Rules,
+) -> Reception {
+    let health = vitals.health();
+    let before = *body.velocity;
+    let blow = vitals.suffer(source, amount, rules, gear);
+    let full = blow.is_some_and(|blow| blow.full);
+    let mut reception = Reception {
+        blow,
+        verdict: Verdict {
+            accepted: blow.is_some(),
+            lost: health - vitals.health(),
+        },
+        bumped: full && !has_damage_tag(source.kind, TAG_NO_IMPACT),
+        ..Reception::default()
+    };
+    let resistance = gear.attributes.value(Attribute::KnockbackResistance);
+    if full && !has_damage_tag(source.kind, TAG_NO_KNOCKBACK) {
+        let toward = [
+            assault.origin[0] - body.feet[0],
+            assault.origin[2] - body.feet[2],
+        ];
+        reception.pushed |= body.push(BASE_KNOCKBACK, toward, resistance);
+        reception.tilt = Some(tilt(toward, body.facing));
+    }
+    let shove = match assault.manner {
+        Manner::Strike { shove } => shove,
+        Manner::Sweep => BASE_KNOCKBACK,
+        Manner::Thorns => 0.0,
+    };
+    if reception.verdict.accepted && shove > 0.0 {
+        reception.pushed |= body.push(shove, behind(assault.yaw), resistance);
+    }
+    let struck = matches!(assault.manner, Manner::Strike { .. });
+    if struck && reception.verdict.accepted && reception.bumped && !body.keeps_push {
+        reception.bumped = false;
+        reception.thrown = Some(std::mem::replace(body.velocity, before));
+    }
+    reception
+}

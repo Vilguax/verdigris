@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
@@ -16,6 +16,7 @@ use verdigris_protocol::{
 
 use crate::access::AccessLists;
 use crate::admin::CoreLink;
+use crate::assault::{Assault, Verdict};
 use crate::difficulty::{Difficulty, DifficultyState};
 use crate::experience::Experience;
 use crate::item_entity::ItemEntities;
@@ -30,6 +31,8 @@ use crate::vitals::{DamageSource, MAX_AIR, MAX_HEALTH};
 use crate::weather::Weather;
 
 mod fighters;
+
+pub(crate) use fighters::Target;
 
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
 
@@ -86,6 +89,11 @@ pub enum ControlMsg {
     Hurt {
         source: DamageSource,
         amount: f32,
+        assault: Option<Arc<Assault>>,
+    },
+    Outcome {
+        ticket: u64,
+        verdict: Verdict,
     },
 }
 
@@ -472,6 +480,7 @@ pub struct PlayerRegistry {
     tick_counter: AtomicU64,
     clock: Mutex<ClockState>,
     difficulty: Mutex<DifficultyState>,
+    pvp: AtomicBool,
 }
 
 impl PlayerRegistry {
@@ -521,6 +530,7 @@ impl PlayerRegistry {
             tick_counter: AtomicU64::new(0),
             clock: Mutex::new(ClockState::new()),
             difficulty: Mutex::new(DifficultyState::default()),
+            pvp: AtomicBool::new(true),
         }
     }
 
@@ -1014,7 +1024,11 @@ impl PlayerRegistry {
     pub fn hurt(&self, uuid: u128, source: DamageSource, amount: f32) -> bool {
         self.sender_of(uuid).is_some_and(|sender| {
             sender
-                .send(Outbound::Control(ControlMsg::Hurt { source, amount }))
+                .send(Outbound::Control(ControlMsg::Hurt {
+                    source,
+                    amount,
+                    assault: None,
+                }))
                 .is_ok()
         })
     }
@@ -1702,7 +1716,7 @@ mod tests {
         assert!(!reg.hurt(2, source, 3.0));
         assert!(matches!(
             rx.try_recv(),
-            Ok(Outbound::Control(ControlMsg::Hurt { source: received, amount }))
+            Ok(Outbound::Control(ControlMsg::Hurt { source: received, amount, .. }))
                 if received == source && amount == 3.0
         ));
         assert!(reg.is_alive(1));

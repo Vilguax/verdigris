@@ -382,10 +382,20 @@ fn place_name(worn: WornSlot) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::enchants::tests::enchanted;
     use verdigris_protocol::item_id_of_name;
+
+    pub(crate) fn raise(attributes: &mut Attributes, attribute: Attribute, amount: f64) {
+        let modifier = Modifier {
+            attribute,
+            id: "minecraft:test".to_owned(),
+            amount,
+            operation: Operation::AddValue,
+        };
+        attributes.add(Origin::Trait, modifier);
+    }
 
     fn item(name: &str) -> ItemSlot {
         enchanted(item_id_of_name(&format!("minecraft:{name}")).unwrap(), &[])

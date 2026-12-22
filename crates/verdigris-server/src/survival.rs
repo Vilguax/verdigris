@@ -1,13 +1,20 @@
-use verdigris_protocol::damage::{DamageEffects, damage_type};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use verdigris_protocol::combat::{hurt_animation_payload, packet_ids::clientbound as combat_ids};
+use verdigris_protocol::damage::{DamageEffects, THORNS, damage_type};
 use verdigris_protocol::survival::{
     DeathLocation, ENTITY_EVENT_DROWN_PARTICLES, LIVING_FLAG_USING_ITEM, SOUND_SOURCE_PLAYERS,
     SoundAt, damage_event_payload, entity_event_payload, packet_ids, set_health_payload,
     sound_payload,
 };
 use verdigris_protocol::{
-    GameMode, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload, static_registry_id,
+    GameMode, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload,
+    set_entity_motion_payload, static_registry_id,
 };
 
+use crate::assault::{Assault, Body, Manner, Reception, Verdict, receive};
+use crate::attributes::Attribute;
 use crate::condition::Condition;
 use crate::death::{self, Losses};
 use crate::dice::Luck;
@@ -21,7 +28,8 @@ use crate::surroundings::{self, Posture, Stance, Surroundings};
 use crate::teleport::next_rand;
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::{
-    BLOCK_COST, Blow, DamageSource, Env, Event, Gauges, Immersion, Movement, Rules, Vitals,
+    Attacker, BLOCK_COST, Blow, DamageSource, Env, Event, Gauges, Immersion, Movement, Rules,
+    Vitals,
 };
 use crate::{
     Framing, PlayerView, Session, State, frame_arc, on_ground_flag, play_cb, push_frame,
@@ -30,6 +38,7 @@ use crate::{
 
 const SOUND_RANGE: f64 = 16.0;
 const DEATH_SOUND: &str = "minecraft:entity.player.death";
+const THORNS_SOUND: &str = "minecraft:enchant.thorns.hit";
 
 pub(crate) struct Survival {
     pub(crate) vitals: Vitals,
@@ -37,6 +46,7 @@ pub(crate) struct Survival {
     pub(crate) meal: Option<Meal>,
     pub(crate) using_item: u8,
     posture: Posture,
+    pub(crate) in_water: bool,
     pub(crate) sprinting: bool,
     pub(crate) last_death: Option<DeathLocation>,
     respawned: bool,
@@ -52,6 +62,7 @@ impl Survival {
             meal: None,
             using_item: 0,
             posture: Posture::default(),
+            in_water: false,
             sprinting: false,
             last_death: None,
             respawned: false,
@@ -130,6 +141,7 @@ pub(crate) fn ignores(session: &Session<'_>, packet: &Serverbound) -> bool {
                 | Serverbound::PlaySetCreativeModeSlot(_)
                 | Serverbound::PlayPickItemFromBlock(_)
                 | Serverbound::PlayPunch
+                | Serverbound::PlayAttack { .. }
                 | Serverbound::ContainerClick(_)
                 | Serverbound::PlaceRecipe(_)
         )
@@ -176,6 +188,7 @@ pub(crate) async fn moved(
     let Some(mut movement) = step.to_view(&session.view, session.player.survival.sprinting) else {
         return false;
     };
+    session.player.fighter.motion.walk(movement.delta);
     let stance = stance(session);
     if !(surroundings::is_reachable(step.from) && stance.is_reachable()) {
         session.player.survival.fall.stop();
@@ -187,13 +200,17 @@ pub(crate) async fn moved(
     }
     let rules = rules(session);
     session.player.survival.vitals.moved(&movement, rules);
+    if movement.is_jump() {
+        let yaw = session.player.yaw;
+        session.player.fighter.motion.jump(yaw, movement.sprinting);
+    }
     match fallen(session, &stance, step.from, &movement) {
         Some((distance, ground)) => land(stream, framing, session, distance, ground).await,
         None => false,
     }
 }
 
-fn stance(session: &Session<'_>) -> Stance {
+pub(crate) fn stance(session: &Session<'_>) -> Stance {
     let (x, y, z) = session.player.pos;
     Stance {
         feet: [x, y, z],
@@ -290,7 +307,7 @@ fn landing_noise(amount: f64) -> Noise<'static> {
     })
 }
 
-fn rules(session: &Session<'_>) -> Rules {
+pub(crate) fn rules(session: &Session<'_>) -> Rules {
     Rules {
         mode: session.player.mode,
         difficulty: session.registry.difficulty().value,
@@ -367,13 +384,17 @@ pub(crate) async fn send_and_show(
     id: i32,
     payload: &[u8],
 ) -> bool {
+    show(session, id, payload);
+    send(stream, framing, id, payload).await
+}
+
+pub(crate) fn show(session: &Session<'_>, id: i32, payload: &[u8]) {
     let observers = session.registry.observers_of(session.uuid);
     if !observers.is_empty()
         && let Some(frame) = frame_arc(id, payload)
     {
         push_frame(&observers, &frame);
     }
-    send(stream, framing, id, payload).await
 }
 
 pub(crate) async fn send_to_all(
@@ -420,6 +441,7 @@ pub(crate) async fn tick(
             below.is_some_and(surroundings::is_hot_floor),
         )
     };
+    session.player.survival.in_water = around.water != Immersion::Dry;
     settle(
         &mut session.player.survival.fall,
         &around,
@@ -438,18 +460,21 @@ pub(crate) async fn tick(
     };
     let rules = rules(session);
     let mut events = Vec::new();
-    let ((), report) = guarded(session, |vitals, gear| {
+    let ((), report) = guarded(session, 0.0, |vitals, gear, _| {
         vitals.advance(&env, rules, gear, &mut events);
     });
     let fatal = |event: &Event| matches!(event, Event::Struck { blow, .. } if blow.died);
-    let losses = settle_if(session, events.iter().any(fatal));
+    let after = Aftermath {
+        losses: settle_if(session, events.iter().any(fatal)),
+        ..Aftermath::default()
+    };
     if show_wear(stream, framing, session, &report).await {
         return true;
     }
     for event in events {
         let closed = match event {
             Event::Struck { source, blow } => {
-                show_blow(stream, framing, session, &source, blow, &losses).await
+                show_blow(stream, framing, session, &source, blow, &after).await
             }
             Event::Sizzle => {
                 let pitch = 2.0 + random_unit(&mut session.rng) * 0.4;
@@ -503,17 +528,26 @@ pub(crate) async fn hurt(
     amount: f32,
 ) -> bool {
     let rules = rules(session);
-    let (blow, report) = guarded(session, |vitals, gear| {
+    let (blow, report) = guarded(session, 0.0, |vitals, gear, _| {
         vitals.suffer(source, amount, rules, gear)
     });
-    let losses = settle_if(session, blow.is_some_and(|blow| blow.died));
+    let after = Aftermath {
+        losses: settle_if(session, blow.is_some_and(|blow| blow.died)),
+        ..Aftermath::default()
+    };
     if show_wear(stream, framing, session, &report).await {
         return true;
     }
     match blow {
-        Some(blow) => show_blow(stream, framing, session, source, blow, &losses).await,
+        Some(blow) => show_blow(stream, framing, session, source, blow, &after).await,
         None => false,
     }
+}
+
+#[derive(Debug, Default)]
+struct Aftermath {
+    tilt: Option<f32>,
+    losses: Losses,
 }
 
 fn settle_if(session: &mut Session<'_>, died: bool) -> Losses {
@@ -524,20 +558,134 @@ fn settle_if(session: &mut Session<'_>, died: bool) -> Losses {
     }
 }
 
+pub(crate) async fn withstand(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    source: &DamageSource,
+    amount: f32,
+    assault: &Assault,
+) -> bool {
+    let rules = rules(session);
+    let by_player = source.cause.is_some_and(|attacker| attacker.is_player);
+    if by_player && !session.registry.pvp() {
+        assault.answer(Verdict::default());
+        return false;
+    }
+    let (reception, report) = guarded(session, assault.breach, |vitals, gear, body| {
+        receive(vitals, gear, body, source, amount, assault, rules)
+    });
+    let after = Aftermath {
+        tilt: reception.tilt,
+        losses: settle_if(session, reception.blow.is_some_and(|blow| blow.died)),
+    };
+    if show_wear(stream, framing, session, &report).await
+        || show_reception(stream, framing, session, source, &reception, &after).await
+    {
+        return true;
+    }
+    if assault.manner == Manner::Thorns {
+        let felt = reception.blow.is_some_and(|blow| blow.full);
+        let noise = Noise::of_player(THORNS_SOUND);
+        return felt && play_sound_to_all(stream, framing, session, noise).await;
+    }
+    assault.answer(reception.verdict);
+    if !reception.verdict.accepted {
+        return false;
+    }
+    let burning = session
+        .player
+        .fighter
+        .attributes
+        .value(Attribute::BurningTime);
+    let ticks = (f64::from(assault.ignition) * burning).ceil() as i32;
+    session.player.survival.vitals.ignite(ticks);
+    prick(stream, framing, session, assault).await
+}
+
+async fn show_reception(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    source: &DamageSource,
+    reception: &Reception,
+    after: &Aftermath,
+) -> bool {
+    let motion = &mut session.player.fighter.motion;
+    motion.bumped |= reception.bumped;
+    motion.pushed |= reception.pushed;
+    if let Some(blow) = reception.blow
+        && show_blow(stream, framing, session, source, blow, after).await
+    {
+        return true;
+    }
+    let Some(velocity) = reception.thrown else {
+        return false;
+    };
+    let payload = set_entity_motion_payload(session.entity_id, velocity);
+    send(stream, framing, play_cb::SET_ENTITY_MOTION, &payload).await
+}
+
+async fn prick(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    assault: &Assault,
+) -> bool {
+    let (pains, report) = guarded(session, 0.0, |_, gear, _| gear.prick());
+    let source = DamageSource {
+        kind: THORNS,
+        cause: Some(Attacker {
+            entity_id: session.entity_id,
+            is_player: true,
+        }),
+        direct: Some(session.entity_id),
+        position: None,
+    };
+    for amount in pains {
+        let (x, y, z) = session.player.pos;
+        let thorns = Arc::new(Assault {
+            author: session.uuid,
+            origin: [x, y, z],
+            yaw: session.player.yaw,
+            manner: Manner::Thorns,
+            breach: 0.0,
+            ignition: 0,
+            reply: None,
+            answered: AtomicBool::new(false),
+        });
+        session
+            .registry
+            .assault(assault.author, source, amount, thorns);
+    }
+    show_wear(stream, framing, session, &report).await
+}
+
 fn guarded<R>(
     session: &mut Session<'_>,
-    act: impl FnOnce(&mut Vitals, &mut Gear<'_>) -> R,
+    breach: f32,
+    act: impl FnOnce(&mut Vitals, &mut Gear<'_>, &mut Body<'_>) -> R,
 ) -> (R, Report) {
     let player = &mut session.player;
+    let (x, y, z) = player.pos;
+    let mut body = Body {
+        velocity: &mut player.fighter.motion.velocity,
+        feet: [x, y, z],
+        facing: player.yaw,
+        on_ground: on_ground_flag(session.view.flags),
+        keeps_push: false,
+        dice: &mut Luck(&mut player.fighter.own_rng),
+    };
     let mut gear = Gear {
         pieces: &mut player.menu.armor,
         attributes: &mut player.fighter.attributes,
         effects: player.fighter.effects,
+        breach,
         wears_out: player.mode != GameMode::Creative,
         dice: &mut Luck(&mut session.rng),
         report: Report::default(),
     };
-    let outcome = act(&mut player.survival.vitals, &mut gear);
+    let outcome = act(&mut player.survival.vitals, &mut gear, &mut body);
     (outcome, gear.report)
 }
 
@@ -564,12 +712,12 @@ async fn show_blow(
     session: &mut Session<'_>,
     source: &DamageSource,
     blow: Blow,
-    losses: &Losses,
+    after: &Aftermath,
 ) -> bool {
-    if blow.full && show_full_blow(stream, framing, session, source, blow.died).await {
+    if blow.full && show_full_blow(stream, framing, session, source, blow.died, after.tilt).await {
         return true;
     }
-    blow.died && death::die(stream, framing, session, source, losses).await
+    blow.died && death::die(stream, framing, session, source, &after.losses).await
 }
 
 async fn show_full_blow(
@@ -578,6 +726,7 @@ async fn show_full_blow(
     session: &mut Session<'_>,
     source: &DamageSource,
     died: bool,
+    tilt: Option<f32>,
 ) -> bool {
     let payload = damage_event_payload(
         session.entity_id,
@@ -589,6 +738,12 @@ async fn show_full_blow(
     let id = packet_ids::clientbound::DAMAGE_EVENT;
     if send_and_show(stream, framing, session, id, &payload).await {
         return true;
+    }
+    if let Some(yaw) = tilt {
+        let shake = hurt_animation_payload(session.entity_id, yaw);
+        if send(stream, framing, combat_ids::HURT_ANIMATION, &shake).await {
+            return true;
+        }
     }
     let effects = damage_type(source.kind).map_or(DamageEffects::Hurt, |kind| kind.effects);
     play_sound_to_others(session, hurt_noise(effects, died));

@@ -63,7 +63,7 @@ impl Stance {
         }
     }
 
-    fn eye(&self) -> [f64; 3] {
+    pub fn eye(&self) -> [f64; 3] {
         let [x, y, z] = self.feet;
         [x, y + self.posture.eye_height(), z]
     }

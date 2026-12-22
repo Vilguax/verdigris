@@ -151,6 +151,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/OrbProbe.java` | Sonde qui fait avancer des orbes d'expérience du `server.jar` officiel, tick par tick, dans les situations de `orb-physics-cases.json` et écrit `orb-physics.json` |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
 | `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
+| `tests-data/coups.json` | Combat vanilla : 125 coups joués par le serveur officiel (attaquant, victime, tirages, résultat) et délai de recharge de 44 objets ; les réels sont des chaînes, pour être relus au bit près |
 | `tests-data/orb-physics.json` | Trajectoires d'orbes d'expérience : 100 situations, dont l'attraction par un joueur, l'eau, la lave et le feu |
 | `tests-data/item-current.json` | Trajectoires et usure d'objets dans 57 courants et contacts, serveur officiel |
 | `tests-data/fluids.json` | Écoulements dans 144 arènes, serveur officiel, graine 26 |

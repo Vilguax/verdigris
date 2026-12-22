@@ -536,7 +536,8 @@ mod tests {
         assert_eq!(bench.run("/kill @a").await, "Killed 2 entities");
         for (inbox, blows) in [(&mut alice, 2), (&mut bob, 1)] {
             for _ in 0..blows {
-                let Ok(Outbound::Control(ControlMsg::Hurt { source, amount })) = inbox.try_recv()
+                let Ok(Outbound::Control(ControlMsg::Hurt { source, amount, .. })) =
+                    inbox.try_recv()
                 else {
                     panic!("coup attendu");
                 };
