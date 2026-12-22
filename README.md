@@ -144,6 +144,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/oracle_items.py` | Lance un serveur officiel, y lâche des objets sur 51 surfaces et relève leur position à chaque tick |
 | `tools/oracle_fluids.py` | Fait couler l'eau et la lave d'un serveur officiel dans 144 arènes tirées au hasard et relève chaque changement à 24 instants |
 | `tools/oracle_currents.py` | Lâche des objets dans des courants, des colonnes de bulles, du feu, de la lave et des cactus d'un serveur officiel et relève position, vitesse, feu et santé à chaque tick |
+| `tools/oracle_bodies.py` | Lâche de la TNT et du sable d'un serveur officiel sur 35 scènes et relève position, vitesse et contact au sol à chaque tick |
 | `tools/oracle_chests.py` | Lance un serveur officiel, y pose des coffres de chaque table de butin avec une graine connue, les fait remplir et relève leurs cases dans `tests-data/oracle-coffres/coffres.json` |
 | `tools/ComponentProbe.java` | Sonde qui fait juger par le `server.jar` officiel chaque ligne de `crates/verdigris-protocol/tests/data/components-26.3.txt` (type de composant, octets) et réécrit le verdict et la longueur lue |
 | `tools/ComponentNbtProbe.java` | Sonde qui donne, pour chaque valeur acceptée d'un fichier de même format, sa forme NBT de sauvegarde et les octets relus par le `server.jar` officiel ; `crates/verdigris-protocol/tests/data/component-nbt-26.3.txt` en est un extrait |
@@ -152,11 +153,12 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/CarrierProbe.java` | Sonde qui pose puis casse dans le `server.jar` officiel chaque bloc qui garde les composants de son objet et écrit `tests-data/oracle-porteurs/porteurs.tsv` (mêmes bibliothèques que `PhysicsProbe`, un fichier de sortie en argument) |
 | `tools/OrbProbe.java` | Sonde qui fait avancer des orbes d'expérience du `server.jar` officiel, tick par tick, dans les situations de `orb-physics-cases.json` et écrit `orb-physics.json` |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
-| `crates/verdigris-protocol/data/26.3/flammability.json` | Chances d'allumage et de combustion des 254 blocs inflammables, mesurées sur le `server.jar` officiel |
+| `crates/verdigris-protocol/data/26.3/flammability.json` | Chances d'allumage et de combustion des 254 blocs inflammables de la 26.3 |
 | `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
 | `tests-data/coups.json` | Combat vanilla : 125 coups joués par le serveur officiel (attaquant, victime, tirages, résultat) et délai de recharge de 44 objets ; les réels sont des chaînes, pour être relus au bit près |
 | `tests-data/orb-physics.json` | Trajectoires d'orbes d'expérience : 100 situations, dont l'attraction par un joueur, l'eau, la lave et le feu |
 | `tests-data/item-current.json` | Trajectoires et usure d'objets dans 57 courants et contacts, serveur officiel |
+| `tests-data/falling-bodies.json` | Trajectoires de TNT et de blocs tombants dans 35 scènes chacune, serveur officiel |
 | `tests-data/fluids.json` | Écoulements dans 144 arènes, serveur officiel, graine 26 |
 | `tests-data/oracle-1a` | Relief vanilla de référence : 40 chunks, solide ou non solide bloc par bloc |
 | `tests-data/oracle-1b` | Relief et aquifères vanilla : 64 chunks, air, solide, eau ou lave bloc par bloc |

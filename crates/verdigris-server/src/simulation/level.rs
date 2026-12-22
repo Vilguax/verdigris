@@ -3,7 +3,7 @@ use std::sync::{MutexGuard, OnceLock};
 
 use tracing::warn;
 use verdigris_protocol::chunk::blocks_rain;
-use verdigris_protocol::collision::FluidKind;
+use verdigris_protocol::collision::{Aabb, FluidKind};
 use verdigris_protocol::mth::Direction;
 use verdigris_protocol::physics_tables::{FluidState, dampens_light, fluid_state};
 use verdigris_protocol::ticks::{MAX_TICKS_PER_ROUND, Tick, TickQueue, WorldTicks};
@@ -16,6 +16,7 @@ use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 use verdigris_worldgen::zoom_seed;
 
+use super::bodies::Arrival;
 use super::conditions::Conditions;
 use super::ticking::TickingSections;
 use super::{fire, reactions};
@@ -74,6 +75,15 @@ pub(crate) enum Effect {
     Event { kind: i32, pos: BlockPos, data: i32 },
     Drop { at: [f64; 3], stack: ItemStack },
     Spill { from: BlockPos, stack: ItemStack },
+    Crush(Crush),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Crush {
+    pub(crate) by: i32,
+    pub(crate) kind: i32,
+    pub(crate) amount: f32,
+    pub(crate) area: Aabb,
 }
 
 enum Update {
@@ -113,6 +123,7 @@ pub(crate) struct Level<'a> {
     pub(crate) loot: &'a mut Xoroshiro,
     pub(crate) changes: SectionChanges,
     pub(crate) effects: Vec<Effect>,
+    pub(crate) arrivals: Vec<Arrival>,
 }
 
 impl<'a> Level<'a> {
@@ -135,6 +146,7 @@ impl<'a> Level<'a> {
             loot,
             changes: SectionChanges::new(),
             effects: Vec::new(),
+            arrivals: Vec::new(),
         }
     }
 
@@ -346,6 +358,10 @@ impl<'a> Level<'a> {
             .entry(section)
             .or_default()
             .insert(local, author);
+    }
+
+    pub(crate) fn destroy(&mut self, pos: BlockPos) {
+        self.destroy_block(pos, SHAPE_DEPTH);
     }
 
     fn destroy_block(&mut self, pos: BlockPos, depth: i32) {

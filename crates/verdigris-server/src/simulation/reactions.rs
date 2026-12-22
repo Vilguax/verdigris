@@ -4,7 +4,7 @@ use verdigris_protocol::physics_tables::{FluidState, fluid_state};
 use verdigris_protocol::{BlockPos, is_liquid_block};
 
 use super::level::Level;
-use super::{bubbles, fire, fluids};
+use super::{bubbles, falling, fire, fluids};
 
 fn liquid(state: u16) -> Option<FluidState> {
     fluid_state(i32::from(state)).filter(|_| is_liquid_block(i32::from(state)))
@@ -18,6 +18,7 @@ pub(super) fn placed(level: &mut Level<'_>, pos: BlockPos, before: u16, state: u
     }
     bubbles::placed(level, pos, state);
     fire::placed(level, pos, before, state);
+    falling::placed(level, pos, before, state);
 }
 
 pub(super) fn neighbor_changed(level: &mut Level<'_>, pos: BlockPos, state: u16) {
@@ -47,12 +48,13 @@ pub(super) fn reshaped(
     if fire::is_fire(state) {
         return fire::reshaped(level, pos, state);
     }
-    state
+    falling::reshaped(level, pos, state, side)
 }
 
 pub(super) fn block_tick(level: &mut Level<'_>, pos: BlockPos, state: u16) {
     bubbles::tick(level, pos, state);
     fire::tick(level, pos, state);
+    falling::tick(level, pos, state);
 }
 
 pub(super) fn random_tick(level: &mut Level<'_>, pos: BlockPos, state: u16) {

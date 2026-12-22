@@ -28,6 +28,7 @@ use crate::orb_physics::Magnet;
 use crate::player::{EYE_HEIGHT, SNEAKING_EYE_HEIGHT};
 use crate::playerdata::PlayerStore;
 use crate::smash::Wave;
+use crate::surroundings::{Posture, Stance};
 use crate::time::move_to_marker;
 use crate::vitals::{DamageSource, MAX_AIR, MAX_HEALTH};
 use crate::weather::Weather;
@@ -439,6 +440,11 @@ fn observer_senders(slots: &HashMap<u128, Slot>, observers: &HashSet<i32>) -> Ve
         .filter(|slot| observers.contains(&slot.entity_id))
         .map(|slot| slot.sender.clone())
         .collect()
+}
+
+pub(crate) struct Bystander {
+    pub(crate) uuid: u128,
+    pub(crate) stance: Stance,
 }
 
 pub struct Watcher<'a> {
@@ -1509,6 +1515,28 @@ impl PlayerRegistry {
             })
             .collect();
         act(&watchers)
+    }
+
+    pub(crate) fn bystanders(&self) -> Vec<Bystander> {
+        self.slots
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, slot)| {
+                slot.ready && !is_spectator(slot.game_mode) && slot.meta.vitals.health > 0.0
+            })
+            .map(|(&uuid, slot)| Bystander {
+                uuid,
+                stance: Stance {
+                    feet: [slot.x, slot.y, slot.z],
+                    posture: if slot.sneaking {
+                        Posture::Crouching
+                    } else {
+                        Posture::Standing
+                    },
+                },
+            })
+            .collect()
     }
 
     pub fn chat_targets(&self) -> Vec<OutboundSender> {

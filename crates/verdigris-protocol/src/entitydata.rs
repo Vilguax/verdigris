@@ -1,4 +1,5 @@
-use crate::play::{ItemStack, write_item_stack};
+use crate::play::{BlockPos, ItemStack, write_item_stack};
+use crate::primitives::write_i64;
 use crate::varint::write_var_int;
 
 pub const ENTITY_DATA_TERMINATOR: u8 = 0xFF;
@@ -8,6 +9,7 @@ pub const SERIALIZER_INT: u8 = 1;
 pub const SERIALIZER_FLOAT: u8 = 3;
 pub const SERIALIZER_ITEM_STACK: u8 = 7;
 pub const SERIALIZER_BOOLEAN: u8 = 8;
+pub const SERIALIZER_BLOCK_POS: u8 = 10;
 pub const SERIALIZER_POSE: u8 = 20;
 pub const SERIALIZER_HUMANOID_ARM: u8 = 42;
 
@@ -33,6 +35,7 @@ pub enum EntityDataValue {
     Bool(bool),
     Pose(Pose),
     HumanoidArm(HumanoidArm),
+    BlockPos(BlockPos),
 }
 
 impl EntityDataValue {
@@ -44,6 +47,7 @@ impl EntityDataValue {
             EntityDataValue::Bool(_) => SERIALIZER_BOOLEAN,
             EntityDataValue::Pose(_) => SERIALIZER_POSE,
             EntityDataValue::HumanoidArm(_) => SERIALIZER_HUMANOID_ARM,
+            EntityDataValue::BlockPos(_) => SERIALIZER_BLOCK_POS,
         }
     }
 
@@ -55,6 +59,7 @@ impl EntityDataValue {
             EntityDataValue::Bool(value) => buf.push(u8::from(*value)),
             EntityDataValue::Pose(pose) => write_var_int(*pose as i32, buf),
             EntityDataValue::HumanoidArm(arm) => write_var_int(*arm as i32, buf),
+            EntityDataValue::BlockPos(pos) => write_i64(pos.to_long(), buf),
         }
     }
 }
@@ -113,6 +118,8 @@ mod tests {
             EntityDataValue::HumanoidArm(HumanoidArm::Left).serializer_id(),
             42
         );
+        let start = BlockPos { x: 5, y: 67, z: 5 };
+        assert_eq!(EntityDataValue::BlockPos(start).serializer_id(), 10);
     }
 
     #[test]

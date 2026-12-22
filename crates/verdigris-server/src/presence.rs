@@ -13,6 +13,7 @@ use crate::teleport::next_rand;
 use crate::{compression, frame_arc, push_bundle, push_frame};
 
 const TRACK_RANGE: f64 = 96.0;
+const WIDE_TRACK_RANGE: f64 = 160.0;
 const UPDATE_INTERVAL: i32 = 20;
 const MOTION_EPSILON_SQUARED: f64 = 1.0e-7;
 
@@ -25,6 +26,9 @@ pub struct Presence {
     id: i32,
     uuid: u128,
     entity_type: i32,
+    data: i32,
+    range: f64,
+    interval: i32,
     yaw: f32,
     tracked: TrackedState,
     sent_pos: [f64; 3],
@@ -63,15 +67,36 @@ fn snapshot(body: &Body, yaw: f32) -> EntitySnapshot {
     }
 }
 
+fn random_uuid(rng: &mut u64) -> u128 {
+    let uuid = (u128::from(next_rand(rng)) << 64) | u128::from(next_rand(rng));
+    uuid & !(0xF << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62)
+}
+
 impl Presence {
     pub fn new(entity_type: i32, body: &Body, rng: &mut u64) -> Self {
-        let id = allocate_entity_id();
-        let uuid = (u128::from(next_rand(rng)) << 64) | u128::from(next_rand(rng));
+        let uuid = random_uuid(rng);
         let yaw = (unit(rng) * 360.0) as f32;
+        Presence::facing(entity_type, uuid, yaw, body)
+    }
+
+    pub fn upright(entity_type: i32, data: i32, interval: i32, body: &Body, rng: &mut u64) -> Self {
+        Presence {
+            data,
+            interval,
+            range: WIDE_TRACK_RANGE,
+            ..Presence::facing(entity_type, random_uuid(rng), 0.0, body)
+        }
+    }
+
+    fn facing(entity_type: i32, uuid: u128, yaw: f32, body: &Body) -> Self {
+        let id = allocate_entity_id();
         Presence {
             id,
-            uuid: uuid & !(0xF << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62),
+            uuid,
             entity_type,
+            data: 0,
+            range: TRACK_RANGE,
+            interval: UPDATE_INTERVAL,
             yaw,
             tracked: TrackedState::new(id, &snapshot(body, yaw)),
             sent_pos: body.pos,
@@ -122,7 +147,7 @@ impl Presence {
             pitch: 0,
             yaw: self.tracked.base_yaw_byte(),
             head_yaw: 0,
-            data: 0,
+            data: self.data,
         };
         [
             frame_arc(play_cb::BUNDLE_DELIMITER, &[]),
@@ -152,7 +177,7 @@ impl Presence {
             let loaded = watcher.sent_chunks.contains(&chunk);
             simulated |= watcher.simulates(chunk);
             let (dx, dz) = (watcher.x - x, watcher.z - z);
-            let sees = loaded && dx * dx + dz * dz <= TRACK_RANGE * TRACK_RANGE;
+            let sees = loaded && dx * dx + dz * dz <= self.range * self.range;
             if sees && !self.viewers.contains_key(&watcher.entity_id) {
                 let frames = spawn.get_or_insert_with(|| self.spawn_frames(data(self.id)));
                 push_bundle(watcher.sender, frames);
@@ -174,7 +199,7 @@ impl Presence {
     }
 
     pub fn synchronize(&mut self, body: &Body, forced: bool) {
-        let due = forced || self.tracked.is_due(UPDATE_INTERVAL);
+        let due = forced || self.tracked.is_due(self.interval);
         let mut raw = Vec::new();
         if due {
             let velocity = body.velocity;

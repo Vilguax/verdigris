@@ -434,7 +434,18 @@ protocole. Le générateur `flat` reste inchangé.
   pendant le tick ne laisse passer la pluie qu'au suivant (`Level::unveiled`).
 - Briquet et boule de feu (`ignition.rs`) : usure, son aux autres joueurs, bougies et feux de camp.
   Un feu retiré par un joueur donne l'événement 1009 à tous, auteur compris, au tick suivant.
-- Manquent : les supports (torche, plante, rail sans appui) et les formes de clôture, de mur ou
+- Blocs tombants (`falling.rs`, corps dans `bodies.rs`) : une entité par bloc, avancée après les ticks
+  aléatoires si un joueur est à 8 chunks et si les chunks voisins sont chargés. Le mouvement est celui
+  de `item_physics.rs` avec un autre gabarit (`Build`), identique au serveur officiel sur 70 cas
+  (`tests-data/falling-bodies.json`, `tools/oracle_bodies.py`). L'eau et la lave ne poussent pas un
+  bloc tombant ; elles poussent la TNT.
+- La neige poudreuse porte à 0,9 de haut un corps tombé de plus de 2,5 blocs, et comme un bloc plein
+  un bloc tombé de moins haut (`Body::fallen`).
+- `Presence::upright` sert ces corps : lacet nul, donnée d'apparition, suivi à 160 blocs.
+- Une stalactite frappe de `max(longueur, 6)` par bloc de chute, longueur 1 à 9 relevée sur le serveur.
+- Manquent : la sauvegarde des corps en l'air (perdus à l'arrêt), l'épaisseur des pointes après une
+  casse, la téléportation de l'œuf de dragon.
+- Manquent aussi : les supports (torche, plante, rail sans appui) et les formes de clôture, de mur ou
   d'escalier après un changement voisin ; les précipitations.
 
 ## Fenêtre d'inventaire et moteur de clic

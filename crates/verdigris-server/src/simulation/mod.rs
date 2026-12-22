@@ -1,5 +1,9 @@
+mod bodies;
 mod bubbles;
 mod conditions;
+mod falling;
+#[cfg(test)]
+mod falling_tests;
 pub(crate) mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -27,12 +31,14 @@ use verdigris_protocol::{
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
+use self::bodies::Bodies;
 use self::conditions::Conditions;
 use self::level::{Effect, Level, Place, SectionChanges};
 use self::ticking::{TickingSections, Walk};
 use crate::chunk_view::DEFAULT_SIMULATION_DISTANCE;
 use crate::registry::{Outbound, PlayerRegistry};
 use crate::teleport::seed_rng;
+use crate::vitals::DamageSource;
 use crate::{frame_arc, push_frame};
 
 pub(crate) const PLANNED_MARGIN: i32 = 1;
@@ -53,6 +59,7 @@ pub(crate) struct Simulation {
     walk: Walk,
     sections: TickingSections,
     recent: [HashSet<Place>; 2],
+    bodies: Bodies,
     random_tick_speed: usize,
     distance: i32,
 }
@@ -73,6 +80,7 @@ impl Simulation {
             rng,
             sections: TickingSections::default(),
             recent: Default::default(),
+            bodies: Bodies::default(),
             random_tick_speed: RANDOM_TICK_SPEED,
             distance: DEFAULT_SIMULATION_DISTANCE,
         }
@@ -89,6 +97,7 @@ impl Simulation {
         let now = registry.time_snapshot().0;
         let outcome = self.advance(world, now, &players, &conditions);
         broadcast_changes(registry, world, &outcome.changes);
+        self.bodies.show(registry);
         for effect in outcome.effects {
             deliver(registry, effect);
         }
@@ -114,11 +123,14 @@ impl Simulation {
             level.follow_edit(&edit);
         }
         world.ticks().now = now;
-        let near = |chunk| {
-            players
-                .iter()
-                .any(|&player| chebyshev(player, chunk) <= self.distance + PLANNED_MARGIN)
+        let within = |radius| {
+            move |chunk| {
+                players
+                    .iter()
+                    .any(|&player| chebyshev(player, chunk) <= radius)
+            }
         };
+        let near = within(self.distance + PLANNED_MARGIN);
         run_block_ticks(&mut level, &near);
         run_fluid_ticks(&mut level, &near);
         if self.random_tick_speed > 0 {
@@ -129,6 +141,7 @@ impl Simulation {
                 self.random_tick_speed,
             );
         }
+        self.bodies.advance(&mut level, &within(self.distance));
         let (mut changes, effects) = (level.changes, level.effects);
         self.include_shaken_authors(&mut changes, now);
         Outcome { changes, effects }
@@ -325,5 +338,16 @@ fn deliver(registry: &PlayerRegistry, effect: Effect) {
         }
         Effect::Drop { at, stack } => registry.items.pop(at, stack),
         Effect::Spill { from, stack } => registry.items.scatter(from, stack),
+        Effect::Crush(crush) => {
+            let source = DamageSource {
+                direct: Some(crush.by),
+                ..DamageSource::environment(crush.kind)
+            };
+            for victim in registry.bystanders() {
+                if victim.stance.bounds().intersects(&crush.area) {
+                    registry.hurt(victim.uuid, source, crush.amount);
+                }
+            }
+        }
     }
 }

@@ -3,6 +3,7 @@ use crate::primitives::{write_i32, write_i64};
 use crate::varint::{write_var_int, write_var_long};
 
 pub const BLOCK_ENTITY_DATA_ID: i32 = 0x06;
+pub const ADD_TRANSIENT_BLOCK_ID: i32 = 0x25;
 pub const LEVEL_EVENT_ID: i32 = 0x2F;
 pub const SECTION_BLOCKS_UPDATE_ID: i32 = 0x56;
 

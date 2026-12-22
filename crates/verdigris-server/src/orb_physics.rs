@@ -4,7 +4,7 @@ use verdigris_protocol::collision::{Aabb, FluidKind, block_friction};
 use verdigris_protocol::{MIN_Y, is_air, state_to_block};
 
 use crate::item_physics::{
-    Body, DRAG, below, cell, fluid_depth, fluid_height, overlaps_block, push_out, travel,
+    Body, Build, DRAG, below, cell, fluid_depth, fluid_height, overlaps_block, push_out, travel,
 };
 
 pub const ORB_SIZE: f64 = 0.5;
@@ -73,7 +73,7 @@ fn flames(state: i32) -> i32 {
 impl Drift {
     pub fn new(pos: [f64; 3], velocity: [f64; 3]) -> Self {
         Drift {
-            body: Body::shaped(pos, velocity, ORB_SIZE, GRAVITY),
+            body: Body::shaped(pos, velocity, Build::small(ORB_SIZE, GRAVITY)),
             followed: None,
             health: HEALTH,
             burning: 0,

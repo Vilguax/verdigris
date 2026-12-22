@@ -16,36 +16,59 @@ const FLOAT_DEPTH: f64 = 0.1;
 const REST_SPEED_SQUARED: f32 = 1.0e-5;
 const SLIME_RESTITUTION: f32 = 0.8;
 const BED_RESTITUTION: f32 = 0.6;
+const SMALL_FOOTING: f32 = 0.999_999;
 const EPSILON: f64 = 1.0e-7;
+const SNOW_CATCH: f64 = 2.5;
+const SNOW_HEIGHT: f32 = 0.9;
+const SLIME_GRIP: f64 = 0.1;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Body {
     pub pos: [f64; 3],
     pub velocity: [f64; 3],
     pub on_ground: bool,
+    pub fallen: f64,
     stuck: Option<[f64; 3]>,
-    size: f64,
-    gravity: f64,
+    build: Build,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Build {
+    pub size: f64,
+    pub gravity: f64,
+    pub footing: f32,
+    pub walks_on_snow: bool,
+}
+
+impl Build {
+    pub fn small(size: f64, gravity: f64) -> Self {
+        Build {
+            size,
+            gravity,
+            footing: SMALL_FOOTING,
+            walks_on_snow: false,
+        }
+    }
 }
 
 impl Body {
     pub fn new(pos: [f64; 3], velocity: [f64; 3]) -> Self {
-        Body::shaped(pos, velocity, ITEM_SIZE, GRAVITY)
+        Body::shaped(pos, velocity, Build::small(ITEM_SIZE, GRAVITY))
     }
 
-    pub fn shaped(pos: [f64; 3], velocity: [f64; 3], size: f64, gravity: f64) -> Self {
+    pub fn shaped(pos: [f64; 3], velocity: [f64; 3], build: Build) -> Self {
         Body {
             pos,
             velocity,
             on_ground: false,
+            fallen: 0.0,
             stuck: None,
-            size,
-            gravity,
+            build,
         }
     }
 
     fn half_width(&self) -> f64 {
-        self.size / 2.0
+        self.build.size / 2.0
     }
 
     pub fn bounds(&self) -> Aabb {
@@ -53,7 +76,7 @@ impl Body {
         let half = self.half_width();
         Aabb {
             min: [x - half, y, z - half],
-            max: [x + half, y + self.size, z + half],
+            max: [x + half, y + self.build.size, z + half],
         }
     }
 }
@@ -84,6 +107,24 @@ pub fn overlaps_block(bounds: &Aabb, state: &impl Fn([i32; 3]) -> i32) -> bool {
     obstacles(bounds, state)
         .iter()
         .any(|obstacle| obstacle.intersects(bounds))
+}
+
+fn packed_snow(body: &Body, bounds: &Aabb, state: &impl Fn([i32; 3]) -> i32) -> Vec<Aabb> {
+    let height = if body.fallen > SNOW_CATCH {
+        f64::from(SNOW_HEIGHT)
+    } else if body.build.walks_on_snow {
+        1.0
+    } else {
+        return Vec::new();
+    };
+    let slab = Aabb {
+        min: [0.0; 3],
+        max: [1.0, height, 1.0],
+    };
+    cells(bounds, 0)
+        .filter(|&at| block_contact(state(at)) == BlockContact::PowderSnow)
+        .map(|at| slab.offset(at.map(f64::from)))
+        .collect()
 }
 
 fn slide(axis: usize, bounds: &Aabb, obstacles: &[Aabb], wanted: f64) -> f64 {
@@ -194,7 +235,7 @@ pub fn below(body: &Body, distance: f32) -> [i32; 3] {
 
 fn bounce(body: &Body, travelled: f64, restitution: f32) -> f64 {
     let lost = 1.0 - f64::from(DRAG);
-    (-body.velocity[1] + travelled * body.gravity)
+    (-body.velocity[1] + travelled * body.build.gravity)
         * (1.0 - lost * travelled)
         * f64::from(restitution)
 }
@@ -219,10 +260,12 @@ fn slide_on_honey(body: &mut Body, at: [i32; 3]) {
     body.velocity[1] = (-0.05 - 0.08) * drag;
 }
 
-fn touch_blocks(body: &mut Body, state: &impl Fn([i32; 3]) -> i32) {
+fn touch_blocks(body: &mut Body, rising: bool, state: &impl Fn([i32; 3]) -> i32) {
     let bounds = body.bounds().inflate([-1.0e-5; 3]);
+    let (low, high) = (cell(bounds.min[1]), cell(bounds.max[1]));
     for x in cell(bounds.min[0])..=cell(bounds.max[0]) {
-        for y in cell(bounds.min[1])..=cell(bounds.max[1]) {
+        for step in 0..=high - low {
+            let y = if rising { low + step } else { high - step };
             for z in cell(bounds.min[2])..=cell(bounds.max[2]) {
                 let there = state([x, y, z]);
                 if let Some(sinking) = bubbles(there) {
@@ -239,6 +282,9 @@ fn touch_blocks(body: &mut Body, state: &impl Fn([i32; 3]) -> i32) {
                     }
                     BlockContact::Honey => slide_on_honey(body, [x, y, z]),
                     BlockContact::Plain | BlockContact::Slime | BlockContact::Bed => {}
+                }
+                if body.stuck.is_some() {
+                    body.fallen = 0.0;
                 }
             }
         }
@@ -260,9 +306,13 @@ pub fn travel(body: &mut Body, state: &impl Fn([i32; 3]) -> i32) {
 }
 
 fn advance(body: &mut Body, wanted: [f64; 3], state: &impl Fn([i32; 3]) -> i32) {
+    if body.on_ground {
+        body.fallen = 0.0;
+    }
     let mut bounds = body.bounds();
     let swept = bounds.expand_towards(wanted);
     let mut blocking = obstacles(&swept, state);
+    blocking.extend(packed_snow(body, &swept, state));
     blocking.retain(|obstacle| obstacle.intersects(&swept));
     let mut done = [0.0; 3];
     let order = if wanted[0].abs() < wanted[2].abs() {
@@ -285,6 +335,9 @@ fn advance(body: &mut Body, wanted: [f64; 3], state: &impl Fn([i32; 3]) -> i32) 
     }
     let landed = wanted[1] != done[1];
     body.on_ground = landed && wanted[1] < 0.0;
+    if done[1] < 0.0 {
+        body.fallen += f64::from((-done[1]) as f32);
+    }
     for axis in [0, 2] {
         if (wanted[axis] - done[axis]).abs() >= 1.0e-5 {
             body.velocity[axis] = 0.0;
@@ -297,7 +350,7 @@ fn advance(body: &mut Body, wanted: [f64; 3], state: &impl Fn([i32; 3]) -> i32) 
             _ => None,
         };
         body.velocity[1] = match restitution {
-            Some(restitution) if body.velocity[1] < -body.gravity => {
+            Some(restitution) if body.velocity[1] < -body.build.gravity => {
                 bounce(body, done[1] / wanted[1], restitution)
             }
             _ => 0.0,
@@ -305,11 +358,19 @@ fn advance(body: &mut Body, wanted: [f64; 3], state: &impl Fn([i32; 3]) -> i32) 
     }
     let mut factor = block_speed_factor(state(body.pos.map(cell)));
     if factor == 1.0 {
-        factor = block_speed_factor(state(below(body, 0.999999)));
+        factor = block_speed_factor(state(below(body, body.build.footing)));
     }
     body.velocity[0] *= f64::from(factor);
     body.velocity[2] *= f64::from(factor);
-    touch_blocks(body, state);
+    let bounced = body.velocity[1].abs();
+    if body.on_ground
+        && bounced < SLIME_GRIP
+        && block_contact(state(below(body, 0.2))) == BlockContact::Slime
+    {
+        body.velocity[0] *= 0.4 + bounced * 0.2;
+        body.velocity[2] *= 0.4 + bounced * 0.2;
+    }
+    touch_blocks(body, done[1] >= 0.0, state);
 }
 
 pub fn step(
@@ -332,6 +393,7 @@ fn drift(
 ) {
     let bounds = body.bounds();
     if fluid_depth(&bounds, FluidKind::Water, state) > FLOAT_DEPTH {
+        body.fallen = 0.0;
         float_in(&mut body.velocity, WATER_DRAG);
     } else if fluid_depth(&bounds, FluidKind::Lava, state) > FLOAT_DEPTH {
         float_in(&mut body.velocity, LAVA_DRAG);
@@ -347,7 +409,7 @@ fn drift(
         && vx * vx + vz * vz <= f64::from(REST_SPEED_SQUARED)
         && phase.rem_euclid(4) != 0
     {
-        touch_blocks(body, state);
+        touch_blocks(body, true, state);
         return;
     }
     if buried {

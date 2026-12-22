@@ -14,7 +14,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant, timeout_at};
 
 use verdigris_protocol::collision::FluidKind;
-use verdigris_protocol::level_packets::{LEVEL_EVENT_ID, SECTION_BLOCKS_UPDATE_ID};
+use verdigris_protocol::level_packets::{
+    ADD_TRANSIENT_BLOCK_ID, LEVEL_EVENT_ID, SECTION_BLOCKS_UPDATE_ID,
+};
 use verdigris_protocol::physics_tables::FluidState;
 use verdigris_protocol::play::packet_ids::clientbound as play;
 use verdigris_protocol::survival::packet_ids::clientbound as survival;
@@ -37,6 +39,8 @@ const ENTITY_POSITION_SYNC: i32 = 0x23;
 const MOVE_ENTITY_POS: i32 = 0x36;
 const MOVE_ENTITY_POS_ROT: i32 = 0x37;
 const ITEM_ENTITY_TYPE: u8 = 72;
+const FALLING_BLOCK_TYPE: u8 = 52;
+const FALLING_ANVIL: u8 = 11;
 const FIZZ: i32 = 1501;
 const EXTINGUISHED: i32 = 1009;
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -143,6 +147,11 @@ struct Sight {
     events: Vec<(i32, Cell)>,
     sounds: Vec<i32>,
     items: HashMap<i32, Item>,
+    falling: HashMap<i32, u16>,
+    removed: Vec<i32>,
+    settled: Vec<(Cell, u16)>,
+    blows: Vec<u8>,
+    health: Vec<f32>,
 }
 
 fn cell_of(packed: u64) -> Cell {
@@ -206,6 +215,19 @@ impl Sight {
                     let pos = position(&body[header + 17..]);
                     self.items.insert(id, Item { pos, gone: false });
                 }
+                if body[header + 16] == FALLING_BLOCK_TYPE {
+                    let (state, _) = read_var_int(&body[header + 45..]).unwrap().unwrap();
+                    self.falling.insert(id, state as u16);
+                }
+            }
+            ADD_TRANSIENT_BLOCK_ID => {
+                let (state, _) = read_var_int(&body[8..]).unwrap().unwrap();
+                self.settled.push((cell_of(long(body)), state as u16));
+            }
+            survival::DAMAGE_EVENT => self.blows.push(body[entity().1]),
+            survival::SET_HEALTH => {
+                self.health
+                    .push(f32::from_be_bytes(body[..4].try_into().unwrap()));
             }
             ENTITY_POSITION_SYNC => {
                 let (id, header) = entity();
@@ -228,6 +250,7 @@ impl Sight {
                 for _ in 0..count {
                     let (id, used) = read_var_int(&body[at..]).unwrap().unwrap();
                     at += used;
+                    self.removed.push(id);
                     if let Some(item) = self.items.get_mut(&id) {
                         item.gone = true;
                     }
@@ -335,10 +358,14 @@ impl Client {
     }
 
     async fn give(&mut self, item: &str) {
-        let mut body = Vec::new();
-        write_string(&format!("give @s {item}"), &mut body);
-        self.send(0x07, &body).await;
+        self.command(&format!("give @s {item}")).await;
         self.wait_for(SYSTEM_CHAT).await;
+    }
+
+    async fn command(&mut self, text: &str) {
+        let mut body = Vec::new();
+        write_string(text, &mut body);
+        self.send(0x07, &body).await;
     }
 
     async fn use_item(&mut self, sequence: u8, yaw: f32, pitch: f32) {
@@ -557,5 +584,64 @@ async fn un_feu_s_allume_s_eteint_et_brule_la_laine() {
             })
             .await;
     }
+    realm.close().await;
+}
+
+#[tokio::test]
+async fn le_sable_prive_d_appui_tombe_sous_les_yeux_de_tous() {
+    const SUPPORT: Cell = (3, -57, 0);
+    const TOP: Cell = (3, -56, 0);
+    const FLOOR: Cell = (3, -60, 0);
+    let sand = state("sand");
+    let store = prepared(&[(SUPPORT, state("stone")), (TOP, sand)]);
+    let realm = Realm::open(&store, GameMode::Creative).await;
+    let mut alice = Client::join(realm.addr, "Alice").await;
+    let mut bob = Client::join(realm.addr, "Bob").await;
+    alice.player_action(0, SUPPORT, 1).await;
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("sable posé", |sight| !sight.settled.is_empty())
+            .await;
+        client
+            .see("corps retiré", |sight| !sight.removed.is_empty())
+            .await;
+        let sight = &client.sight;
+        assert_eq!(sight.settled, [(FLOOR, sand)]);
+        assert_eq!(sight.last(TOP), Some(AIR_STATE));
+        assert_eq!(sight.last(FLOOR), Some(sand));
+        let fallen = sight.falling.iter().next().unwrap();
+        assert_eq!((sight.falling.len(), *fallen.1), (1, sand));
+        assert_eq!(sight.removed, [*fallen.0]);
+        assert!(sight.items.is_empty());
+    }
+    realm.close().await;
+    let after = DiskLoader::new(store).load(0, 0).unwrap();
+    assert_eq!(after.state_at(3, 4, 0), sand);
+    assert_eq!(after.state_at(3, 8, 0), AIR_STATE);
+}
+
+#[tokio::test]
+async fn une_enclume_blesse_le_joueur_qu_elle_ecrase() {
+    const SUPPORT: Cell = (3, -56, 0);
+    const TOP: Cell = (3, -55, 0);
+    const LANDED: i32 = 1031;
+    let store = prepared(&[(SUPPORT, state("stone")), (TOP, state("anvil"))]);
+    let realm = Realm::open(&store, GameMode::Survival).await;
+    let mut alice = Client::join(realm.addr, "Alice").await;
+    let mut bob = Client::join(realm.addr, "Bob").await;
+    alice.command("gamemode creative").await;
+    alice.wait_for(play::PLAYER_ABILITIES).await;
+    bob.command("tp 3.5 -60 0.5").await;
+    bob.wait_for(play::PLAYER_POSITION).await;
+    alice.player_action(0, SUPPORT, 1).await;
+    bob.see("coup d'enclume", |sight| sight.health.last() == Some(&12.0))
+        .await;
+    assert_eq!(bob.sight.blows, [FALLING_ANVIL]);
+    alice
+        .see("enclume posée", |sight| {
+            sight.events.contains(&(LANDED, (3, -60, 0)))
+        })
+        .await;
+    assert!(alice.sight.health.iter().all(|&health| health == 20.0));
     realm.close().await;
 }

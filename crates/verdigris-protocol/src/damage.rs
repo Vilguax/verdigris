@@ -7,6 +7,8 @@ pub const DAMAGE_TYPE_REGISTRY: &str = "minecraft:damage_type";
 pub const CAMPFIRE: i32 = 3;
 pub const DROWN: i32 = 6;
 pub const FALL: i32 = 10;
+pub const FALLING_ANVIL: i32 = 11;
+pub const FALLING_STALACTITE: i32 = 13;
 pub const GENERIC: i32 = 18;
 pub const GENERIC_KILL: i32 = 19;
 pub const HOT_FLOOR: i32 = 20;
@@ -219,6 +221,8 @@ mod tests {
             ("minecraft:campfire", CAMPFIRE),
             ("minecraft:drown", DROWN),
             ("minecraft:fall", FALL),
+            ("minecraft:falling_anvil", FALLING_ANVIL),
+            ("minecraft:falling_stalactite", FALLING_STALACTITE),
             ("minecraft:generic", GENERIC),
             ("minecraft:generic_kill", GENERIC_KILL),
             ("minecraft:hot_floor", HOT_FLOOR),

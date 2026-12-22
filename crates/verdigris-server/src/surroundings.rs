@@ -55,7 +55,7 @@ impl Stance {
         is_reachable(self.feet)
     }
 
-    fn bounds(&self) -> Aabb {
+    pub fn bounds(&self) -> Aabb {
         let [x, y, z] = self.feet;
         Aabb {
             min: [x - HALF_WIDTH, y, z - HALF_WIDTH],
