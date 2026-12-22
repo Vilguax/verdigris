@@ -73,8 +73,14 @@ struct RawCollision {
     fluids: RawTable<Option<(String, u8)>>,
 }
 
+#[derive(Deserialize)]
+struct RawCuts {
+    cuts: Vec<(usize, [Vec<f64>; 3])>,
+}
+
 struct Tables {
     shapes: Vec<Vec<Aabb>>,
+    cuts: Vec<[Vec<f64>; 3]>,
     shape_of: Vec<u16>,
     friction: Vec<f32>,
     speed_factor: Vec<f32>,
@@ -139,27 +145,51 @@ fn contact_table(states: usize) -> Vec<BlockContact> {
     contacts
 }
 
+fn sides(boxes: &[Aabb]) -> [Vec<f64>; 3] {
+    std::array::from_fn(|axis| {
+        let mut cuts: Vec<f64> = boxes
+            .iter()
+            .flat_map(|part| [part.min[axis], part.max[axis]])
+            .collect();
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup();
+        cuts
+    })
+}
+
+fn cut_table(shapes: &[Vec<Aabb>], shape_of: &[u16]) -> Vec<[Vec<f64>; 3]> {
+    let raw: RawCuts = serde_json::from_str(include_str!("../data/26.3/shape_cuts.json"))
+        .expect("embedded 26.3/shape_cuts.json is valid");
+    let mut cuts: Vec<[Vec<f64>; 3]> = shapes.iter().map(|boxes| sides(boxes)).collect();
+    for (state, finer) in raw.cuts {
+        cuts[usize::from(shape_of[state])] = finer;
+    }
+    cuts
+}
+
 fn tables() -> &'static Tables {
     TABLES.get_or_init(|| {
         let raw: RawCollision = serde_json::from_str(include_str!("../data/26.3/collision.json"))
             .expect("embedded 26.3/collision.json is valid");
         let shape_of: Vec<u16> = unroll(&raw.shapes.runs).map(|index| index as u16).collect();
         let contacts = contact_table(shape_of.len());
+        let shapes: Vec<Vec<Aabb>> = raw
+            .shapes
+            .values
+            .iter()
+            .map(|boxes| {
+                boxes
+                    .iter()
+                    .map(|b| Aabb {
+                        min: [b[0], b[1], b[2]],
+                        max: [b[3], b[4], b[5]],
+                    })
+                    .collect()
+            })
+            .collect();
         Tables {
-            shapes: raw
-                .shapes
-                .values
-                .iter()
-                .map(|boxes| {
-                    boxes
-                        .iter()
-                        .map(|b| Aabb {
-                            min: [b[0], b[1], b[2]],
-                            max: [b[3], b[4], b[5]],
-                        })
-                        .collect()
-                })
-                .collect(),
+            cuts: cut_table(&shapes, &shape_of),
+            shapes,
             shape_of,
             friction: unroll(&raw.friction.runs)
                 .map(|index| raw.friction.values[index])
@@ -185,6 +215,11 @@ fn at<T: Copy>(values: &[T], state: i32, default: T) -> T {
 pub fn collision_boxes(state: i32) -> &'static [Aabb] {
     let tables = tables();
     &tables.shapes[usize::from(at(&tables.shape_of, state, 0))]
+}
+
+pub fn collision_cuts(state: i32) -> &'static [Vec<f64>; 3] {
+    let tables = tables();
+    &tables.cuts[usize::from(at(&tables.shape_of, state, 0))]
 }
 
 pub fn is_full_collision(state: i32) -> bool {
@@ -246,6 +281,24 @@ mod tests {
         assert!(!is_full_collision(state("minecraft:stone_slab")));
         assert_eq!(collision_boxes(state("minecraft:oak_fence"))[0].max[1], 1.5);
         assert_eq!(collision_boxes(state("minecraft:oak_stairs")).len(), 2);
+    }
+
+    #[test]
+    fn cuts_follow_the_grid_of_each_shape() {
+        let cuts = |name: &str| &collision_cuts(state(name))[1];
+        assert_eq!(cuts("minecraft:stone"), &[0.0, 1.0]);
+        assert_eq!(cuts("minecraft:stone_slab"), &[0.0, 0.5, 1.0]);
+        assert_eq!(cuts("minecraft:oak_fence"), &[0.0, 1.5]);
+        assert!(cuts("minecraft:air").is_empty());
+        for state in 0..35_723 {
+            for (axis, cuts) in collision_cuts(state).iter().enumerate() {
+                assert!(cuts.is_sorted(), "{state}");
+                for part in collision_boxes(state) {
+                    assert!(cuts.contains(&part.min[axis]), "{state}");
+                    assert!(cuts.contains(&part.max[axis]), "{state}");
+                }
+            }
+        }
     }
 
     #[test]

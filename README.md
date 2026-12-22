@@ -141,6 +141,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/datagen.py` | Génère `network.json`, `gameplay.json` (types de dégâts et leurs étiquettes, composants food et consumable des aliments), `features.json` (placed features, features, fournisseurs d'état, features par biome et par étape), `templates.json` (gabarits et listes de processeurs cités par ces features, tirés du `server.jar`), `blocks.json` (états de bloc, propriétés, objets, taille de pile maximale, durabilité et case d'équipement de chaque objet tirées du rapport des composants), `worldgen.json`, `crafting.json` (toutes les recettes triées par identifiant avec leurs champs, catégorie, groupe et display ids du livre, composants du résultat, durées de combustion au four et en haut fourneau ou fumoir, restes de fabrication, ensembles de propriétés, critères de déblocage des recettes), `static_registries.json`, `items.json` (composant outil de chaque objet), `combat.json` (attributs, arme, portée, blocage et équipement de chaque objet), `loot_tables.json` (tables de butin des blocs et des coffres), `loot_items.json` (enchantements, enchantabilité et composants par défaut dont ces tables ont besoin) et `mining_enchantments.json` (effets des enchantements sur le minage) à partir du générateur de données officiel |
 | `tools/PhysicsProbe.java` | Sonde qui interroge le `server.jar` officiel et exporte, pour chaque état de bloc dans l'ordre des identifiants, ses propriétés physiques absentes des rapports du générateur : air, liquide, solide historique, remplaçable, rendu solide, faces de support (pleine, centrale, rigide), faces de collision et d'occlusion par direction, fluide et niveau, lumière émise et atténuation, dureté, résistance aux explosions, friction, facteurs de vitesse et de saut, boîte de collision. `datagen.py` en tire `physics.json` |
 | `tools/CollisionProbe.java` | Sonde qui exporte, pour chaque état de bloc, les boîtes de collision exactes, la friction, le facteur de vitesse et le fluide. Sa sortie est `collision.json` |
+| `tools/CutsProbe.java` | Sonde qui exporte les coupes internes des formes de collision plus fines que leurs boîtes. Sa sortie est `shape_cuts.json` |
 | `tools/oracle_items.py` | Lance un serveur officiel, y lâche des objets sur 51 surfaces et relève leur position à chaque tick |
 | `tools/oracle_fluids.py` | Fait couler l'eau et la lave d'un serveur officiel dans 144 arènes tirées au hasard et relève chaque changement à 24 instants |
 | `tools/oracle_currents.py` | Lâche des objets dans des courants, des colonnes de bulles, du feu, de la lave et des cactus d'un serveur officiel et relève position, vitesse, feu et santé à chaque tick |
@@ -157,6 +158,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
 | `tests-data/coups.json` | Combat vanilla : 125 coups joués par le serveur officiel (attaquant, victime, tirages, résultat) et délai de recharge de 44 objets ; les réels sont des chaînes, pour être relus au bit près |
 | `tests-data/orb-physics.json` | Trajectoires d'orbes d'expérience : 100 situations, dont l'attraction par un joueur, l'eau, la lave et le feu |
+| `tests-data/creature-lives.json` | Vies de 21 animaux relevées tick par tick sur le jeu : position, vitesse, corps, santé, feu et graines |
 | `tests-data/item-current.json` | Trajectoires et usure d'objets dans 57 courants et contacts, serveur officiel |
 | `tests-data/falling-bodies.json` | Trajectoires de TNT et de blocs tombants dans 35 scènes chacune, serveur officiel |
 | `tests-data/fluids.json` | Écoulements dans 144 arènes, serveur officiel, graine 26 |
@@ -187,7 +189,7 @@ java -cp "versions/26.3/server-26.3.jar;libraries/...;probe" PhysicsProbe sonde.
 python tools/datagen.py generated server.jar crates/verdigris-protocol/data/26.3/network.json sonde.json
 ```
 
-`collision.json` sort directement de `CollisionProbe`, compilée de la même façon.
+`collision.json` et `shape_cuts.json` sortent directement de `CollisionProbe` et `CutsProbe`, compilées de la même façon.
 
 La sonde des composants se compile et se lance de la même façon, avec le fichier de cas en entrée et en sortie :
 

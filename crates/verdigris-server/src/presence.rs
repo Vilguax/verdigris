@@ -15,6 +15,7 @@ use crate::{compression, frame_arc, push_bundle, push_frame};
 const TRACK_RANGE: f64 = 96.0;
 const WIDE_TRACK_RANGE: f64 = 160.0;
 const UPDATE_INTERVAL: i32 = 20;
+const LIVELY_INTERVAL: i32 = 3;
 const MOTION_EPSILON_SQUARED: f64 = 1.0e-7;
 
 struct Viewer {
@@ -29,11 +30,18 @@ pub struct Presence {
     data: i32,
     range: f64,
     interval: i32,
-    yaw: f32,
+    look: Look,
     tracked: TrackedState,
     sent_pos: [f64; 3],
     sent_velocity: [f64; 3],
     viewers: HashMap<i32, Viewer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Look {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub head: f32,
 }
 
 pub fn unit(rng: &mut u64) -> f64 {
@@ -54,15 +62,15 @@ pub fn surroundings_loaded(body: &Body, world: &World) -> bool {
     })
 }
 
-fn snapshot(body: &Body, yaw: f32) -> EntitySnapshot {
+fn snapshot(body: &Body, look: Look) -> EntitySnapshot {
     let [x, y, z] = body.pos;
     EntitySnapshot {
         x,
         y,
         z,
-        yaw,
-        pitch: 0.0,
-        head_yaw: 0.0,
+        yaw: look.yaw,
+        pitch: look.pitch,
+        head_yaw: look.head,
         on_ground: body.on_ground,
     }
 }
@@ -75,8 +83,11 @@ fn random_uuid(rng: &mut u64) -> u128 {
 impl Presence {
     pub fn new(entity_type: i32, body: &Body, rng: &mut u64) -> Self {
         let uuid = random_uuid(rng);
-        let yaw = (unit(rng) * 360.0) as f32;
-        Presence::facing(entity_type, uuid, yaw, body)
+        let look = Look {
+            yaw: (unit(rng) * 360.0) as f32,
+            ..Look::default()
+        };
+        Presence::facing(entity_type, uuid, look, body)
     }
 
     pub fn upright(entity_type: i32, data: i32, interval: i32, body: &Body, rng: &mut u64) -> Self {
@@ -84,11 +95,19 @@ impl Presence {
             data,
             interval,
             range: WIDE_TRACK_RANGE,
-            ..Presence::facing(entity_type, random_uuid(rng), 0.0, body)
+            ..Presence::facing(entity_type, random_uuid(rng), Look::default(), body)
         }
     }
 
-    fn facing(entity_type: i32, uuid: u128, yaw: f32, body: &Body) -> Self {
+    pub fn lively(entity_type: i32, look: Look, body: &Body, rng: &mut u64) -> Self {
+        Presence {
+            range: WIDE_TRACK_RANGE,
+            interval: LIVELY_INTERVAL,
+            ..Presence::facing(entity_type, random_uuid(rng), look, body)
+        }
+    }
+
+    fn facing(entity_type: i32, uuid: u128, look: Look, body: &Body) -> Self {
         let id = allocate_entity_id();
         Presence {
             id,
@@ -97,8 +116,8 @@ impl Presence {
             data: 0,
             range: TRACK_RANGE,
             interval: UPDATE_INTERVAL,
-            yaw,
-            tracked: TrackedState::new(id, &snapshot(body, yaw)),
+            look,
+            tracked: TrackedState::new(id, &snapshot(body, look)),
             sent_pos: body.pos,
             sent_velocity: body.velocity,
             viewers: HashMap::new(),
@@ -107,6 +126,10 @@ impl Presence {
 
     pub fn id(&self) -> i32 {
         self.id
+    }
+
+    pub fn turn(&mut self, look: Look) {
+        self.look = look;
     }
 
     pub fn removal_frame(&self) -> Option<Arc<[u8]>> {
@@ -148,9 +171,9 @@ impl Presence {
             entity_type: self.entity_type,
             pos: self.sent_pos,
             velocity: self.sent_velocity,
-            pitch: 0,
+            pitch: self.tracked.base_pitch_byte(),
             yaw: self.tracked.base_yaw_byte(),
-            head_yaw: 0,
+            head_yaw: self.tracked.base_head_byte(),
             data: self.data,
         };
         [
@@ -217,7 +240,7 @@ impl Presence {
             }
         }
         self.tracked
-            .advance(due, &snapshot(body, self.yaw), &mut raw);
+            .advance(due, &snapshot(body, self.look), &mut raw);
         if !raw.is_empty() {
             self.sent_pos = body.pos;
             let framed = frame_entity_pass(&raw, compression::threshold());

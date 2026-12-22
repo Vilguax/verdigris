@@ -16,6 +16,7 @@ mod condition;
 mod console;
 mod container_menu;
 mod craft_menu;
+mod creatures;
 mod current;
 mod dates;
 mod death;
@@ -927,6 +928,7 @@ where
                 players.items.tick(&players, &world);
                 furnaces::tick(&players, &world);
                 players.orbs.tick(&players, &world);
+                players.creatures.tick(&players, &world);
             }
             Some(request) = requests.recv() => match request {
                 CoreRequest::SaveChunks(done) => {

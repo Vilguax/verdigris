@@ -69,6 +69,10 @@ impl TrackedState {
         self.teleport_delay = MAX_TELEPORT_DELAY;
     }
 
+    pub fn base_head_byte(&self) -> u8 {
+        self.last_head as u8
+    }
+
     pub fn on_tick(&mut self, cur: &EntitySnapshot, out: &mut Vec<u8>) -> bool {
         let due = self.is_due(PLAYER_UPDATE_INTERVAL);
         self.advance(due, cur, out);

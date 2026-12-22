@@ -1,0 +1,256 @@
+use verdigris_protocol::collision::{Aabb, collision_boxes};
+use verdigris_protocol::damage::{CRAMMING, DROWN, IN_WALL, ON_FIRE, OUT_OF_WORLD};
+use verdigris_protocol::survival::{ENTITY_EVENT_DROWN_PARTICLES, ENTITY_EVENT_POOF};
+
+use super::contact::touch_blocks;
+use super::creature::{Creature, Note};
+use super::health::{SILENCE, hurt};
+use super::immersion::soak;
+use super::motion::travel;
+use super::scene::Scene;
+use super::terrain::{Terrain, cells, traits};
+use crate::vitals::{
+    AIR_RECOVERY, DROWNING_AIR, DROWNING_DAMAGE, DamageSource, MAX_AIR, ON_FIRE_DAMAGE,
+    SUFFOCATION_DAMAGE, VANISH_TICKS, VOID_DAMAGE, VOID_Y,
+};
+
+const NEAR_SQUARED: f64 = 32.0 * 32.0;
+const FAR_SQUARED: f64 = 128.0 * 128.0;
+const LONG_IDLE: i32 = 600;
+const FORGET_ODDS: i32 = 800;
+const VOICE_ODDS: i32 = 1000;
+const SLOWEST: f64 = 0.003;
+const INPUT_DRAG: f32 = 0.98;
+const HEAD_WIDTH: f32 = 0.8;
+const HEAD_HEIGHT: f64 = 1.0e-6;
+const TOUCHING: f64 = 0.01_f32 as f64;
+const SHOVE: f64 = 0.05_f32 as f64;
+const CROWD: usize = 24;
+const CROWD_DAMAGE: f32 = 6.0;
+const FLUTTER: f64 = 0.6;
+const HEART_PERIOD: i32 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fate {
+    Stays,
+    Leaves,
+}
+
+pub(crate) fn tick<T: Terrain>(
+    creature: &mut Creature,
+    scene: &mut Scene<'_, T>,
+    mind: impl FnOnce(&mut Creature, &mut Scene<'_, T>),
+) -> Fate {
+    if is_forgotten(creature, scene) {
+        return Fate::Leaves;
+    }
+    creature.earlier = creature.pos;
+    let fate = live(creature, scene);
+    if fate == Fate::Stays {
+        act(creature, scene, mind);
+    }
+    creature.turn_trunk();
+    fate
+}
+
+fn is_forgotten<T: Terrain>(creature: &mut Creature, scene: &Scene<'_, T>) -> bool {
+    let nearest = scene
+        .players
+        .iter()
+        .map(|player| crate::presence::distance_squared(player.pos, creature.pos))
+        .reduce(f64::min);
+    let Some(distance) = nearest else {
+        return false;
+    };
+    if !creature.lasting && distance > FAR_SQUARED {
+        return true;
+    }
+    if creature.idle > LONG_IDLE
+        && creature.dice.bounded(FORGET_ODDS) == 0
+        && distance > NEAR_SQUARED
+        && !creature.lasting
+    {
+        return true;
+    }
+    if distance < NEAR_SQUARED {
+        creature.idle = 0;
+    }
+    false
+}
+
+fn live<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
+    soak(creature, scene);
+    let in_lava = creature.lava > 0.0 && !creature.fresh;
+    if creature.burning > 0 {
+        if creature.burning % 20 == 0 && !in_lava {
+            suffer(creature, scene, ON_FIRE, ON_FIRE_DAMAGE);
+        }
+        creature.burning -= 1;
+    }
+    if in_lava {
+        creature.fall *= 0.5;
+    }
+    if creature.pos[1] < VOID_Y {
+        suffer(creature, scene, OUT_OF_WORLD, VOID_DAMAGE);
+    }
+    if creature.is_alive() {
+        if is_stifled(creature, scene) {
+            suffer(creature, scene, IN_WALL, SUFFOCATION_DAMAGE);
+        }
+        breathe(creature, scene);
+    }
+    creature.guard = (creature.guard - 1).max(0);
+    creature.fresh = false;
+    if !creature.is_alive() {
+        creature.dying += 1;
+        if creature.dying >= VANISH_TICKS as i32 {
+            scene.notes.push(Note::Status(ENTITY_EVENT_POOF));
+            return Fate::Leaves;
+        }
+        return Fate::Stays;
+    }
+    let drawn = creature.dice.bounded(VOICE_ODDS);
+    if drawn < creature.silence {
+        creature.silence = SILENCE;
+        let note = creature.cry(creature.voice().idle);
+        scene.notes.push(note);
+    } else {
+        creature.silence += 1;
+    }
+    Fate::Stays
+}
+
+fn suffer<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, kind: i32, amount: f32) {
+    let source = DamageSource::environment(kind);
+    hurt(creature, &source, amount, scene.notes);
+}
+
+fn is_stifled<T: Terrain>(creature: &Creature, scene: &Scene<'_, T>) -> bool {
+    let half = f64::from(creature.build().width * HEAD_WIDTH) / 2.0;
+    let eye = creature.eye();
+    let head = Aabb { min: eye, max: eye }.inflate([half, HEAD_HEIGHT / 2.0, half]);
+    cells(&head).any(|at| {
+        let state = scene.state(at);
+        traits(state).stifling
+            && collision_boxes(state)
+                .iter()
+                .any(|part| part.offset(at.map(f64::from)).intersects(&head))
+    })
+}
+
+fn breathe<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
+    if !creature.eyes_wet {
+        creature.air = (creature.air + AIR_RECOVERY).min(MAX_AIR);
+        return;
+    }
+    creature.air -= 1;
+    if creature.air <= DROWNING_AIR {
+        creature.air = 0;
+        scene.notes.push(Note::Status(ENTITY_EVENT_DROWN_PARTICLES));
+        suffer(creature, scene, DROWN, DROWNING_DAMAGE);
+    }
+}
+
+fn act<T: Terrain>(
+    creature: &mut Creature,
+    scene: &mut Scene<'_, T>,
+    mind: impl FnOnce(&mut Creature, &mut Scene<'_, T>),
+) {
+    creature.jump_delay = (creature.jump_delay - 1).max(0);
+    for speed in &mut creature.velocity {
+        if speed.abs() < SLOWEST {
+            *speed = 0.0;
+        }
+    }
+    creature.sideways *= INPUT_DRAG;
+    creature.forward *= INPUT_DRAG;
+    if creature.is_alive() {
+        mind(creature, scene);
+    } else {
+        creature.jumping = false;
+        creature.sideways = 0.0;
+        creature.forward = 0.0;
+    }
+    if creature.jumping {
+        creature.leap(scene.terrain);
+    } else {
+        creature.jump_delay = 0;
+    }
+    travel(creature, scene);
+    touch_blocks(creature, scene);
+    shove_neighbors(creature, scene);
+    if creature.is_alive() {
+        grow(creature, scene);
+    }
+    if creature.age != 0 {
+        creature.love = 0;
+    }
+    if creature.love > 0 {
+        creature.love -= 1;
+        if creature.love % HEART_PERIOD == 0 {
+            for _ in 0..3 {
+                creature.dice.gauss();
+            }
+            for _ in 0..3 {
+                creature.dice.double();
+            }
+        }
+    }
+    if creature.species.flutters && !creature.on_ground && creature.velocity[1] < 0.0 {
+        creature.velocity[1] *= FLUTTER;
+    }
+}
+
+fn grow<T: Terrain>(creature: &mut Creature, scene: &Scene<'_, T>) {
+    match creature.age {
+        0 => {}
+        age if age < 0 => creature.set_age(age + 1, scene.terrain),
+        age => creature.age = age - 1,
+    }
+}
+
+fn shove_neighbors<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
+    let bounds = creature.bounds();
+    let mut neighbors = std::mem::take(&mut scene.scratch.neighbors);
+    scene.herd.around(&bounds, &mut neighbors);
+    neighbors.retain(|&slot| {
+        let other = scene.herd.get(slot);
+        other.is_some_and(|other| other.yields(scene.terrain))
+    });
+    let yields = creature.yields(scene.terrain);
+    let players = scene
+        .players
+        .iter()
+        .filter(|player| player.solid && player.bounds().intersects(&bounds));
+    let crowd = neighbors.len() + players.clone().count();
+    if crowd >= CROWD && creature.dice.bounded(4) == 0 {
+        suffer(creature, scene, CRAMMING, CROWD_DAMAGE);
+    }
+    for &slot in &neighbors {
+        if let Some(other) = scene.herd.get_mut(slot)
+            && let Some([x, z]) = shove(creature.pos, other.pos)
+        {
+            other.pushed(-x, -z);
+            if yields {
+                creature.pushed(x, z);
+            }
+        }
+    }
+    for player in players {
+        if yields && let Some([x, z]) = shove(creature.pos, player.pos) {
+            creature.pushed(x, z);
+        }
+    }
+    scene.scratch.neighbors = neighbors;
+}
+
+fn shove(here: [f64; 3], there: [f64; 3]) -> Option<[f64; 2]> {
+    let gap = [here[0] - there[0], here[2] - there[2]];
+    let widest = gap[0].abs().max(gap[1].abs());
+    if widest < TOUCHING {
+        return None;
+    }
+    let root = widest.sqrt();
+    let strength = (1.0 / root).min(1.0);
+    Some(gap.map(|side| side / root * strength * SHOVE))
+}

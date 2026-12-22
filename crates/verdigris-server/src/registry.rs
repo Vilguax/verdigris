@@ -19,6 +19,7 @@ use crate::access::AccessLists;
 use crate::admin::CoreLink;
 use crate::assault::{Assault, Verdict};
 use crate::chunk_view::Distances;
+use crate::creatures::Creatures;
 use crate::difficulty::{Difficulty, DifficultyState};
 use crate::experience::Experience;
 use crate::item_entity::ItemEntities;
@@ -490,6 +491,7 @@ pub struct PlayerRegistry {
     pub(crate) seats: Seats,
     pub(crate) core: CoreLink,
     pub(crate) orbs: ExperienceOrbs,
+    pub(crate) creatures: Creatures,
     pub(crate) login: LoginPolicy,
     pub(crate) primers: Mutex<Vec<Primer>>,
     pub(crate) chores: Chores,
@@ -544,6 +546,7 @@ impl PlayerRegistry {
             seats: Seats::default(),
             core: CoreLink::new(),
             orbs: ExperienceOrbs::new(),
+            creatures: Creatures::new(),
             login: LoginPolicy::default(),
             primers: Mutex::default(),
             chores: Chores::default(),
@@ -1568,6 +1571,10 @@ impl PlayerRegistry {
                 },
             })
             .collect()
+    }
+
+    pub fn spawn_creature(&self, name: &str, pos: [f64; 3]) -> Option<i32> {
+        self.creatures.spawn(name, pos)
     }
 
     pub fn chat_targets(&self) -> Vec<OutboundSender> {

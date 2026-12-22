@@ -4,7 +4,9 @@ use std::sync::OnceLock;
 
 pub const DAMAGE_TYPE_REGISTRY: &str = "minecraft:damage_type";
 
+pub const CACTUS: i32 = 2;
 pub const CAMPFIRE: i32 = 3;
+pub const CRAMMING: i32 = 4;
 pub const DROWN: i32 = 6;
 pub const EXPLOSION: i32 = 9;
 pub const FALL: i32 = 10;
@@ -24,6 +26,7 @@ pub const PLAYER_ATTACK: i32 = 34;
 pub const PLAYER_EXPLOSION: i32 = 35;
 pub const STALAGMITE: i32 = 39;
 pub const STARVE: i32 = 40;
+pub const SWEET_BERRY_BUSH: i32 = 43;
 pub const THORNS: i32 = 44;
 
 pub const TAG_BYPASSES_ARMOR: &str = "minecraft:bypasses_armor";
@@ -220,7 +223,9 @@ mod tests {
     #[test]
     fn ids_nommes() {
         for (name, id) in [
+            ("minecraft:cactus", CACTUS),
             ("minecraft:campfire", CAMPFIRE),
+            ("minecraft:cramming", CRAMMING),
             ("minecraft:drown", DROWN),
             ("minecraft:explosion", EXPLOSION),
             ("minecraft:fall", FALL),
@@ -239,6 +244,7 @@ mod tests {
             ("minecraft:player_attack", PLAYER_ATTACK),
             ("minecraft:player_explosion", PLAYER_EXPLOSION),
             ("minecraft:starve", STARVE),
+            ("minecraft:sweet_berry_bush", SWEET_BERRY_BUSH),
             ("minecraft:thorns", THORNS),
         ] {
             assert_eq!(damage_type_id(name), Some(id), "{name}");

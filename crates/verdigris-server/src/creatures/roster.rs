@@ -1,0 +1,561 @@
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tracing::debug;
+use verdigris_protocol::play::packet_ids::clientbound as play_cb;
+use verdigris_protocol::survival::{
+    SOUND_SOURCE_NEUTRAL, SoundAt, damage_event_payload, entity_event_payload, packet_ids,
+    sound_payload,
+};
+use verdigris_protocol::{
+    ENTITY_TYPE_REGISTRY, SOUND_EVENT_REGISTRY, World, set_entity_data_payload, static_registry_id,
+};
+
+use super::creature::{Creature, Note};
+use super::guise::Guise;
+use super::herd::Herd;
+use super::random::Random;
+use super::scene::{Passerby, Scene, Scratch};
+use super::species::species_of_name;
+use super::step::{Fate, tick};
+use super::terrain::Ground;
+use crate::presence::{Look, Presence, distance_squared, surroundings_loaded};
+use crate::registry::{OutboundSender, PlayerRegistry, Watcher};
+use crate::teleport::{next_rand, seed_rng};
+use crate::{frame_arc, push_frame};
+
+const EARSHOT: f64 = 16.0;
+const FARTHEST: f64 = 3.0e7;
+
+struct Listener {
+    pos: [f64; 3],
+    sender: OutboundSender,
+}
+
+struct Link {
+    presence: Presence,
+    guise: Guise,
+    active: bool,
+    gone: bool,
+}
+
+struct Store {
+    herd: Herd,
+    links: Vec<Link>,
+    dice: Random,
+    rng: u64,
+    tick: u64,
+    listeners: Vec<Listener>,
+    players: Vec<Passerby>,
+    notes: Vec<Note>,
+    scratch: Scratch,
+}
+
+pub(crate) struct Creatures {
+    store: Mutex<Store>,
+}
+
+fn look_of(creature: &Creature) -> Look {
+    Look {
+        yaw: creature.yaw,
+        pitch: creature.pitch,
+        head: creature.head,
+    }
+}
+
+fn guise_frame(id: i32, guise: &Guise, before: &Guise) -> Option<Arc<[u8]>> {
+    let changes = guise.changes(before);
+    frame_arc(
+        play_cb::SET_ENTITY_DATA,
+        &set_entity_data_payload(id, &changes),
+    )
+}
+
+impl Store {
+    fn add(&mut self, creature: Creature) -> Option<i32> {
+        let entity_type = static_registry_id(ENTITY_TYPE_REGISTRY, creature.species.name)?;
+        let body = creature.shown();
+        let presence = Presence::lively(entity_type, look_of(&creature), &body, &mut self.rng);
+        let id = presence.id();
+        debug!(entity = id, kind = creature.species.name, "creature");
+        self.links.push(Link {
+            presence,
+            guise: Guise::of(&creature),
+            active: false,
+            gone: false,
+        });
+        self.herd.add(creature);
+        Some(id)
+    }
+
+    fn meet(&mut self, watchers: &[Watcher<'_>]) {
+        self.tick += 1;
+        self.listeners.clear();
+        self.players.clear();
+        for watcher in watchers {
+            let pos = [watcher.x, watcher.y, watcher.z];
+            self.listeners.push(Listener {
+                pos,
+                sender: watcher.sender.clone(),
+            });
+            if watcher.attracts_orbs {
+                self.players.push(Passerby {
+                    pos,
+                    solid: watcher.alive,
+                });
+            }
+        }
+        for (slot, link) in self.links.iter_mut().enumerate() {
+            let Some(creature) = self.herd.get(slot) else {
+                continue;
+            };
+            let guise = link.guise;
+            link.active =
+                link.presence
+                    .update_viewers(&creature.shown(), watchers, self.tick, |id| {
+                        guise_frame(id, &guise, &Guise::PLAIN)
+                    });
+        }
+    }
+
+    fn show(&mut self, slot: usize, creature: &mut Creature) {
+        let link = &mut self.links[slot];
+        let guise = Guise::of(creature);
+        let changed = guise != link.guise;
+        link.presence.turn(look_of(creature));
+        link.presence
+            .synchronize(&creature.shown(), changed || creature.shoved);
+        creature.shoved = false;
+        if changed {
+            let id = link.presence.id();
+            link.presence
+                .broadcast(guise_frame(id, &guise, &link.guise));
+            link.guise = guise;
+        }
+    }
+
+    fn tell(&mut self, slot: usize, pos: [f64; 3]) {
+        let presence = &self.links[slot].presence;
+        for note in self.notes.drain(..) {
+            match note {
+                Note::Sound {
+                    name,
+                    volume,
+                    pitch,
+                } => {
+                    let Some(event_id) = static_registry_id(SOUND_EVENT_REGISTRY, name) else {
+                        continue;
+                    };
+                    let mut near = self
+                        .listeners
+                        .iter()
+                        .filter(|listener| distance_squared(listener.pos, pos) < EARSHOT * EARSHOT)
+                        .peekable();
+                    if near.peek().is_none() {
+                        continue;
+                    }
+                    let sound = SoundAt {
+                        event_id,
+                        source: SOUND_SOURCE_NEUTRAL,
+                        pos,
+                        volume,
+                        pitch,
+                        seed: next_rand(&mut self.rng) as i64,
+                    };
+                    let frame = frame_arc(packet_ids::clientbound::SOUND, &sound_payload(&sound));
+                    if let Some(frame) = frame {
+                        for listener in near {
+                            push_frame(std::slice::from_ref(&listener.sender), &frame);
+                        }
+                    }
+                }
+                Note::Status(event) => presence.broadcast(frame_arc(
+                    packet_ids::clientbound::ENTITY_EVENT,
+                    &entity_event_payload(presence.id(), event),
+                )),
+                Note::Hurt(source) => presence.broadcast(frame_arc(
+                    packet_ids::clientbound::DAMAGE_EVENT,
+                    &damage_event_payload(
+                        presence.id(),
+                        source.kind,
+                        source.cause.map(|attacker| attacker.entity_id),
+                        source.direct,
+                        source.position,
+                    ),
+                )),
+            }
+        }
+    }
+
+    fn live(&mut self, world: &World) {
+        let ground = Ground::new(world);
+        let mut left = false;
+        for slot in 0..self.herd.len() {
+            let Some(mut creature) = self.herd.take(slot) else {
+                continue;
+            };
+            self.show(slot, &mut creature);
+            let mut fate = Fate::Stays;
+            if self.links[slot].active && surroundings_loaded(&creature.shown(), world) {
+                let mut scene = Scene {
+                    terrain: &ground,
+                    dice: &mut self.dice,
+                    players: &self.players,
+                    herd: &mut self.herd,
+                    notes: &mut self.notes,
+                    scratch: &mut self.scratch,
+                };
+                fate = tick(&mut creature, &mut scene, |creature, _| creature.rest());
+                self.tell(slot, creature.pos);
+            }
+            self.herd.put_back(slot, creature);
+            if fate == Fate::Leaves {
+                let link = &mut self.links[slot];
+                link.presence.broadcast(link.presence.removal_frame());
+                link.gone = true;
+                left = true;
+            }
+        }
+        if left {
+            let links = &self.links;
+            self.herd.retain(|slot| !links[slot].gone);
+            self.links.retain(|link| !link.gone);
+        }
+    }
+}
+
+impl Creatures {
+    pub(crate) fn new() -> Self {
+        let mut rng = seed_rng();
+        Creatures {
+            store: Mutex::new(Store {
+                herd: Herd::default(),
+                links: Vec::new(),
+                dice: Random::seeded(next_rand(&mut rng) as i64),
+                rng,
+                tick: 0,
+                listeners: Vec::new(),
+                players: Vec::new(),
+                notes: Vec::new(),
+                scratch: Scratch::default(),
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn spawn(&self, name: &str, pos: [f64; 3]) -> Option<i32> {
+        let species = species_of_name(name)?;
+        if !pos.iter().all(|side| side.abs() <= FARTHEST) {
+            return None;
+        }
+        let mut store = self.lock();
+        let dice = Random::seeded(next_rand(&mut store.rng) as i64);
+        store.add(Creature::new(species, pos, 0.0, dice))
+    }
+
+    pub(crate) fn tick(&self, registry: &PlayerRegistry, world: &World) {
+        let mut store = registry.with_watchers(|watchers| {
+            let mut store = self.lock();
+            store.meet(watchers);
+            store
+        });
+        store.live(world);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use tokio::sync::mpsc::UnboundedReceiver;
+    use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
+    use verdigris_protocol::{
+        ENTITY_POSITION_SYNC_ID, MOVE_ENTITY_POS_ID, ROTATE_HEAD_ID, damage, read_var_int,
+    };
+
+    use super::*;
+    use crate::presence::scene::{ids, packets, scene};
+    use crate::registry::Outbound;
+
+    type Packets = Vec<(i32, Vec<u8>)>;
+
+    const SIX_UP: [f64; 3] = [4.5, -54.0, 0.5];
+    const GROUND: [f64; 3] = [4.5, -60.0, 0.5];
+
+    fn run(registry: &PlayerRegistry, world: &World, ticks: usize) {
+        for _ in 0..ticks {
+            registry.creatures.tick(registry, world);
+        }
+    }
+
+    fn change(registry: &PlayerRegistry, act: impl FnOnce(&mut Creature)) {
+        act(registry.creatures.lock().herd.get_mut(0).unwrap());
+    }
+
+    fn quiet(registry: &PlayerRegistry) {
+        change(registry, |creature| creature.silence = -100_000);
+    }
+
+    fn seen(channels: &mut [UnboundedReceiver<Outbound>]) -> Packets {
+        let first = packets(&mut channels[0]);
+        for other in &mut channels[1..] {
+            assert_eq!(packets(other), first);
+        }
+        first
+    }
+
+    fn data_of(found: &Packets) -> Vec<Vec<u8>> {
+        found
+            .iter()
+            .filter(|(id, _)| *id == play_cb::SET_ENTITY_DATA)
+            .map(|(_, payload)| payload[read_var_int(payload).unwrap().unwrap().1..].to_vec())
+            .collect()
+    }
+
+    #[test]
+    fn deux_joueurs_voient_le_meme_lot_d_apparition() {
+        let (registry, world, mut channels) = scene(2);
+        let id = registry.spawn_creature("minecraft:cow", GROUND).unwrap();
+        run(&registry, &world, 1);
+        let found = seen(&mut channels);
+        assert_eq!(
+            ids(&found)[..4],
+            [
+                play_cb::BUNDLE_DELIMITER,
+                play_cb::ADD_ENTITY,
+                play_cb::SET_ENTITY_DATA,
+                play_cb::BUNDLE_DELIMITER
+            ]
+        );
+        let (shown, read) = read_var_int(&found[1].1).unwrap().unwrap();
+        assert_eq!(shown, id);
+        let rest = &found[1].1[read + 16..];
+        assert_eq!(rest[0], 0x1e);
+        assert_eq!(rest[1..9], 4.5f64.to_be_bytes());
+        assert_eq!(rest[9..17], (-60.0f64).to_be_bytes());
+        assert_eq!(data_of(&found), [[9, 3, 0x41, 0x20, 0, 0, 0xFF]]);
+    }
+
+    #[test]
+    fn une_espece_inconnue_ou_un_point_impossible_ne_donnent_rien() {
+        let (registry, _world, _) = scene(0);
+        assert_eq!(registry.spawn_creature("minecraft:dragon", GROUND), None);
+        for wrong in [f64::NAN, f64::INFINITY, 1.0e9] {
+            let pos = [0.5, wrong, 0.5];
+            assert_eq!(registry.spawn_creature("minecraft:cow", pos), None);
+        }
+        assert_eq!(registry.creatures.lock().herd.len(), 0);
+    }
+
+    #[test]
+    fn une_chute_est_suivie_tous_les_trois_ticks_puis_blesse() {
+        let (registry, world, mut channels) = scene(2);
+        registry.spawn_creature("minecraft:pig", SIX_UP).unwrap();
+        quiet(&registry);
+        run(&registry, &world, 1);
+        seen(&mut channels);
+        let mut moves = Vec::new();
+        let mut hurt = Packets::new();
+        for now in 1..40 {
+            run(&registry, &world, 1);
+            let found = seen(&mut channels);
+            if ids(&found).contains(&MOVE_ENTITY_POS_ID) {
+                moves.push(now);
+            }
+            if ids(&found).contains(&survival_cb::DAMAGE_EVENT) {
+                assert_eq!(
+                    ids(&found)[..2],
+                    [survival_cb::DAMAGE_EVENT, survival_cb::SOUND]
+                );
+                run(&registry, &world, 1);
+                hurt = seen(&mut channels);
+                break;
+            }
+        }
+        assert_eq!(moves[..3], [3, 6, 9]);
+        assert_eq!(
+            ids(&hurt),
+            [
+                play_cb::SET_ENTITY_MOTION,
+                ENTITY_POSITION_SYNC_ID,
+                play_cb::SET_ENTITY_DATA
+            ]
+        );
+        assert_eq!(data_of(&hurt), [[9, 3, 0x40, 0xE0, 0, 0, 0xFF]]);
+        let store = registry.creatures.lock();
+        assert_eq!(store.herd.get(0).unwrap().pos, GROUND);
+    }
+
+    #[test]
+    fn la_tete_revient_vers_le_corps_et_le_feu_se_voit() {
+        let (registry, world, mut channels) = scene(2);
+        registry.spawn_creature("minecraft:sheep", GROUND).unwrap();
+        quiet(&registry);
+        change(&registry, |creature| creature.head = 14.0);
+        run(&registry, &world, 10);
+        let found = seen(&mut channels);
+        assert!(ids(&found).contains(&ROTATE_HEAD_ID));
+        change(&registry, |creature| {
+            assert_eq!(creature.head, 0.0);
+            creature.burning = 2;
+        });
+        let mut changes = Vec::new();
+        for _ in 0..3 {
+            run(&registry, &world, 1);
+            changes.extend(data_of(&seen(&mut channels)));
+        }
+        assert_eq!(changes, [[0, 0, 1, 0xFF], [0, 0, 0, 0xFF]]);
+    }
+
+    #[test]
+    fn deux_voisins_se_repoussent_a_egalite() {
+        let (registry, world, _channels) = scene(1);
+        for x in [6.3, 6.7] {
+            let pos = [x, -60.0, 6.5];
+            registry.spawn_creature("minecraft:cow", pos).unwrap();
+        }
+        run(&registry, &world, 60);
+        let store = registry.creatures.lock();
+        let [left, right] = [0, 1].map(|slot| store.herd.get(slot).unwrap().pos);
+        assert!(right[0] - left[0] >= 0.9, "{left:?} {right:?}");
+        assert!((right[0] + left[0] - 13.0).abs() < 0.2);
+        assert_eq!([left[2], right[2]], [6.5; 2]);
+    }
+
+    #[test]
+    fn un_joueur_pousse_une_creature_mais_pas_un_spectateur() {
+        for (mode, moved) in [(0, true), (3, false)] {
+            let (registry, world, _channels) = scene(1);
+            registry.set_gamemode(1, mode);
+            let near = [0.9, -60.0, 0.5];
+            registry.spawn_creature("minecraft:cow", near).unwrap();
+            run(&registry, &world, 30);
+            let store = registry.creatures.lock();
+            assert_eq!(store.herd.get(0).unwrap().pos[0] > 0.9, moved);
+        }
+    }
+
+    #[test]
+    fn une_creature_morte_part_au_vingtieme_tick() {
+        let (registry, world, mut channels) = scene(2);
+        registry.spawn_creature("minecraft:cow", GROUND).unwrap();
+        let kept = registry
+            .spawn_creature("minecraft:chicken", [9.5, -60.0, 9.5])
+            .unwrap();
+        run(&registry, &world, 2);
+        change(&registry, |creature| {
+            let fatal = crate::vitals::DamageSource::environment(damage::GENERIC);
+            let mut notes = Vec::new();
+            assert!(super::super::health::hurt(
+                creature, &fatal, 50.0, &mut notes
+            ));
+            assert_eq!(notes.last(), Some(&Note::Status(3)));
+        });
+        seen(&mut channels);
+        run(&registry, &world, 1);
+        let fallen = data_of(&seen(&mut channels));
+        assert_eq!(fallen, [[6, 20, 7, 9, 3, 0, 0, 0, 0, 0xFF]]);
+        run(&registry, &world, 18);
+        assert!(!ids(&seen(&mut channels)).contains(&play_cb::REMOVE_ENTITIES));
+        run(&registry, &world, 1);
+        let gone = seen(&mut channels);
+        let end = ids(&gone);
+        let event = end
+            .iter()
+            .position(|id| *id == survival_cb::ENTITY_EVENT)
+            .unwrap();
+        assert_eq!(gone[event].1.last(), Some(&60));
+        assert_eq!(end[event + 1], play_cb::REMOVE_ENTITIES);
+        let store = registry.creatures.lock();
+        assert_eq!((store.herd.len(), store.links.len()), (1, 1));
+        assert_eq!(store.links[0].presence.id(), kept);
+        assert_eq!(store.herd.get(0).unwrap().species.name, "minecraft:chicken");
+    }
+
+    #[test]
+    fn au_dela_de_128_blocs_seule_une_creature_passagere_disparait() {
+        for (lasting, left) in [(true, 1), (false, 0)] {
+            let (registry, world, mut channels) = scene(1);
+            registry.spawn_creature("minecraft:cow", GROUND).unwrap();
+            change(&registry, |creature| creature.lasting = lasting);
+            run(&registry, &world, 5);
+            assert_eq!(registry.creatures.lock().herd.len(), 1);
+            seen(&mut channels);
+            registry.set_position(1, 140.0, -60.0, 0.5, true);
+            run(&registry, &world, 1);
+            assert_eq!(registry.creatures.lock().herd.len(), left);
+            let removed = ids(&seen(&mut channels)).contains(&play_cb::REMOVE_ENTITIES);
+            assert_eq!(removed, !lasting);
+        }
+    }
+
+    #[test]
+    fn une_creature_hors_de_la_distance_de_simulation_attend() {
+        let (registry, world, mut channels) = scene(1);
+        registry.spawn_creature("minecraft:cow", SIX_UP).unwrap();
+        registry.set_position(1, 400.0, -60.0, 0.5, true);
+        run(&registry, &world, 20);
+        assert!(seen(&mut channels).is_empty());
+        let store = registry.creatures.lock();
+        assert_eq!(store.herd.get(0).unwrap().pos, SIX_UP);
+    }
+
+    #[test]
+    fn une_creature_dans_un_chunk_pas_encore_envoye_vit_sans_se_montrer() {
+        let (registry, world, mut channels) = scene(1);
+        registry.spawn_creature("minecraft:cow", SIX_UP).unwrap();
+        registry.update_sent_chunks(1, &HashSet::new());
+        run(&registry, &world, 20);
+        let heard = ids(&seen(&mut channels));
+        assert!(
+            heard.iter().all(|&id| id == survival_cb::SOUND),
+            "{heard:?}"
+        );
+        let store = registry.creatures.lock();
+        assert_eq!(store.herd.get(0).unwrap().pos, GROUND);
+    }
+
+    #[test]
+    #[ignore = "mesure de cout, a lancer en release avec --ignored --nocapture"]
+    fn cout_d_un_tick() {
+        const TICKS: usize = 400;
+        for count in [100, 500, 2000] {
+            for push in [0.0, 0.12] {
+                let (registry, world, _channels) = scene(2);
+                let mut dice = Random::seeded(7);
+                for index in 0..count {
+                    let kind = ["cow", "pig", "sheep", "chicken"][index % 4];
+                    let mut side = || dice.double() * 72.0 - 31.0;
+                    let pos = [side(), -60.0, side()];
+                    let name = format!("minecraft:{kind}");
+                    registry.spawn_creature(&name, pos).unwrap();
+                }
+                run(&registry, &world, 100);
+                let mut costs = Vec::new();
+                for now in 0..TICKS {
+                    for slot in 0..count {
+                        let mut store = registry.creatures.lock();
+                        if let Some(creature) = store.herd.get_mut(slot) {
+                            let heading = slot as f64 * 2.4 + now as f64 / 20.0;
+                            creature.velocity[0] += push * heading.sin();
+                            creature.velocity[2] += push * heading.cos();
+                        }
+                    }
+                    let start = std::time::Instant::now();
+                    run(&registry, &world, 1);
+                    costs.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
+                costs.sort_by(f64::total_cmp);
+                let mean = costs.iter().sum::<f64>() / TICKS as f64;
+                let left = registry.creatures.lock().herd.len();
+                println!(
+                    "{count} creatures ({left} a la fin), poussee {push} : moyenne {mean:.2} ms, mediane {:.2} ms, 99e centile {:.2} ms",
+                    costs[TICKS / 2],
+                    costs[TICKS * 99 / 100]
+                );
+            }
+        }
+    }
+}

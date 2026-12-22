@@ -18,6 +18,7 @@ pub const SERIALIZER_HUMANOID_ARM: u8 = 42;
 pub enum Pose {
     Standing = 0,
     Crouching = 5,
+    Dying = 7,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

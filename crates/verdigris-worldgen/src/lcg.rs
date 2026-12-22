@@ -13,6 +13,10 @@ impl Lcg {
         }
     }
 
+    pub fn state(&self) -> u64 {
+        self.state
+    }
+
     pub(crate) fn next_bits(&mut self, bits: u32) -> i32 {
         self.state = self
             .state
