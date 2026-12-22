@@ -494,7 +494,7 @@ refusée (hors portée, spectateur, action ignorée) ne modifie rien et ne journ
 
 ## Menus de blocs
 
-Un clic droit sur un coffre, un coffre piégé, un tonneau ou un établi ouvre son écran (`container_menu.rs`),
+Un clic droit sur un coffre, un coffre piégé, un tonneau, un établi ou un fourneau ouvre son écran (`container_menu.rs`),
 sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder, jamais modifier.
 
 - Le moteur de clic de `menu.rs` est commun à toutes les fenêtres : `Place::of(kind, slot)` traduit un
@@ -507,6 +507,8 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - `sync` ferme l'écran quand le bloc a changé ou quand l'œil est à plus de 4 blocs au-delà de la portée.
   Entre-temps, les clics sont ignorés.
 - Chaque fenêtre a son compteur de state ; les identifiants de fenêtre tournent de 1 à 100.
+- Un objet reçu (`/give`, ramassage) pendant qu'un écran est ouvert part dans les cases et le state de cet
+  écran (`inventory_frame`). Une case qu'il ne montre pas (armure, main secondaire) attend la fermeture.
 - À la fermeture, le curseur et la grille de l'établi reviennent à l'inventaire, le surplus est journalisé.
 
 Écarts assumés : un coffre s'ouvre même sous un bloc plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont émis.
@@ -519,6 +521,15 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - Un fourneau cassé rend son contenu comme un coffre. L'expérience due part au tick suivant, au centre du
   bloc, par `release_experience`, seul point où brancher les orbes : partie entière de compteur ×
   expérience, plus un point avec la probabilité du reste, recette par recette.
+- L'écran suit les quatre valeurs de cuisson (`container_set_data`) : toutes à l'ouverture et après un
+  contenu complet, puis les seules valeurs changées, après les cases, à chaque tick et après chaque clic.
+- La case combustible prend aussi un seau vide, un seul. La case de sortie refuse tout dépôt, mais se vide
+  dans un curseur du même objet si tout y tient. Shift-clic : entrée d'abord, sinon combustible, sinon
+  sac ou barre, sans repli quand la case visée est prise.
+- Un clic qui retire quelque chose de la sortie, même une partie, rend `MenuResponse.cooked` : l'expérience
+  part à la position du joueur, avant les trames de cases, et les compteurs repartent de zéro.
+- `tests/data/fourneaux-26.3.txt` rejoue deux séances capturées sur un serveur officiel, ticks compris,
+  octet pour octet. Écart connu, `/give` ne complète pas la pile de la main secondaire.
 
 ## Case résultat (`craft_menu.rs`)
 

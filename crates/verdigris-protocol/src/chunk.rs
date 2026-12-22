@@ -760,6 +760,17 @@ mod tests {
     }
 
     #[test]
+    fn furnaces_are_listed_with_an_empty_tag() {
+        for ty in [0, 27, 28] {
+            let mut column = ChunkColumn::empty(41);
+            column.insert_block_entity(2, -60, 13, BlockEntity::empty(ty));
+            let mut buffer = Vec::new();
+            write_chunk_payload(0, -1, &column, &mut buffer);
+            assert_eq!(block_entity_list(&buffer), vec![(0x2D, -60, ty)]);
+        }
+    }
+
+    #[test]
     fn u6_payload_block_entity_list_is_local_and_ordered() {
         let mut column = ChunkColumn::empty(41);
         column.insert_block_entity(2, -60, 0, BlockEntity::empty(1));

@@ -1,15 +1,16 @@
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::{
-    BlockPos, Component, ContainerClick, GameMode, ItemStack, MENU_REGISTRY, World, block_of_state,
-    container_block_entity_type, container_close_payload, container_set_content_payload,
+    BlockEntity, BlockPos, Component, ContainerClick, FURNACE_OUTPUT, FurnaceKind, GameMode,
+    ItemStack, MENU_REGISTRY, RecipesUsed, World, block_of_state, container_block_entity_type,
+    container_close_payload, container_set_content_payload, container_set_data_payload,
     container_set_slot_payload, open_screen_payload, set_cursor_item_payload, state_to_block,
     static_registry_id,
 };
 
-use crate::craft_menu::{CraftResult, RESULT_SLOT};
+use crate::craft_menu::RESULT_SLOT;
 use crate::item_slot::{slot_of, stack_of};
 use crate::menu::{ClickOutcome, MenuKind, OpenMenu};
-use crate::player::{CREATIVE_REACH, PlayerState, SURVIVAL_REACH};
+use crate::player::{CREATIVE_REACH, PlayerState, SURVIVAL_REACH, SlotUpdate};
 use crate::{Cause, Loss};
 
 const REACH_MARGIN: f64 = 4.0;
@@ -36,6 +37,11 @@ pub(crate) enum MenuFrame {
     },
     Cursor {
         stack: ItemStack,
+    },
+    Data {
+        window_id: i32,
+        id: i16,
+        value: i16,
     },
     Close {
         window_id: i32,
@@ -75,6 +81,14 @@ impl MenuFrame {
                 play_cb::SET_CURSOR_ITEM,
                 set_cursor_item_payload(stack.clone()),
             ),
+            MenuFrame::Data {
+                window_id,
+                id,
+                value,
+            } => (
+                play_cb::CONTAINER_SET_DATA,
+                container_set_data_payload(*window_id, *id, *value),
+            ),
             MenuFrame::Close { window_id } => (
                 play_cb::CONTAINER_CLOSE,
                 container_close_payload(*window_id),
@@ -87,6 +101,7 @@ impl MenuFrame {
 pub(crate) struct MenuResponse {
     pub(crate) frames: Vec<MenuFrame>,
     pub(crate) losses: Vec<Loss>,
+    pub(crate) cooked: RecipesUsed,
 }
 
 #[derive(Debug, PartialEq)]
@@ -114,6 +129,18 @@ pub(crate) fn menu_of_state(state: i32) -> Option<BlockMenu> {
             },
         });
     }
+    if let Some(kind) = FurnaceKind::of_state(state) {
+        let (menu_type, title) = match kind {
+            FurnaceKind::Furnace => ("minecraft:furnace", "container.furnace"),
+            FurnaceKind::BlastFurnace => ("minecraft:blast_furnace", "container.blast_furnace"),
+            FurnaceKind::Smoker => ("minecraft:smoker", "container.smoker"),
+        };
+        return Some(BlockMenu {
+            kind: MenuKind::Furnace(kind),
+            menu_type,
+            title,
+        });
+    }
     (name == "minecraft:crafting_table").then_some(BlockMenu {
         kind: MenuKind::CraftingTable,
         menu_type: "minecraft:crafting",
@@ -122,26 +149,50 @@ pub(crate) fn menu_of_state(state: i32) -> Option<BlockMenu> {
 }
 
 fn load_cells(open: &mut OpenMenu, slots: &[ItemStack]) {
-    open.cells = slots.iter().cloned().map(slot_of).collect();
+    let count = open.kind.cell_count();
+    open.cells = slots[..count].iter().cloned().map(slot_of).collect();
 }
 
 fn remember_cells(open: &mut OpenMenu) {
     open.known = open.cells.iter().cloned().map(stack_of).collect();
 }
 
-fn full_content(player: &mut PlayerState) -> Vec<MenuFrame> {
+fn progress_of(entity: Option<&BlockEntity>) -> Option<[i16; 4]> {
+    Some(entity?.furnace()?.cooking.shown())
+}
+
+fn progress_frames(open: &mut OpenMenu, progress: Option<[i16; 4]>, all: bool) -> Vec<MenuFrame> {
+    let Some(progress) = progress else {
+        return Vec::new();
+    };
+    let known = std::mem::replace(&mut open.progress, progress);
+    (0i16..)
+        .zip(progress)
+        .zip(known)
+        .filter(|((_, value), known)| all || value != known)
+        .map(|((id, value), _)| MenuFrame::Data {
+            window_id: open.window_id,
+            id,
+            value,
+        })
+        .collect()
+}
+
+fn full_content(player: &mut PlayerState, progress: Option<[i16; 4]>) -> Vec<MenuFrame> {
     let stacks = player.menu_contents();
     let cursor = player.cursor();
     let Some(open) = player.menu.open.as_mut() else {
         return Vec::new();
     };
     remember_cells(open);
-    vec![MenuFrame::Content {
+    let mut frames = vec![MenuFrame::Content {
         window_id: open.window_id,
         state_id: open.next_state_id(),
         stacks,
         cursor,
-    }]
+    }];
+    frames.extend(progress_frames(open, progress, true));
+    frames
 }
 
 pub(crate) fn open(player: &mut PlayerState, world: &World, pos: BlockPos) -> Vec<MenuFrame> {
@@ -152,32 +203,24 @@ pub(crate) fn open(player: &mut PlayerState, world: &World, pos: BlockPos) -> Ve
     let Some(menu_type) = static_registry_id(MENU_REGISTRY, menu.menu_type) else {
         return Vec::new();
     };
-    let mut cells = vec![None; menu.kind.cell_count()];
-    if menu.kind == MenuKind::Container {
-        let Some(slots) = world.block_entity_slots(pos.x, pos.y, pos.z) else {
-            return Vec::new();
-        };
-        cells = slots.iter().cloned().map(slot_of).collect();
+    let entity = world.block_entity(pos);
+    if menu.kind.is_stored() && entity.is_none() {
+        return Vec::new();
     }
     let window_id = player.menu.last_window_id % WINDOW_ID_CYCLE + 1;
     player.menu.last_window_id = window_id;
     player.reset_drag();
-    player.menu.open = Some(OpenMenu {
-        kind: menu.kind,
-        window_id,
-        pos,
-        block: block_of_state(state),
-        state_id: 0,
-        cells,
-        known: Vec::new(),
-        result: CraftResult::default(),
-    });
+    let mut open = OpenMenu::new(menu.kind, window_id, pos, block_of_state(state));
+    if let Some(entity) = &entity {
+        load_cells(&mut open, &entity.slots());
+    }
+    player.menu.open = Some(open);
     let mut frames = vec![MenuFrame::Open {
         window_id,
         menu_type,
         title: menu.title,
     }];
-    frames.extend(full_content(player));
+    frames.extend(full_content(player, progress_of(entity.as_ref())));
     frames
 }
 
@@ -204,7 +247,7 @@ fn apply_click(player: &mut PlayerState, world: &World, packet: &ContainerClick)
         .menu
         .open
         .as_ref()
-        .filter(|open| open.kind == MenuKind::Container)
+        .filter(|open| open.kind.is_stored())
         .map(|open| open.pos);
     let run = |player: &mut PlayerState| {
         if player.mode == GameMode::Spectator {
@@ -236,13 +279,13 @@ pub(crate) fn click(
     world: &World,
     packet: &ContainerClick,
 ) -> MenuResponse {
-    let state_match = match &player.menu.open {
+    let (state_match, pos, kind) = match &player.menu.open {
         Some(open)
             if open.window_id == packet.container_id
                 && packet.slot < open.kind.slot_count()
                 && still_valid(player, world, open) =>
         {
-            open.state_id == packet.state_id
+            (open.state_id == packet.state_id, open.pos, open.kind)
         }
         _ => return MenuResponse::default(),
     };
@@ -255,13 +298,28 @@ pub(crate) fn click(
             cause: Cause::Click(packet.mode),
         })
         .collect();
+    let mut cooked = RecipesUsed::new();
+    let mut progress = None;
+    if matches!(kind, MenuKind::Furnace(_)) {
+        if outcome.changed.contains(&(FURNACE_OUTPUT as i16)) {
+            cooked = world.take_recipes_used(pos);
+        }
+        progress = progress_of(world.block_entity(pos).as_ref());
+    }
     let mut frames = result_frames(player, &outcome);
     if state_match && player.mode != GameMode::Spectator {
         frames.extend(corrections(player, packet, &outcome));
+        if let Some(open) = player.menu.open.as_mut() {
+            frames.extend(progress_frames(open, progress, false));
+        }
     } else {
-        frames.extend(full_content(player));
+        frames.extend(full_content(player, progress));
     }
-    MenuResponse { frames, losses }
+    MenuResponse {
+        frames,
+        losses,
+        cooked,
+    }
 }
 
 fn result_frames(player: &mut PlayerState, outcome: &ClickOutcome) -> Vec<MenuFrame> {
@@ -334,18 +392,19 @@ pub(crate) fn sync(player: &mut PlayerState, world: &World) -> MenuSync {
     if !still_valid(player, world, open) {
         return MenuSync::Invalid(open.window_id);
     }
-    if open.kind != MenuKind::Container {
+    if !open.kind.is_stored() {
         return MenuSync::Current(Vec::new());
     }
     let (window_id, pos) = (open.window_id, open.pos);
-    let Some(slots) = world.block_entity_slots(pos.x, pos.y, pos.z) else {
+    let Some(entity) = world.block_entity(pos) else {
         return MenuSync::Invalid(window_id);
     };
+    let slots = entity.slots();
     let Some(open) = player.menu.open.as_mut() else {
         return MenuSync::Current(Vec::new());
     };
     let mut frames = Vec::new();
-    for (slot, stack) in (0i16..).zip(&slots) {
+    for (slot, stack) in (0i16..).zip(&slots[..open.kind.cell_count()]) {
         if open.known[slot as usize] != *stack {
             frames.push(MenuFrame::Slot {
                 window_id,
@@ -357,14 +416,42 @@ pub(crate) fn sync(player: &mut PlayerState, world: &World) -> MenuSync {
     }
     load_cells(open, &slots);
     remember_cells(open);
+    frames.extend(progress_frames(open, progress_of(Some(&entity)), false));
     MenuSync::Current(frames)
+}
+
+pub(crate) fn inventory_frame(player: &mut PlayerState, update: SlotUpdate) -> Option<MenuFrame> {
+    let SlotUpdate { menu_slot, stack } = update;
+    let Some(open) = player.menu.open.as_mut() else {
+        return Some(MenuFrame::Slot {
+            window_id: 0,
+            state_id: player.next_container_state_id(),
+            slot: menu_slot,
+            stack,
+        });
+    };
+    let Some(slot) = open.kind.slot_showing(menu_slot) else {
+        if !open.hidden.contains(&menu_slot) {
+            open.hidden.push(menu_slot);
+        }
+        return None;
+    };
+    Some(MenuFrame::Slot {
+        window_id: open.window_id,
+        state_id: open.next_state_id(),
+        slot,
+        stack,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::player::{ActionResult, Inventory, ItemSlot, SPAWN};
-    use verdigris_protocol::{ClickType, HashedStack, UseItemOn, default_state_of_name};
+    use verdigris_protocol::{
+        ClickType, HashedStack, UseItemOn, decode_container_click, default_state_of_name,
+        item_id_of_name,
+    };
 
     const POS: BlockPos = BlockPos { x: 2, y: -60, z: 0 };
     const STONE: i32 = 1;
@@ -687,5 +774,238 @@ mod tests {
         assert!(outcome.dropped.is_empty());
         assert_eq!(player.inventory.slots[0], cell(10));
         assert_eq!(player.inventory.slots.iter().flatten().count(), 1);
+    }
+
+    const CAPTURE: &str = include_str!("../tests/data/fourneaux-26.3.txt");
+
+    fn named(name: &str, count: &str) -> ItemStack {
+        let item = item_id_of_name(&format!("minecraft:{name}")).unwrap();
+        ItemStack::new(item, count.parse().unwrap())
+    }
+
+    fn bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len() / 2)
+            .map(|index| u8::from_str_radix(&hex[2 * index..2 * index + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn encode_closing(frame: crate::CloseFrame) -> (i32, Vec<u8>) {
+        match frame {
+            crate::CloseFrame::Slot {
+                state_id,
+                slot,
+                stack,
+            } => (
+                play_cb::CONTAINER_SET_SLOT,
+                container_set_slot_payload(0, state_id, slot, stack),
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    struct Stage {
+        world: World,
+        player: PlayerState,
+        paid: bool,
+    }
+
+    impl Stage {
+        fn new(block: &str, stacks: &[(&str, &str)]) -> Self {
+            let mut player = player(GameMode::Survival);
+            for (index, (name, count)) in stacks.iter().enumerate() {
+                player.inventory.slots[index] = slot_of(named(name, count));
+            }
+            Stage {
+                world: world_with(block),
+                player,
+                paid: false,
+            }
+        }
+
+        fn update(&mut self, updates: Vec<SlotUpdate>) -> Vec<MenuFrame> {
+            updates
+                .into_iter()
+                .filter_map(|update| inventory_frame(&mut self.player, update))
+                .collect()
+        }
+
+        fn sync(&mut self) -> Vec<MenuFrame> {
+            match sync(&mut self.player, &self.world) {
+                MenuSync::Current(frames) => frames,
+                MenuSync::Invalid(_) => panic!("écran fermé"),
+            }
+        }
+
+        fn act(&mut self, action: &str) -> Vec<(i32, Vec<u8>)> {
+            let words: Vec<&str> = action.split(' ').collect();
+            let frames = match words[..] {
+                [">", click] => {
+                    let packet = decode_container_click(&bytes(click)).unwrap();
+                    let response = super::click(&mut self.player, &self.world, &packet);
+                    self.paid = !response.cooked.is_empty();
+                    response.frames
+                }
+                ["ouvre", x, y, z] => {
+                    let [x, y, z] = [x, y, z].map(|axis| axis.parse().unwrap());
+                    open(&mut self.player, &self.world, BlockPos { x, y, z })
+                }
+                ["tick", count] => (0..count.parse().unwrap())
+                    .flat_map(|_| {
+                        self.world.tick_furnaces(|_, _| true);
+                        self.sync()
+                    })
+                    .collect(),
+                ["bloc", slot, name, count] => {
+                    let slot = slot.parse().unwrap();
+                    let stack = named(name, count);
+                    assert!(
+                        self.world
+                            .set_block_entity_slot(POS.x, POS.y, POS.z, slot, stack)
+                    );
+                    self.sync()
+                }
+                ["cuit"] => {
+                    let mut entity = self.world.block_entity(POS).unwrap();
+                    let furnace = entity.furnace_mut().unwrap();
+                    furnace.recipes_used.insert("minecraft:charcoal", 7);
+                    let column = self.world.chunk(0, 0);
+                    let mut column = column.lock().unwrap();
+                    column.insert_block_entity(POS.x as u8, POS.y, POS.z as u8, entity);
+                    Vec::new()
+                }
+                ["case", slot, name, count] => {
+                    let menu_slot = slot.parse().unwrap();
+                    let stack = named(name, count);
+                    self.player.set_window_slot(menu_slot, stack.clone());
+                    self.update(vec![SlotUpdate { menu_slot, stack }])
+                }
+                ["donne", name, count] => {
+                    let item = item_id_of_name(&format!("minecraft:{name}")).unwrap();
+                    let updates = self.player.give_item(item, count.parse().unwrap(), 64);
+                    self.update(updates)
+                }
+                ["ramasse", name, count] => {
+                    let (left, updates) = self.player.pick_up(named(name, count));
+                    assert_eq!(left, ItemStack::Empty);
+                    self.update(updates)
+                }
+                ["ferme"] => {
+                    let response = crate::close_response(&mut self.player);
+                    return response.frames.into_iter().map(encode_closing).collect();
+                }
+                _ => panic!("{action}"),
+            };
+            frames.iter().map(MenuFrame::encode).collect()
+        }
+
+        fn replay(&mut self, section: &str) {
+            let title = format!("# {section}");
+            let lines = CAPTURE.lines().skip_while(|line| *line != title).skip(1);
+            let lines = lines.take_while(|line| !line.starts_with('#'));
+            let priced = lines.clone().any(|line| line == "paie");
+            let mut label = "";
+            let mut sent = Vec::new();
+            let mut expected = Vec::new();
+            let mut paid = false;
+            let mut steps = 0;
+            let mut check = |label: &str, sent: &mut Vec<_>, expected: &mut Vec<_>| {
+                assert_eq!(*sent, *expected, "{label}");
+                sent.clear();
+                expected.clear();
+                steps += 1;
+            };
+            for line in lines {
+                let (kind, value) = line.split_once(' ').unwrap_or((line, ""));
+                let id = match kind {
+                    "=" => {
+                        check(label, &mut sent, &mut expected);
+                        let cooked = std::mem::take(&mut self.paid);
+                        assert!(!priced || cooked == paid, "{label}");
+                        paid = false;
+                        label = value;
+                        continue;
+                    }
+                    "paie" => {
+                        paid = true;
+                        continue;
+                    }
+                    "ecran" => play_cb::OPEN_SCREEN,
+                    "contenu" => play_cb::CONTAINER_SET_CONTENT,
+                    "slot" => play_cb::CONTAINER_SET_SLOT,
+                    "curseur" => play_cb::SET_CURSOR_ITEM,
+                    "data" => play_cb::CONTAINER_SET_DATA,
+                    _ => {
+                        sent.extend(self.act(line));
+                        continue;
+                    }
+                };
+                expected.push((id, bytes(value)));
+            }
+            check(label, &mut sent, &mut expected);
+            assert!(!priced || self.paid == paid, "{label}");
+            assert!(steps > 20, "section {section} absente");
+        }
+    }
+
+    #[test]
+    fn the_furnace_screen_matches_the_capture() {
+        let stacks = [
+            ("raw_iron", "3"),
+            ("coal", "5"),
+            ("bucket", "3"),
+            ("stone", "4"),
+            ("oak_log", "2"),
+        ];
+        let mut stage = Stage::new("minecraft:furnace", &stacks);
+        let table = default_state_of_name("minecraft:crafting_table").unwrap();
+        stage.world.set_state(2, -60, 2, table as u16);
+        stage.player.container_state_id = 7;
+        stage.replay("four");
+    }
+
+    #[test]
+    fn the_blast_furnace_screen_matches_the_capture() {
+        let stacks = [
+            ("raw_iron", "4"),
+            ("coal", "5"),
+            ("raw_gold", "3"),
+            ("stone", "4"),
+        ];
+        let mut stage = Stage::new("minecraft:blast_furnace", &stacks);
+        stage.replay("haut fourneau");
+    }
+
+    #[test]
+    fn a_smoker_opens_its_own_screen_and_stays_shared() {
+        let world = world_with("minecraft:smoker");
+        let mut alice = player(GameMode::Survival);
+        let mut bob = player(GameMode::Survival);
+        let frames = open(&mut alice, &world, POS);
+        assert_eq!(
+            frames[0],
+            MenuFrame::Open {
+                window_id: 1,
+                menu_type: 22,
+                title: "container.smoker",
+            }
+        );
+        open(&mut bob, &world, POS);
+        alice.inventory.slots[0] = slot_of(named("porkchop", "2"));
+        act(&mut alice, &world, 30, ClickType::QuickMove);
+        let seen = MenuSync::Current(vec![
+            MenuFrame::Slot {
+                window_id: 1,
+                state_id: 2,
+                slot: 0,
+                stack: named("porkchop", "2"),
+            },
+            MenuFrame::Data {
+                window_id: 1,
+                id: 3,
+                value: 200,
+            },
+        ]);
+        assert_eq!(sync(&mut bob, &world), seen);
+        assert_eq!(sync(&mut alice, &world), MenuSync::Current(Vec::new()));
     }
 }

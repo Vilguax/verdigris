@@ -10,7 +10,7 @@ use tokio::time::{Duration, timeout};
 
 use verdigris_protocol::play::packet_ids::{clientbound, serverbound};
 use verdigris_protocol::{
-    BlockPos, GameMode, ItemComponents, ItemStack, MOVE_ENTITY_POS_ID, WORLD_MIN_Y,
+    BlockPos, Component, GameMode, ItemComponents, ItemStack, MOVE_ENTITY_POS_ID, WORLD_MIN_Y,
     build_compressed_packet, build_packet, container_set_slot_payload, decode_compressed_frame,
     decode_frame, item_entity_data_payload, item_id_of_name, network_data, read_var_int,
     set_cursor_item_payload, set_equipment_payload, write_f32, write_f64, write_i64,
@@ -20,14 +20,18 @@ use verdigris_server::{
     ChunkStore, KeepAliveConfig, LoadOutcome, PlayerRegistry, run_with_registry,
 };
 
+#[path = "composants/fourneaux.rs"]
+mod fourneaux;
+
 const THRESHOLD: usize = 256;
 const CORPUS: &str = include_str!("../../verdigris-protocol/tests/data/components-26.3.txt");
 const COMPONENT_TYPES: usize = 122;
 const CAPTURE: &str = include_str!("data/fabrication-26.3.txt");
 type Frame = (i32, Vec<u8>);
 
-const MENU_FRAMES: [i32; 5] = [
+const MENU_FRAMES: [i32; 6] = [
     clientbound::CONTAINER_SET_SLOT,
+    clientbound::CONTAINER_SET_DATA,
     clientbound::CONTAINER_SET_CONTENT,
     clientbound::SET_CURSOR_ITEM,
     clientbound::SET_PLAYER_INVENTORY,
@@ -549,10 +553,10 @@ async fn crafting_at_the_table_matches_the_capture() {
 
     alice.command("give Alice minecraft:honey_bottle 2").await;
     alice.settle().await;
-    alice.replay("miel", -1).await;
+    alice.replay("miel", 0).await;
 
-    alice.click(1, 0x146, 37, PICKUP).await;
-    alice.click(1, 0x147, 5, PICKUP).await;
+    alice.click(1, 0x147, 37, PICKUP).await;
+    alice.click(1, 0x148, 5, PICKUP).await;
     alice.settle().await;
     alice.close_window(1).await;
     assert_eq!(

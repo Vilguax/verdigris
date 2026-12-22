@@ -74,14 +74,7 @@ fn table(kind: FurnaceKind) -> FurnaceTable {
     }
 }
 
-static TABLES: LazyLock<[FurnaceTable; 3]> = LazyLock::new(|| {
-    [
-        FurnaceKind::Furnace,
-        FurnaceKind::BlastFurnace,
-        FurnaceKind::Smoker,
-    ]
-    .map(table)
-});
+static TABLES: LazyLock<[FurnaceTable; 3]> = LazyLock::new(|| FurnaceKind::ALL.map(table));
 
 struct Buckets {
     wet_sponge: i32,
@@ -101,6 +94,16 @@ static BUCKETS: LazyLock<Buckets> = LazyLock::new(|| {
 });
 
 impl FurnaceKind {
+    pub(crate) const ALL: [FurnaceKind; 3] = [
+        FurnaceKind::Furnace,
+        FurnaceKind::BlastFurnace,
+        FurnaceKind::Smoker,
+    ];
+
+    pub(crate) fn states(self) -> Range<i32> {
+        self.table().states.clone()
+    }
+
     pub fn of_state(state: i32) -> Option<Self> {
         TABLES
             .iter()
@@ -143,6 +146,14 @@ impl FurnaceKind {
     pub(crate) fn recipe_id(self, id: &str) -> Option<&'static str> {
         let recipe = recipe_book().recipe(id)?;
         self.cooking(recipe).map(|_| recipe.id.as_str())
+    }
+
+    pub fn fuel_limit(self, item: i32) -> i32 {
+        if self.takes_fuel(item) {
+            i32::MAX
+        } else {
+            i32::from(item == BUCKETS.empty)
+        }
     }
 
     fn recipe(self, item: i32) -> Option<(&'static str, &'static CookingRecipe)> {
@@ -195,6 +206,16 @@ impl Cooking {
         shown.iter().all(|value| i16::try_from(*value).is_ok())
             && shown.iter().all(|value| *value >= 0)
             && (SLOWEST..=FASTEST).contains(&self.speed)
+    }
+
+    pub fn shown(&self) -> [i16; 4] {
+        [
+            self.lit_remaining,
+            self.lit_total,
+            self.cook_time,
+            self.cook_total,
+        ]
+        .map(|value| value as i16)
     }
 
     fn duration(&self, recipe: &CookingRecipe) -> i32 {
@@ -518,6 +539,9 @@ mod tests {
         }
         assert!(FurnaceKind::Smoker.takes_fuel(id("lava_bucket")));
         assert!(!FurnaceKind::Furnace.takes_fuel(id("bucket")));
+        let limits =
+            ["coal", "bucket", "stone"].map(|name| FurnaceKind::Smoker.fuel_limit(id(name)));
+        assert_eq!(limits, [i32::MAX, 1, 0]);
     }
 
     #[test]

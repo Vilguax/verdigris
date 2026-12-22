@@ -3050,22 +3050,11 @@ async fn emit_slot_updates(
     player_state: &mut PlayerState,
     updates: Vec<player::SlotUpdate>,
 ) -> bool {
-    for slot in updates {
-        let state_id = player_state.next_container_state_id();
-        if write_packet(
-            stream,
-            framing,
-            state,
-            play_cb::CONTAINER_SET_SLOT,
-            &container_set_slot_payload(0, state_id, slot.menu_slot, slot.stack),
-        )
-        .await
-        .is_err()
-        {
-            return true;
-        }
-    }
-    false
+    let frames: Vec<_> = updates
+        .into_iter()
+        .filter_map(|update| container_menu::inventory_frame(player_state, update))
+        .collect();
+    emit_menu_frames(stream, framing, state, &frames).await
 }
 
 async fn emit_slot_writes(
@@ -3323,6 +3312,11 @@ fn plan_applied_click(
 }
 
 fn close_response(player: &mut PlayerState) -> CloseResponse {
+    let mut hidden = match player.menu.open.as_mut() {
+        Some(open) => std::mem::take(&mut open.hidden),
+        None => Vec::new(),
+    };
+    hidden.sort_unstable();
     let outcome = player.container_close();
     let mut frames = Vec::new();
     for (index, stack) in outcome.returned {
@@ -3340,6 +3334,13 @@ fn close_response(player: &mut PlayerState) -> CloseResponse {
                 stack: ItemStack::Empty,
             });
         }
+    }
+    for slot in hidden {
+        frames.push(CloseFrame::Slot {
+            state_id: player.next_container_state_id(),
+            slot,
+            stack: player.window_slot(slot),
+        });
     }
     if outcome.cursor_changed {
         frames.push(CloseFrame::Cursor {
@@ -4052,6 +4053,8 @@ async fn handle_play_packet(
         Serverbound::ContainerClick(click) if session.player.menu.open.is_some() => {
             let response = container_menu::click(&mut session.player, session.world, &click);
             throw_losses(&session.registry, &session.player, &response.losses);
+            let (x, y, z) = session.player.pos;
+            furnaces::release_experience([x, y, z], &response.cooked);
             emit_menu_frames(stream, framing, state, &response.frames).await
         }
         Serverbound::ContainerClick(click) => {

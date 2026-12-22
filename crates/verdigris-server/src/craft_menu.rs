@@ -19,7 +19,7 @@ impl PlayerState {
         match kind {
             MenuKind::Inventory => Some(&self.menu.result),
             MenuKind::CraftingTable => self.menu.open.as_ref().map(|open| &open.result),
-            MenuKind::Container => None,
+            MenuKind::Container | MenuKind::Furnace(_) => None,
         }
     }
 
@@ -27,7 +27,7 @@ impl PlayerState {
         let (side, cells) = match kind {
             MenuKind::Inventory => (INVENTORY_SIDE, &self.menu.crafting[..]),
             MenuKind::CraftingTable => (TABLE_SIDE, &self.menu.open.as_ref()?.cells[..]),
-            MenuKind::Container => return None,
+            MenuKind::Container | MenuKind::Furnace(_) => return None,
         };
         let grid: Vec<ItemStack> = cells.iter().cloned().map(stack_of).collect();
         CraftingInput::new(side, &grid).map(|input| (side, input))
@@ -172,16 +172,8 @@ mod tests {
 
     fn at_table(grid: &[(&str, i32)]) -> PlayerState {
         let mut player = player(GameMode::Survival);
-        player.menu.open = Some(OpenMenu {
-            kind: MenuKind::CraftingTable,
-            window_id: 1,
-            pos: BlockPos { x: 0, y: 0, z: 0 },
-            block: 0,
-            state_id: 0,
-            cells: vec![None; 9],
-            known: Vec::new(),
-            result: CraftResult::default(),
-        });
+        let pos = BlockPos { x: 0, y: 0, z: 0 };
+        player.menu.open = Some(OpenMenu::new(MenuKind::CraftingTable, 1, pos, 0));
         fill(&mut player, grid);
         player
     }

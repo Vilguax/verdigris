@@ -1,4 +1,7 @@
-use verdigris_protocol::{BlockPos, CONTAINER_SLOTS, ClickType, EquipSlot, GameMode, ItemStack};
+use verdigris_protocol::{
+    BlockPos, CONTAINER_SLOTS, ClickType, EquipSlot, FURNACE_FUEL, FURNACE_INPUT, FURNACE_OUTPUT,
+    FURNACE_SLOTS, FurnaceKind, GameMode, ItemStack,
+};
 
 use crate::craft_menu::CraftResult;
 use crate::item_slot::{slot_of, stack_of};
@@ -47,6 +50,7 @@ pub enum MenuKind {
     Inventory,
     Container,
     CraftingTable,
+    Furnace(FurnaceKind),
 }
 
 impl MenuKind {
@@ -54,12 +58,13 @@ impl MenuKind {
         match self {
             MenuKind::Inventory | MenuKind::CraftingTable => 46,
             MenuKind::Container => 63,
+            MenuKind::Furnace(_) => 39,
         }
     }
 
     pub(crate) fn first_cell(self) -> i16 {
         match self {
-            MenuKind::Container => 0,
+            MenuKind::Container | MenuKind::Furnace(_) => 0,
             MenuKind::Inventory | MenuKind::CraftingTable => 1,
         }
     }
@@ -69,7 +74,17 @@ impl MenuKind {
             MenuKind::Inventory => 0,
             MenuKind::Container => CONTAINER_SLOTS,
             MenuKind::CraftingTable => 9,
+            MenuKind::Furnace(_) => FURNACE_SLOTS,
         }
+    }
+
+    pub(crate) fn is_stored(self) -> bool {
+        matches!(self, MenuKind::Container | MenuKind::Furnace(_))
+    }
+
+    pub(crate) fn slot_showing(self, inventory_slot: i16) -> Option<i16> {
+        let place = Place::of(MenuKind::Inventory, inventory_slot);
+        (0..self.slot_count()).find(|&slot| Place::of(self, slot) == place)
     }
 }
 
@@ -83,9 +98,26 @@ pub struct OpenMenu {
     pub(crate) cells: Vec<Option<ItemSlot>>,
     pub(crate) known: Vec<ItemStack>,
     pub(crate) result: CraftResult,
+    pub(crate) progress: [i16; 4],
+    pub(crate) hidden: Vec<i16>,
 }
 
 impl OpenMenu {
+    pub(crate) fn new(kind: MenuKind, window_id: i32, pos: BlockPos, block: i32) -> Self {
+        OpenMenu {
+            kind,
+            window_id,
+            pos,
+            block,
+            state_id: 0,
+            cells: vec![None; kind.cell_count()],
+            known: Vec::new(),
+            result: CraftResult::default(),
+            progress: [0; 4],
+            hidden: Vec::new(),
+        }
+    }
+
     pub(crate) fn next_state_id(&mut self) -> i32 {
         self.state_id = (self.state_id + 1) & 0x7FFF;
         self.state_id
@@ -101,6 +133,8 @@ enum Place {
     Offhand,
     Inventory(usize),
     Cell(usize),
+    Fuel(FurnaceKind),
+    Output,
 }
 
 impl Place {
@@ -119,22 +153,28 @@ impl Place {
             (MenuKind::CraftingTable, 1..=9) => Place::Cell(index - 1),
             (MenuKind::CraftingTable, 10..=36) => Place::Inventory(index - 1),
             (MenuKind::CraftingTable, 37..=45) => Place::Inventory(index - 37),
+            (MenuKind::Furnace(_), 0) => Place::Cell(FURNACE_INPUT),
+            (MenuKind::Furnace(kind), 1) => Place::Fuel(kind),
+            (MenuKind::Furnace(_), 2) => Place::Output,
+            (MenuKind::Furnace(_), 3..=29) => Place::Inventory(index + 6),
+            (MenuKind::Furnace(_), 30..=38) => Place::Inventory(index - 30),
             _ => Place::Nowhere,
         }
     }
 
     fn cap(self, stack: &ItemSlot) -> i32 {
-        let limit = if matches!(self, Place::Armor(_)) {
-            1
-        } else {
-            99
+        let limit = match self {
+            Place::Armor(_) => 1,
+            Place::Fuel(kind) => kind.fuel_limit(stack.item),
+            _ => 99,
         };
         limit.min(stack.max_stack())
     }
 
     fn accepts(self, stack: &ItemSlot) -> bool {
         match self {
-            Place::Nowhere | Place::Result(_) => false,
+            Place::Nowhere | Place::Result(_) | Place::Output => false,
+            Place::Fuel(kind) => kind.fuel_limit(stack.item) > 0,
             Place::Armor(index) => {
                 let want = [
                     EquipSlot::Head,
@@ -176,11 +216,20 @@ impl PlayerState {
             Place::Armor(index) => self.menu.armor[index].clone(),
             Place::Offhand => self.menu.offhand.clone(),
             Place::Inventory(index) => self.inventory.slots[index].clone(),
-            Place::Cell(index) => self
-                .menu
-                .open
-                .as_ref()
-                .and_then(|open| open.cells[index].clone()),
+            Place::Cell(index) => self.cell_get(index),
+            Place::Fuel(_) => self.cell_get(FURNACE_FUEL),
+            Place::Output => self.cell_get(FURNACE_OUTPUT),
+        }
+    }
+
+    fn cell_get(&self, index: usize) -> Option<ItemSlot> {
+        let open = self.menu.open.as_ref()?;
+        open.cells[index].clone()
+    }
+
+    fn cell_set(&mut self, index: usize, val: Option<ItemSlot>) {
+        if let Some(open) = self.menu.open.as_mut() {
+            open.cells[index] = val;
         }
     }
 
@@ -191,11 +240,9 @@ impl PlayerState {
             Place::Armor(index) => self.menu.armor[index] = val,
             Place::Offhand => self.menu.offhand = val,
             Place::Inventory(index) => self.inventory.slots[index] = val,
-            Place::Cell(index) => {
-                if let Some(open) = self.menu.open.as_mut() {
-                    open.cells[index] = val;
-                }
-            }
+            Place::Cell(index) => self.cell_set(index, val),
+            Place::Fuel(_) => self.cell_set(FURNACE_FUEL, val),
+            Place::Output => self.cell_set(FURNACE_OUTPUT, val),
         }
     }
 
@@ -520,6 +567,11 @@ impl PlayerState {
             }
             (Some(s), Some(c)) => {
                 if !self.menu_place(slot).accepts(&c) {
+                    let count = s.count + c.count;
+                    if s.same_kind(&c) && count <= c.max_stack() {
+                        self.menu.cursor = Some(c.with_count(count));
+                        self.menu_set(slot, None);
+                    }
                     return;
                 }
                 if s.same_kind(&c) {
@@ -578,6 +630,12 @@ impl PlayerState {
                 vec![(1..=9).collect(), (37..=45).collect()]
             }
             (MenuKind::CraftingTable, _) => vec![(1..=9).collect(), (10..=36).collect()],
+            (MenuKind::Furnace(_), 2) => vec![(3..=38).rev().collect()],
+            (MenuKind::Furnace(_), 0 | 1) => vec![(3..=38).collect()],
+            (MenuKind::Furnace(kind), _) if kind.takes_input(stack.item) => vec![vec![0]],
+            (MenuKind::Furnace(kind), _) if kind.takes_fuel(stack.item) => vec![vec![1]],
+            (MenuKind::Furnace(_), 3..=29) => vec![(30..=38).collect()],
+            (MenuKind::Furnace(_), _) => vec![(3..=29).collect()],
         }
     }
 

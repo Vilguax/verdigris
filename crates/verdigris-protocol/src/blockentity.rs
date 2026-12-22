@@ -78,7 +78,7 @@ impl BlockEntity {
         self.furnace.as_ref()
     }
 
-    pub(crate) fn furnace_mut(&mut self) -> Option<&mut Furnace> {
+    pub fn furnace_mut(&mut self) -> Option<&mut Furnace> {
         self.furnace.as_mut()
     }
 
@@ -145,9 +145,20 @@ pub fn container_block_entity_type(state: i32) -> Option<i32> {
         .map(|&(_, ty)| ty)
 }
 
+static TYPE_OF_STATE: LazyLock<Vec<Option<i32>>> = LazyLock::new(|| {
+    let furnaces = FurnaceKind::ALL.map(|kind| (kind.states(), kind.block_entity_type()));
+    let mut types = Vec::new();
+    for (states, ty) in CONTAINER_TABLE.iter().cloned().chain(furnaces) {
+        let states = states.start as usize..states.end as usize;
+        types.resize(types.len().max(states.end), None);
+        types[states].fill(Some(ty));
+    }
+    types
+});
+
 pub fn block_entity_type(state: i32) -> Option<i32> {
-    container_block_entity_type(state)
-        .or_else(|| FurnaceKind::of_state(state).map(FurnaceKind::block_entity_type))
+    let types: &[Option<i32>] = &TYPE_OF_STATE;
+    *types.get(usize::try_from(state).ok()?)?
 }
 
 pub fn is_container_block_entity_type(ty: i32) -> bool {

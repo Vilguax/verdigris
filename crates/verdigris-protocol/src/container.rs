@@ -2,7 +2,7 @@ use crate::error::ProtocolError;
 use crate::play::{
     ItemStack, ensure_consumed, take_bool, take_i16, take_u8, take_var_int, write_item_stack,
 };
-use crate::primitives::read_i32;
+use crate::primitives::{read_i32, write_i16};
 use crate::text::{Component, write_nbt};
 use crate::varint::write_var_int;
 
@@ -203,6 +203,14 @@ pub fn container_set_content_payload(
     payload
 }
 
+pub fn container_set_data_payload(window_id: i32, id: i16, value: i16) -> Vec<u8> {
+    let mut payload = Vec::new();
+    write_var_int(window_id, &mut payload);
+    write_i16(id, &mut payload);
+    write_i16(value, &mut payload);
+    payload
+}
+
 pub fn set_cursor_item_payload(stack: ItemStack) -> Vec<u8> {
     let mut payload = Vec::new();
     write_item_stack(&stack, &mut payload);
@@ -233,6 +241,15 @@ pub fn open_screen_payload(window_id: i32, menu_type: i32, title: &Component) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_data_is_a_window_and_two_shorts() {
+        assert_eq!(container_set_data_payload(1, 3, 200), [1, 0, 3, 0, 200]);
+        assert_eq!(
+            container_set_data_payload(1, 0, 20000),
+            [1, 0, 0, 0x4E, 0x20]
+        );
+    }
 
     fn hashed_item(item: i32, count: i32) -> HashedStack {
         HashedStack::Item {

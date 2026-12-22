@@ -277,6 +277,43 @@ impl World {
             .map(BlockEntity::slots)
     }
 
+    pub fn block_entity(&self, pos: BlockPos) -> Option<BlockEntity> {
+        if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&pos.y) {
+            return None;
+        }
+        let column = self.chunk(pos.x.div_euclid(16), pos.z.div_euclid(16));
+        let column = column.lock().unwrap();
+        column
+            .block_entity(
+                pos.x.rem_euclid(16) as u8,
+                pos.y,
+                pos.z.rem_euclid(16) as u8,
+            )
+            .cloned()
+    }
+
+    pub fn take_recipes_used(&self, pos: BlockPos) -> RecipesUsed {
+        let (chunk_x, chunk_z) = (pos.x.div_euclid(16), pos.z.div_euclid(16));
+        let local = (
+            pos.x.rem_euclid(16) as u8,
+            pos.z.rem_euclid(16) as u8,
+            pos.y,
+        );
+        let used = self
+            .chunk(chunk_x, chunk_z)
+            .lock()
+            .unwrap()
+            .block_entities
+            .get_mut(&local)
+            .and_then(BlockEntity::furnace_mut)
+            .map(|furnace| std::mem::take(&mut furnace.recipes_used))
+            .unwrap_or_default();
+        if !used.is_empty() {
+            self.mark_dirty(chunk_x, chunk_z);
+        }
+        used
+    }
+
     pub fn set_block_entity_slot(
         &self,
         x: i32,

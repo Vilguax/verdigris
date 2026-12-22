@@ -37,6 +37,7 @@ pub mod packet_ids {
         pub const BLOCK_UPDATE: i32 = 0x08;
         pub const BLOCK_CHANGED_ACK: i32 = 0x04;
         pub const BLOCK_DESTRUCTION: i32 = 0x05;
+        pub const CONTAINER_SET_DATA: i32 = 0x13;
         pub const CONTAINER_SET_SLOT: i32 = 0x14;
         pub const SET_HELD_SLOT: i32 = 0x6B;
         pub const PLAYER_INFO_UPDATE: i32 = 0x47;
@@ -1359,6 +1360,7 @@ mod tests {
         assert_eq!(packet_ids::clientbound::BLOCK_UPDATE, 0x08);
         assert_eq!(packet_ids::clientbound::BLOCK_CHANGED_ACK, 0x04);
         assert_eq!(packet_ids::clientbound::BLOCK_DESTRUCTION, 0x05);
+        assert_eq!(packet_ids::clientbound::CONTAINER_SET_DATA, 0x13);
         assert_eq!(packet_ids::clientbound::CONTAINER_SET_SLOT, 0x14);
         assert_eq!(packet_ids::clientbound::SET_HELD_SLOT, 0x6B);
         assert_eq!(packet_ids::serverbound::PICK_ITEM_FROM_BLOCK, 0x24);
