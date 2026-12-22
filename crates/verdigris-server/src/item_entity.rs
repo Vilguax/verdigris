@@ -503,6 +503,18 @@ mod tests {
     }
 
     #[test]
+    fn items_move_up_to_the_simulation_distance() {
+        for (distance, height) in [(1, -50.0), (2, -60.0)] {
+            let (registry, world, _channels) = scene(1);
+            let registry = registry.with_distances(10, distance);
+            put(&registry, [40.5, -50.0, 0.5], stone(1));
+            run(&registry, &world, 60);
+            let store = registry.items.lock();
+            assert_eq!(store.items.values().next().unwrap().body.pos[1], height);
+        }
+    }
+
+    #[test]
     fn neighbors_merge_up_to_a_full_stack() {
         let (registry, world, _channels) = scene(1);
         for count in [20, 30, 40] {

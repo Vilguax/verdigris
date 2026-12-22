@@ -2,9 +2,10 @@ use std::sync::{LazyLock, Mutex};
 
 use verdigris_protocol::{RecipeKind, RecipesUsed, World, chebyshev, chunk_coord, recipe_book};
 
+use crate::diffuse_block_changes;
 use crate::registry::PlayerRegistry;
+use crate::simulation::PLANNED_MARGIN;
 use crate::teleport::{next_rand, seed_rng};
-use crate::{PLAY_SIMULATION_DISTANCE, diffuse_block_changes};
 
 const NOBODY: u128 = 0;
 
@@ -21,10 +22,11 @@ pub(crate) fn tick(registry: &PlayerRegistry, world: &World) {
             .map(|watcher| (chunk_coord(watcher.x), chunk_coord(watcher.z)))
             .collect()
     });
+    let reach = registry.distances().simulation + PLANNED_MARGIN;
     let switched = world.tick_furnaces(|x, z| {
         players
             .iter()
-            .any(|&player| chebyshev(player, (x, z)) <= PLAY_SIMULATION_DISTANCE)
+            .any(|&player| chebyshev(player, (x, z)) <= reach)
     });
     diffuse_block_changes(registry, world, NOBODY, &switched);
     for (pos, used) in world.take_spilled_cooking() {
@@ -81,10 +83,11 @@ mod tests {
     }
 
     #[test]
-    fn furnaces_burn_up_to_eight_chunks_away() {
-        let registry = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 0);
+    fn furnaces_burn_one_chunk_past_the_simulation_distance() {
+        let registry =
+            PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 0).with_distances(10, 5);
         let world = World::flat().unwrap();
-        let (near, far) = (-8 * 16, 9 * 16);
+        let (near, far) = (-6 * 16, 7 * 16);
         loaded_furnace(&world, near);
         loaded_furnace(&world, far);
         let cold = world.state_at(near, -60, 0);
@@ -93,7 +96,7 @@ mod tests {
 
         let (sender, mut frames) = unbounded_channel();
         registry.register(1, 1, (0.5, -60.0, 0.5), "Bob".into(), 1, 0, sender);
-        registry.update_sent_chunks(1, &HashSet::from([(-8, 0), (9, 0)]));
+        registry.update_sent_chunks(1, &HashSet::from([(-6, 0), (7, 0)]));
         registry.activate(1);
         while frames.try_recv().is_ok() {}
         tick(&registry, &world);

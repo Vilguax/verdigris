@@ -235,7 +235,8 @@ pub use tracking::{
 pub use varint::{read_var_int, read_var_long, write_var_int, write_var_long};
 pub use velocity::{quantize_velocity, read_velocity, write_velocity};
 pub use view::{
-    KEEP_RADIUS, LOAD_RADIUS, chebyshev, chunk_coord, chunks_to_forget, chunks_to_load,
+    MAX_VIEW_DISTANCE, MIN_VIEW_DISTANCE, chebyshev, chunk_coord, chunks_to_forget, chunks_to_load,
+    in_view,
 };
 pub use world::{
     BlockEdit, ChunkGenerator, ChunkLoader, FlatGenerator, SharedChunk, WORLD_MAX_Y, WORLD_MIN_Y,

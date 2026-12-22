@@ -8,6 +8,10 @@ use std::time::Duration;
 use tracing::{info, warn};
 use verdigris_protocol::GameMode;
 
+use crate::chunk_view::{
+    DEFAULT_SIMULATION_DISTANCE, DEFAULT_VIEW_DISTANCE, simulation_within_bounds,
+    view_within_bounds,
+};
 use crate::difficulty::{DIFFICULTY_ENV, Difficulty};
 use crate::generator::{
     DEFAULT_SEED, GENERATOR_ENV, GeneratorKind, SEED_ENV, parse_generator_kind, parse_seed,
@@ -31,7 +35,7 @@ const LEVEL_TYPE_FLAT: &str = "minecraft:flat";
 const ALL_INTERFACES: &str = "0.0.0.0";
 const MAX_OP_LEVEL: i32 = 4;
 
-const DEFAULTS: [(&str, &str); 23] = [
+const DEFAULTS: [(&str, &str); 25] = [
     ("broadcast-rcon-to-ops", "true"),
     ("difficulty", "normal"),
     ("enable-rcon", "false"),
@@ -53,7 +57,9 @@ const DEFAULTS: [(&str, &str); 23] = [
     ("server-ip", ""),
     ("server-port", "25565"),
     ("session-server-url", ""),
+    ("simulation-distance", "10"),
     ("verdigris-encrypt-offline", "false"),
+    ("view-distance", "10"),
     (KEY_WHITE_LIST, "true"),
 ];
 
@@ -139,6 +145,8 @@ pub struct ServerConfig {
     pub profile_server_url: String,
     pub encrypt_offline: bool,
     pub login_budget: Duration,
+    pub view_distance: i32,
+    pub simulation_distance: i32,
 }
 
 struct Resolved {
@@ -420,6 +428,16 @@ fn resolve(root: &Path, text: Option<&str>, env: Environment<'_>) -> Result<Reso
         profile_server_url: resolver.url("profile-server-url", PROFILE_SERVER_URL),
         encrypt_offline: resolver.switch("verdigris-encrypt-offline"),
         login_budget: LOGIN_BUDGET,
+        view_distance: resolver.parsed(
+            "view-distance",
+            |raw| raw.trim().parse::<i32>().ok().map(view_within_bounds),
+            DEFAULT_VIEW_DISTANCE,
+        ),
+        simulation_distance: resolver.parsed(
+            "simulation-distance",
+            |raw| raw.trim().parse::<i32>().ok().map(simulation_within_bounds),
+            DEFAULT_SIMULATION_DISTANCE,
+        ),
     };
     Ok(Resolved {
         config,
@@ -621,6 +639,8 @@ mod tests {
             "level-name=world",
             "level-type=minecraft\\:normal",
             "enable-rcon=false",
+            "view-distance=10",
+            "simulation-distance=10",
         ] {
             assert!(text.lines().any(|found| found == line), "{line} attendu");
         }
@@ -632,6 +652,7 @@ mod tests {
         assert_eq!(config.generator, GeneratorKind::Noise);
         assert_eq!(config.bind_address(), "0.0.0.0:25565");
         assert!(!config.enable_rcon);
+        assert_eq!((config.view_distance, config.simulation_distance), (10, 10));
         assert_eq!(config.session_server_url, SESSION_SERVER_URL);
     }
 
@@ -701,6 +722,28 @@ mod tests {
         assert_eq!(origin_of(&out, "motd"), Origin::File);
         assert_eq!(origin_of(&out, "online-mode"), Origin::Default);
         assert!(out.warnings.is_empty());
+    }
+
+    #[test]
+    fn distances_stay_within_the_official_bounds() {
+        for (text, view, simulation) in [
+            ("7", 7, 7),
+            ("2", 2, 2),
+            ("1", 2, 1),
+            ("0", 2, 0),
+            ("-5", 2, -2),
+            ("32", 32, 32),
+            ("33", 32, 32),
+            ("1000", 32, 32),
+            ("abc", 10, 10),
+            ("", 10, 10),
+        ] {
+            let out = resolved(&format!(
+                "view-distance={text}\nsimulation-distance={text}\n"
+            ));
+            let found = (out.config.view_distance, out.config.simulation_distance);
+            assert_eq!(found, (view, simulation), "distances {text:?}");
+        }
     }
 
     #[test]

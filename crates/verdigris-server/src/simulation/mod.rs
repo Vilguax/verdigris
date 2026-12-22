@@ -24,11 +24,12 @@ use verdigris_worldgen::xoroshiro::Xoroshiro;
 
 use self::level::{Effect, Level, Place, SectionChanges};
 use self::ticking::{TickingSections, Walk};
+use crate::chunk_view::DEFAULT_SIMULATION_DISTANCE;
 use crate::registry::{Outbound, PlayerRegistry};
 use crate::teleport::seed_rng;
-use crate::{PLAY_SIMULATION_DISTANCE, frame_arc, push_frame};
+use crate::{frame_arc, push_frame};
 
-const PLANNED_RADIUS: i32 = PLAY_SIMULATION_DISTANCE + 1;
+pub(crate) const PLANNED_MARGIN: i32 = 1;
 const RANDOM_TICK_SPEED: usize = 3;
 const SURVEYS_PER_TICK: usize = 32;
 const EVENT_RANGE: f64 = 64.0;
@@ -47,11 +48,15 @@ pub(crate) struct Simulation {
     sections: TickingSections,
     recent: [HashSet<Place>; 2],
     random_tick_speed: usize,
+    distance: i32,
 }
 
 impl Simulation {
-    pub(crate) fn new() -> Self {
-        Simulation::seeded(seed_rng() as i64)
+    pub(crate) fn new(distance: i32) -> Self {
+        Simulation {
+            distance,
+            ..Simulation::seeded(seed_rng() as i64)
+        }
     }
 
     fn seeded(seed: i64) -> Self {
@@ -63,6 +68,7 @@ impl Simulation {
             sections: TickingSections::default(),
             recent: Default::default(),
             random_tick_speed: RANDOM_TICK_SPEED,
+            distance: DEFAULT_SIMULATION_DISTANCE,
         }
     }
 
@@ -91,12 +97,17 @@ impl Simulation {
         let near = |chunk| {
             players
                 .iter()
-                .any(|&player| chebyshev(player, chunk) <= PLANNED_RADIUS)
+                .any(|&player| chebyshev(player, chunk) <= self.distance + PLANNED_MARGIN)
         };
         run_block_ticks(&mut level, &near);
         run_fluid_ticks(&mut level, &near);
         if self.random_tick_speed > 0 {
-            run_random_ticks(&mut level, &mut self.walk, players, self.random_tick_speed);
+            run_random_ticks(
+                &mut level,
+                &mut self.walk,
+                &simulated_chunks(players, self.distance),
+                self.random_tick_speed,
+            );
         }
         let (mut changes, effects) = (level.changes, level.effects);
         self.include_shaken_authors(&mut changes, now);
@@ -142,19 +153,22 @@ fn run_fluid_ticks(level: &mut Level<'_>, near: &dyn Fn((i32, i32)) -> bool) {
     }
 }
 
-fn run_random_ticks(level: &mut Level<'_>, walk: &mut Walk, players: &[(i32, i32)], speed: usize) {
-    let radius = -PLAY_SIMULATION_DISTANCE..=PLAY_SIMULATION_DISTANCE;
-    let chunks: BTreeSet<(i32, i32)> = players
-        .iter()
-        .flat_map(|&(x, z)| {
-            let columns = radius.clone();
-            radius
-                .clone()
-                .flat_map(move |dx| columns.clone().map(move |dz| (x + dx, z + dz)))
-        })
-        .collect();
+fn simulated_chunks(players: &[(i32, i32)], distance: i32) -> BTreeSet<(i32, i32)> {
+    let around = |(x, z)| {
+        (-distance..=distance)
+            .flat_map(move |dx| (-distance..=distance).map(move |dz| (x + dx, z + dz)))
+    };
+    players.iter().copied().flat_map(around).collect()
+}
+
+fn run_random_ticks(
+    level: &mut Level<'_>,
+    walk: &mut Walk,
+    chunks: &BTreeSet<(i32, i32)>,
+    speed: usize,
+) {
     let mut surveys = SURVEYS_PER_TICK;
-    for chunk in chunks {
+    for &chunk in chunks {
         if !level.knows_ticking(chunk) {
             if surveys == 0 || !level.surrounded(chunk) {
                 continue;

@@ -1,3 +1,8 @@
+mod common;
+#[path = "common/views.rs"]
+mod views;
+
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -17,6 +22,9 @@ use verdigris_server::{
     REASON_KEEP_ALIVE_TIMEOUT, REASON_LOGIN_INVALID_NAME, apply_gamemode_change,
     broadcast_permission_change, player_joined_message, player_left_message, run_with_registry,
 };
+
+use common::{NEAR, client_information};
+use views::official_view;
 
 fn creative_registry(level: u8) -> Arc<PlayerRegistry> {
     Arc::new(
@@ -96,6 +104,8 @@ const FRAME_PATIENCE: Duration = Duration::from_secs(30);
 const UPDATE_ATTRIBUTES: i32 = 0x86;
 const SOUND: i32 = 0x77;
 const CLIENT_THRESHOLD: usize = 256;
+const NEAR_CHUNKS: usize = 49;
+const FAR: i8 = 8;
 
 fn compressed_login_acknowledged_frame() -> Vec<u8> {
     let mut body = Vec::new();
@@ -166,7 +176,21 @@ async fn drive_to_play(client: &mut TcpStream, buf: &mut Vec<u8>) {
 }
 
 async fn drive_to_play_named(client: &mut TcpStream, buf: &mut Vec<u8>, name: &str) {
+    drive_to_play_with(client, buf, name, NEAR, 0).await;
+}
+
+async fn drive_to_play_with(
+    client: &mut TcpStream,
+    buf: &mut Vec<u8>,
+    name: &str,
+    view_distance: i8,
+    skin: u8,
+) {
     drive_to_login_acknowledged(client, buf, name).await;
+    client
+        .write_all(&compressed_client_information_frame(view_distance, skin, 1))
+        .await
+        .unwrap();
 
     let (known_packs_id, known_packs_body) = read_one_compressed_frame(client, buf).await;
     assert_eq!(known_packs_id, 0x0F);
@@ -407,7 +431,7 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
     let mut client = TcpStream::connect(addr).await.unwrap();
 
     let mut buf = Vec::new();
-    drive_to_play(&mut client, &mut buf).await;
+    drive_to_play_with(&mut client, &mut buf, "Verdi", FAR, 0).await;
 
     let (login_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(
@@ -499,22 +523,22 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
         "Chunk Batch Start has no payload"
     );
 
-    let mut first_chunk = None;
-    for index in 0..289 {
+    let expected = official_view((0, 0), i32::from(FAR));
+    let mut received = Vec::new();
+    for index in 0..expected.len() {
         let (chunk_id, chunk_body) = read_one_compressed_frame(&mut client, &mut buf).await;
         assert_eq!(
             chunk_id, 0x2E,
             "chunk #{index} must be Level Chunk With Light 0x2E"
         );
-        if index == 0 {
-            first_chunk = Some(chunk_coords(&chunk_body));
-        }
+        received.push(chunk_coords(&chunk_body));
     }
     assert_eq!(
-        first_chunk,
-        Some((0, 0)),
+        received[0],
+        (0, 0),
         "the nearest chunk to the spawn is sent first"
     );
+    assert_eq!(received.into_iter().collect::<HashSet<_>>(), expected);
 
     let (batch_finished_id, batch_finished_body) =
         read_one_compressed_frame(&mut client, &mut buf).await;
@@ -524,8 +548,8 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
     );
     let (count, _) = read_var_int(&batch_finished_body).unwrap().unwrap();
     assert_eq!(
-        count, 289,
-        "Chunk Batch Finished reports the 289 chunks of the radius-8 square"
+        count, 329,
+        "Chunk Batch Finished reports the 329 chunks of a view distance of 8"
     );
 
     let (player_info_id, player_info_body) = read_one_compressed_frame(&mut client, &mut buf).await;
@@ -575,14 +599,14 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
 
 #[tokio::test]
 async fn moving_three_chunks_loads_and_forgets() {
-    use std::collections::HashSet;
-
     let addr = spawn_server().await;
     let mut client = TcpStream::connect(addr).await.unwrap();
 
     let mut buf = Vec::new();
-    drive_to_play(&mut client, &mut buf).await;
-    consume_empty_world(&mut client, &mut buf).await;
+    drive_to_play_with(&mut client, &mut buf, "Verdi", FAR, 0).await;
+    let before = official_view((0, 0), i32::from(FAR));
+    let after = official_view((3, 0), i32::from(FAR));
+    consume_world_of(&mut client, &mut buf, before.len()).await;
 
     client
         .write_all(&compressed_move_player_pos_frame(48.5, -60.0, 0.5, 0x01))
@@ -596,30 +620,25 @@ async fn moving_three_chunks_loads_and_forgets() {
     assert_eq!((cx, cz), (3, 0), "the new center is the player's chunk");
 
     let mut forgotten = HashSet::new();
-    for _ in 0..34 {
+    for _ in before.difference(&after) {
         let (forget_id, forget_body) = read_one_compressed_frame(&mut client, &mut buf).await;
         assert_eq!(
             forget_id, 0x26,
-            "chunks leaving the radius-9 square use Forget Level Chunk 0x26"
+            "chunks leaving the view use Forget Level Chunk 0x26"
         );
         forgotten.insert(forget_coords(&forget_body));
     }
-    let mut expected_forget = HashSet::new();
-    for x in -8..=-7 {
-        for z in -8..=8 {
-            expected_forget.insert((x, z));
-        }
-    }
     assert_eq!(
-        forgotten, expected_forget,
-        "only the two far columns are forgotten"
+        forgotten,
+        &before - &after,
+        "only the chunks out of the new view are forgotten"
     );
 
     let (batch_start_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(batch_start_id, 0x0C, "the new chunks arrive in a batch");
 
     let mut loaded = Vec::new();
-    for _ in 0..51 {
+    for _ in after.difference(&before) {
         let (chunk_id, chunk_body) = read_one_compressed_frame(&mut client, &mut buf).await;
         assert_eq!(chunk_id, 0x2E);
         loaded.push(chunk_coords(&chunk_body));
@@ -629,21 +648,16 @@ async fn moving_three_chunks_loads_and_forgets() {
         read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(batch_finished_id, 0x0B);
     let (count, _) = read_var_int(&batch_finished_body).unwrap().unwrap();
-    assert_eq!(count, 51, "exactly the 51 missing chunks are announced");
+    assert_eq!(count, 57, "exactly the 57 missing chunks are announced");
 
     let loaded_set: HashSet<(i32, i32)> = loaded.iter().copied().collect();
-    let mut expected_load = HashSet::new();
-    for x in 9..=11 {
-        for z in -8..=8 {
-            expected_load.insert((x, z));
-        }
-    }
     assert_eq!(
-        loaded_set, expected_load,
-        "only the three new columns are loaded"
+        loaded_set,
+        &after - &before,
+        "only the chunks of the new view are loaded"
     );
 
-    assert_eq!(loaded[0], (9, 0), "the nearest new chunk is sent first");
+    assert_eq!(loaded[0], (10, 0), "the nearest new chunk is sent first");
     let mut previous = -1i64;
     for &(x, z) in &loaded {
         let dx = (x - 3) as i64;
@@ -779,6 +793,10 @@ async fn consume_recipe_book(client: &mut TcpStream, buf: &mut Vec<u8>) {
 }
 
 async fn consume_empty_world(client: &mut TcpStream, buf: &mut Vec<u8>) {
+    consume_world_of(client, buf, NEAR_CHUNKS).await;
+}
+
+async fn consume_world_of(client: &mut TcpStream, buf: &mut Vec<u8>, chunks: usize) {
     let (login_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(login_id, 0x32);
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
@@ -804,7 +822,7 @@ async fn consume_empty_world(client: &mut TcpStream, buf: &mut Vec<u8>) {
     assert_eq!(center_id, 0x60);
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..289 {
+    for _ in 0..chunks {
         let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
         assert_eq!(chunk_id, 0x2E);
     }
@@ -1647,7 +1665,7 @@ async fn consume_world_only(client: &mut TcpStream, buf: &mut Vec<u8>) {
     assert_eq!(center_id, 0x60);
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..289 {
+    for _ in 0..NEAR_CHUNKS {
         let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
         assert_eq!(chunk_id, 0x2E);
     }
@@ -1807,7 +1825,7 @@ async fn consume_world_capturing_entity_id(client: &mut TcpStream, buf: &mut Vec
     assert_eq!(center_id, 0x60);
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..289 {
+    for _ in 0..NEAR_CHUNKS {
         let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
         assert_eq!(chunk_id, 0x2E);
     }
@@ -1816,18 +1834,10 @@ async fn consume_world_capturing_entity_id(client: &mut TcpStream, buf: &mut Vec
     entity_id
 }
 
-fn compressed_client_information_frame(skin: u8, main_hand: i32) -> Vec<u8> {
+fn compressed_client_information_frame(view_distance: i8, skin: u8, main_hand: i32) -> Vec<u8> {
     let mut body = Vec::new();
     write_var_int(0x00, &mut body);
-    write_string("en_us", &mut body);
-    body.push(10);
-    write_var_int(0, &mut body);
-    body.push(1);
-    body.push(skin);
-    write_var_int(main_hand, &mut body);
-    body.push(0);
-    body.push(1);
-    write_var_int(0, &mut body);
+    body.extend(client_information(view_distance, skin, main_hand));
     encode_compressed_frame(&body, CLIENT_THRESHOLD)
 }
 
@@ -1841,41 +1851,7 @@ fn compressed_player_command_frame(entity_id: i32, action: i32, data: i32) -> Ve
 }
 
 async fn drive_to_play_with_skin(client: &mut TcpStream, buf: &mut Vec<u8>, name: &str, skin: u8) {
-    drive_to_login_acknowledged(client, buf, name).await;
-
-    client
-        .write_all(&compressed_client_information_frame(skin, 1))
-        .await
-        .unwrap();
-
-    let (known_packs_id, known_packs_body) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(known_packs_id, 0x0F);
-    assert_core_known_packs(&known_packs_body);
-
-    client
-        .write_all(&compressed_known_packs_frame(&[(
-            "minecraft",
-            "core",
-            "26.3",
-        )]))
-        .await
-        .unwrap();
-
-    for _ in 0..verdigris_protocol::network::network_data().registries.len() {
-        let (registry_id, _) = read_one_compressed_frame(client, buf).await;
-        assert_eq!(registry_id, 0x07);
-    }
-
-    let (tags_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(tags_id, 0x0E);
-
-    let (finish_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(finish_id, 0x03);
-
-    client
-        .write_all(&compressed_finish_configuration_frame())
-        .await
-        .unwrap();
+    drive_to_play_with(client, buf, name, NEAR, skin).await;
 }
 
 fn parse_set_entity_data(body: &[u8]) -> (i32, Vec<(u8, i64)>) {
@@ -3393,7 +3369,7 @@ async fn consume_join_clear(client: &mut TcpStream, buf: &mut Vec<u8>) -> (i64, 
     );
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..289 {
+    for _ in 0..NEAR_CHUNKS {
         let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
         assert_eq!(chunk_id, 0x2E);
     }
@@ -3437,7 +3413,7 @@ async fn consume_join_rain(client: &mut TcpStream, buf: &mut Vec<u8>) {
     assert_eq!(center_id, 0x60, "la météo précède le premier chunk");
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..289 {
+    for _ in 0..NEAR_CHUNKS {
         let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
         assert_eq!(chunk_id, 0x2E);
     }
@@ -4493,7 +4469,7 @@ async fn collect_world_chunks(
     let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(batch_start_id, 0x0C);
     let mut map = std::collections::HashMap::new();
-    for _ in 0..289 {
+    for _ in 0..NEAR_CHUNKS {
         let (chunk_id, body) = read_one_compressed_frame(client, buf).await;
         assert_eq!(
             chunk_id, 0x2E,

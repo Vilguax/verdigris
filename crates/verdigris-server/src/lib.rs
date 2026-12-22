@@ -6,6 +6,7 @@ mod attributes;
 mod brandish;
 mod buckets;
 mod chest_loot;
+mod chunk_view;
 #[cfg(test)]
 mod combat_cases;
 mod compression;
@@ -90,6 +91,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub use access::{AccessLists, BANNED_IPS_FILE, BANNED_PLAYERS_FILE, USERCACHE_FILE};
 use admin::CoreRequest;
 pub use chest_loot::{ChestLoot, chest_loot};
+use chunk_view::follow_player;
 pub use dice::{Dice, Luck};
 pub use difficulty::{Difficulty, DifficultyState};
 pub use enchants::{Enchant, Enchants};
@@ -146,23 +148,21 @@ use verdigris_protocol::{
     MovePlayerPosRot, MovePlayerRot, MovePlayerStatus, PLAYER_ENTITY_TYPE, PROTOCOL_VERSION,
     SET_COMPRESSION_ID, Serverbound, State, StatusInfo, TickThrottler, World, add_entity_payload,
     argument_error_component, block_changed_ack_payload, block_update_payload,
-    build_compressed_packet, build_packet, bundle_delimiter_payload, chunk_batch_finished_payload,
-    chunk_batch_start_payload, chunk_coord, chunks_to_forget, chunks_to_load, client_has_core,
+    build_compressed_packet, build_packet, bundle_delimiter_payload, chunk_coord, client_has_core,
     command_visible, commands_payload, config_disconnect_payload, container_set_slot_payload,
     decode_client_information, decode_compressed_frame, decode_frame, decode_known_packs,
-    decode_serverbound, entity_event_permission_payload, forget_level_chunk_payload,
-    game_event_payload, keep_alive_payload, known_packs_payload, login_disconnect_payload,
-    login_payload, login_success_payload, max_stack_size, network_data, normalize_chat, packet_ids,
-    parse_gamemode, player_abilities_payload, player_chat_tail, player_info_remove_payload,
+    decode_serverbound, entity_event_permission_payload, game_event_payload, keep_alive_payload,
+    known_packs_payload, login_disconnect_payload, login_payload, login_success_payload,
+    max_stack_size, network_data, normalize_chat, packet_ids, parse_gamemode,
+    player_abilities_payload, player_chat_tail, player_info_remove_payload,
     player_info_update_gamemode_payload, player_info_update_init_payload,
     player_info_update_latency_payload, player_position_payload, pong_payload, random_session_id,
     read_var_int, registry_data_payload, remove_entities_payload, server_known_pack,
-    set_chunk_cache_center_payload, set_compression_payload, set_equipment_payload,
-    set_held_slot_payload, set_time_full, set_time_payload, status_json, status_response_payload,
-    suggest_completions, swing_animation_payload, system_chat_payload, tab_list_payload,
-    take_item_entity_payload, unknown_command_components, update_tags_payload,
-    validate_chat_content, validate_name, write_chunk_payload, write_command_suggestions,
-    write_nbt, write_var_int,
+    set_compression_payload, set_equipment_payload, set_held_slot_payload, set_time_full,
+    set_time_payload, status_json, status_response_payload, suggest_completions,
+    swing_animation_payload, system_chat_payload, tab_list_payload, take_item_entity_payload,
+    unknown_command_components, update_tags_payload, validate_chat_content, validate_name,
+    write_command_suggestions, write_nbt, write_var_int,
 };
 use verdigris_protocol::{
     BlockPos, ClickType, ContainerClick, GAME_VERSION, WORLD_MAX_Y, WORLD_MIN_Y,
@@ -184,12 +184,9 @@ pub const REASON_CONFIG_NOT_VANILLA: &str = "un client vanilla 26.3 est requis";
 pub const REASON_CONFIG_TIMEOUT: &str = "délai de configuration dépassé";
 const LOGIN_SUCCESS_ID: i32 = 0x02;
 
-const PLAY_CHUNK_RADIUS: i32 = 8;
-const PLAY_SIMULATION_DISTANCE: i32 = 8;
 const PLAY_TELEPORT_ID: i32 = 1;
 const PLAY_SPAWN_XZ: f64 = 0.5;
 const PLAY_SPAWN_FALLBACK: [f64; 3] = [PLAY_SPAWN_XZ, 0.0, PLAY_SPAWN_XZ];
-const CHUNK_SEND_YIELD_STRIDE: usize = 8;
 
 fn chunk_gen_permits() -> usize {
     std::thread::available_parallelism()
@@ -746,6 +743,7 @@ where
         .with_difficulty(config.difficulty)
         .with_level_dir(store.base(), locked)
         .with_op_level(config.op_permission_level)
+        .with_distances(config.view_distance, config.simulation_distance)
         .with_access(access)
         .with_player_store(player_store)
         .with_login(LoginPolicy::from_config(&config)?);
@@ -876,7 +874,7 @@ where
     gen_ticker.tick().await;
     let mut entity_ticker = TickClock::start();
     entity_ticker.tick().await;
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new(players.distances().simulation);
     tokio::pin!(shutdown);
     let mut requests = players.core.attach();
 
@@ -1538,6 +1536,7 @@ struct PlayerView {
     z: f64,
     flags: u8,
     center: (i32, i32),
+    distance: i32,
     sent: HashSet<(i32, i32)>,
 }
 
@@ -1549,6 +1548,7 @@ impl PlayerView {
             z: spawn[2],
             flags: 0,
             center: (chunk_coord(spawn[0]), chunk_coord(spawn[2])),
+            distance: verdigris_protocol::MIN_VIEW_DISTANCE,
             sent: HashSet::new(),
         }
     }
@@ -1632,13 +1632,14 @@ async fn enter_play(
     player.entity_id = entity_id;
     info!(player = %player.name, entity_id, mode = %player.mode, "entrée en jeu du joueur");
 
+    let distances = registry.distances();
     let login = match SpawnInfo::overworld(player.mode.game_type()) {
         Ok(mut info) => {
             info.last_death = player.survival.last_death.clone();
             login_payload(
                 entity_id,
-                PLAY_CHUNK_RADIUS,
-                PLAY_SIMULATION_DISTANCE,
+                distances.view,
+                distances.simulation,
                 registry.max_players(),
                 &info,
                 registry.login.is_online(),
@@ -1813,7 +1814,8 @@ async fn enter_play(
     }
 
     let mut view = PlayerView::new(spawn);
-    if update_chunks(stream, framing, *state, &mut view, world, None).await {
+    view.distance = distances.granted(player.view_distance);
+    if chunk_view::send_view(stream, framing, *state, &mut view, world, None).await {
         return;
     }
 
@@ -1982,122 +1984,6 @@ fn spawn_position(world: &World) -> [f64; 3] {
         }
     }
     [PLAY_SPAWN_XZ, f64::from(top + 1), PLAY_SPAWN_XZ]
-}
-
-async fn update_chunks(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    state: State,
-    view: &mut PlayerView,
-    world: &Arc<World>,
-    registry: Option<(&PlayerRegistry, u128)>,
-) -> bool {
-    let center = (chunk_coord(view.x), chunk_coord(view.z));
-    view.center = center;
-
-    if write_packet(
-        stream,
-        framing,
-        state,
-        play_cb::SET_CHUNK_CACHE_CENTER,
-        &set_chunk_cache_center_payload(center.0, center.1),
-    )
-    .await
-    .is_err()
-    {
-        return true;
-    }
-
-    let forget = chunks_to_forget(center, &view.sent);
-    let load = chunks_to_load(center, &view.sent);
-    if let Some((reg, uuid)) = registry {
-        reg.sync_sent_chunks(uuid, &forget, &load);
-    }
-    for &(x, z) in &forget {
-        if write_packet(
-            stream,
-            framing,
-            state,
-            play_cb::FORGET_LEVEL_CHUNK,
-            &forget_level_chunk_payload(x, z),
-        )
-        .await
-        .is_err()
-        {
-            return true;
-        }
-        view.sent.remove(&(x, z));
-    }
-
-    if write_packet(
-        stream,
-        framing,
-        state,
-        play_cb::CHUNK_BATCH_START,
-        &chunk_batch_start_payload(),
-    )
-    .await
-    .is_err()
-    {
-        return true;
-    }
-
-    for (sent_count, &(x, z)) in load.iter().enumerate() {
-        let world = Arc::clone(world);
-        let payload = match tokio::task::spawn_blocking(move || {
-            let column = world.chunk(x, z);
-            let mut payload = Vec::new();
-            let column = column.lock().unwrap();
-            write_chunk_payload(x, z, &column, &mut payload);
-            payload
-        })
-        .await
-        {
-            Ok(payload) => payload,
-            Err(err) => {
-                error!(x, z, erreur = %err, "génération de chunk interrompue");
-                return true;
-            }
-        };
-        if write_packet(
-            stream,
-            framing,
-            state,
-            play_cb::LEVEL_CHUNK_WITH_LIGHT,
-            &payload,
-        )
-        .await
-        .is_err()
-        {
-            return true;
-        }
-        view.sent.insert((x, z));
-        if sent_count % CHUNK_SEND_YIELD_STRIDE == CHUNK_SEND_YIELD_STRIDE - 1 {
-            tokio::task::yield_now().await;
-        }
-    }
-
-    if write_packet(
-        stream,
-        framing,
-        state,
-        play_cb::CHUNK_BATCH_FINISHED,
-        &chunk_batch_finished_payload(load.len() as i32),
-    )
-    .await
-    .is_err()
-    {
-        return true;
-    }
-
-    info!(
-        center_x = center.0,
-        center_z = center.1,
-        forgotten = forget.len(),
-        loaded = load.len(),
-        "chunks mis à jour"
-    );
-    false
 }
 
 enum PlayStep {
@@ -2575,18 +2461,7 @@ async fn apply_teleport(
         return true;
     }
     session.awaiting_teleport = Some((id, (x, y, z)));
-    if session.view.chunk_changed() {
-        return update_chunks(
-            stream,
-            framing,
-            state,
-            &mut session.view,
-            session.world,
-            Some((&*session.registry, session.uuid)),
-        )
-        .await;
-    }
-    false
+    follow_player(stream, framing, state, session).await
 }
 
 async fn apply_set_gamemode(
@@ -4289,13 +4164,13 @@ async fn handle_play_packet(
         Serverbound::PlayClientInformation(info) => {
             session.player.skin = info.model_customisation;
             session.player.main_hand_left = info.main_hand == MAIN_HAND_LEFT;
-            session.player.view_distance = info.view_distance;
             session.registry.apply_appearance_change(
                 session.uuid,
                 info.model_customisation,
                 arm_of(info.main_hand == MAIN_HAND_LEFT),
             );
-            false
+            let requested = info.view_distance;
+            chunk_view::change_distance(stream, framing, state, session, requested).await
         }
         Serverbound::PlayPunch => {
             broadcast_swing(session);
@@ -4620,26 +4495,6 @@ async fn emit_use_item(
 
 fn on_ground_flag(flags: u8) -> bool {
     flags & 0x01 != 0
-}
-
-async fn follow_player(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    state: State,
-    session: &mut Session<'_>,
-) -> bool {
-    if !session.view.chunk_changed() {
-        return false;
-    }
-    update_chunks(
-        stream,
-        framing,
-        state,
-        &mut session.view,
-        session.world,
-        Some((&*session.registry, session.uuid)),
-    )
-    .await
 }
 
 async fn write_packet(

@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
-pub const LOAD_RADIUS: i32 = 8;
-pub const KEEP_RADIUS: i32 = 9;
+pub const MIN_VIEW_DISTANCE: i32 = 2;
+pub const MAX_VIEW_DISTANCE: i32 = 32;
+const FULL_MARGIN: i32 = 2;
 
 pub fn chunk_coord(pos: f64) -> i32 {
     (pos.floor() as i32).div_euclid(16)
@@ -11,18 +12,28 @@ pub fn chebyshev(center: (i32, i32), chunk: (i32, i32)) -> i32 {
     (chunk.0 - center.0).abs().max((chunk.1 - center.1).abs())
 }
 
+pub fn in_view(center: (i32, i32), distance: i32, chunk: (i32, i32)) -> bool {
+    let beyond = |a: i32, b: i32| i64::from(((a - b).abs() - FULL_MARGIN).max(0));
+    let (dx, dz) = (beyond(chunk.0, center.0), beyond(chunk.1, center.1));
+    dx * dx + dz * dz < i64::from(distance) * i64::from(distance)
+}
+
 fn distance_key(center: (i32, i32), chunk: (i32, i32)) -> (i64, i32, i32) {
     let dx = (chunk.0 - center.0) as i64;
     let dz = (chunk.1 - center.1) as i64;
     (dx * dx + dz * dz, chunk.0, chunk.1)
 }
 
-pub fn chunks_to_load(center: (i32, i32), sent: &HashSet<(i32, i32)>) -> Vec<(i32, i32)> {
+pub fn chunks_to_load(
+    center: (i32, i32),
+    distance: i32,
+    sent: &HashSet<(i32, i32)>,
+) -> Vec<(i32, i32)> {
     let mut missing = Vec::new();
-    for dx in -LOAD_RADIUS..=LOAD_RADIUS {
-        for dz in -LOAD_RADIUS..=LOAD_RADIUS {
+    for dx in -distance - 1..=distance + 1 {
+        for dz in -distance - 1..=distance + 1 {
             let chunk = (center.0 + dx, center.1 + dz);
-            if !sent.contains(&chunk) {
+            if in_view(center, distance, chunk) && !sent.contains(&chunk) {
                 missing.push(chunk);
             }
         }
@@ -31,11 +42,15 @@ pub fn chunks_to_load(center: (i32, i32), sent: &HashSet<(i32, i32)>) -> Vec<(i3
     missing
 }
 
-pub fn chunks_to_forget(center: (i32, i32), sent: &HashSet<(i32, i32)>) -> Vec<(i32, i32)> {
+pub fn chunks_to_forget(
+    center: (i32, i32),
+    distance: i32,
+    sent: &HashSet<(i32, i32)>,
+) -> Vec<(i32, i32)> {
     let mut forgotten: Vec<(i32, i32)> = sent
         .iter()
         .copied()
-        .filter(|&chunk| chebyshev(center, chunk) > KEEP_RADIUS)
+        .filter(|&chunk| !in_view(center, distance, chunk))
         .collect();
     forgotten.sort_unstable();
     forgotten
@@ -43,16 +58,31 @@ pub fn chunks_to_forget(center: (i32, i32), sent: &HashSet<(i32, i32)>) -> Vec<(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
-    fn square(center: (i32, i32), radius: i32) -> HashSet<(i32, i32)> {
-        let mut set = HashSet::new();
-        for dx in -radius..=radius {
-            for dz in -radius..=radius {
-                set.insert((center.0 + dx, center.1 + dz));
-            }
-        }
-        set
+    const ORACLE: &str = include_str!("../../../tests-data/chunk-views.json");
+
+    fn oracle() -> Value {
+        serde_json::from_str(ORACLE).unwrap()
+    }
+
+    fn number(value: &Value) -> i32 {
+        value.as_i64().unwrap() as i32
+    }
+
+    fn pair(value: &Value) -> (i32, i32) {
+        (number(&value[0]), number(&value[1]))
+    }
+
+    fn pairs(value: &Value) -> Vec<(i32, i32)> {
+        value.as_array().unwrap().iter().map(pair).collect()
+    }
+
+    fn view(center: (i32, i32), distance: i32) -> HashSet<(i32, i32)> {
+        let load = chunks_to_load(center, distance, &HashSet::new());
+        load.into_iter().collect()
     }
 
     #[test]
@@ -68,19 +98,47 @@ mod tests {
     }
 
     #[test]
-    fn initial_load_covers_the_whole_radius_eight_square() {
-        let empty = HashSet::new();
-        let load = chunks_to_load((0, 0), &empty);
-        assert_eq!(load.len(), 17 * 17);
-        assert_eq!(load.len(), 289);
-        assert_eq!(load[0], (0, 0));
-        let set: HashSet<(i32, i32)> = load.iter().copied().collect();
-        assert_eq!(set, square((0, 0), LOAD_RADIUS));
+    fn every_view_is_the_official_one() {
+        let oracle = oracle();
+        let views = oracle["views"].as_object().unwrap();
+        assert_eq!(
+            views.len() as i32,
+            MAX_VIEW_DISTANCE - MIN_VIEW_DISTANCE + 1
+        );
+        for (distance, rows) in views {
+            let distance = distance.parse().unwrap();
+            let official: HashSet<(i32, i32)> = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|row| (number(&row[1])..=number(&row[2])).map(|x| (x, number(&row[0]))))
+                .collect();
+            assert_eq!(view((0, 0), distance), official, "distance {distance}");
+        }
+    }
+
+    #[test]
+    fn every_move_loads_and_forgets_like_the_official_server() {
+        for case in oracle()["moves"].as_array().unwrap() {
+            let distance = number(&case["distance"]);
+            let sent = view(pair(&case["from"]), distance);
+            let [center] = pairs(&case["centers"])[..] else {
+                panic!("un seul centre par déplacement");
+            };
+            assert_eq!(
+                chunks_to_forget(center, distance, &sent),
+                pairs(&case["forgotten"])
+            );
+            let mut load = chunks_to_load(center, distance, &sent);
+            load.sort_unstable();
+            assert_eq!(load, pairs(&case["loaded"]));
+        }
     }
 
     #[test]
     fn load_order_is_non_decreasing_distance() {
-        let load = chunks_to_load((3, -2), &HashSet::new());
+        let load = chunks_to_load((3, -2), 8, &HashSet::new());
+        assert_eq!(load[0], (3, -2));
         let mut previous = -1i64;
         for &(x, z) in &load {
             let dx = (x - 3) as i64;
@@ -93,48 +151,14 @@ mod tests {
 
     #[test]
     fn nothing_already_sent_is_loaded_again() {
-        let sent = square((0, 0), LOAD_RADIUS);
-        assert!(chunks_to_load((0, 0), &sent).is_empty());
+        assert!(chunks_to_load((0, 0), 8, &view((0, 0), 8)).is_empty());
+        assert!(chunks_to_forget((0, 0), 8, &view((0, 0), 8)).is_empty());
     }
 
     #[test]
-    fn moving_three_chunks_loads_only_the_new_columns() {
-        let sent = square((0, 0), LOAD_RADIUS);
-        let load = chunks_to_load((3, 0), &sent);
-        let set: HashSet<(i32, i32)> = load.iter().copied().collect();
-
-        let mut expected = HashSet::new();
-        for x in 9..=11 {
-            for z in -8..=8 {
-                expected.insert((x, z));
-            }
-        }
-        assert_eq!(set, expected);
-        assert_eq!(load.len(), 51);
-        assert_eq!(load[0], (9, 0));
-    }
-
-    #[test]
-    fn moving_three_chunks_forgets_only_the_far_columns() {
-        let sent = square((0, 0), LOAD_RADIUS);
-        let forget = chunks_to_forget((3, 0), &sent);
-        let set: HashSet<(i32, i32)> = forget.iter().copied().collect();
-
-        let mut expected = HashSet::new();
-        for x in -8..=-7 {
-            for z in -8..=8 {
-                expected.insert((x, z));
-            }
-        }
-        assert_eq!(set, expected);
-        assert_eq!(forget.len(), 34);
-    }
-
-    #[test]
-    fn keep_radius_tolerates_one_chunk_of_hysteresis() {
-        let sent = square((0, 0), LOAD_RADIUS);
-        assert!(chunks_to_forget((1, 0), &sent).is_empty());
-        assert!(chunks_to_forget((0, 1), &sent).is_empty());
-        assert_eq!(chunks_to_forget((2, 0), &sent).len(), 17);
+    fn the_edge_of_the_world_does_not_overflow() {
+        let edge = chunk_coord(f64::MAX);
+        assert_eq!(view((edge, -edge), 32).len(), view((0, 0), 32).len());
+        assert!(!in_view((edge, edge), 32, (-edge, -edge)));
     }
 }

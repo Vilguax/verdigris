@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use verdigris_protocol::collision::FluidKind;
@@ -10,7 +10,7 @@ use verdigris_protocol::{
 };
 
 use super::level::{Level, SectionChanges};
-use super::{Outcome, Simulation};
+use super::{Outcome, Simulation, simulated_chunks};
 
 const HERE: [(i32, i32); 1] = [(0, 0)];
 const SOURCE: BlockPos = at(12, 64, 12);
@@ -418,6 +418,39 @@ fn edges_of_the_world_and_missing_chunks_stop_every_reaction() {
     level.schedule_fluid(far, FluidState::source(WATER), 1);
     assert_eq!(scene.world.loaded_len(), loaded);
     assert!(scene.world.loaded_chunk(312, 312).is_none());
+}
+
+#[test]
+fn planned_ticks_run_one_chunk_past_the_simulation_distance() {
+    let world = World::flat().unwrap();
+    for x in -1..=8 {
+        for z in -1..=1 {
+            world.chunk(x, z);
+        }
+    }
+    let mut scene = Scene::on(world);
+    scene.simulation.distance = 5;
+    let inside = |chunk| at(chunk * 16 + 8, 80, 8);
+    for chunk in [5, 6, 7] {
+        scene.place(inside(chunk), source(WATER));
+    }
+    scene.history(10);
+    let flowed = [5, 6, 7].map(|chunk| scene.state(inside(chunk).offset(0, -1, 0)) != AIR_STATE);
+    assert_eq!(flowed, [true, true, false]);
+}
+
+#[test]
+fn random_ticks_stop_at_the_simulation_distance() {
+    let chunks = simulated_chunks(&[(0, 0), (20, -3)], 5);
+    assert_eq!(chunks.len(), 2 * 11 * 11);
+    for chunk in [(5, 5), (-5, 0), (15, -8)] {
+        assert!(chunks.contains(&chunk));
+    }
+    for chunk in [(6, 0), (0, -6), (14, -3)] {
+        assert!(!chunks.contains(&chunk));
+    }
+    assert_eq!(simulated_chunks(&[(4, 4)], 0), BTreeSet::from([(4, 4)]));
+    assert!(simulated_chunks(&[(4, 4)], -2).is_empty());
 }
 
 struct Saved(BTreeMap<(i32, i32), Vec<u8>>);

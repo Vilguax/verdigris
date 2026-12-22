@@ -17,8 +17,8 @@ use crate::survival::send;
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::MAX_HEALTH;
 use crate::{
-    Framing, PLAY_SPAWN_FALLBACK, Session, State, death, experience, play_cb, spawn_position,
-    survival, sync_equipment, teleport, update_chunks, weather,
+    Framing, PLAY_SPAWN_FALLBACK, Session, State, death, experience, follow_player, play_cb,
+    spawn_position, survival, sync_equipment, teleport, weather,
 };
 
 pub(crate) async fn handle_client_command(
@@ -69,16 +69,7 @@ async fn respawn(stream: &mut TcpStream, framing: &Framing, session: &mut Sessio
         teleport_id,
         "réapparition du joueur"
     );
-    session.view.chunk_changed()
-        && update_chunks(
-            stream,
-            framing,
-            State::Play,
-            &mut session.view,
-            session.world,
-            Some((&*session.registry, session.uuid)),
-        )
-        .await
+    follow_player(stream, framing, State::Play, session).await
 }
 
 fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {

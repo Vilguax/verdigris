@@ -201,6 +201,25 @@ Revenir hors ligne fait le chemin inverse et rouvre l'entrée à n'importe quel 
 - Les commandes d'administration suivent la même règle, après `kill` (`add_list_commands`,
   `add_session_commands`).
 
+## Distance de vue (`chunk_view.rs`)
+
+- `view-distance` et `simulation-distance` valent 10. La première est ramenée entre 2 et 32 ; la seconde n'a
+  pas de minimum (0 : le chunk du joueur seul, négative : rien ne vit). La distance de vue d'un joueur est celle
+  de son client, ramenée entre 2 et celle du serveur ; un client qui n'envoie pas ses réglages a 2.
+- Un chunk est dans la vue si `max(0, |dx| - 2)² + max(0, |dz| - 2)² < distance²` (`view::in_view`) : 49
+  chunks à 2, 329 à 8, 473 à 10. Règle ajustée sur les ensembles relevés sur le serveur officiel pour les 31
+  distances (`tests-data/chunk-views.json`, `tools/oracle_chunks.py`). Pas de marge : un chunk qui sort de la vue
+  est oublié tout de suite.
+- Le paquet de connexion annonce la distance du serveur, pas celle du joueur. Un déplacement envoie le centre,
+  les oublis, puis les chunks ; un changement de réglage, les oublis et les chunks seulement.
+  `set_chunk_cache_radius` et `set_simulation_distance` ne partent que si le serveur change ses propres
+  distances en marche, ce que Verdigris ne fait pas.
+- Simulation, relevée sur le jar : ticks aléatoires et entités (objets, orbes) jusqu'à la distance de
+  simulation, ticks planifiés et fourneaux un chunk plus loin, en carré, quelle que soit la distance du client.
+- Écarts : vanilla annonce la valeur brute du fichier à la connexion, ici la valeur bornée. Vanilla charge les
+  chunks jusqu'à la distance du serveur, ici seulement ceux qu'un joueur reçoit : avec un client réglé plus bas
+  que la distance de simulation, les chunks au-delà de sa vue ne vivent pas.
+
 ## Ordonnancement de la génération des chunks
 
 - Le cache de `World` (verdigris-protocol) stocke un slot `OnceLock` par coordonnée : le
@@ -353,7 +372,7 @@ protocole. Le générateur `flat` reste inchangé.
 - Une écriture sans effet (casse d'air, pose refusée, hors monde) n'entre pas au journal.
 - `diffuse_block_changes` ne sert plus qu'aux fourneaux, qui changent d'état dans la boucle du monde.
 - Atomicité chunk / diffusion (D7) : `Slot.sent_chunks` n'est plus l'ensemble planifié mais
-  l'ensemble des chunks dont la trame a réellement été déposée. `update_chunks` appelle
+  l'ensemble des chunks dont la trame a réellement été déposée. `send_difference` appelle
   `sync_sent_chunks` sous `L` avant d'émettre la moindre trame, inscrivant les chunks chargés et
   retirant les chunks oubliés, puis construit et envoie chaque trame de chunk en lisant l'état
   courant. Un chunk est donc présent dans `sent_chunks` avant sa trame. Conséquences : une diffusion
@@ -362,7 +381,7 @@ protocole. Le générateur `flat` reste inchangé.
   `BLOCK_UPDATE` dans la file du joueur, drainée après la trame de chunk déjà écrite sur le flux.
   Aucun `BLOCK_UPDATE` n'arrive donc avant la trame du chunk, et le joueur finit sur l'état courant.
   La trame de chunk reste écrite directement sur le flux du joueur (un `Mutex` synchrone ne peut pas
-  être tenu à travers un `await`) ; l'ordre observable est garanti par l'exécution de `update_chunks`
+  être tenu à travers un `await`) ; l'ordre observable est garanti par l'exécution de `send_difference`
   jusqu'au bout avant tout drainage de file. L'oubli d'un chunk retire son entrée sous `L` ; une
   diffusion résiduelle vers un chunk absent du client est sans effet.
 - Le chargement initial d'un joueur précède son enregistrement : aucune diffusion ne le vise encore.
@@ -394,7 +413,7 @@ protocole. Le générateur `flat` reste inchangé.
 - Verrous : journal, puis registre ou cache ou colonne, puis ticks. Le journal reste tenu pendant tout
   le calcul : une session qui pose attend la fin du tick.
 - Un chunk absent n'est jamais généré. Un chunk ne reçoit ses ticks planifiés que si ses huit voisins
-  sont chargés et qu'un joueur est à 9 chunks au plus ; ticks aléatoires à 8 chunks, 3 par section.
+  sont chargés et qu'un joueur est à portée (voir « Distance de vue ») ; ticks aléatoires, 3 par section.
   Les comptes par section (`ticking.rs`) évitent de tirer dans une section sans bloc concerné.
 - Une source posée par la génération ne coule qu'à la première mise à jour voisine, comme vanilla.
 - Seaux : accroupi, l'eau va à côté d'un bloc qui pourrait la contenir. `buckets.rs` joue le son aux
@@ -634,8 +653,8 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 
 ## Fourneaux (`furnaces.rs`)
 
-- La boucle à 20 ticks par seconde fait cuire les fourneaux des chunks à 8 chunks au plus d'un joueur
-  (`PLAY_SIMULATION_DISTANCE`). Plus loin ou sans joueur, ils s'arrêtent, sans rattrapage au retour.
+- La boucle à 20 ticks par seconde fait cuire les fourneaux jusqu'à un chunk au-delà de la distance de
+  simulation d'un joueur (relevé sur le jar). Plus loin ou sans joueur, ils s'arrêtent, sans rattrapage au retour.
 - Un changement de l'état `lit` part en `block_update` à tous ceux qui ont le chunk.
 - Un fourneau cassé rend son contenu comme un coffre. L'expérience due part au tick suivant, au centre du
   bloc, par `release_experience` : partie entière de compteur × expérience, plus un point avec la

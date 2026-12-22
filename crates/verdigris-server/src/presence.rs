@@ -150,7 +150,7 @@ impl Presence {
             .retain(|viewer, _| watchers.iter().any(|w| w.entity_id == *viewer));
         for watcher in watchers {
             let loaded = watcher.sent_chunks.contains(&chunk);
-            simulated |= loaded;
+            simulated |= watcher.simulates(chunk);
             let (dx, dz) = (watcher.x - x, watcher.z - z);
             let sees = loaded && dx * dx + dz * dz <= TRACK_RANGE * TRACK_RANGE;
             if sees && !self.viewers.contains_key(&watcher.entity_id) {

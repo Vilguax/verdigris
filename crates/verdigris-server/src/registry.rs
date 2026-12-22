@@ -10,13 +10,14 @@ use verdigris_protocol::combat::AttributeSnapshot;
 use verdigris_protocol::survival::SHARED_FLAG_ON_FIRE;
 use verdigris_protocol::{
     BlockPos, Component, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack,
-    ListedPlayer, Pose, ProfileProperty, TrackedState, chunk_coord, frame_entity_pass,
+    ListedPlayer, Pose, ProfileProperty, TrackedState, chebyshev, chunk_coord, frame_entity_pass,
     set_entity_data_payload,
 };
 
 use crate::access::AccessLists;
 use crate::admin::CoreLink;
 use crate::assault::{Assault, Verdict};
+use crate::chunk_view::Distances;
 use crate::difficulty::{Difficulty, DifficultyState};
 use crate::experience::Experience;
 use crate::item_entity::ItemEntities;
@@ -448,11 +449,17 @@ pub struct Watcher<'a> {
     pub eye_height: f32,
     pub attracts_orbs: bool,
     pub alive: bool,
+    pub simulation_distance: i32,
     pub sent_chunks: &'a HashSet<(i32, i32)>,
     pub sender: &'a OutboundSender,
 }
 
 impl Watcher<'_> {
+    pub fn simulates(&self, chunk: (i32, i32)) -> bool {
+        let center = (chunk_coord(self.x), chunk_coord(self.z));
+        chebyshev(center, chunk) <= self.simulation_distance
+    }
+
     pub fn magnet(&self) -> Option<Magnet> {
         self.attracts_orbs.then_some(Magnet {
             id: self.entity_id,
@@ -484,6 +491,7 @@ pub struct PlayerRegistry {
     clock: Mutex<ClockState>,
     difficulty: Mutex<DifficultyState>,
     pvp: AtomicBool,
+    distances: Distances,
 }
 
 impl PlayerRegistry {
@@ -534,6 +542,7 @@ impl PlayerRegistry {
             clock: Mutex::new(ClockState::new()),
             difficulty: Mutex::new(DifficultyState::default()),
             pvp: AtomicBool::new(true),
+            distances: Distances::default(),
         }
     }
 
@@ -545,6 +554,15 @@ impl PlayerRegistry {
     pub fn with_difficulty(self, value: Difficulty) -> Self {
         self.difficulty.lock().unwrap().value = value;
         self
+    }
+
+    pub fn with_distances(mut self, view: i32, simulation: i32) -> Self {
+        self.distances = Distances::new(view, simulation);
+        self
+    }
+
+    pub(crate) fn distances(&self) -> Distances {
+        self.distances
     }
 
     pub fn with_level_dir(mut self, world: &Path, locked: bool) -> Self {
@@ -1485,6 +1503,7 @@ impl PlayerRegistry {
                 },
                 attracts_orbs: !is_spectator(slot.game_mode),
                 alive: slot.meta.vitals.health > 0.0,
+                simulation_distance: self.distances.simulation,
                 sent_chunks: &slot.sent_chunks,
                 sender: &slot.sender,
             })

@@ -57,6 +57,7 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 | `level-name` | `world` | Dossier du monde |
 | `level-seed` | vide (`20261029`) | Graine ; un texte est converti comme en vanilla |
 | `level-type` | `minecraft:normal` | `minecraft:normal` (relief vanilla) ou `minecraft:flat` ; autre valeur refusée |
+| `view-distance`, `simulation-distance` | `10`, `10` | Distances en chunks, 32 au plus. Un joueur reçoit la distance de vue demandée par son client, sans dépasser celle du serveur |
 | `white-list`, `enforce-whitelist` | `true`, `false` | Liste blanche |
 | `op-permission-level` | `4` | Niveau donné aux opérateurs |
 | `network-compression-threshold` | `256` | Seuil de compression ; une valeur négative la désactive de fait |
