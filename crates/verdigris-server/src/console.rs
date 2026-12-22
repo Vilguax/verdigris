@@ -12,6 +12,7 @@ use verdigris_protocol::{
 
 use crate::admin::{self, COMMAND_FAILED, Line, NO_PLAYER_FOUND, Outcome, Source, failure};
 use crate::english::plain_text;
+use crate::experience::parse_order;
 use crate::registry::{ControlMsg, Outbound, PlayerHandle, PlayerRegistry};
 use crate::weather::{Weather, weather_transition};
 use crate::{
@@ -24,7 +25,7 @@ const NEEDS_ENTITY: &str = "permissions.requires.entity";
 const ORIGIN: (f64, f64, f64) = (0.0, 0.0, 0.0);
 const NOBODY: u128 = 0;
 
-type Lines = Result<Vec<Component>, Vec<Component>>;
+pub(crate) type Lines = Result<Vec<Component>, Vec<Component>>;
 
 pub(crate) struct Gift {
     pub(crate) selector: String,
@@ -72,6 +73,7 @@ fn run(registry: &Arc<PlayerRegistry>, source: &Source, name: &str, input: &str)
         "teleport" | "tp" => teleport_to(registry, &tokens),
         "time" if tokens.first() == Some(&"set") => announced(set_time(registry, args)?),
         "weather" => announced(set_weather(registry, args)?),
+        "experience" | "xp" => experience(registry, input),
         "kill" => kill(registry, &tokens),
         "difficulty" => change_difficulty(registry, args),
         "time" => Err(failure(COMMAND_FAILED)),
@@ -305,6 +307,17 @@ fn change_difficulty(registry: &PlayerRegistry, args: &str) -> Outcome {
         &change_difficulty_payload(state.value.id(), state.locked),
     );
     announced(vec![ruling.answer])
+}
+
+fn experience(registry: &PlayerRegistry, input: &str) -> Outcome {
+    let order = parse_order(input).ok_or_else(|| incomplete(input))?;
+    let targets = targets(registry, order.selector())?;
+    let lines = order.run(registry, &targets)?;
+    if order.is_query() {
+        private(lines)
+    } else {
+        announced(lines)
+    }
 }
 
 fn teleport_to(registry: &PlayerRegistry, tokens: &[&str]) -> Outcome {
@@ -561,6 +574,40 @@ mod tests {
             frames(&mut alice),
             [frame_arc(CHANGE_DIFFICULTY, &[3, 0]).unwrap()]
         );
+    }
+
+    #[tokio::test]
+    async fn experience_is_given_and_read_from_the_console() {
+        let bench = Bench::new(true);
+        let mut chief = bench.connect(1, "Chef");
+        let _bob = bench.connect(2, "Bob");
+        for (input, expected) in [
+            ("xp add Bob 7", "Gave 7 experience points to Bob"),
+            (
+                "xp set @a 20 levels",
+                "Set 20 experience levels on 2 players",
+            ),
+            (
+                "experience query Bob levels",
+                "Bob has 20 experience levels",
+            ),
+            (
+                "xp set Bob 1000",
+                "Cannot set experience points above the maximum points for the player's current level",
+            ),
+            (
+                "xp query @a points",
+                "Only one player is allowed, but the provided selector allows more than one",
+            ),
+            ("xp add Personne 1", "No player was found"),
+            (
+                "xp set Bob",
+                "Unknown or incomplete command. See below for errorxp set Bob<--[HERE]",
+            ),
+        ] {
+            assert_eq!(bench.run(input).await, expected, "{input:?}");
+        }
+        assert_eq!(frames(&mut chief).len(), 2);
     }
 
     #[tokio::test]

@@ -1,19 +1,22 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant, sleep, timeout};
 
 use verdigris_protocol::{
-    BlockPos, FlatGenerator, World, decode_compressed_frame, decode_frame, default_state_of_name,
-    encode_compressed_frame, encode_frame, read_var_int, write_f64, write_i64, write_string,
-    write_u16, write_var_int,
+    BlockPos, FlatGenerator, GameMode, World, decode_compressed_frame, decode_frame,
+    default_state_of_name, encode_compressed_frame, encode_frame, read_var_int, write_f64,
+    write_i64, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
-    ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
+    ChunkStore, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty, run_with_registry,
 };
 
 const THRESHOLD: usize = 256;
@@ -42,12 +45,51 @@ static WORLDS: AtomicU64 = AtomicU64::new(0);
 struct TestWorld {
     addr: SocketAddr,
     players: Arc<PlayerRegistry>,
-    base: std::path::PathBuf,
+    base: PathBuf,
+    running: Option<(oneshot::Sender<()>, JoinHandle<std::io::Result<()>>)>,
+}
+
+impl TestWorld {
+    async fn serve(base: PathBuf) -> TestWorld {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ops = vec!["Alice".to_owned()];
+        let players = PlayerRegistry::with_permissions("Verdigris", 20, ops, 0)
+            .with_gamemode(GameMode::Survival)
+            .with_player_store(PlayerStore::new(&base));
+        let players = Arc::new(players);
+        let (stop, stopped) = oneshot::channel();
+        let running = tokio::spawn(run_with_registry(
+            listener,
+            KeepAliveConfig::default(),
+            Arc::new(ChunkStore::new(&base)),
+            Arc::clone(&players),
+            async move {
+                let _ = stopped.await;
+            },
+        ));
+        TestWorld {
+            addr,
+            players,
+            base,
+            running: Some((stop, running)),
+        }
+    }
+
+    async fn restart(&mut self) {
+        let (stop, running) = self.running.take().unwrap();
+        stop.send(()).unwrap();
+        running.await.unwrap().unwrap();
+        let base = std::mem::take(&mut self.base);
+        *self = TestWorld::serve(base).await;
+    }
 }
 
 impl Drop for TestWorld {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
+        if self.base != PathBuf::new() {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
     }
 }
 
@@ -58,31 +100,14 @@ async fn world_with(blocks: &[(BlockPos, &str)]) -> TestWorld {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&base);
-    let store = Arc::new(ChunkStore::new(&base));
+    let store = ChunkStore::new(&base);
     let world = World::new(Box::new(FlatGenerator::new().unwrap()));
     for (pos, block) in blocks {
         let state = default_state_of_name(&format!("minecraft:{block}")).unwrap();
         world.set_state(pos.x, pos.y, pos.z, state as u16);
     }
     flush_dirty(&world, &store);
-
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let ops = vec!["Alice".to_owned()];
-    let players = PlayerRegistry::with_permissions("Verdigris", 20, ops, 0);
-    let players = Arc::new(players);
-    tokio::spawn(run_with_registry(
-        listener,
-        KeepAliveConfig::default(),
-        store,
-        Arc::clone(&players),
-        std::future::pending::<()>(),
-    ));
-    TestWorld {
-        addr,
-        players,
-        base,
-    }
+    TestWorld::serve(base).await
 }
 
 fn packet(id: i32, write: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
@@ -429,10 +454,33 @@ async fn a_mined_ore_pays_its_miner_from_the_block_center() {
     let ore = BlockPos { x: 2, y: -60, z: 0 };
     let world = world_with(&[(ore, "diamond_ore")]).await;
     let mut alice = Client::join(&world, "Alice").await;
-    alice.command("gamemode survival").await;
     alice.command("give Alice minecraft:iron_pickaxe 1").await;
     alice.dig(ore, TICK * 20).await;
     let gained = timeout(PATIENCE, alice.gather([2.5, -59.5, 0.5])).await;
     let gained = gained.expect("aucune orbe ramassee");
     assert!((3..=7).contains(&gained), "{gained}");
+}
+
+#[tokio::test]
+async fn experience_survives_a_quit_and_a_restart() {
+    let mut world = world_with(&[]).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    assert_eq!(alice.bar().await, (0, 0, 0));
+    alice.command("xp add @s 7").await;
+    alice.command("xp add @s 100").await;
+    while alice.bar().await.2 != 107 {}
+    world.restart().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    assert_eq!(alice.bar().await, (0x3f43_0c31, 7, 107));
+
+    alice.command("xp add @s 1 levels").await;
+    while alice.bar().await.1 != 8 {}
+    drop(alice);
+    let deadline = Instant::now() + PATIENCE;
+    while world.players.count() > 0 {
+        assert!(Instant::now() < deadline, "Alice jamais partie");
+        sleep(TICK).await;
+    }
+    let mut alice = Client::join(&world, "Alice").await;
+    assert_eq!(alice.bar().await, (0x3f43_0c31, 8, 107));
 }

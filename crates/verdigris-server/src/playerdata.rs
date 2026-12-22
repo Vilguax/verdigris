@@ -15,6 +15,7 @@ use verdigris_protocol::{
 };
 
 use crate::condition::Condition;
+use crate::experience::Experience;
 use crate::player::{HOTBAR_SLOTS, INVENTORY_SLOTS, ItemSlot, PlayerState};
 use crate::recipe_book::PlayerBook;
 use crate::storage::{copy_aside, set_aside, stage_file};
@@ -67,6 +68,7 @@ pub struct SavedPlayer {
     pub offhand: Option<ItemSlot>,
     pub condition: Condition,
     pub book: PlayerBook,
+    pub experience: Experience,
     pub altered: usize,
 }
 
@@ -328,6 +330,25 @@ fn write_stack(mut entry: Compound, stack: &ItemSlot) -> Option<Compound> {
     Some(entry)
 }
 
+fn read_experience(root: &Compound) -> Result<(Experience, bool), PlayerDataError> {
+    let level = read_number(root, "XpLevel")?.unwrap_or(0);
+    let total = read_number(root, "XpTotal")?.unwrap_or(0);
+    let progress = match root.get("XpP") {
+        None => 0.0,
+        Some(tag) => tag.as_f64().ok_or(PlayerDataError::Field("XpP"))? as f32,
+    };
+    let experience = Experience::restored(level, progress, total);
+    let intact = experience.stored() == (level, progress, total);
+    Ok((experience, intact))
+}
+
+pub fn write_experience(root: &mut Compound, experience: &Experience) {
+    let (level, progress, total) = experience.stored();
+    root.set("XpLevel", Tag::Int(level));
+    root.set("XpP", Tag::Float(progress));
+    root.set("XpTotal", Tag::Int(total));
+}
+
 pub fn read_player(root: &Compound) -> Result<SavedPlayer, PlayerDataError> {
     let mut altered = 0;
     let version = read_number(root, "DataVersion")?;
@@ -427,6 +448,8 @@ pub fn read_player(root: &Compound) -> Result<SavedPlayer, PlayerDataError> {
             PlayerBook::default()
         }
     };
+    let (experience, intact) = read_experience(root)?;
+    altered += usize::from(!intact);
 
     Ok(SavedPlayer {
         position,
@@ -440,6 +463,7 @@ pub fn read_player(root: &Compound) -> Result<SavedPlayer, PlayerDataError> {
         offhand,
         condition,
         book,
+        experience,
         altered,
     })
 }
@@ -742,6 +766,32 @@ mod tests {
         restore_player(&read_player(&root).unwrap(), &mut back);
         assert_eq!(back.mode, GameMode::Survival);
         assert!(!back.flying);
+    }
+
+    #[test]
+    fn experience_is_kept_to_the_bit_and_damaged_values_are_repaired() {
+        let mut given = Experience::default();
+        given.give_points(107);
+        let mut root = Compound::new();
+        write_player(&mut root, 1, &player());
+        write_experience(&mut root, &given);
+        assert_eq!(root.get("XpLevel"), Some(&Tag::Int(7)));
+        assert_eq!(
+            root.get("XpP"),
+            Some(&Tag::Float(f32::from_bits(0x3f43_0c31)))
+        );
+        assert_eq!(root.get("XpTotal"), Some(&Tag::Int(107)));
+        let saved = read_player(&root).unwrap();
+        assert_eq!(saved.experience.stored(), given.stored());
+        assert_eq!(saved.altered, 0);
+
+        root.set("XpLevel", Tag::Int(-3));
+        root.set("XpP", Tag::Float(f32::NAN));
+        let saved = read_player(&root).unwrap();
+        assert_eq!(saved.experience.stored(), (0, 0.0, 107));
+        assert_eq!(saved.altered, 1);
+        root.set("XpP", Tag::text("plein"));
+        assert!(read_player(&root).is_err());
     }
 
     #[test]

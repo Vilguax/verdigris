@@ -14,6 +14,10 @@ const TEXTS: &[(&str, &str)] = &[
     ("argument.gamemode.invalid", "Unknown game mode: %s"),
     ("argument.id.invalid", "Invalid ID"),
     ("argument.item.id.invalid", "Unknown item '%s'"),
+    (
+        "argument.player.toomany",
+        "Only one player is allowed, but the provided selector allows more than one",
+    ),
     ("argument.player.unknown", "That player does not exist"),
     ("argument.pos.missing.double", "Expected a coordinate"),
     ("chat.square_brackets", "[%s]"),
@@ -63,6 +67,50 @@ const TEXTS: &[(&str, &str)] = &[
     (
         "commands.difficulty.success",
         "The difficulty has been set to %s",
+    ),
+    (
+        "commands.experience.add.levels.success.multiple",
+        "Gave %s experience levels to %s players",
+    ),
+    (
+        "commands.experience.add.levels.success.single",
+        "Gave %s experience levels to %s",
+    ),
+    (
+        "commands.experience.add.points.success.multiple",
+        "Gave %s experience points to %s players",
+    ),
+    (
+        "commands.experience.add.points.success.single",
+        "Gave %s experience points to %s",
+    ),
+    (
+        "commands.experience.query.levels",
+        "%s has %s experience levels",
+    ),
+    (
+        "commands.experience.query.points",
+        "%s has %s experience points",
+    ),
+    (
+        "commands.experience.set.levels.success.multiple",
+        "Set %s experience levels on %s players",
+    ),
+    (
+        "commands.experience.set.levels.success.single",
+        "Set %s experience levels on %s",
+    ),
+    (
+        "commands.experience.set.points.invalid",
+        "Cannot set experience points above the maximum points for the player's current level",
+    ),
+    (
+        "commands.experience.set.points.success.multiple",
+        "Set %s experience points on %s players",
+    ),
+    (
+        "commands.experience.set.points.success.single",
+        "Set %s experience points on %s",
     ),
     (
         "commands.gamemode.success.other",

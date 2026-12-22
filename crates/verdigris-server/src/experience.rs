@@ -10,9 +10,12 @@ use verdigris_protocol::{
     player_display_name, remove_entities_payload, take_item_entity_payload,
 };
 
+use crate::console::Lines;
 use crate::registry::{PlayerHandle, PlayerRegistry};
 use crate::survival::{Noise, play_sound_to_all, send};
-use crate::{Framing, Session, resolve_targets, send_system_line, send_unknown_command};
+use crate::{
+    Framing, Session, resolve_targets, send_lines, send_system_line, send_unknown_command,
+};
 
 const LEVEL_UP_SOUND: &str = "minecraft:entity.player.levelup";
 const LEVEL_UP_STEP: i32 = 5;
@@ -49,6 +52,20 @@ pub fn points_to_next_level(level: i32) -> i32 {
 }
 
 impl Experience {
+    pub fn restored(level: i32, progress: f32, total: i32) -> Self {
+        let progress = if progress.is_finite() { progress } else { 0.0 };
+        Experience {
+            level: level.max(0),
+            progress: progress.clamp(0.0, 1.0),
+            total: total.max(0),
+            ..Experience::default()
+        }
+    }
+
+    pub fn stored(&self) -> (i32, f32, i32) {
+        (self.level, self.progress, self.total)
+    }
+
     pub fn level(&self) -> i32 {
         self.level
     }
@@ -145,7 +162,7 @@ impl Experience {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unit {
+pub(crate) enum Unit {
     Points,
     Levels,
 }
@@ -168,7 +185,7 @@ impl Unit {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Change {
+pub(crate) enum Change {
     Add,
     Set,
 }
@@ -193,7 +210,7 @@ impl Change {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Order<'a> {
+pub(crate) enum Order<'a> {
     Change {
         change: Change,
         selector: &'a str,
@@ -206,7 +223,39 @@ enum Order<'a> {
     },
 }
 
-fn parse_order(command: &str) -> Option<Order<'_>> {
+impl Order<'_> {
+    pub(crate) fn selector(&self) -> &str {
+        let (Order::Change { selector, .. } | Order::Query { selector, .. }) = self;
+        selector
+    }
+
+    pub(crate) fn is_query(&self) -> bool {
+        matches!(self, Order::Query { .. })
+    }
+
+    pub(crate) fn run(&self, registry: &PlayerRegistry, targets: &[PlayerHandle]) -> Lines {
+        match (*self, targets) {
+            (
+                Order::Change {
+                    change,
+                    amount,
+                    unit,
+                    ..
+                },
+                _,
+            ) => change_all(registry, targets, change, amount, unit),
+            (Order::Query { selector, unit }, [target]) if selector != "@a" => {
+                Ok(vec![query(registry, target, unit)])
+            }
+            (Order::Query { selector, .. }, _) => {
+                let key = "argument.player.toomany";
+                Err(vec![argument_error_component(key, selector)])
+            }
+        }
+    }
+}
+
+pub(crate) fn parse_order(command: &str) -> Option<Order<'_>> {
     let mut tokens = command.split_whitespace().skip(1);
     let action = tokens.next()?;
     let selector = tokens.next()?;
@@ -260,7 +309,7 @@ fn change_all(
     change: Change,
     amount: i32,
     unit: Unit,
-) -> Component {
+) -> Lines {
     let reached: Vec<&PlayerHandle> = targets
         .iter()
         .filter(|target| {
@@ -270,11 +319,10 @@ fn change_all(
         })
         .collect();
     if reached.is_empty() {
-        return failure(Component::translate(
-            "commands.experience.set.points.invalid",
-        ));
+        let refusal = Component::translate("commands.experience.set.points.invalid");
+        return Err(vec![failure(refusal)]);
     }
-    feedback(change, amount, unit, &reached)
+    Ok(vec![feedback(change, amount, unit, &reached)])
 }
 
 fn query(registry: &PlayerRegistry, target: &PlayerHandle, unit: Unit) -> Component {
@@ -298,24 +346,14 @@ pub(crate) async fn handle_command(
     let Some(order) = parse_order(command) else {
         return send_unknown_command(stream, framing, command).await;
     };
-    let (Order::Change { selector, .. } | Order::Query { selector, .. }) = order;
+    let selector = order.selector();
     let targets = resolve_targets(session, selector);
-    let registry = &session.registry;
-    let answer = match (order, &targets[..]) {
-        (_, []) => argument_error_component("argument.entity.notfound.player", selector),
-        (
-            Order::Change {
-                change,
-                amount,
-                unit,
-                ..
-            },
-            targets,
-        ) => change_all(registry, targets, change, amount, unit),
-        (Order::Query { unit, .. }, [target]) if selector != "@a" => query(registry, target, unit),
-        (Order::Query { .. }, _) => argument_error_component("argument.player.toomany", selector),
-    };
-    send_system_line(stream, framing, &answer).await
+    if targets.is_empty() {
+        let error = argument_error_component("argument.entity.notfound.player", selector);
+        return send_system_line(stream, framing, &error).await;
+    }
+    let (Ok(lines) | Err(lines)) = order.run(&session.registry, &targets);
+    send_lines(stream, framing, lines).await
 }
 
 pub(crate) async fn tick(

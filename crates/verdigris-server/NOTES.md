@@ -779,7 +779,11 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 
 - L'expérience d'un joueur vit dans son `Slot` du registre, pas dans sa session : `/experience` lit et
   change n'importe quel joueur sans aller-retour. `registry.with_experience(uuid, |xp| ...)` est le seul
-  accès. Elle se perd à la déconnexion, avec le `Slot`.
+  accès. Le fichier joueur la garde (`XpLevel`, `XpP`, `XpTotal`) : posée dans le `Slot` juste après
+  l'inscription, relue dans le `Slot` à chaque sauvegarde. Une valeur hors bornes est ramenée dans les
+  bornes et le fichier d'origine est copié.
+- La console et RCON passent par le même `parse_order`. `query` ne répond qu'à qui l'a demandé, les
+  changements sont annoncés aux opérateurs.
 - Progression en `f32`, dans l'ordre d'opérations de vanilla : les valeurs attendues des tests ont été
   relevées sur le jar 26.3, bit pour bit. Le total est un compteur de points qui déborde comme en Java,
   puis est ramené à 0 : ce n'est pas la somme des niveaux, et `set` n'y touche pas.

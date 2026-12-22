@@ -1757,6 +1757,9 @@ async fn enter_play(
             return;
         }
     };
+    if let Some(save) = &player.save {
+        registry.with_experience(uuid, |xp| *xp = save.experience.clone());
+    }
     registry.set_address(uuid, peer.ip().to_canonical());
     registry.update_sent_chunks(uuid, &view.sent);
     registry.set_appearance(uuid, player.skin, arm_of(player.main_hand_left));
@@ -1865,7 +1868,7 @@ async fn save_on_leave(session: &mut Session<'_>) {
     }
     let losses = close_response(&mut session.player).losses;
     throw_losses(&session.registry, &session.player, &losses);
-    persistence::persist(&mut session.player).await;
+    persistence::persist(&session.registry, &mut session.player).await;
 }
 
 fn spawn_position(world: &World) -> [f64; 3] {
@@ -2387,7 +2390,9 @@ async fn apply_outbound(
         }
         Outbound::Control(ControlMsg::Save { done }) => {
             let current = session.registry.owns(session.uuid, session.entity_id);
-            let _ = done.send(!current || persistence::persist(&mut session.player).await);
+            let _ = done.send(
+                !current || persistence::persist(&session.registry, &mut session.player).await,
+            );
             false
         }
         Outbound::Control(ControlMsg::Disconnect { .. }) => true,

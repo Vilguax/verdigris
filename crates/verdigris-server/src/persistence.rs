@@ -9,8 +9,9 @@ use tracing::{error, info, warn};
 use verdigris_protocol::Component;
 use verdigris_protocol::nbtfile::Compound;
 
+use crate::experience::Experience;
 use crate::player::PlayerState;
-use crate::playerdata::{PlayerStore, restore_player, write_player};
+use crate::playerdata::{PlayerStore, restore_player, write_experience, write_player};
 use crate::registry::{ControlMsg, Outbound, PlayerRegistry};
 
 const SAVE_BUDGET: Duration = Duration::from_secs(10);
@@ -22,6 +23,7 @@ pub(crate) struct PlayerSave {
     uuid: u128,
     root: Compound,
     pub(crate) position: Option<(f64, f64, f64)>,
+    pub(crate) experience: Experience,
 }
 
 pub(crate) async fn open(
@@ -36,23 +38,27 @@ pub(crate) async fn open(
     let loaded = spawn_blocking(move || reader.load(uuid))
         .await
         .map_err(io::Error::other)??;
-    if let Some(saved) = &loaded.saved {
-        restore_player(saved, player);
+    let (mut position, mut experience) = (None, Experience::default());
+    if let Some(saved) = loaded.saved {
+        restore_player(&saved, player);
+        (position, experience) = (saved.position, saved.experience);
     }
     player.save = Some(PlayerSave {
         store,
         uuid,
-        position: loaded.saved.and_then(|saved| saved.position),
+        position,
+        experience,
         root: loaded.root,
     });
     Ok(())
 }
 
-pub(crate) async fn persist(player: &mut PlayerState) -> bool {
+pub(crate) async fn persist(registry: &PlayerRegistry, player: &mut PlayerState) -> bool {
     let Some(mut save) = player.save.take() else {
         return true;
     };
     write_player(&mut save.root, save.uuid, player);
+    registry.with_experience(save.uuid, |xp| write_experience(&mut save.root, xp));
     let (store, uuid, root) = (Arc::clone(&save.store), save.uuid, save.root.clone());
     player.save = Some(save);
     let written = spawn_blocking(move || store.save(uuid, &root))
@@ -180,13 +186,15 @@ mod tests {
                 .await
                 .unwrap();
             player.pos = (uuid as f64, 2.0, 3.0);
-            done.send(persist(&mut player).await).unwrap();
+            registry.with_experience(uuid, |xp| xp.give_points(100 * uuid as i32));
+            done.send(persist(&registry, &mut player).await).unwrap();
         }
         assert!(wave.finish().await);
         let store = PlayerStore::new(&dir);
         for uuid in [1, 2] {
             let saved = store.load(uuid).unwrap().saved.unwrap();
             assert_eq!(saved.position, Some((uuid as f64, 2.0, 3.0)));
+            assert_eq!(saved.experience.stored().2, 100 * uuid as i32);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -207,7 +215,7 @@ mod tests {
         open(registry.player_store(), 2, &mut player).await.unwrap();
         std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
         std::fs::write(&dir, b"un fichier a la place du dossier").unwrap();
-        done.send(persist(&mut player).await).unwrap();
+        done.send(persist(&registry, &mut player).await).unwrap();
         drop(done);
         assert!(!wave.finish().await);
         assert!(
@@ -226,7 +234,7 @@ mod tests {
         let mut player = PlayerState::with_mode("Verdi", GameMode::Survival);
         open(None, 1, &mut player).await.unwrap();
         assert!(player.save.is_none());
-        assert!(persist(&mut player).await);
+        assert!(persist(&registry, &mut player).await);
     }
 
     #[tokio::test]

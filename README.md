@@ -14,6 +14,7 @@ Un client 26.3 vanilla :
 - apparaît sur un monde au relief vanilla (ou plat selon la configuration), reçoit ses chunks autour de lui et les voit se charger ou s'oublier quand il se déplace ;
 - casse et pose des blocs à portée ; en survie, la casse prend le temps de l'outil, les autres joueurs voient les fissures et le butin tombe au sol ;
 - a de la vie, de la faim et de la saturation : chutes, noyade, suffocation, lave, feu et vide blessent, un joueur bien nourri se soigne, la mort jette l'inventaire au sol et le bouton Réapparaître remet en jeu ;
+- gagne de l'expérience : les minerais et les générateurs de monstres lâchent des orbes qui volent vers lui, et `/experience` (ou `/xp`) en donne, en fixe et en lit ; la barre est gardée d'une session à l'autre ;
 - utilise la molette (`pick_item_from_block`, 0x24) : l'objet correspondant à l'état du bloc visé est recherché dans l'inventaire principal suivi (36 cases, index 0 à 8 pour la barre, 9 à 35 pour la réserve) ; selon le cas la case choisie change, une occurrence en réserve est échangée, ou l'objet est ajouté en créatif, puis le serveur émet les `container_set_slot` (0x14) utiles dans l'ordre croissant des index avec un compteur d'état par joueur, suivis d'un `set_held_slot` (0x6B) ;
 - met à jour son inventaire en créatif via `set_creative_mode_slot` pour les cases menu 9 à 44 ;
 - voit la liste des joueurs (touche Tab) : à l'entrée, chaque joueur reçoit une mise à jour unique contenant tous les joueurs présents, et les joueurs déjà connectés reçoivent l'ajout du nouveau ; à chaque départ (propre ou interrompu), les joueurs restants reçoivent la suppression du partant. L'en-tête affiche le MOTD, le pied `joueurs_en_ligne/maximum`. La latence mesurée par le keep alive est diffusée à tous toutes les 30 secondes, et un changement de mode de jeu est diffusé immédiatement avec l'action correspondante seule.
@@ -106,7 +107,7 @@ Hors périmètre : le format région vanilla `.mca`, les entités, l'heure et la
 
 ## Persistance des joueurs
 
-Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (NBT gzip) : position, regard, mode de jeu, vol, inventaire, armure, seconde main, case sélectionnée, vie, faim, air, feu, chute en cours, lieu de la dernière mort et livre de recettes. Un joueur déconnecté mort revient sur l'écran de mort. Un fichier écrit par un serveur vanilla 26.3 est lu tel quel, et inversement. Les champs que Verdigris ne gère pas encore (expérience, coffre de l'Ender, composants d'objets restés sur leur case) sont conservés.
+Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (NBT gzip) : position, regard, mode de jeu, vol, inventaire, armure, seconde main, case sélectionnée, vie, faim, air, feu, chute en cours, lieu de la dernière mort, expérience et livre de recettes. Un joueur déconnecté mort revient sur l'écran de mort. Un fichier écrit par un serveur vanilla 26.3 est lu tel quel, et inversement. Les champs que Verdigris ne gère pas encore (coffre de l'Ender, composants d'objets restés sur leur case) sont conservés.
 
 - Écriture à la déconnexion quelle qu'en soit la cause, toutes les 30 secondes et à l'arrêt propre. La version précédente devient `<uuid>.dat_old`.
 - Un fichier illisible est renommé en `<uuid>.dat.rejete` et `<uuid>.dat_old` prend le relais. Si le disque refuse l'accès, le joueur est refusé plutôt que d'écraser son fichier.
@@ -130,8 +131,10 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/ComponentNbtProbe.java` | Sonde qui donne, pour chaque valeur acceptée d'un fichier de même format, sa forme NBT de sauvegarde et les octets relus par le `server.jar` officiel ; `crates/verdigris-protocol/tests/data/component-nbt-26.3.txt` en est un extrait |
 | `tools/RecipeProbe.java` | Sonde qui fait fabriquer par le `server.jar` officiel chaque grille 3 × 3 de `crates/verdigris-protocol/tests/data/special-crafting-26.3.txt` (neuf piles en octets réseau) et réécrit la recette trouvée, le résultat et les restes |
 | `tools/MiningProbe.java` | Sonde qui interroge le `server.jar` officiel sur le minage et écrit `tests-data/oracle-minage` (mêmes bibliothèques que `PhysicsProbe`, un dossier de sortie en argument) |
+| `tools/OrbProbe.java` | Sonde qui fait avancer des orbes d'expérience du `server.jar` officiel, tick par tick, dans les situations de `orb-physics-cases.json` et écrit `orb-physics.json` |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
 | `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
+| `tests-data/orb-physics.json` | Trajectoires d'orbes d'expérience : 100 situations, dont l'attraction par un joueur, l'eau, la lave et le feu |
 | `tests-data/oracle-1a` | Relief vanilla de référence : 40 chunks, solide ou non solide bloc par bloc |
 | `tests-data/oracle-1b` | Relief et aquifères vanilla : 64 chunks, air, solide, eau ou lave bloc par bloc |
 | `tests-data/oracle-biomes` | Biomes vanilla : 64 chunks couvrant 21 biomes, un identifiant réseau par cellule de 4 × 4 × 4 blocs |
