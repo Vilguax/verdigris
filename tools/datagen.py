@@ -1,7 +1,14 @@
+import gzip
 import hashlib
+import io
 import json
+import struct
 import sys
+import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle import nbt
 
 GAME_VERSION = "26.3"
 PROTOCOL = 777
@@ -111,6 +118,12 @@ def main(generated, server_jar, out):
     features_out.write_text(json.dumps(features, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"{features_out}: {len(features['placed_feature'])} placed features, {len(features['feature'])} features, "
           f"{len(features['biome_features'])} biomes")
+    templates_out = Path(out).parent / "templates.json"
+    templates = templates_doc(features, data / "worldgen", server_jar)
+    templates_out.write_text(json.dumps(templates, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"{templates_out}: {len(templates['templates'])} gabarits, "
+          f"{sum(len(t['cells']) - t['cells'].count(ABSENT) for t in templates['templates'].values())} blocs, "
+          f"{len(templates['processor_lists'])} listes de processeurs")
     print(f"{worldgen_out}: {len(worldgen['density_function'])} fonctions de densite, "
           f"{len(worldgen['noise'])} bruits, reglages {sorted(worldgen['noise_settings'])}, "
           f"{len(worldgen['biome_parameters']['entries']['minecraft:overworld'])} points de biomes, "
@@ -580,6 +593,65 @@ def features_doc(worldgen, server_jar):
             "placed_feature": folder("placed_feature"), "feature": folder("feature"),
             "block_state_provider": folder("block_state_provider"),
             "biome_features": {k: v.get("features", []) for k, v in biomes.items()}}
+
+
+ABSENT = "."
+FIRST_CELL = "a"
+CHANGING_SHAPES = ("shulker_box", "moving_piston", "powder_snow", "scaffolding", "bamboo")
+
+
+def referenced(node, templates, lists):
+    if isinstance(node, list):
+        for value in node:
+            referenced(value, templates, lists)
+    elif isinstance(node, dict):
+        kind = node.get("type")
+        if kind == "minecraft:fossil":
+            templates.update(node["fossil_structures"] + node["overlay_structures"])
+            lists.update([node["fossil_processors"], node["overlay_processors"]])
+        elif kind == "minecraft:template":
+            templates.update(entry["data"]["id"] for entry in node["templates"])
+            if isinstance(node.get("processors"), str):
+                lists.add(node["processors"])
+        for value in node.values():
+            referenced(value, templates, lists)
+
+
+def template_doc(name, raw):
+    root, _ = nbt(raw, 3 + struct.unpack(">H", raw[1:3])[0], 10)
+    sx, sy, sz = root["size"]
+    if root["entities"]:
+        raise SystemExit(f"gabarit {name}: entites non gerees")
+    palette, cells = [], [ABSENT] * (sx * sy * sz)
+    for block in root["blocks"]:
+        entry = {"state": root["palette"][block["state"]]}
+        if entry["state"]["id"].endswith(CHANGING_SHAPES):
+            raise SystemExit(f"gabarit {name}: bloc de forme variable {entry['state']['id']}")
+        if "nbt" in block:
+            entry["block_entity"] = block["nbt"]["id"]
+        if entry not in palette:
+            palette.append(entry)
+        x, y, z = block["pos"]
+        index = (y * sx + x) * sz + z
+        if cells[index] != ABSENT:
+            raise SystemExit(f"gabarit {name}: deux blocs en {block['pos']}")
+        cells[index] = chr(ord(FIRST_CELL) + palette.index(entry))
+    return {"size": root["size"], "palette": palette, "cells": "".join(cells)}
+
+
+def templates_doc(features, worldgen, server_jar):
+    names, lists = set(), set()
+    referenced(features["feature"], names, lists)
+    referenced(features["placed_feature"], names, lists)
+    with zipfile.ZipFile(server_jar) as outer:
+        [inner] = [n for n in outer.namelist() if n.startswith("META-INF/versions/") and n.endswith(".jar")]
+        jar = zipfile.ZipFile(io.BytesIO(outer.read(inner)))
+    return {"game_version": GAME_VERSION, "server_jar_sha1": hashlib.sha1(Path(server_jar).read_bytes()).hexdigest(),
+            "index": "(y * size_x + x) * size_z + z", "absent": ABSENT, "first": FIRST_CELL,
+            "templates": {n: template_doc(n, gzip.decompress(jar.read(f"data/minecraft/structure/{n.split(':')[1]}.nbt")))
+                          for n in sorted(names)},
+            "processor_lists": {n: json.loads((worldgen / "processor_list" / f"{n.split(':')[1]}.json")
+                                              .read_text(encoding="utf-8"))["processors"] for n in sorted(lists)}}
 
 
 CLIMATE_ORDER = ["temperature", "humidity", "continentalness", "erosion", "depth", "weirdness", "offset"]

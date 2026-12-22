@@ -979,6 +979,14 @@ Les deux chunks qui diffèrent ne viennent pas des arbres :
   décoration de (-159, 206), que le masque de l'oracle suppose entièrement avant ou après.
   Avec la lumière à 0 pour cette décoration, le chunk est identique.
 
+## Grottes, fossiles et glaces (spec 11)
+### Gabarits (`feature/template.rs`)
+`templates.json` : 28 gabarits, 12 160 blocs, 3 listes de processeurs, 29 Ko. `datagen.py` ne
+prend que ce que `features.json` cite. Une lettre par case, dans l'ordre y, x, z ; l'ordre de
+pose de la spec 11 §9.2 (cubes, autres blocs, blocs à entité) en vient par un tri stable au
+chargement. `physics.json` porte déjà tout ce que demande la spec 11 §18, sauf « forme fixe » :
+`datagen.py` refuse un gabarit qui contient un bloc de forme variable.
+
 ## Cache de grilles de biomes (perf/cache-biomes)
 
 Le poste d'optimisation annoncé plus haut (« cache des grilles voisines côté serveur »)

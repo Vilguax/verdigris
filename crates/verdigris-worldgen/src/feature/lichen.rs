@@ -10,7 +10,7 @@ use crate::feature::region::Region;
 use crate::feature::rng::FeatureRng;
 use crate::feature::states::{StateSet, property, with_property};
 
-const STEPS: [Pos; 6] = [
+pub(crate) const STEPS: [Pos; 6] = [
     (0, -1, 0),
     (0, 1, 0),
     (0, 0, -1),
@@ -18,18 +18,18 @@ const STEPS: [Pos; 6] = [
     (-1, 0, 0),
     (1, 0, 0),
 ];
-const DOWN: usize = 0;
-const UP: usize = 1;
-const WALLS: [usize; 4] = [2, 5, 3, 4];
+pub(crate) const DOWN: usize = 0;
+pub(crate) const UP: usize = 1;
+pub(crate) const WALLS: [usize; 4] = [2, 5, 3, 4];
 
 const DEFAULT_SEARCH_RANGE: i64 = 10;
 const DEFAULT_SPREAD: f64 = 0.5;
 
-fn opposite(direction: usize) -> usize {
+pub(crate) fn opposite(direction: usize) -> usize {
     direction ^ 1
 }
 
-fn step((x, y, z): Pos, direction: usize) -> Pos {
+pub(crate) fn step((x, y, z): Pos, direction: usize) -> Pos {
     let (dx, dy, dz) = STEPS[direction];
     (x + dx, y + dy, z + dz)
 }
@@ -47,16 +47,58 @@ pub(crate) fn holding_states() -> &'static [StateSet; 6] {
     })
 }
 
-fn read<R: Region>(region: &R, (x, y, z): Pos) -> Result<u32, FeatureError> {
+pub(crate) fn read<R: Region>(region: &R, (x, y, z): Pos) -> Result<u32, FeatureError> {
     Ok(region.read_block(x, y, z)?.into())
 }
 
 #[derive(Clone, Debug)]
-pub struct MultifaceGrowth {
+pub(crate) struct FaceBlock {
     bare: u32,
-    own: StateSet,
-    open: StateSet,
     source: u32,
+    pub(crate) own: StateSet,
+}
+
+impl FaceBlock {
+    pub(crate) fn of(block: &str) -> Result<Self, FeatureError> {
+        let default = |name: &str| {
+            default_state_id(name).ok_or_else(|| FeatureError::UnknownState(name.to_string()))
+        };
+        Ok(Self {
+            bare: default(block)?,
+            source: default("water")?,
+            own: StateSet::blocks(&[block])?,
+        })
+    }
+
+    pub(crate) fn with_face<R: Region>(
+        &self,
+        region: &R,
+        old: u32,
+        pos: Pos,
+        face: usize,
+    ) -> Result<Option<u32>, FeatureError> {
+        let own = self.own.contains(old);
+        if own && has_face(old, face) {
+            return Ok(None);
+        }
+        if !holding_states()[face].contains(read(region, step(pos, face))?) {
+            return Ok(None);
+        }
+        let base = if own {
+            old
+        } else if old == self.source {
+            with_property(self.bare, "waterlogged", "true").unwrap_or(self.bare)
+        } else {
+            self.bare
+        };
+        Ok(with_property(base, DIRECTIONS[face], "true"))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MultifaceGrowth {
+    block: FaceBlock,
+    open: StateSet,
     directions: Vec<usize>,
     search_range: i64,
     spread: f32,
@@ -83,15 +125,10 @@ impl MultifaceGrowth {
         if flag("can_place_on_wall")? {
             directions.extend(WALLS);
         }
-        let own = StateSet::blocks(&[block])?;
         let air = StateSet::of(|s| physics_of_state(s).is_air());
         Ok(Self {
-            bare: default_state_id(block)
-                .ok_or_else(|| FeatureError::UnknownState(block.to_string()))?,
-            own,
+            block: FaceBlock::of(block)?,
             open: air.or(&StateSet::blocks(&["water"])?),
-            source: default_state_id("water")
-                .ok_or_else(|| FeatureError::UnknownState("water".to_string()))?,
             directions,
             search_range: match config.get("search_range") {
                 Some(value) => value.as_i64().ok_or_else(|| bad("search_range"))?,
@@ -131,7 +168,7 @@ impl MultifaceGrowth {
             let next = step(pos, direction);
             for _ in 0..self.search_range {
                 let there = read(region, next)?;
-                if !self.open.contains(there) && !self.own.contains(there) {
+                if !self.open.contains(there) && !self.block.own.contains(there) {
                     break;
                 }
                 if self.grow(region, rng, next, there, &others)? {
@@ -154,7 +191,7 @@ impl MultifaceGrowth {
             if !self.supports.contains(read(region, step(pos, face))?) {
                 continue;
             }
-            let Some(state) = self.with_face(region, old, pos, face)? else {
+            let Some(state) = self.block.with_face(region, old, pos, face)? else {
                 return Ok(false);
             };
             region.place_block(pos.0, pos.1, pos.2, state as u16)?;
@@ -164,30 +201,6 @@ impl MultifaceGrowth {
             return Ok(true);
         }
         Ok(false)
-    }
-
-    fn with_face<R: Region>(
-        &self,
-        region: &R,
-        old: u32,
-        pos: Pos,
-        face: usize,
-    ) -> Result<Option<u32>, FeatureError> {
-        let own = self.own.contains(old);
-        if own && has_face(old, face) {
-            return Ok(None);
-        }
-        if !holding_states()[face].contains(read(region, step(pos, face))?) {
-            return Ok(None);
-        }
-        let base = if own {
-            old
-        } else if old == self.source {
-            with_property(self.bare, "waterlogged", "true").unwrap_or(self.bare)
-        } else {
-            self.bare
-        };
-        Ok(with_property(base, DIRECTIONS[face], "true"))
     }
 
     fn spread_from<R: Region>(
@@ -212,12 +225,13 @@ impl MultifaceGrowth {
             ];
             for (target, on) in candidates {
                 let old = read(region, target)?;
-                let free =
-                    self.own.contains(old) || old == self.source || physics_of_state(old).is_air();
+                let free = self.block.own.contains(old)
+                    || old == self.block.source
+                    || physics_of_state(old).is_air();
                 if !free {
                     continue;
                 }
-                let Some(grown) = self.with_face(region, old, target, on)? else {
+                let Some(grown) = self.block.with_face(region, old, target, on)? else {
                     continue;
                 };
                 if region.place_block(target.0, target.1, target.2, grown as u16)? {
@@ -230,7 +244,7 @@ impl MultifaceGrowth {
     }
 }
 
-fn has_face(state: u32, face: usize) -> bool {
+pub(crate) fn has_face(state: u32, face: usize) -> bool {
     property(state, DIRECTIONS[face]) == Some("true")
 }
 

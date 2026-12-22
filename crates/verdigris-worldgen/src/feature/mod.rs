@@ -30,6 +30,7 @@ mod states;
 pub mod survival;
 pub mod tags;
 mod tall;
+pub mod template;
 mod tree;
 #[cfg(test)]
 mod vectors;

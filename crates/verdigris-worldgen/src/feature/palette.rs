@@ -87,6 +87,7 @@ struct FlagMasks {
     replaceable: u64,
     solid_render: u64,
     has_collision: u64,
+    full_block: u64,
 }
 
 fn flag_masks() -> &'static FlagMasks {
@@ -101,6 +102,7 @@ fn flag_masks() -> &'static FlagMasks {
             replaceable: mask("replaceable"),
             solid_render: mask("solid_render"),
             has_collision: mask("has_collision"),
+            full_block: mask("full_collision_block"),
         }
     })
 }
@@ -155,6 +157,9 @@ impl Physics {
     }
     pub fn has_collision(&self) -> bool {
         self.flags & flag_masks().has_collision != 0
+    }
+    pub fn is_full_block(&self) -> bool {
+        self.flags & flag_masks().full_block != 0
     }
     pub fn blocks_motion(&self) -> bool {
         self.flags & flag_masks().has_collision != 0

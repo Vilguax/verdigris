@@ -140,6 +140,26 @@ impl IntProvider {
         }
     }
 
+    pub fn bounds(&self) -> (i32, i32) {
+        match self {
+            IntProvider::Constant(v) => (*v, *v),
+            IntProvider::Uniform { min, max }
+            | IntProvider::BiasedToBottom { min, max }
+            | IntProvider::VeryBiasedToBottom { min, max }
+            | IntProvider::ClampedNormal { min, max, .. }
+            | IntProvider::Trapezoid { min, max, .. } => (*min, *max),
+            IntProvider::Clamped { inner, min, max } => {
+                let (low, high) = inner.bounds();
+                (low.clamp(*min, *max), high.clamp(*min, *max))
+            }
+            IntProvider::WeightedList { entries } => entries
+                .iter()
+                .map(|(_, provider)| provider.bounds())
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                .unwrap_or((0, 0)),
+        }
+    }
+
     pub fn sample(&self, rng: &mut FeatureRng) -> i32 {
         match self {
             IntProvider::Constant(v) => *v,
