@@ -242,6 +242,14 @@ fn is_periodic_set_time(id: i32, payload: &[u8]) -> bool {
     id == 0x73 && payload.len() >= 9 && matches!(read_var_int(&payload[8..]), Ok(Some((0, _))))
 }
 
+fn is_survival_gauge(id: i32, payload: &[u8]) -> bool {
+    let only_health = || {
+        let (_, used) = read_var_int(payload).unwrap().unwrap();
+        matches!(payload[used..], [9, 3, _, _, _, _, 0xFF])
+    };
+    matches!(id, 0x0A | 0x69 | 0x6A) || (id == 0x65 && only_health())
+}
+
 async fn read_one_compressed_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) -> (i32, Vec<u8>) {
     let mut chunk = [0u8; 1024];
     loop {
@@ -249,7 +257,7 @@ async fn read_one_compressed_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) ->
             let (id, header) = read_var_int(&body).unwrap().unwrap();
             let payload = body[header..].to_vec();
             buf.drain(..consumed);
-            if is_periodic_set_time(id, &payload) {
+            if is_periodic_set_time(id, &payload) || is_survival_gauge(id, &payload) {
                 continue;
             }
             return (id, payload);
@@ -395,7 +403,7 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
     assert_eq!(
         abilities_body,
         vec![0x0D, 0x3D, 0x4C, 0xCC, 0xCD, 0x3D, 0xCC, 0xCC, 0xCD],
-        "creative par défaut: flags 0x0D, flying_speed 0.05, walking_speed 0.1"
+        "creative demandé: flags 0x0D, flying_speed 0.05, walking_speed 0.1"
     );
 
     let (commands_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
@@ -1392,7 +1400,7 @@ async fn try_read_compressed_frame(
             let (id, header) = read_var_int(&body).unwrap().unwrap();
             let payload = body[header..].to_vec();
             buf.drain(..consumed);
-            if is_periodic_set_time(id, &payload) {
+            if is_periodic_set_time(id, &payload) || is_survival_gauge(id, &payload) {
                 continue;
             }
             return Some((id, payload));

@@ -635,3 +635,23 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   depuis la connexion du joueur (un START suivi d'un STOP suffit alors à casser la pierre à la main au
   tick suivant), et un STOP après ABORT peut encore casser. Il renvoie aussi le bloc sur un START en
   aventure ou en spectateur, et rien sur un STOP de bedrock.
+
+## Vie, faim et dégâts
+
+- `vitals.rs` est le modèle pur (aucune entrée-sortie) : jauges, filtre et recharge
+  des coups. `survival.rs` fait avancer ce modèle et traduit ses événements en
+  paquets. Sans configuration un joueur arrive en survie ; `VERDIGRIS_GAMEMODE` ou
+  `PlayerRegistry::with_gamemode` imposent un autre mode.
+- Horloge : chaque tâche joueur compte ses ticks de 50 ms sur l'heure réelle et
+  rattrape les retards (20 ticks au plus, le reste est abandonné). La minuterie de
+  50 ms de la boucle ne rattrape rien, et la granularité des minuteries de Windows
+  la ferait dériver. Mesuré : 491 à 498 ms entre deux coups de vide.
+- Un seul chemin pour les dégâts : `Vitals::hurt(source, montant, règles)` décide,
+  `survival::show_blow` diffuse. Le vide passe par là comme tout le reste.
+- Ordre dans un tick : `damage_event`, puis `set_health`, puis `set_entity_data`.
+- Un coup reçu pendant la recharge mais plus fort n'envoie ni animation ni son ; il
+  peut tout de même tuer.
+- Les jauges ne sont pas sauvegardées : 20 PV, 20 de faim et 5 de saturation à
+  chaque connexion.
+- Immunité tant que le client n'a pas envoyé `player_loaded`, 60 ticks au plus.
+  Écart : à la connexion les paquets du joueur restent acceptés pendant ce délai.

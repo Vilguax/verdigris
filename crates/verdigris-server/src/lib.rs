@@ -6,6 +6,7 @@ mod container_menu;
 mod craft_menu;
 mod dates;
 mod decoration;
+mod difficulty;
 mod digging;
 mod english;
 mod furnaces;
@@ -32,9 +33,11 @@ mod rcon;
 mod registry;
 mod server_config;
 mod storage;
+mod survival;
 mod teleport;
 mod tick_clock;
 mod time;
+mod vitals;
 mod weather;
 
 use std::collections::HashSet;
@@ -45,6 +48,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use access::{AccessLists, BANNED_IPS_FILE, BANNED_PLAYERS_FILE, USERCACHE_FILE};
 use admin::CoreRequest;
+pub use difficulty::{Difficulty, DifficultyState};
 pub use generator::{
     DEFAULT_SEED, GENERATOR_ENV, GENERATOR_FLAT, GENERATOR_NOISE, GenMetrics, GeneratorKind,
     GeneratorSetup, NoiseGenerator, SEED_ENV, parse_generator_kind, parse_seed,
@@ -70,6 +74,7 @@ pub use storage::{
     WORLD_ENV, world_dir,
 };
 use tick_clock::TickClock;
+pub use vitals::{Attacker, DamageSource};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -80,6 +85,8 @@ use tracing_subscriber::EnvFilter;
 
 use verdigris_protocol::component_json::login_refusal_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
+use verdigris_protocol::survival::change_difficulty_payload;
+use verdigris_protocol::survival::packet_ids::clientbound as survival_ids;
 use verdigris_protocol::{
     Arg, CHAT_TYPE_CHAT_HOLDER, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
     CHAT_TYPE_SAY_HOLDER, Chat, Component, EncodeError, FlatGenerator, GAME_EVENT_WAIT_FOR_CHUNKS,
@@ -1476,6 +1483,7 @@ struct Session<'a> {
     awaiting_teleport: Option<(i32, (f64, f64, f64))>,
     drop_throttler: TickThrottler,
     rng: u64,
+    survival: survival::Survival,
 }
 
 async fn enter_play(
@@ -1522,6 +1530,20 @@ async fn enter_play(
     if write_packet(stream, framing, *state, play_cb::LOGIN, &login)
         .await
         .is_err()
+    {
+        return;
+    }
+
+    let difficulty = registry.difficulty();
+    if write_packet(
+        stream,
+        framing,
+        *state,
+        survival_ids::CHANGE_DIFFICULTY,
+        &change_difficulty_payload(difficulty.value.id(), difficulty.locked),
+    )
+    .await
+    .is_err()
     {
         return;
     }
@@ -1781,6 +1803,7 @@ async fn enter_play(
         awaiting_teleport: None,
         drop_throttler: TickThrottler::with_threshold(CREATIVE_DROP_THRESHOLD),
         rng: teleport::seed_rng(),
+        survival: survival::Survival::new(),
     };
     sync_equipment(&session);
     run_play(
@@ -2078,7 +2101,9 @@ async fn run_play(
                 {
                     return;
                 }
-                if digging::tick(stream, framing, *state, session).await {
+                if digging::tick(stream, framing, *state, session).await
+                    || survival::advance(stream, framing, session).await
+                {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
                 }
@@ -3832,6 +3857,7 @@ async fn handle_play_packet(
             false
         }
         Serverbound::PlayerLoaded => {
+            session.survival.vitals.finish_loading();
             info!("joueur chargé");
             false
         }

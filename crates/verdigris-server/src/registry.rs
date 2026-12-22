@@ -12,10 +12,12 @@ use verdigris_protocol::{
 
 use crate::access::AccessLists;
 use crate::admin::CoreLink;
+use crate::difficulty::DifficultyState;
 use crate::item_entity::ItemEntities;
 use crate::login_control::Seats;
 use crate::playerdata::PlayerStore;
 use crate::time::move_to_marker;
+use crate::vitals::MAX_HEALTH;
 use crate::weather::Weather;
 
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
@@ -94,14 +96,25 @@ const META_POSE: u8 = 6;
 const META_HEALTH: u8 = 9;
 const META_ARM: u8 = 15;
 const META_SKIN: u8 = 16;
-const FULL_HEALTH: f32 = 20.0;
 const CROUCH_FLAG: u8 = 0x02;
 const SPRINT_FLAG: u8 = 0x08;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PublicVitals {
+    pub health: f32,
+}
+
+impl PublicVitals {
+    pub fn healthy() -> Self {
+        PublicVitals { health: MAX_HEALTH }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct PlayerMeta {
     flags: u8,
     pose: Pose,
+    vitals: PublicVitals,
     arm: HumanoidArm,
     skin: u8,
     dirty: u32,
@@ -112,6 +125,7 @@ impl PlayerMeta {
         PlayerMeta {
             flags: 0,
             pose: Pose::Standing,
+            vitals: PublicVitals::healthy(),
             arm: HumanoidArm::Right,
             skin: 0,
             dirty: 0,
@@ -126,11 +140,20 @@ impl PlayerMeta {
         if self.pose != Pose::Standing {
             out.push((META_POSE, EntityDataValue::Pose(self.pose)));
         }
-        out.push((META_HEALTH, EntityDataValue::Float(FULL_HEALTH)));
+        out.push((META_HEALTH, EntityDataValue::Float(self.vitals.health)));
         if self.arm != HumanoidArm::Right {
             out.push((META_ARM, EntityDataValue::HumanoidArm(self.arm)));
         }
         out.push((META_SKIN, EntityDataValue::Byte(self.skin as i8)));
+    }
+
+    fn replace_vitals(&mut self, next: PublicVitals) -> Vec<(u8, EntityDataValue)> {
+        let mut changed = Vec::new();
+        if next.health != self.vitals.health {
+            changed.push((META_HEALTH, EntityDataValue::Float(next.health)));
+        }
+        self.vitals = next;
+        changed
     }
 
     fn dirty_entries(&self, out: &mut Vec<(u8, EntityDataValue)>) {
@@ -321,6 +344,14 @@ fn entity_spawn_of(
     }
 }
 
+fn observer_senders(slots: &HashMap<u128, Slot>, observers: &HashSet<i32>) -> Vec<OutboundSender> {
+    slots
+        .values()
+        .filter(|slot| observers.contains(&slot.entity_id))
+        .map(|slot| slot.sender.clone())
+        .collect()
+}
+
 pub struct Watcher<'a> {
     pub entity_id: i32,
     pub x: f64,
@@ -345,6 +376,7 @@ pub struct PlayerRegistry {
     departed: Notify,
     tick_counter: AtomicU64,
     clock: Mutex<ClockState>,
+    difficulty: Mutex<DifficultyState>,
 }
 
 impl PlayerRegistry {
@@ -390,6 +422,7 @@ impl PlayerRegistry {
             departed: Notify::new(),
             tick_counter: AtomicU64::new(0),
             clock: Mutex::new(ClockState::new()),
+            difficulty: Mutex::new(DifficultyState::default()),
         }
     }
 
@@ -474,6 +507,10 @@ impl PlayerRegistry {
         self.default_gamemode
     }
 
+    pub fn difficulty(&self) -> DifficultyState {
+        *self.difficulty.lock().unwrap()
+    }
+
     pub(crate) fn is_named_op(&self, name: &str) -> bool {
         self.ops
             .iter()
@@ -551,6 +588,48 @@ impl PlayerRegistry {
         let mut names: Vec<String> = slots.values().map(|slot| slot.name.clone()).collect();
         names.sort();
         names
+    }
+
+    pub fn observers_of(&self, uuid: u128) -> Vec<OutboundSender> {
+        let slots = self.slots.lock().unwrap();
+        let Some(slot) = slots.get(&uuid) else {
+            return Vec::new();
+        };
+        observer_senders(&slots, &slot.observers)
+    }
+
+    pub fn players_within(
+        &self,
+        center: (f64, f64, f64),
+        radius: f64,
+        except: u128,
+    ) -> Vec<OutboundSender> {
+        self.slots
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|&(&uuid, slot)| {
+                let (dx, dy, dz) = (slot.x - center.0, slot.y - center.1, slot.z - center.2);
+                uuid != except && dx * dx + dy * dy + dz * dz < radius * radius
+            })
+            .map(|(_, slot)| slot.sender.clone())
+            .collect()
+    }
+
+    pub fn publish_vitals(
+        &self,
+        uuid: u128,
+        vitals: PublicVitals,
+    ) -> Option<(Vec<u8>, Vec<OutboundSender>)> {
+        let mut slots = self.slots.lock().unwrap();
+        let slot = slots.get_mut(&uuid)?;
+        let changed = slot.meta.replace_vitals(vitals);
+        if changed.is_empty() {
+            return None;
+        }
+        let payload = set_entity_data_payload(slot.entity_id, &changed);
+        let observers = slot.observers.clone();
+        Some((payload, observer_senders(&slots, &observers)))
     }
 
     pub fn try_swing(&self, uuid: u128) -> Option<(i32, Vec<OutboundSender>)> {
