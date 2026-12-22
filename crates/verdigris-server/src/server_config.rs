@@ -3,6 +3,7 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tracing::{info, warn};
 use verdigris_protocol::GameMode;
@@ -11,6 +12,7 @@ use crate::difficulty::{DIFFICULTY_ENV, Difficulty};
 use crate::generator::{
     DEFAULT_SEED, GENERATOR_ENV, GeneratorKind, SEED_ENV, parse_generator_kind, parse_seed,
 };
+use crate::login::LOGIN_BUDGET;
 use crate::player::{GAMEMODE_ENV, OPS_ENV};
 use crate::properties::Properties;
 use crate::storage::{DEFAULT_WORLD_DIR, WORLD_ENV, replace_file};
@@ -136,6 +138,7 @@ pub struct ServerConfig {
     pub session_server_url: String,
     pub profile_server_url: String,
     pub encrypt_offline: bool,
+    pub login_budget: Duration,
 }
 
 struct Resolved {
@@ -411,6 +414,7 @@ fn resolve(root: &Path, text: Option<&str>, env: Environment<'_>) -> Result<Reso
         session_server_url: resolver.url("session-server-url", SESSION_SERVER_URL),
         profile_server_url: resolver.url("profile-server-url", PROFILE_SERVER_URL),
         encrypt_offline: resolver.switch("verdigris-encrypt-offline"),
+        login_budget: LOGIN_BUDGET,
     };
     Ok(Resolved {
         config,
@@ -492,23 +496,36 @@ impl ServerConfig {
                 "configuration"
             );
         }
-        config.warn_unsupported();
+        for warning in config.identity_warnings() {
+            warn!("{warning}");
+        }
         Ok(config)
     }
 
-    fn warn_unsupported(&self) {
+    fn identity_warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
         if self.online_mode {
-            warn!(
-                "online-mode=true n'est pas encore pris en charge: le serveur fonctionne hors ligne, \
-                 aucune identité n'est vérifiée"
+            if self.encrypt_offline {
+                warnings.push(
+                    "verdigris-encrypt-offline est sans effet: online-mode=true chiffre déjà"
+                        .to_owned(),
+                );
+            }
+        } else {
+            warnings.push(
+                "ATTENTION, online-mode=false: aucun compte n'est vérifié, n'importe qui peut \
+                 entrer sous le pseudo d'un joueur autorisé ou d'un opérateur. Mettez \
+                 online-mode=true avant d'ouvrir ce serveur au-delà d'un réseau de confiance"
+                    .to_owned(),
             );
         }
         if self.enforce_secure_profile {
-            warn!("enforce-secure-profile=true n'est pas pris en charge, traité comme false");
+            warnings.push(
+                "enforce-secure-profile=true n'est pas pris en charge, traité comme false"
+                    .to_owned(),
+            );
         }
-        if self.encrypt_offline {
-            warn!("verdigris-encrypt-offline=true n'est pas encore pris en charge, ignoré");
-        }
+        warnings
     }
 
     pub fn bind_address(&self) -> String {
@@ -636,6 +653,20 @@ mod tests {
         let typo = resolved("white-list=flase");
         assert!(typo.config.white_list);
         assert_eq!(typo.warnings.len(), 1);
+    }
+
+    #[test]
+    fn accounts_are_verified_unless_explicitly_disabled() {
+        for text in ["", "online-mode=", "online-mode=flase", "online-mode=0"] {
+            assert!(resolved(text).config.online_mode, "{text}");
+        }
+        let open = resolved("online-mode=false\nenforce-secure-profile=false").config;
+        assert!(!open.online_mode);
+        let warnings = open.identity_warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("online-mode=false: aucun compte n'est vérifié"));
+        let closed = resolved("enforce-secure-profile=false").config;
+        assert!(closed.identity_warnings().is_empty());
     }
 
     #[test]

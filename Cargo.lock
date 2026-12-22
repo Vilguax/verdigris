@@ -882,7 +882,10 @@ dependencies = [
 name = "verdigris-server"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "rsa",
  "serde_json",
+ "sha1",
  "tokio",
  "tracing",
  "tracing-subscriber",

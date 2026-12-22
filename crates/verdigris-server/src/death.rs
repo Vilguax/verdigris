@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use tokio::net::TcpStream;
 use tracing::{debug, info};
 
 use verdigris_protocol::damage::{FALL, GENERIC_KILL, damage_type};
@@ -20,6 +19,7 @@ use crate::fall::FallPlace;
 use crate::player::PlayerState;
 use crate::registry::{PlayerHandle, PlayerRegistry};
 use crate::survival::{self, send, send_and_show, send_to_all};
+use crate::transport::ClientStream as TcpStream;
 use crate::vitals::DamageSource;
 use crate::{
     CloseFrame, Framing, Session, close_response, frame_arc, play_cb, push_frame,
@@ -304,7 +304,7 @@ mod tests {
     use crate::player::ItemSlot;
     use crate::survival::Survival;
     use crate::{CREATIVE_DROP_THRESHOLD, PlayerView, TickThrottler, container_menu, respawn};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream as Socket};
     use tokio::sync::mpsc::unbounded_channel;
     use verdigris_protocol::damage::OUT_OF_WORLD;
     use verdigris_protocol::survival::CLIENT_COMMAND_PERFORM_RESPAWN;
@@ -362,13 +362,14 @@ mod tests {
         }
     }
 
-    async fn severed_stream() -> (TcpStream, TcpStream) {
+    async fn severed_stream() -> (TcpStream, Socket) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let peer = TcpStream::connect(listener.local_addr().unwrap()).await;
+        let peer = Socket::connect(listener.local_addr().unwrap()).await;
         let (stream, _) = listener.accept().await.unwrap();
         let stream = stream.into_std().unwrap();
         stream.shutdown(std::net::Shutdown::Write).unwrap();
-        (TcpStream::from_std(stream).unwrap(), peer.unwrap())
+        let stream = Socket::from_std(stream).unwrap();
+        (TcpStream::new(stream), peer.unwrap())
     }
 
     fn assert_estate(session: &Session<'_>, cause: &str) {

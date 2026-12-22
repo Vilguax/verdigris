@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use tokio::net::TcpStream;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::survival::{
     packet_ids::clientbound as survival_ids, set_experience_payload,
@@ -13,6 +12,7 @@ use verdigris_protocol::{
 use crate::console::Lines;
 use crate::registry::{PlayerHandle, PlayerRegistry};
 use crate::survival::{Noise, play_sound_to_all, send};
+use crate::transport::ClientStream as TcpStream;
 use crate::{
     Framing, Session, resolve_targets, send_lines, send_system_line, send_unknown_command,
 };

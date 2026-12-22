@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use tokio::net::TcpStream;
 use tracing::{debug, error, info};
 
 use verdigris_protocol::survival::{
@@ -14,6 +13,7 @@ use verdigris_protocol::{
 };
 
 use crate::survival::send;
+use crate::transport::ClientStream as TcpStream;
 use crate::vitals::MAX_HEALTH;
 use crate::{
     Framing, PLAY_SPAWN_FALLBACK, Session, State, death, experience, play_cb, spawn_position,

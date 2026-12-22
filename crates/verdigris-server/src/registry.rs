@@ -17,6 +17,7 @@ use crate::admin::CoreLink;
 use crate::difficulty::{Difficulty, DifficultyState};
 use crate::experience::Experience;
 use crate::item_entity::ItemEntities;
+use crate::login::LoginPolicy;
 use crate::login_control::Seats;
 use crate::orb_entity::ExperienceOrbs;
 use crate::orb_physics::Magnet;
@@ -435,6 +436,7 @@ pub struct PlayerRegistry {
     pub(crate) seats: Seats,
     pub(crate) core: CoreLink,
     pub(crate) orbs: ExperienceOrbs,
+    pub(crate) login: LoginPolicy,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -483,6 +485,7 @@ impl PlayerRegistry {
             seats: Seats::default(),
             core: CoreLink::new(),
             orbs: ExperienceOrbs::new(),
+            login: LoginPolicy::default(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,
@@ -527,6 +530,11 @@ impl PlayerRegistry {
 
     pub fn with_player_store(mut self, store: PlayerStore) -> Self {
         self.player_store = Some(Arc::new(store));
+        self
+    }
+
+    pub(crate) fn with_login(mut self, login: LoginPolicy) -> Self {
+        self.login = login;
         self
     }
 

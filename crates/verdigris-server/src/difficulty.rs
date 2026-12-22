@@ -1,7 +1,6 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tokio::net::TcpStream;
 use tokio::task::spawn_blocking;
 use tracing::{error, info, warn};
 
@@ -11,6 +10,7 @@ use verdigris_protocol::{Arg, Component, failure, unknown_command_components};
 use crate::level::store_lock;
 use crate::registry::PlayerRegistry;
 use crate::survival::send_to_all;
+use crate::transport::ClientStream as TcpStream;
 use crate::{Framing, Session, send_lines, send_system_line};
 
 pub const DIFFICULTY_ENV: &str = "VERDIGRIS_DIFFICULTY";

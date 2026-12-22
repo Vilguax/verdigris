@@ -1,4 +1,5 @@
 use crate::container::{self, decode_container_click, decode_container_close};
+use crate::crypt::{EncryptionResponse, decode_encryption_response};
 use crate::error::ProtocolError;
 use crate::play::{
     AcceptTeleportation, Chat, ChatCommandSigned, ChunkBatchReceived, ClientInformation, KeepAlive,
@@ -55,6 +56,7 @@ pub enum Serverbound {
     StatusRequest,
     PingRequest { payload: i64 },
     LoginStart { name: String, uuid: u128 },
+    EncryptionResponse(EncryptionResponse),
     LoginAcknowledged,
     PlayAcceptTeleportation(AcceptTeleportation),
     PlayerLoaded,
@@ -168,6 +170,9 @@ pub fn decode_serverbound(state: State, body: &[u8]) -> Result<Serverbound, Prot
             let uuid = take_u128(&mut cursor)?;
             Ok(Serverbound::LoginStart { name, uuid })
         }
+        (State::Login, 0x01) => Ok(Serverbound::EncryptionResponse(decode_encryption_response(
+            cursor,
+        )?)),
         (State::Login, 0x03) => {
             if !cursor.is_empty() {
                 return Err(ProtocolError::TrailingBytes);

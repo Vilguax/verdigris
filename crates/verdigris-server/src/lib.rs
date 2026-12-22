@@ -27,6 +27,7 @@ mod item_physics;
 mod item_slot;
 mod level;
 mod listfile;
+mod login;
 mod login_control;
 mod loot;
 mod loot_items;
@@ -55,6 +56,7 @@ mod survival;
 mod teleport;
 mod tick_clock;
 mod time;
+mod transport;
 mod vitals;
 mod weather;
 
@@ -74,6 +76,7 @@ pub use generator::{
     read_generator_kind, read_seed,
 };
 pub use level::{LEVEL_FILE, LevelConfig, LevelError, ensure as ensure_level, level_path};
+use login::{Identity, LoginPolicy, LoginProgress};
 pub use loot::{BlockLoot, LootError, block_drops, block_loot};
 pub use menu::{ClickOutcome, CloseOutcome};
 pub use mining::{Stance, destroy_progress, has_correct_tool, mining_speed};
@@ -94,12 +97,12 @@ pub use storage::{
     WORLD_ENV, world_dir,
 };
 use tick_clock::TickClock;
+use transport::ClientStream as TcpStream;
 pub use vitals::{Attacker, DamageSource};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use tokio::time::{Duration, Instant, MissedTickBehavior, interval, timeout, timeout_at};
+use tokio::time::{Duration, Instant, MissedTickBehavior, interval, timeout_at};
 use tracing::{Instrument, debug, error, info, info_span, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -123,8 +126,8 @@ use verdigris_protocol::{
     decode_known_packs, decode_serverbound, entity_event_permission_payload,
     forget_level_chunk_payload, game_event_payload, keep_alive_payload, known_packs_payload,
     login_disconnect_payload, login_payload, login_success_payload, max_stack_size, network_data,
-    normalize_chat, offline_uuid, packet_ids, parse_gamemode, player_abilities_payload,
-    player_chat_tail, player_info_remove_payload, player_info_update_gamemode_payload,
+    normalize_chat, packet_ids, parse_gamemode, player_abilities_payload, player_chat_tail,
+    player_info_remove_payload, player_info_update_gamemode_payload,
     player_info_update_init_payload, player_info_update_latency_payload, player_position_payload,
     pong_payload, random_session_id, read_var_int, registry_data_payload, remove_entities_payload,
     server_known_pack, set_chunk_cache_center_payload, set_compression_payload,
@@ -149,7 +152,6 @@ pub const REASON_VERSION_INCOMPATIBLE: &str =
 pub const REASON_TRANSFER_UNSUPPORTED: &str = "Transfert non supporté";
 pub const REASON_LOGIN_INVALID_NAME: &str = "login nom invalide";
 pub const REASON_LOGIN_UNEXPECTED_PACKET: &str = "login paquet inattendu";
-pub const REASON_LOGIN_TIMEOUT: &str = "login délai dépassé";
 pub const REASON_CONFIG_UNEXPECTED: &str = "paquet de configuration inattendu";
 pub const REASON_CONFIG_NOT_VANILLA: &str = "un client vanilla 26.3 est requis";
 pub const REASON_CONFIG_TIMEOUT: &str = "délai de configuration dépassé";
@@ -577,6 +579,7 @@ enum Next {
     Continue,
     EnterConfiguration,
     Refuse(Box<Component>),
+    Close(&'static str),
     Terminate(String),
 }
 
@@ -695,7 +698,8 @@ where
         .with_level_dir(store.base(), locked)
         .with_op_level(config.op_permission_level)
         .with_access(access)
-        .with_player_store(PlayerStore::new(&config.world_dir));
+        .with_player_store(PlayerStore::new(&config.world_dir))
+        .with_login(LoginPolicy::from_config(&config)?);
     let players = Arc::new(players);
     let rcon = rcon.map(|rcon| rcon.serve(Arc::clone(&players)));
     let served = run_core(
@@ -838,6 +842,7 @@ where
                     let span = info_span!("conn", conn_id, peer = %peer);
                     let world = Arc::clone(&world);
                     let players = Arc::clone(&players);
+                    let stream = TcpStream::new(stream);
                     tokio::spawn(
                         async move {
                             handle_connection(stream, keep_alive, world, players).await;
@@ -932,15 +937,20 @@ async fn serve_connection(
     let mut buf: Vec<u8> = Vec::new();
     let mut state = State::Handshaking;
     let mut framing = Framing::Uncompressed;
-    let mut awaiting_ack = false;
-    let mut player: Option<PlayerState> = None;
+    let mut login = LoginProgress::new(&players.login);
+    let deadline = login.deadline;
     let mut chunk = [0u8; READ_CHUNK];
 
     loop {
         loop {
-            let (body, consumed) = match decode_any(&framing, &buf) {
+            let decoded = login::check_frame_length(&buf).and_then(|()| decode_any(&framing, &buf));
+            let (body, consumed) = match decoded {
                 Ok(Some((body, consumed))) => (body, consumed),
                 Ok(None) => break,
+                Err(_) if login.expects_key() => {
+                    close_silently(&mut stream, &framing, login::PROTOCOL_ERROR).await;
+                    return;
+                }
                 Err(err) => {
                     let reason = format!("{REASON_PROTOCOL_ERROR_PREFIX}{err}");
                     disconnect(&mut stream, &framing, state, &reason).await;
@@ -949,20 +959,26 @@ async fn serve_connection(
             };
             buf.drain(..consumed);
             trace_packet("paquet reçu", state, peek_id(&body), body.len());
-            match dispatch(
+            if login.expects_key() && !buf.is_empty() {
+                close_silently(&mut stream, &framing, login::PROTOCOL_ERROR).await;
+                return;
+            }
+            let step = dispatch(
                 &mut stream,
                 &mut state,
                 &mut framing,
-                &mut awaiting_ack,
-                &mut player,
+                &mut login,
                 &players,
                 &body,
-            )
-            .await
-            {
+            );
+            let Ok(next) = timeout_at(deadline, step).await else {
+                expire_login(&mut stream, &framing, state).await;
+                return;
+            };
+            match next {
                 Next::Continue => {}
                 Next::EnterConfiguration => {
-                    let Some(player) = player.take() else {
+                    let Some(player) = login.player.take() else {
                         disconnect(&mut stream, &framing, state, REASON_LOGIN_UNEXPECTED_PACKET)
                             .await;
                         return;
@@ -988,6 +1004,10 @@ async fn serve_connection(
                     refuse_login(&mut stream, &framing, &reason).await;
                     return;
                 }
+                Next::Close(cause) => {
+                    close_silently(&mut stream, &framing, cause).await;
+                    return;
+                }
                 Next::Terminate(reason) => {
                     disconnect(&mut stream, &framing, state, &reason).await;
                     return;
@@ -995,7 +1015,7 @@ async fn serve_connection(
             }
         }
 
-        let read = timeout(READ_TIMEOUT, stream.read(&mut chunk)).await;
+        let read = timeout_at(deadline, stream.read(&mut chunk)).await;
         let n = match read {
             Ok(Ok(0)) => {
                 disconnect(&mut stream, &framing, state, REASON_CONNECTION_LOST).await;
@@ -1008,12 +1028,7 @@ async fn serve_connection(
                 return;
             }
             Err(_) => {
-                let reason = if awaiting_ack {
-                    REASON_LOGIN_TIMEOUT
-                } else {
-                    REASON_READ_TIMEOUT
-                };
-                disconnect(&mut stream, &framing, state, reason).await;
+                expire_login(&mut stream, &framing, state).await;
                 return;
             }
         };
@@ -1038,13 +1053,18 @@ async fn dispatch(
     stream: &mut TcpStream,
     state: &mut State,
     framing: &mut Framing,
-    awaiting_ack: &mut bool,
-    player: &mut Option<PlayerState>,
+    login: &mut LoginProgress,
     registry: &PlayerRegistry,
     body: &[u8],
 ) -> Next {
-    if *awaiting_ack {
-        return finish_login(state, awaiting_ack, body);
+    if login.awaiting_ack {
+        return finish_login(state, &mut login.awaiting_ack, body);
+    }
+    if login.expects_key() {
+        return match login::receive_key(stream, &registry.login, login, body).await {
+            Ok(identity) => welcome(stream, framing, *state, login, registry, identity).await,
+            Err(next) => next,
+        };
     }
 
     let packet = match decode_serverbound(*state, body) {
@@ -1100,17 +1120,9 @@ async fn dispatch(
             Next::Terminate(String::new())
         }
         Serverbound::LoginStart { name, .. } => {
-            begin_login(
-                stream,
-                framing,
-                *state,
-                awaiting_ack,
-                player,
-                registry,
-                &name,
-            )
-            .await
+            begin_login(stream, framing, *state, login, registry, &name).await
         }
+        Serverbound::EncryptionResponse(_) => Next::Close(login::PROTOCOL_ERROR),
         Serverbound::LoginAcknowledged => {
             Next::Terminate(REASON_LOGIN_UNEXPECTED_PACKET.to_owned())
         }
@@ -1157,8 +1169,7 @@ async fn begin_login(
     stream: &mut TcpStream,
     framing: &mut Framing,
     state: State,
-    awaiting_ack: &mut bool,
-    player: &mut Option<PlayerState>,
+    login: &mut LoginProgress,
     registry: &PlayerRegistry,
     name: &str,
 ) -> Next {
@@ -1166,7 +1177,22 @@ async fn begin_login(
     if validate_name(name).is_err() {
         return Next::Terminate(REASON_LOGIN_INVALID_NAME.to_owned());
     }
-    let uuid = offline_uuid(name);
+    match login::identify(stream, framing, &registry.login, login, name).await {
+        Ok(identity) => welcome(stream, framing, state, login, registry, identity).await,
+        Err(next) => next,
+    }
+}
+
+async fn welcome(
+    stream: &mut TcpStream,
+    framing: &mut Framing,
+    state: State,
+    login: &mut LoginProgress,
+    registry: &PlayerRegistry,
+    identity: Identity,
+) -> Next {
+    let uuid = identity.uuid;
+    let name = identity.name.as_str();
     let Ok(peer) = stream.peer_addr() else {
         return Next::Terminate(REASON_CONNECTION_LOST.to_owned());
     };
@@ -1178,6 +1204,7 @@ async fn begin_login(
         }
     };
     let mut joining = PlayerState::with_mode(name, registry.default_gamemode());
+    joining.uuid = uuid;
     joining.seat = Some(seat);
     if let Err(err) = persistence::open(registry.player_store(), uuid, &mut joining).await {
         error!(player = name, erreur = %err, "fichier joueur inaccessible, entrée refusée");
@@ -1198,8 +1225,8 @@ async fn begin_login(
     match write_packet(stream, framing, state, LOGIN_SUCCESS_ID, &payload).await {
         Ok(()) => {
             registry.remember(uuid, name);
-            *player = Some(joining);
-            *awaiting_ack = true;
+            login.player = Some(joining);
+            login.awaiting_ack = true;
             Next::Continue
         }
         Err(_) => Next::Terminate(String::new()),
@@ -1613,7 +1640,7 @@ async fn enter_play(
         return;
     }
 
-    let uuid = offline_uuid(&player.name);
+    let uuid = player.uuid;
     player.permission_level = registry.level_of(uuid, &player.name);
     let permission_level = player.permission_level;
     if write_packet(
@@ -2245,7 +2272,7 @@ async fn deliver_queued(
     false
 }
 
-fn drain_socket(stream: &TcpStream, buf: &mut Vec<u8>, chunk: &mut [u8]) -> bool {
+fn drain_socket(stream: &mut TcpStream, buf: &mut Vec<u8>, chunk: &mut [u8]) -> bool {
     loop {
         match stream.try_read(chunk) {
             Ok(0) => return true,
@@ -4554,6 +4581,18 @@ async fn refuse_login(stream: &mut TcpStream, framing: &Framing, reason: &Compon
     info!(reason = ?reason.content, "entrée refusée");
     let packet = Some((0x00, login_refusal_payload(reason)));
     close_with(stream, framing, State::Login, packet).await;
+}
+
+async fn close_silently(stream: &mut TcpStream, framing: &Framing, cause: &'static str) {
+    info!(cause, "connexion fermée sans réponse");
+    close_with(stream, framing, State::Login, None).await;
+}
+
+async fn expire_login(stream: &mut TcpStream, framing: &Framing, state: State) {
+    match state {
+        State::Login => refuse_login(stream, framing, &login::slow_login()).await,
+        _ => disconnect(stream, framing, state, REASON_READ_TIMEOUT).await,
+    }
 }
 
 async fn close_with(

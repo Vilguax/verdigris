@@ -61,9 +61,10 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 | `op-permission-level` | `4` | Niveau donné aux opérateurs |
 | `network-compression-threshold` | `256` | Seuil de compression ; une valeur négative la désactive de fait |
 | `enable-rcon`, `rcon.port`, `rcon.password`, `broadcast-rcon-to-ops` | `false`, `25575`, vide, `true` | Administration à distance |
-| `online-mode`, `prevent-proxy-connections`, `session-server-url`, `profile-server-url`, `verdigris-encrypt-offline`, `enforce-secure-profile` | | Lues et journalisées, sans effet pour l'instant |
+| `online-mode`, `verdigris-encrypt-offline` | `true`, `false` | Chiffrement de la connexion |
+| `prevent-proxy-connections`, `session-server-url`, `profile-server-url`, `enforce-secure-profile` | | Lues et journalisées, sans effet pour l'instant |
 
-`online-mode=true` n'est pas encore pris en charge : le serveur le signale au démarrage et fonctionne hors ligne, sans vérifier les identités. N'ouvrez pas le serveur sur Internet dans cet état.
+`online-mode=true` chiffre la connexion mais refuse encore tous les joueurs : la vérification des comptes n'est pas branchée. `online-mode=false` ne vérifie aucune identité : n'ouvrez pas le serveur sur Internet dans cet état. `verdigris-encrypt-offline=true` chiffre aussi les connexions hors ligne.
 
 Les variables d'environnement `VERDIGRIS_GAMEMODE`, `VERDIGRIS_DIFFICULTY`, `VERDIGRIS_WORLD`, `VERDIGRIS_SEED` et `VERDIGRIS_GENERATOR` priment sur `gamemode`, `difficulty`, `level-name`, `level-seed` et `level-type`. `VERDIGRIS_OPS` (pseudos séparés par des virgules) et `VERDIGRIS_DEFAULT_PERMISSION` (niveau des autres joueurs, `0` par défaut) n'ont pas d'équivalent dans le fichier.
 

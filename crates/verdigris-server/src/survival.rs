@@ -1,5 +1,3 @@
-use tokio::net::TcpStream;
-
 use verdigris_protocol::damage::{DamageEffects, damage_type};
 use verdigris_protocol::survival::{
     DeathLocation, ENTITY_EVENT_DROWN_PARTICLES, LIVING_FLAG_USING_ITEM, SOUND_SOURCE_PLAYERS,
@@ -18,6 +16,7 @@ use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
 use crate::registry::{OutboundSender, PublicVitals};
 use crate::surroundings::{self, Posture, Stance, Surroundings};
 use crate::teleport::next_rand;
+use crate::transport::ClientStream as TcpStream;
 use crate::vitals::{
     BLOCK_COST, Blow, DamageSource, Env, Event, Gauges, Immersion, Movement, Rules, Vitals,
 };

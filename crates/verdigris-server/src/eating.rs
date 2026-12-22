@@ -1,4 +1,3 @@
-use tokio::net::TcpStream;
 use tracing::debug;
 
 use verdigris_protocol::food::{Consumable, Food, UseAnimation, food_of_item};
@@ -11,6 +10,7 @@ use verdigris_protocol::{GameMode, ItemStack, UseItem, container_set_slot_payloa
 use crate::item_slot::slot_of;
 use crate::player::{ItemSlot, PlayerState, SlotUpdate, index_to_menu_slot};
 use crate::survival::{self, Noise, play_sound_to_all, random_unit, send};
+use crate::transport::ClientStream as TcpStream;
 use crate::vitals::MAX_FOOD;
 use crate::{Framing, Session, play_cb, sync_equipment};
 

@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use tokio::net::TcpStream;
 use tokio::time::{Duration, Instant};
 use verdigris_protocol::physics_tables::{FluidState, fluid_state};
 use verdigris_protocol::play::block_destruction_payload;
@@ -18,6 +17,7 @@ use crate::placement::twin_to_break;
 use crate::player::{ActionResult, CREATIVE_REACH, PlayerState, SURVIVAL_REACH, write_tracked};
 use crate::registry::PlayerRegistry;
 use crate::teleport::seed_rng;
+use crate::transport::ClientStream as TcpStream;
 use crate::{Framing, Session, frame_arc, on_ground_flag, write_packet};
 
 const TICK: Duration = Duration::from_millis(50);

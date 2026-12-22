@@ -59,6 +59,24 @@
 - Le niveau courant d'une session suit `ControlMsg::SetPermission`, envoyé par
   `broadcast_permission_change` avec l'arbre et l'`entity_event`.
 
+## Connexion chiffrée (`transport.rs`, `login.rs`)
+
+- `ClientStream` enveloppe le socket et tient les deux flux AES. Tout octet d'une session passe par
+  lui, dans les deux sens : les trames des autres tâches arrivent par la file du joueur et sont
+  chiffrées au moment de l'écriture, les déconnexions aussi. Les modules l'importent sous le nom
+  `TcpStream` pour ne pas toucher à une centaine de signatures ; un `tokio::net::TcpStream` à sa
+  place ne compile pas.
+- Ordre : `hello` du client, demande de chiffrement, `key`, bascule des deux sens, identité,
+  contrôles d'entrée, compression, `login_finished`. Un refus part donc chiffré et non compressé.
+- `LoginPolicy` (dans le registre) fixe le mode : clair, chiffré hors ligne, en ligne. La clé RSA
+  est tirée au démarrage, seulement si le mode chiffre.
+- Clé fausse, en double, hors séquence, suivie d'autres octets ou illisible : fermeture sans paquet,
+  même journal « Protocol error » dans tous les cas, comme vanilla. Avant la configuration, une trame
+  annoncée au-delà de 2048 octets est refusée dès son en-tête.
+- Le délai de login (30 s, `ServerConfig::login_budget`) part de l'acceptation du socket et couvre
+  tout jusqu'à `login_acknowledged` : `slow_login`. Il ne redémarre pas à chaque lecture.
+- Le déchiffrement RSA sort des tâches réseau, 32 à la fois au plus.
+
 ## Contrôles à l'entrée (`login_control.rs`)
 
 - `admit` passe après la validation du nom et avant la compression et la lecture du fichier

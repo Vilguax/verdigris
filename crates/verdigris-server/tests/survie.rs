@@ -1178,7 +1178,7 @@ async fn difficulte_du_fichier_et_verrou_gardes_au_redemarrage() {
     std::fs::create_dir_all(root).unwrap();
     std::fs::write(
         root.join(PROPERTIES_FILE),
-        "level-type=minecraft\\:flat\nwhite-list=false\ndifficulty=hard\n",
+        "level-type=minecraft\\:flat\nonline-mode=false\nwhite-list=false\ndifficulty=hard\n",
     )
     .unwrap();
     let uuid = dashed_uuid(offline_uuid("Alice"));

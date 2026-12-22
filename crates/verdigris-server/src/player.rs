@@ -3,8 +3,8 @@ use verdigris_protocol::{
     AIR_STATE, Aabb, BlockPos, BucketIds, Direction, GameMode, ItemComponents, ItemStack,
     PickItemFromBlock, PlayerAction, UseItem, UseItemOn, World, block_item_of_state, bucket_ids,
     horizontal_direction, is_air, is_filled_frame, is_liquid_block, is_source_fluid,
-    is_waterloggable, lava_source_state, property_of, state_in_replaceable, water_source_state,
-    with_property,
+    is_waterloggable, lava_source_state, offline_uuid, property_of, state_in_replaceable,
+    water_source_state, with_property,
 };
 
 use crate::buckets::Splash;
@@ -419,6 +419,7 @@ fn full_bucket_stops(state: i32) -> bool {
 
 pub struct PlayerState {
     pub entity_id: i32,
+    pub uuid: u128,
     pub name: String,
     pub mode: GameMode,
     pub flying: bool,
@@ -445,6 +446,7 @@ impl PlayerState {
         let flying = (mode.abilities_flags() & 0x02) != 0;
         PlayerState {
             entity_id: 0,
+            uuid: offline_uuid(name),
             name: name.to_owned(),
             mode,
             flying,
@@ -969,6 +971,7 @@ impl PlayerState {
     pub fn with_inventory(mode: GameMode, pos: (f64, f64, f64), inventory: Inventory) -> Self {
         PlayerState {
             entity_id: 0,
+            uuid: 0,
             name: "test".to_owned(),
             mode,
             flying: false,
