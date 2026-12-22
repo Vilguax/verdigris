@@ -60,6 +60,7 @@ pub enum ControlMsg {
 pub type OutboundSender = UnboundedSender<Outbound>;
 
 pub const TRACK_RANGE_BLOCKS: f64 = 128.0;
+const CRACK_RANGE_BLOCKS: f64 = 32.0;
 const SPECTATOR_GAME_MODE: i32 = 3;
 const SWING_DURATION_TICKS: u64 = 6;
 
@@ -159,6 +160,7 @@ struct Slot {
     meta: PlayerMeta,
     mainhand: ItemStack,
     last_swing_start_tick: Option<u64>,
+    digging: Option<BlockPos>,
     permission_level: u8,
     sender: OutboundSender,
 }
@@ -174,6 +176,13 @@ impl Slot {
             head_yaw: self.yaw,
             on_ground: self.on_ground,
         }
+    }
+
+    fn sees_cracks_at(&self, pos: BlockPos) -> bool {
+        let dx = f64::from(pos.x) - self.x;
+        let dy = f64::from(pos.y) - self.y;
+        let dz = f64::from(pos.z) - self.z;
+        dx * dx + dy * dy + dz * dz < CRACK_RANGE_BLOCKS * CRACK_RANGE_BLOCKS
     }
 }
 
@@ -224,6 +233,7 @@ pub struct TickOutput {
 
 pub struct Departure {
     pub entity_id: i32,
+    pub digging: Option<BlockPos>,
     pub observers: Vec<OutboundSender>,
     pub remaining: Vec<OutboundSender>,
 }
@@ -509,6 +519,7 @@ impl PlayerRegistry {
                 meta: PlayerMeta::new(),
                 mainhand: ItemStack::Empty,
                 last_swing_start_tick: None,
+                digging: None,
                 permission_level: 0,
                 sender,
             },
@@ -532,9 +543,9 @@ impl PlayerRegistry {
 
     pub fn depart(&self, uuid: u128) -> Departure {
         let mut slots = self.slots.lock().unwrap();
-        let (entity_id, observer_ids) = match slots.get(&uuid) {
-            Some(slot) => (slot.entity_id, slot.observers.clone()),
-            None => (0, HashSet::new()),
+        let (entity_id, digging, observer_ids) = match slots.get(&uuid) {
+            Some(slot) => (slot.entity_id, slot.digging, slot.observers.clone()),
+            None => (0, None, HashSet::new()),
         };
         slots.remove(&uuid);
         let observers = slots
@@ -548,6 +559,7 @@ impl PlayerRegistry {
         let remaining = slots.values().map(|slot| slot.sender.clone()).collect();
         Departure {
             entity_id,
+            digging,
             observers,
             remaining,
         }
@@ -688,6 +700,32 @@ impl PlayerRegistry {
                     let _ = slot.sender.send(Outbound::Frame(Arc::clone(&frame)));
                 }
             }
+        }
+    }
+
+    pub fn diffuse_block_destruction<F>(&self, actor: u128, pos: BlockPos, stage: i8, make_frame: F)
+    where
+        F: FnOnce(i32) -> Option<Arc<[u8]>>,
+    {
+        let mut slots = self.slots.lock().unwrap();
+        let Some(slot) = slots.get_mut(&actor) else {
+            return;
+        };
+        slot.digging = (stage >= 0).then_some(pos);
+        let entity_id = slot.entity_id;
+        let watchers: Vec<&Slot> = slots
+            .iter()
+            .filter(|(uuid, slot)| **uuid != actor && slot.sees_cracks_at(pos))
+            .map(|(_, slot)| slot)
+            .collect();
+        if watchers.is_empty() {
+            return;
+        }
+        let Some(frame) = make_frame(entity_id) else {
+            return;
+        };
+        for slot in watchers {
+            let _ = slot.sender.send(Outbound::Frame(Arc::clone(&frame)));
         }
     }
 

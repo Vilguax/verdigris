@@ -1,0 +1,745 @@
+use std::sync::Arc;
+
+use tokio::net::TcpStream;
+use tokio::time::{Duration, Instant};
+use verdigris_protocol::play::block_destruction_payload;
+use verdigris_protocol::play::packet_ids::clientbound as play_cb;
+use verdigris_protocol::{
+    ABORT_DESTROY_BLOCK, AIR_STATE, BlockPos, GameMode, ItemStack, PlayerAction,
+    START_DESTROY_BLOCK, STOP_DESTROY_BLOCK, State, World, block_update_payload, destroy_speed,
+    is_air, tool_of, water_amount,
+};
+
+use crate::mining::{Stance, destroy_progress};
+use crate::placement::twin_to_break;
+use crate::player::{ActionResult, CREATIVE_REACH, PlayerState, SURVIVAL_REACH, write_tracked};
+use crate::registry::PlayerRegistry;
+use crate::{Framing, Session, diffuse_block_changes, frame_arc, on_ground_flag, write_packet};
+
+const TICK: Duration = Duration::from_millis(50);
+const STOP_THRESHOLD: f32 = 0.7;
+const REACH_MARGIN: f64 = 1.0;
+const FULL_WATER: f64 = 9.0;
+const STAGES: f32 = 10.0;
+const NO_STAGE: i8 = -1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CrackStage {
+    pub pos: BlockPos,
+    pub stage: i8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Dig {
+    pos: BlockPos,
+    started: u64,
+    stage: i8,
+    stopped_early: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Started {
+    broken: bool,
+    replaced: Option<BlockPos>,
+}
+
+pub struct Digging {
+    opened: Instant,
+    now: u64,
+    on_ground: bool,
+    dig: Option<Dig>,
+    stages: Vec<CrackStage>,
+}
+
+impl Default for Digging {
+    fn default() -> Self {
+        Digging {
+            opened: Instant::now(),
+            now: 0,
+            on_ground: true,
+            dig: None,
+            stages: Vec::new(),
+        }
+    }
+}
+
+fn crack_stage(progress: f32) -> i8 {
+    (progress * STAGES).clamp(0.0, STAGES) as i8
+}
+
+impl Digging {
+    pub fn clock(&self) -> u64 {
+        (self.opened.elapsed().as_millis() / TICK.as_millis()) as u64
+    }
+
+    pub fn observe(&mut self, now: u64, on_ground: bool) {
+        self.now = now;
+        self.on_ground = on_ground;
+    }
+
+    pub fn abandon(&mut self) {
+        if let Some(dig) = self.dig.take() {
+            self.show(dig.pos, NO_STAGE);
+        }
+    }
+
+    fn show(&mut self, pos: BlockPos, stage: i8) {
+        self.stages.push(CrackStage { pos, stage });
+    }
+
+    fn accumulated(&self, dig: Dig, per_tick: f32) -> f32 {
+        per_tick * (self.now.saturating_sub(dig.started) + 1) as f32
+    }
+
+    fn start(&mut self, pos: BlockPos, per_tick: f32) -> Started {
+        let replaced = self.dig.map(|dig| dig.pos);
+        if per_tick >= 1.0 {
+            self.abandon();
+            return Started {
+                broken: true,
+                replaced,
+            };
+        }
+        let stage = crack_stage(per_tick);
+        self.dig = Some(Dig {
+            pos,
+            started: self.now,
+            stage,
+            stopped_early: false,
+        });
+        self.show(pos, stage);
+        Started {
+            broken: false,
+            replaced,
+        }
+    }
+
+    fn stop(&mut self, pos: BlockPos, per_tick: f32) -> bool {
+        let Some(dig) = self.dig.filter(|dig| dig.pos == pos) else {
+            return false;
+        };
+        if self.accumulated(dig, per_tick) >= STOP_THRESHOLD {
+            self.abandon();
+            return true;
+        }
+        self.dig = Some(Dig {
+            stopped_early: true,
+            ..dig
+        });
+        false
+    }
+
+    fn tick(&mut self, per_tick: Option<f32>) -> Option<BlockPos> {
+        let dig = self.dig?;
+        let Some(per_tick) = per_tick else {
+            self.abandon();
+            return None;
+        };
+        let progress = self.accumulated(dig, per_tick);
+        if dig.stopped_early && progress >= 1.0 {
+            self.abandon();
+            return Some(dig.pos);
+        }
+        let stage = crack_stage(progress);
+        if stage != dig.stage {
+            self.dig = Some(Dig { stage, ..dig });
+            self.show(dig.pos, stage);
+        }
+        None
+    }
+}
+
+#[derive(Debug, Default)]
+struct Outcome {
+    updates: Vec<(BlockPos, i32)>,
+    changed: Vec<BlockPos>,
+    lost: Vec<(BlockPos, ItemStack)>,
+}
+
+impl Outcome {
+    fn resync(&mut self, world: &World, pos: BlockPos) {
+        self.updates.push((pos, state_at(world, pos)));
+    }
+
+    fn break_block(&mut self, world: &World, pos: BlockPos) {
+        let state = world.state_at(pos.x, pos.y, pos.z);
+        let twin = twin_to_break(world, pos, state);
+        for target in [Some(pos), twin].into_iter().flatten() {
+            let after = write_tracked(world, target, AIR_STATE, &mut self.changed, &mut self.lost);
+            self.updates.push((target, after));
+        }
+    }
+}
+
+fn state_at(world: &World, pos: BlockPos) -> i32 {
+    world.state_at(pos.x, pos.y, pos.z) as i32
+}
+
+fn distance_to_cell(coordinate: f64, cell: i32) -> f64 {
+    let low = cell as f64;
+    (low - coordinate).max(coordinate - (low + 1.0)).max(0.0)
+}
+
+impl PlayerState {
+    fn held_item(&self) -> Option<i32> {
+        self.inventory.selected_item().map(|slot| slot.item)
+    }
+
+    fn within_break_reach(&self, pos: BlockPos, reach: f64) -> bool {
+        let [x, y, z] = self.bucket_eye();
+        let (dx, dy, dz) = (
+            distance_to_cell(x, pos.x),
+            distance_to_cell(y, pos.y),
+            distance_to_cell(z, pos.z),
+        );
+        let limit = reach + REACH_MARGIN;
+        dx * dx + dy * dy + dz * dz < limit * limit
+    }
+
+    fn eye_in_water(&self, world: &World) -> bool {
+        let [x, y, z] = self.bucket_eye();
+        let cell = BlockPos {
+            x: x.floor() as i32,
+            y: y.floor() as i32,
+            z: z.floor() as i32,
+        };
+        let height = match water_amount(state_at(world, cell)) {
+            0 => return false,
+            _ if water_amount(state_at(world, cell.offset(0, 1, 0))) > 0 => 1.0,
+            amount => f64::from(amount) / FULL_WATER,
+        };
+        y < f64::from(cell.y) + height
+    }
+
+    fn progress_per_tick(&self, world: &World, state: i32) -> f32 {
+        let stance = Stance {
+            on_ground: self.digging.on_ground,
+            eye_in_water: self.eye_in_water(world),
+        };
+        destroy_progress(state, self.held_item(), stance)
+    }
+
+    pub(crate) fn dig(&mut self, world: &World, action: PlayerAction) -> ActionResult {
+        let mut outcome = Outcome::default();
+        match self.mode {
+            GameMode::Creative => self.dig_in_creative(world, action, &mut outcome),
+            GameMode::Survival => self.dig_in_survival(world, action, &mut outcome),
+            GameMode::Adventure | GameMode::Spectator => {}
+        }
+        ActionResult::Respond {
+            updates: outcome.updates,
+            changed: outcome.changed,
+            lost: outcome.lost,
+            ack: action.sequence,
+        }
+    }
+
+    fn dig_in_creative(&self, world: &World, action: PlayerAction, outcome: &mut Outcome) {
+        if action.action != START_DESTROY_BLOCK
+            || !self.within_break_reach(action.pos, CREATIVE_REACH)
+        {
+            return;
+        }
+        let harmless = self
+            .held_item()
+            .and_then(tool_of)
+            .is_some_and(|tool| !tool.can_destroy_blocks_in_creative);
+        if harmless {
+            outcome.resync(world, action.pos);
+        } else {
+            outcome.break_block(world, action.pos);
+        }
+    }
+
+    fn dig_in_survival(&mut self, world: &World, action: PlayerAction, outcome: &mut Outcome) {
+        if action.action == ABORT_DESTROY_BLOCK {
+            self.digging.abandon();
+            return;
+        }
+        let state = state_at(world, action.pos);
+        if is_air(state) || !self.within_break_reach(action.pos, SURVIVAL_REACH) {
+            return;
+        }
+        match action.action {
+            START_DESTROY_BLOCK => {
+                let per_tick = self.progress_per_tick(world, state);
+                let started = self.digging.start(action.pos, per_tick);
+                if let Some(replaced) = started.replaced {
+                    outcome.resync(world, replaced);
+                }
+                if started.broken {
+                    outcome.break_block(world, action.pos);
+                }
+            }
+            STOP_DESTROY_BLOCK if destroy_speed(state) < 0.0 => {
+                self.digging.abandon();
+                outcome.resync(world, action.pos);
+            }
+            STOP_DESTROY_BLOCK => {
+                let per_tick = self.progress_per_tick(world, state);
+                if self.digging.stop(action.pos, per_tick) {
+                    outcome.break_block(world, action.pos);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn continue_digging(&mut self, world: &World) -> Option<Outcome> {
+        let dig = self.digging.dig?;
+        let state = state_at(world, dig.pos);
+        let per_tick = (!is_air(state)).then(|| self.progress_per_tick(world, state));
+        let pos = self.digging.tick(per_tick)?;
+        let mut outcome = Outcome::default();
+        outcome.break_block(world, pos);
+        Some(outcome)
+    }
+}
+
+pub(crate) fn observe(session: &mut Session<'_>) {
+    let now = session.player.digging.clock();
+    let on_ground = on_ground_flag(session.view.flags);
+    session.player.digging.observe(now, on_ground);
+}
+
+fn stage_frame(entity_id: i32, pos: BlockPos, stage: i8) -> Option<Arc<[u8]>> {
+    frame_arc(
+        play_cb::BLOCK_DESTRUCTION,
+        &block_destruction_payload(entity_id, pos, stage),
+    )
+}
+
+pub(crate) fn erased_frame(entity_id: i32, pos: BlockPos) -> Option<Arc<[u8]>> {
+    stage_frame(entity_id, pos, NO_STAGE)
+}
+
+pub(crate) fn diffuse_stages(player: &mut PlayerState, registry: &PlayerRegistry, uuid: u128) {
+    for CrackStage { pos, stage } in player.digging.stages.drain(..) {
+        registry.diffuse_block_destruction(uuid, pos, stage, |entity_id| {
+            stage_frame(entity_id, pos, stage)
+        });
+    }
+}
+
+pub(crate) async fn tick(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    session: &mut Session<'_>,
+) -> bool {
+    observe(session);
+    let broken = session.player.continue_digging(session.world);
+    diffuse_stages(&mut session.player, &session.registry, session.uuid);
+    let Some(outcome) = broken else {
+        return false;
+    };
+    for (pos, stack) in outcome.lost {
+        session.registry.items.scatter(pos, stack);
+    }
+    for (pos, block_state) in outcome.updates {
+        let payload = block_update_payload(pos, block_state);
+        if write_packet(stream, framing, state, play_cb::BLOCK_UPDATE, &payload)
+            .await
+            .is_err()
+        {
+            return true;
+        }
+    }
+    diffuse_block_changes(
+        &session.registry,
+        session.world,
+        session.uuid,
+        &outcome.changed,
+    );
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::{Inventory, ItemSlot};
+    use verdigris_protocol::{
+        CHANGE_DESTROY_DIRECTION, default_state_of_name, item_id_of_name, state_with,
+        water_source_state,
+    };
+
+    const HERE: BlockPos = BlockPos { x: 0, y: -60, z: 1 };
+    const NEXT: BlockPos = BlockPos { x: 1, y: -60, z: 1 };
+    const FEET: (f64, f64, f64) = (0.5, -60.0, 0.5);
+    const WOODEN_PICKAXE_ON_STONE: f32 = 2.0 / 1.5 / 30.0;
+
+    fn state(name: &str) -> i32 {
+        default_state_of_name(&format!("minecraft:{name}")).unwrap()
+    }
+
+    fn put(world: &World, pos: BlockPos, state: i32) {
+        world.set_state(pos.x, pos.y, pos.z, state as u16);
+    }
+
+    fn holding(mode: GameMode, item: Option<&str>) -> PlayerState {
+        let mut inventory = Inventory::new();
+        inventory.slots[0] = item
+            .map(|name| ItemSlot::new(item_id_of_name(&format!("minecraft:{name}")).unwrap(), 1));
+        PlayerState::with_inventory(mode, FEET, inventory)
+    }
+
+    fn stone_world() -> World {
+        let world = World::flat().unwrap();
+        put(&world, HERE, state("stone"));
+        put(&world, NEXT, state("stone"));
+        world
+    }
+
+    fn act(
+        player: &mut PlayerState,
+        world: &World,
+        now: u64,
+        action: i32,
+        pos: BlockPos,
+    ) -> Vec<(BlockPos, i32)> {
+        player.digging.observe(now, true);
+        let packet = PlayerAction {
+            action,
+            pos,
+            face: 1,
+            sequence: 9,
+        };
+        match player.handle_player_action(world, packet) {
+            ActionResult::Respond { updates, ack, .. } => {
+                assert_eq!(ack, 9);
+                updates
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn wait(player: &mut PlayerState, world: &World, now: u64) -> Option<Vec<(BlockPos, i32)>> {
+        player.digging.observe(now, true);
+        player
+            .continue_digging(world)
+            .map(|outcome| outcome.updates)
+    }
+
+    fn shown(player: &mut PlayerState) -> Vec<(BlockPos, i8)> {
+        player
+            .digging
+            .stages
+            .drain(..)
+            .map(|crack| (crack.pos, crack.stage))
+            .collect()
+    }
+
+    fn at(digging: &mut Digging, now: u64) -> &mut Digging {
+        digging.observe(now, true);
+        digging
+    }
+
+    #[test]
+    fn stages_follow_vanilla_tick_by_tick() {
+        let mut digging = Digging::default();
+        assert_eq!(
+            at(&mut digging, 100).start(HERE, WOODEN_PICKAXE_ON_STONE),
+            Started {
+                broken: false,
+                replaced: None
+            }
+        );
+        let mut seen = vec![(0, 0)];
+        digging.stages.clear();
+        for tick in 1..=40 {
+            let broken = at(&mut digging, 100 + tick).tick(Some(WOODEN_PICKAXE_ON_STONE));
+            assert_eq!(broken, None, "sans STOP le serveur ne casse rien");
+            seen.extend(digging.stages.drain(..).map(|crack| (tick, crack.stage)));
+        }
+        assert_eq!(
+            seen,
+            [
+                (0, 0),
+                (2, 1),
+                (4, 2),
+                (6, 3),
+                (8, 4),
+                (11, 5),
+                (13, 6),
+                (15, 7),
+                (17, 8),
+                (20, 9),
+                (22, 10)
+            ]
+        );
+    }
+
+    #[test]
+    fn stop_breaks_from_seven_tenths() {
+        for (elapsed, broken) in [(0, false), (14, false), (15, true), (22, true)] {
+            let mut digging = Digging::default();
+            digging.start(HERE, WOODEN_PICKAXE_ON_STONE);
+            let stopped = at(&mut digging, elapsed).stop(HERE, WOODEN_PICKAXE_ON_STONE);
+            assert_eq!(stopped, broken, "{elapsed} ticks");
+            assert_eq!(digging.dig.is_none(), broken, "{elapsed} ticks");
+        }
+    }
+
+    #[test]
+    fn early_stop_breaks_when_the_time_is_up() {
+        let mut digging = Digging::default();
+        digging.start(HERE, WOODEN_PICKAXE_ON_STONE);
+        assert!(!at(&mut digging, 10).stop(HERE, WOODEN_PICKAXE_ON_STONE));
+        for tick in 11..22 {
+            let broken = at(&mut digging, tick).tick(Some(WOODEN_PICKAXE_ON_STONE));
+            assert_eq!(broken, None, "{tick} ticks");
+        }
+        digging.stages.clear();
+        let broken = at(&mut digging, 22).tick(Some(WOODEN_PICKAXE_ON_STONE));
+        assert_eq!(broken, Some(HERE));
+        assert_eq!(
+            digging.stages,
+            [CrackStage {
+                pos: HERE,
+                stage: NO_STAGE
+            }]
+        );
+        assert_eq!(at(&mut digging, 23).tick(Some(1.0)), None);
+    }
+
+    #[test]
+    fn vanished_block_ends_the_dig() {
+        let mut digging = Digging::default();
+        digging.start(HERE, 0.1);
+        digging.stages.clear();
+        assert_eq!(at(&mut digging, 3).tick(None), None);
+        assert_eq!(digging.stages.len(), 1);
+        assert_eq!(digging.stages[0].stage, NO_STAGE);
+        assert!(digging.dig.is_none());
+    }
+
+    #[test]
+    fn wooden_pickaxe_breaks_stone_after_stop() {
+        let world = stone_world();
+        let mut player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+        assert!(act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE).is_empty());
+        assert_eq!(wait(&mut player, &world, 12), None);
+        assert_eq!(
+            act(&mut player, &world, 22, STOP_DESTROY_BLOCK, HERE),
+            [(HERE, 0)]
+        );
+        assert_eq!(shown(&mut player), [(HERE, 0), (HERE, 5), (HERE, -1)]);
+        assert_eq!(state_at(&world, HERE), 0);
+    }
+
+    #[test]
+    fn early_stop_leaves_the_block_until_the_tick_breaks_it() {
+        let world = stone_world();
+        let mut player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+        act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+        assert!(act(&mut player, &world, 10, STOP_DESTROY_BLOCK, HERE).is_empty());
+        assert_eq!(wait(&mut player, &world, 21), None);
+        assert_eq!(state_at(&world, HERE), state("stone"));
+        assert_eq!(wait(&mut player, &world, 22), Some(vec![(HERE, 0)]));
+        assert_eq!(state_at(&world, HERE), 0);
+    }
+
+    #[test]
+    fn packets_alone_never_break_stone_by_hand() {
+        let world = stone_world();
+        let mut player = holding(GameMode::Survival, None);
+        for _ in 0..50 {
+            act(&mut player, &world, 500, START_DESTROY_BLOCK, HERE);
+            act(&mut player, &world, 500, STOP_DESTROY_BLOCK, HERE);
+        }
+        assert_eq!(wait(&mut player, &world, 501), None);
+        assert_eq!(state_at(&world, HERE), state("stone"));
+    }
+
+    #[test]
+    fn abort_ends_the_dig_and_stop_alone_does_nothing() {
+        let world = stone_world();
+        for aborted in [HERE, NEXT] {
+            let mut player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+            act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+            assert!(act(&mut player, &world, 5, ABORT_DESTROY_BLOCK, aborted).is_empty());
+            assert!(act(&mut player, &world, 60, STOP_DESTROY_BLOCK, HERE).is_empty());
+            assert_eq!(wait(&mut player, &world, 90), None);
+            assert_eq!(shown(&mut player), [(HERE, 0), (HERE, -1)]);
+            assert_eq!(state_at(&world, HERE), state("stone"));
+        }
+    }
+
+    #[test]
+    fn stop_elsewhere_and_direction_changes_keep_the_dig() {
+        let world = stone_world();
+        let mut player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+        act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+        assert!(act(&mut player, &world, 5, STOP_DESTROY_BLOCK, NEXT).is_empty());
+        assert!(act(&mut player, &world, 6, CHANGE_DESTROY_DIRECTION, HERE).is_empty());
+        assert!(act(&mut player, &world, 7, CHANGE_DESTROY_DIRECTION, NEXT).is_empty());
+        assert_eq!(shown(&mut player), [(HERE, 0)]);
+        assert_eq!(
+            act(&mut player, &world, 22, STOP_DESTROY_BLOCK, HERE),
+            [(HERE, 0)]
+        );
+        assert_eq!(state_at(&world, NEXT), state("stone"));
+    }
+
+    #[test]
+    fn second_start_resyncs_the_first_block() {
+        let world = stone_world();
+        let mut player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+        act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+        assert_eq!(
+            act(&mut player, &world, 5, START_DESTROY_BLOCK, NEXT),
+            [(HERE, state("stone"))]
+        );
+        assert_eq!(shown(&mut player), [(HERE, 0), (NEXT, 0)]);
+        assert!(act(&mut player, &world, 20, STOP_DESTROY_BLOCK, HERE).is_empty());
+        assert_eq!(
+            act(&mut player, &world, 27, STOP_DESTROY_BLOCK, NEXT),
+            [(NEXT, 0)]
+        );
+        assert_eq!(state_at(&world, HERE), state("stone"));
+    }
+
+    #[test]
+    fn instant_blocks_break_on_start_without_cracks() {
+        let world = stone_world();
+        put(&world, NEXT, state("short_grass"));
+        let mut player = holding(GameMode::Survival, None);
+        assert_eq!(
+            act(&mut player, &world, 0, START_DESTROY_BLOCK, NEXT),
+            [(NEXT, 0)]
+        );
+        assert!(shown(&mut player).is_empty());
+        act(&mut player, &world, 1, START_DESTROY_BLOCK, HERE);
+        put(&world, NEXT, state("short_grass"));
+        assert_eq!(
+            act(&mut player, &world, 2, START_DESTROY_BLOCK, NEXT),
+            [(HERE, state("stone")), (NEXT, 0)]
+        );
+        assert_eq!(shown(&mut player), [(HERE, 0), (HERE, -1)]);
+    }
+
+    #[test]
+    fn unbreakable_block_is_resynced_on_stop() {
+        let world = stone_world();
+        put(&world, HERE, state("bedrock"));
+        let mut player = holding(GameMode::Survival, Some("netherite_pickaxe"));
+        assert!(act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE).is_empty());
+        assert_eq!(wait(&mut player, &world, 1_000_000), None);
+        assert_eq!(
+            act(&mut player, &world, 1_000_000, STOP_DESTROY_BLOCK, HERE),
+            [(HERE, state("bedrock"))]
+        );
+        assert_eq!(shown(&mut player), [(HERE, 0), (HERE, -1)]);
+        assert_eq!(state_at(&world, HERE), state("bedrock"));
+    }
+
+    #[test]
+    fn both_halves_fall_in_a_delayed_break() {
+        let world = World::flat().unwrap();
+        let door = state("oak_door");
+        let id = verdigris_protocol::state_to_block(door).id;
+        let above = HERE.offset(0, 1, 0);
+        put(&world, HERE, state_with(id, &[("half", "lower")]).unwrap());
+        put(&world, above, state_with(id, &[("half", "upper")]).unwrap());
+        let mut player = holding(GameMode::Survival, Some("diamond_axe"));
+        act(&mut player, &world, 0, START_DESTROY_BLOCK, above);
+        act(&mut player, &world, 0, STOP_DESTROY_BLOCK, above);
+        assert_eq!(
+            wait(&mut player, &world, 40),
+            Some(vec![(above, 0), (HERE, 0)])
+        );
+    }
+
+    #[test]
+    fn swords_break_nothing_in_creative() {
+        for (item, broken) in [
+            (Some("iron_sword"), false),
+            (Some("trident"), false),
+            (Some("mace"), false),
+            (Some("iron_pickaxe"), true),
+            (None, true),
+        ] {
+            let world = stone_world();
+            let mut player = holding(GameMode::Creative, item);
+            let after = if broken { 0 } else { state("stone") };
+            assert_eq!(
+                act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE),
+                [(HERE, after)],
+                "{item:?}"
+            );
+            assert_eq!(state_at(&world, HERE), after, "{item:?}");
+            assert!(shown(&mut player).is_empty());
+        }
+    }
+
+    #[test]
+    fn reach_is_measured_to_the_nearest_face() {
+        let player = holding(GameMode::Survival, None);
+        let reaches = |x: i32, reach: f64| {
+            let y = player.bucket_eye()[1].floor() as i32;
+            player.within_break_reach(BlockPos { x, y, z: 0 }, reach)
+        };
+        assert!(reaches(5, SURVIVAL_REACH));
+        assert!(!reaches(6, SURVIVAL_REACH));
+        assert!(reaches(-5, SURVIVAL_REACH));
+        assert!(!reaches(-6, SURVIVAL_REACH));
+        assert!(reaches(6, CREATIVE_REACH));
+        assert!(!reaches(7, CREATIVE_REACH));
+        assert!(!reaches(i32::MAX, CREATIVE_REACH));
+        assert!(!reaches(i32::MIN, CREATIVE_REACH));
+    }
+
+    #[test]
+    fn out_of_reach_actions_only_ack() {
+        let world = stone_world();
+        let far = BlockPos { x: 7, ..HERE };
+        put(&world, far, state("stone"));
+        let mut player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+        assert!(act(&mut player, &world, 0, START_DESTROY_BLOCK, far).is_empty());
+        assert!(act(&mut player, &world, 30, STOP_DESTROY_BLOCK, far).is_empty());
+        assert!(shown(&mut player).is_empty());
+        assert_eq!(state_at(&world, far), state("stone"));
+    }
+
+    #[test]
+    fn water_at_the_eyes_slows_the_dig() {
+        let world = stone_world();
+        let player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+        let dry = player.progress_per_tick(&world, state("stone"));
+        let eyes = BlockPos { x: 0, y: -59, z: 0 };
+        put(&world, eyes, water_source_state());
+        assert!(player.eye_in_water(&world), "0,62 sous la surface a 8/9");
+        let wet = player.progress_per_tick(&world, state("stone"));
+        assert!((dry / wet - 5.0).abs() < 1e-4);
+
+        let shallow = state_with(
+            verdigris_protocol::state_to_block(water_source_state()).id,
+            &[("level", "4")],
+        )
+        .unwrap();
+        put(&world, eyes, shallow);
+        assert!(!player.eye_in_water(&world), "surface a 4/9");
+        put(&world, eyes.offset(0, 1, 0), water_source_state());
+        assert!(player.eye_in_water(&world), "colonne pleine");
+    }
+
+    #[test]
+    fn airborne_player_digs_five_times_slower() {
+        let world = stone_world();
+        let mut player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+        act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+        player.digging.observe(22, false);
+        assert!(player.continue_digging(&world).is_none());
+        assert_eq!(shown(&mut player), [(HERE, 0), (HERE, 2)]);
+    }
+
+    #[test]
+    fn abandoned_dig_is_erased_once() {
+        let world = stone_world();
+        let mut player = holding(GameMode::Survival, Some("wooden_pickaxe"));
+        act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+        player.digging.abandon();
+        player.digging.abandon();
+        assert_eq!(shown(&mut player), [(HERE, 0), (HERE, -1)]);
+    }
+}

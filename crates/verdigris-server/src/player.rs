@@ -1,19 +1,18 @@
 use tracing::warn;
 use verdigris_protocol::{
     AIR_STATE, Aabb, BlockPos, BucketIds, Direction, GameMode, ItemComponents, ItemStack,
-    PickItemFromBlock, PlayerAction, START_DESTROY_BLOCK, STOP_DESTROY_BLOCK, UseItem, UseItemOn,
-    World, block_item_of_state, bucket_ids, horizontal_direction, is_air, is_filled_frame,
-    is_liquid_block, is_source_fluid, is_waterloggable, lava_source_state, property_of,
-    state_in_replaceable, state_to_block, water_source_state, with_property,
+    PickItemFromBlock, PlayerAction, UseItem, UseItemOn, World, block_item_of_state, bucket_ids,
+    horizontal_direction, is_air, is_filled_frame, is_liquid_block, is_source_fluid,
+    is_waterloggable, lava_source_state, property_of, state_in_replaceable, water_source_state,
+    with_property,
 };
 
 use crate::container_menu;
+use crate::digging::Digging;
 use crate::interaction::resolve_interaction;
 use crate::item_slot::{slot_of, stack_of};
 use crate::menu::MenuSlots;
-use crate::placement::{
-    PlaceContext, Placement, SmallPositions, offset, resolve_placement, twin_to_break,
-};
+use crate::placement::{PlaceContext, Placement, SmallPositions, offset, resolve_placement};
 use crate::portal;
 use crate::raycast::{cast_ray, look_direction};
 
@@ -33,7 +32,6 @@ pub const REACH_SQUARED: f64 = 64.0;
 pub const PICK_REACH_SQUARED: f64 = 81.0;
 pub const SURVIVAL_REACH: f64 = 4.5;
 pub const CREATIVE_REACH: f64 = 5.0;
-pub const BEDROCK: &str = "minecraft:bedrock";
 
 pub const INVENTORY_SLOTS: usize = 36;
 pub const HOTBAR_SLOTS: usize = 9;
@@ -372,10 +370,6 @@ pub enum UseItemResult {
     Respond(UseItemResponse),
 }
 
-fn is_bedrock(state: u16) -> bool {
-    state_to_block(state as i32).name == BEDROCK
-}
-
 fn ack_only(ack: i32) -> UseItemResult {
     UseItemResult::Respond(UseItemResponse {
         updates: Vec::new(),
@@ -385,7 +379,7 @@ fn ack_only(ack: i32) -> UseItemResult {
     })
 }
 
-fn write_tracked(
+pub(crate) fn write_tracked(
     world: &World,
     pos: BlockPos,
     state: u16,
@@ -431,6 +425,7 @@ pub struct PlayerState {
     pub inventory: Inventory,
     pub menu: MenuSlots,
     pub container_state_id: i32,
+    pub digging: Digging,
 }
 
 impl PlayerState {
@@ -455,6 +450,7 @@ impl PlayerState {
             inventory: Inventory::new(),
             menu: MenuSlots::default(),
             container_state_id: 0,
+            digging: Digging::default(),
         }
     }
 
@@ -578,42 +574,7 @@ impl PlayerState {
         if !(0..=3).contains(&action.action) {
             return ActionResult::Ignored;
         }
-
-        let break_action = match self.mode {
-            GameMode::Creative => Some(START_DESTROY_BLOCK),
-            GameMode::Survival | GameMode::Adventure => Some(STOP_DESTROY_BLOCK),
-            GameMode::Spectator => None,
-        };
-
-        let mut updates = Vec::new();
-        let mut changed = Vec::new();
-        let mut lost = Vec::new();
-        if break_action == Some(action.action) {
-            let in_reach = self.within_reach(action.pos);
-            let state = world.state_at(action.pos.x, action.pos.y, action.pos.z);
-            let breakable = in_reach && (self.mode == GameMode::Creative || !is_bedrock(state));
-            let mut twin = None;
-            if breakable {
-                write_tracked(world, action.pos, AIR_STATE, &mut changed, &mut lost);
-                if let Some(twin_pos) = twin_to_break(world, action.pos, state) {
-                    write_tracked(world, twin_pos, AIR_STATE, &mut changed, &mut lost);
-                    twin = Some(twin_pos);
-                }
-            }
-            let resync = world.state_at(action.pos.x, action.pos.y, action.pos.z);
-            updates.push((action.pos, resync as i32));
-            if let Some(twin_pos) = twin {
-                let twin_state = world.state_at(twin_pos.x, twin_pos.y, twin_pos.z);
-                updates.push((twin_pos, twin_state as i32));
-            }
-        }
-
-        ActionResult::Respond {
-            updates,
-            changed,
-            lost,
-            ack: action.sequence,
-        }
+        self.dig(world, action)
     }
 
     fn try_interact(
@@ -961,6 +922,7 @@ impl PlayerState {
             inventory,
             menu: MenuSlots::default(),
             container_state_id: 0,
+            digging: Digging::default(),
         }
     }
 }
@@ -969,8 +931,8 @@ impl PlayerState {
 mod tests {
     use super::*;
     use verdigris_protocol::{
-        block_id_of_name, default_state_of_name, item_id_of_name, property_of, state_with,
-        with_property,
+        block_id_of_name, default_state_of_name, item_id_of_name, property_of, state_to_block,
+        state_with, with_property,
     };
 
     #[test]
@@ -1183,7 +1145,7 @@ mod tests {
     }
 
     #[test]
-    fn creative_start_outside_reach_resyncs_without_breaking() {
+    fn creative_start_outside_reach_only_acks() {
         let world = World::flat().unwrap();
         let mut player = player(GameMode::Creative);
         let pos = BlockPos {
@@ -1192,7 +1154,7 @@ mod tests {
             z: 0,
         };
         let (updates, ack) = respond(player.handle_player_action(&world, action(0, pos, 1)));
-        assert_eq!(updates, vec![(pos, GRASS_STATE)]);
+        assert!(updates.is_empty());
         assert_eq!(ack, 1);
         assert_eq!(world.state_at(40, -61, 0), GRASS_STATE as u16);
     }
@@ -1208,6 +1170,7 @@ mod tests {
         assert_eq!(ack, 1);
         assert_eq!(world.state_at(0, -61, 0), GRASS_STATE as u16);
 
+        player.digging.observe(17, true);
         let (updates, ack) = respond(player.handle_player_action(&world, action(3, pos, 2)));
         assert_eq!(updates, vec![(pos, 0)]);
         assert_eq!(ack, 2);
@@ -1215,13 +1178,17 @@ mod tests {
     }
 
     #[test]
-    fn adventure_breaks_on_stop() {
+    fn adventure_never_breaks_but_acks() {
         let world = World::flat().unwrap();
         let mut player = player(GameMode::Adventure);
         let pos = BlockPos { x: 0, y: -61, z: 0 };
-        let (updates, _) = respond(player.handle_player_action(&world, action(3, pos, 1)));
-        assert_eq!(updates, vec![(pos, 0)]);
-        assert_eq!(world.state_at(0, -61, 0), 0);
+        for a in [0, 1, 3, 2] {
+            player.digging.observe(1000 * a as u64, true);
+            let (updates, ack) = respond(player.handle_player_action(&world, action(a, pos, a)));
+            assert!(updates.is_empty());
+            assert_eq!(ack, a);
+        }
+        assert_eq!(world.state_at(0, -61, 0), GRASS_STATE as u16);
     }
 
     #[test]
@@ -2511,6 +2478,7 @@ mod tests {
         }
         assert_eq!(world_be_kind(&world, pos), Some(1));
 
+        player.digging.observe(74, true);
         let result = player.handle_player_action(&world, action(3, pos, 2));
         let (updates, ack) = match result.clone() {
             ActionResult::Respond { updates, ack, .. } => (updates, ack),

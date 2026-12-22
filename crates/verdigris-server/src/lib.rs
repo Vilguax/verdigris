@@ -1,5 +1,6 @@
 mod container_menu;
 mod decoration;
+mod digging;
 mod generator;
 mod give;
 mod interaction;
@@ -483,6 +484,11 @@ impl Drop for PlayGuard {
                 play_cb::REMOVE_ENTITIES,
                 &remove_entities_payload(&[departure.entity_id]),
             )
+        {
+            push_frame(&departure.observers, &frame);
+        }
+        if let Some(pos) = departure.digging
+            && let Some(frame) = digging::erased_frame(departure.entity_id, pos)
         {
             push_frame(&departure.observers, &frame);
         }
@@ -1885,6 +1891,10 @@ async fn run_play(
                 {
                     return;
                 }
+                if digging::tick(stream, framing, *state, &mut session).await {
+                    disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
+                    return;
+                }
                 if flush_suggestion(stream, framing, *state, &session, &mut suggest).await {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
@@ -2160,6 +2170,7 @@ async fn apply_set_gamemode(
 ) -> bool {
     if let Some(game_mode) = GameMode::from_game_type(mode) {
         player.mode = game_mode;
+        player.digging.abandon();
         player.flying = (game_mode.abilities_flags() & 0x02) != 0;
     }
     let flags = GameMode::from_game_type(mode)
@@ -3778,7 +3789,9 @@ async fn handle_play_packet(
                 emit_slot_writes(stream, framing, state, &writes).await
             }
             _ => {
+                digging::observe(session);
                 let result = session.player.handle_player_action(session.world, action);
+                digging::diffuse_stages(&mut session.player, &session.registry, session.uuid);
                 scatter_containers(&session.registry, &result);
                 emit_interaction(
                     stream,

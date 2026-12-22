@@ -36,6 +36,7 @@ pub mod packet_ids {
         pub const PLAYER_ABILITIES: i32 = 0x41;
         pub const BLOCK_UPDATE: i32 = 0x08;
         pub const BLOCK_CHANGED_ACK: i32 = 0x04;
+        pub const BLOCK_DESTRUCTION: i32 = 0x05;
         pub const CONTAINER_SET_SLOT: i32 = 0x14;
         pub const SET_HELD_SLOT: i32 = 0x6B;
         pub const PLAYER_INFO_UPDATE: i32 = 0x47;
@@ -942,6 +943,14 @@ pub fn block_update_payload(pos: BlockPos, state: i32) -> Vec<u8> {
     payload
 }
 
+pub fn block_destruction_payload(entity_id: i32, pos: BlockPos, stage: i8) -> Vec<u8> {
+    let mut payload = Vec::new();
+    write_var_int(entity_id, &mut payload);
+    write_i64(pos.to_long(), &mut payload);
+    payload.push(stage as u8);
+    payload
+}
+
 pub fn block_changed_ack_payload(sequence: i32) -> Vec<u8> {
     let mut payload = Vec::new();
     write_var_int(sequence, &mut payload);
@@ -1349,6 +1358,7 @@ mod tests {
         assert_eq!(packet_ids::serverbound::SET_CREATIVE_MODE_SLOT, 0x39);
         assert_eq!(packet_ids::clientbound::BLOCK_UPDATE, 0x08);
         assert_eq!(packet_ids::clientbound::BLOCK_CHANGED_ACK, 0x04);
+        assert_eq!(packet_ids::clientbound::BLOCK_DESTRUCTION, 0x05);
         assert_eq!(packet_ids::clientbound::CONTAINER_SET_SLOT, 0x14);
         assert_eq!(packet_ids::clientbound::SET_HELD_SLOT, 0x6B);
         assert_eq!(packet_ids::serverbound::PICK_ITEM_FROM_BLOCK, 0x24);
@@ -1895,6 +1905,17 @@ mod tests {
         let (state, consumed) = read_var_int(&payload[8..]).unwrap().unwrap();
         assert_eq!(state, 10);
         assert_eq!(8 + consumed, payload.len());
+    }
+
+    #[test]
+    fn block_destruction_payload_layout() {
+        let pos = BlockPos { x: 1, y: -60, z: 2 };
+        for (stage, byte) in [(0, 0x00), (9, 0x09), (-1, 0xFF)] {
+            let payload = block_destruction_payload(300, pos, stage);
+            assert_eq!(&payload[..2], &[0xAC, 0x02]);
+            assert_eq!(&payload[2..10], &pos.to_long().to_be_bytes());
+            assert_eq!(&payload[10..], &[byte]);
+        }
     }
 
     #[test]

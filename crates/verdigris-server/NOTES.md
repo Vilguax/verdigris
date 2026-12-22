@@ -176,9 +176,8 @@ protocole. Le générateur `flat` reste inchangé.
 - Écart vanilla assumé : vanilla envoie aussi la diffusion au joueur initiateur (qui l'ignore), pas
   Verdigris.
 - Hors tâche : sons et particules (décision 29). Vanilla accompagne ces changements de `level_event`
-  2001 (casse), de `block_destruction` (progression de minage, 64/32 blocs sauf l'acteur) et de sons
-  de pose, de porte et de seau. Aucun encodeur correspondant n'existe dans verdigris-protocol (D9) :
-  rien n'est émis pour l'instant.
+  2001 (casse) et de sons de pose, de porte et de seau. Aucun encodeur correspondant n'existe dans
+  verdigris-protocol (D9) : rien n'est émis pour l'instant.
 
 ## Fenêtre d'inventaire et moteur de clic
 
@@ -457,3 +456,27 @@ plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont ém
   table lit le monde).
 - Écarts : `dynamic` (tessons d'un pot fêlé) ne lâche rien ; les ruches, bannières, boîtes de Shulker et
   têtes tombent sans leurs composants.
+
+### Casse progressive (`digging.rs`)
+
+- Survie : START note la position et le tick, STOP casse si `vitesse par tick × (ticks écoulés + 1)`
+  atteint 0,7. Sinon le bloc reste et le serveur le casse seul quand le compte atteint 1. Sans STOP, rien
+  ne casse. ABORT annule, quelle que soit la position reçue. CHANGE_DESTROY_DIRECTION ne change rien.
+- Une seule casse par joueur : un second START renvoie l'ancien bloc au casseur et repart de zéro.
+- Portée mesurée de l'œil à la face la plus proche : 4,5 + 1 en survie, 5 + 1 en créatif. Hors portée, seul
+  l'accusé part.
+- Créatif : cassé au START, sauf avec une épée, un trident ou une masse (bloc renvoyé intact). Aventure et
+  spectateur : accusé seul. Dureté négative : STOP renvoie le bloc intact.
+- Le temps vient de l'horloge murale (50 ms par tick), pas de `current_tick` : sous Windows, un `interval`
+  de 50 ms en mode `Delay` tombe à environ 68 ms, et un client normal finirait trop tôt pour le serveur.
+- `block_destruction` part à chaque changement d'étape vers les autres joueurs à moins de 32 blocs, puis −1
+  à la fin. L'étape 10 (temps écoulé, STOP attendu) efface les fissures chez le client. `Slot.digging`
+  garde la casse en cours pour que `PlayGuard` l'efface à la déconnexion.
+- `Digging::abandon` termine la casse : appelé au changement de mode, à appeler aussi à la mort.
+- `Outcome::break_block` est le seul endroit qui retire un bloc miné. Le butin, l'expérience, l'usure et la
+  faim se branchent là, avant `write_tracked`, tant que le bloc et son jumeau sont encore lisibles.
+- La casse finie par le serveur envoie `BLOCK_UPDATE` au casseur : l'accusé du STOP lui avait rendu le bloc.
+- Écarts voulus avec le jar 26.3, observés en pilotant `ServerPlayerGameMode` : il compte la casse retardée
+  depuis la connexion du joueur (un START suivi d'un STOP suffit alors à casser la pierre à la main au
+  tick suivant), et un STOP après ABORT peut encore casser. Il renvoie aussi le bloc sur un START en
+  aventure ou en spectateur, et rien sur un STOP de bedrock.

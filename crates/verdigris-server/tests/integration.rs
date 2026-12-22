@@ -5273,6 +5273,8 @@ fn loaded_origin_chunk(store: &ChunkStore) -> verdigris_protocol::ChunkColumn {
     }
 }
 
+const CHEST_BREAK_TIME_BY_HAND: Duration = Duration::from_millis(3750);
+
 #[tokio::test]
 async fn containers_reach_late_joiners_until_broken_in_survival_over_tcp() {
     let addr = spawn_server_with_permission(4).await;
@@ -5338,12 +5340,20 @@ async fn containers_reach_late_joiners_until_broken_in_survival_over_tcp() {
     assert_eq!(block_entity_list(&chunks[&(-1, 0)]), [0x00]);
 
     let chest = BlockPos { x: 2, y: -60, z: 0 };
-    for (action, sequence) in [(0, 4), (3, 5)] {
-        alice
-            .write_all(&compressed_player_action_frame(action, chest, 1, sequence))
-            .await
-            .unwrap();
-    }
+    alice
+        .write_all(&compressed_move_player_pos_frame(0.5, -60.0, 0.5, 1))
+        .await
+        .unwrap();
+    alice
+        .write_all(&compressed_player_action_frame(0, chest, 1, 4))
+        .await
+        .unwrap();
+    read_skipping_until_id(&mut alice, &mut buf_a, 0x04).await;
+    sleep(CHEST_BREAK_TIME_BY_HAND).await;
+    alice
+        .write_all(&compressed_player_action_frame(3, chest, 1, 5))
+        .await
+        .unwrap();
     assert_eq!(
         next_diffused_block_update(&mut alice, &mut buf_a).await,
         (chest, 0)
