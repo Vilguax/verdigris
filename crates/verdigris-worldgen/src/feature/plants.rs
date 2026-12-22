@@ -17,6 +17,7 @@ const LEFT_ASIDE: &[&str] = &["fire"];
 #[derive(Clone, Debug)]
 pub struct SimpleBlock {
     to_place: StateProvider,
+    schedules_tick: bool,
     water: Vec<u16>,
 }
 
@@ -31,6 +32,7 @@ impl SimpleBlock {
         }
         Ok(Some(Self {
             to_place,
+            schedules_tick: config.get("schedule_tick").and_then(Value::as_bool) == Some(true),
             water: fluid_ids("minecraft:water"),
         }))
     }
@@ -39,7 +41,7 @@ impl SimpleBlock {
         &self,
         region: &mut R,
         rng: &mut FeatureRng,
-        region_rng: &mut Xoroshiro,
+        region_rng: Option<&mut Xoroshiro>,
         pos: Pos,
     ) -> Result<bool, FeatureError> {
         let (x, y, z) = pos;
@@ -50,11 +52,17 @@ impl SimpleBlock {
             return Ok(false);
         }
         if carpet::is_carpet(state)? {
-            carpet::place(region, region_rng, pos)?;
+            match region_rng {
+                Some(own) => carpet::place(region, || own.next_boolean(), pos)?,
+                None => carpet::place(region, || rng.next_boolean(), pos)?,
+            }
             return Ok(true);
         }
         if !matches!(property(state, "half"), Some("lower" | "upper")) {
             region.place_block(x, y, z, state as u16)?;
+            if self.schedules_tick {
+                region.schedule_tick(x, y, z, state as u16);
+            }
             return Ok(true);
         }
         let above = physics_of_state(region.read_block(x, y + 1, z)?.into());
@@ -258,7 +266,7 @@ mod tests {
         region.set_block_preset(0, 11, 0, state("stone"));
         assert!(
             !grass
-                .run(&mut region, &mut rng, &mut walls, (0, 10, 0))
+                .run(&mut region, &mut rng, Some(&mut walls), (0, 10, 0))
                 .unwrap()
         );
         assert_eq!(region.written(0, 10, 0), None);
@@ -266,7 +274,7 @@ mod tests {
         region.set_block_preset(0, 11, 0, 0);
         assert!(
             grass
-                .run(&mut region, &mut rng, &mut walls, (0, 10, 0))
+                .run(&mut region, &mut rng, Some(&mut walls), (0, 10, 0))
                 .unwrap()
         );
         let half = |y| property(region.written(0, y, 0).unwrap().into(), "half");

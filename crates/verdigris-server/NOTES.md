@@ -489,6 +489,15 @@ protocole. Le générateur `flat` reste inchangé.
 - `tests-data/growth.json` garde 454 relevés du serveur officiel : blocs autour, lumière, tirages forcés,
   blocs obtenus. `growth/vectors.rs` rejoue les familles écrites et compare la lumière de bloc des 454
   cas, celle du ciel des 110 cas relevés à lumière fraîche. `tools/growth_vectors.py` refait le fichier.
+- Poudre d'os (`bonemeal.rs`) : `accepts` est la question posée par la session, `apply` agit au tick
+  suivant et envoie l'événement 1505. `sea.rs` traite les plantes marines, `meadow.rs` l'herbe.
+- Arbres et plaques : `features.rs` exécute les features du worldgen sur un `Level` (`LevelRegion`) et
+  leur prête le générateur du monde, tirage pour tirage. Un arbre s'écrit sans réaction de forme, puis
+  son contour réagit. Les 37 features se compilent au démarrage dans un fil à part (0,1 s en release).
+- Feuilles (`leaves.rs`) : distance recalculée au tick planifié, chute à la distance 7. Une feuille posée
+  à la main est persistante.
+- `crimson_fungus` et `warped_fungus` tirent leur chance mais ne poussent pas : `huge_fungus` n'est pas
+  écrit dans le worldgen. Manquent aussi les familles de la liste `UNTOLD` de `growth/vectors.rs`.
 
 ## Fenêtre d'inventaire et moteur de clic
 

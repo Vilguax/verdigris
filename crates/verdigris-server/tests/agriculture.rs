@@ -28,8 +28,9 @@ const THRESHOLD: usize = 256;
 const ITEM_ENTITY_TYPE: u8 = 72;
 const ITEM_FIELD: u8 = 8;
 const STACK_KIND: u8 = 7;
-const PATIENCE: Duration = Duration::from_secs(30);
+const PATIENCE: Duration = Duration::from_secs(120);
 const UP: i32 = 1;
+const GROWTH: (i32, i32) = (1505, 15);
 
 static WORLDS: AtomicU32 = AtomicU32::new(0);
 
@@ -77,7 +78,8 @@ struct Realm {
 impl Realm {
     async fn open(blocks: &[(Cell, u16)]) -> Realm {
         let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
-            .with_gamemode(GameMode::Survival);
+            .with_gamemode(GameMode::Survival)
+            .with_random_tick_speed(0);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let store = prepared(blocks);
@@ -224,6 +226,11 @@ impl Sight {
 
     fn last(&self, cell: Cell) -> Option<u16> {
         self.blocks.get(&cell)?.last().copied()
+    }
+
+    fn boosts(&self, cell: Cell) -> usize {
+        let wanted = (GROWTH.0, cell, GROWTH.1);
+        self.events.iter().filter(|&&event| event == wanted).count()
     }
 
     fn lies(&self, name: &str) -> bool {
@@ -470,6 +477,81 @@ async fn recolter_et_pietiner_un_champ_a_deux() {
             })
             .await;
         assert_eq!(client.sight.last((2, -61, 0)), None);
+    }
+    realm.close().await;
+}
+
+#[tokio::test]
+async fn poudre_d_os_sur_le_ble_et_sur_l_herbe() {
+    const CROP: Cell = (2, -60, 0);
+    const LAWN: Cell = (0, -61, 3);
+    let blocks = [
+        ((2, -61, 0), field("7")),
+        ((3, -61, 0), state("water", &[])),
+        (CROP, wheat(0)),
+    ];
+    let realm = Realm::open(&blocks).await;
+    let mut alice = Client::join(realm.addr, "Alice").await;
+    let mut bob = Client::join(realm.addr, "Bob").await;
+    alice.give("bone_meal 64").await;
+    alice.hold(0).await;
+    alice.use_on(CROP).await;
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("blé poussé", |sight| {
+                let grown = sight.last(CROP);
+                sight.boosts(CROP) == 1 && grown.is_some_and(|state| state >= wheat(2))
+            })
+            .await;
+    }
+    alice
+        .see("poudre dépensée", |sight| {
+            sight.slots.get(&36).is_some_and(|(count, _)| *count == 63)
+        })
+        .await;
+    alice.use_on(LAWN).await;
+    let plants = [state("short_grass", &[]), state("dandelion", &[])];
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("herbe fleurie", |sight| {
+                let mut seen = sight.blocks.iter();
+                sight.boosts(LAWN) == 1
+                    && seen.any(|(cell, states)| {
+                        cell.1 == LAWN.1 + 1 && states.iter().any(|state| plants.contains(state))
+                    })
+            })
+            .await;
+    }
+    realm.close().await;
+}
+
+#[tokio::test]
+async fn pousse_de_chene_devenue_arbre_a_la_poudre_d_os() {
+    const SAPLING: Cell = (3, -60, 3);
+    let young = state("oak_sapling", &[("stage", "0")]);
+    let trunk = state("oak_log", &[("axis", "y")]);
+    let realm = Realm::open(&[(SAPLING, young)]).await;
+    let mut alice = Client::join(realm.addr, "Alice").await;
+    let mut bob = Client::join(realm.addr, "Bob").await;
+    alice.give("bone_meal 64").await;
+    alice.hold(0).await;
+    while alice.sight.last(SAPLING) != Some(trunk) {
+        let before = alice.sight.boosts(SAPLING);
+        alice.use_on(SAPLING).await;
+        alice
+            .see("poudre sur la pousse", |sight| {
+                sight.boosts(SAPLING) > before || sight.last(SAPLING) == Some(trunk)
+            })
+            .await;
+    }
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("arbre entier", |sight| {
+                let (x, y, z) = SAPLING;
+                let logs = (0..4).all(|up| sight.last((x, y + up, z)) == Some(trunk));
+                logs && sight.blocks.len() > 20
+            })
+            .await;
     }
     realm.close().await;
 }

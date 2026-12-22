@@ -28,7 +28,7 @@ fn turf_lives_under(above: u16) -> bool {
     fluid_state(i32::from(above)).is_none_or(|fluid| fluid.amount < FULL_FLUID) && !covers(above)
 }
 
-pub(super) fn dusted(state: u16, above: u16) -> u16 {
+fn dusted(state: u16, above: u16) -> u16 {
     let snowy = if SNOWY.has(above) { "true" } else { "false" };
     with(state, "snowy", snowy)
 }

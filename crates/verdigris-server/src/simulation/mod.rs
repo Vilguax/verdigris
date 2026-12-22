@@ -92,6 +92,7 @@ pub(crate) fn probe<T>(world: &World, look: impl FnOnce(&mut Level<'_>) -> T) ->
 
 impl Simulation {
     pub(crate) fn new(distance: i32) -> Self {
+        tokio::task::spawn_blocking(growth::prepare);
         Simulation {
             distance,
             ..Simulation::seeded(seed_rng() as i64)

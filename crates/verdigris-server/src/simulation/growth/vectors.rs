@@ -1,17 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use verdigris_protocol::mth::Direction;
 use verdigris_protocol::{
-    AIR_STATE, BlockPos, ChunkColumn, ChunkGenerator, World, block_id_of_name, block_index,
-    block_of_state, state_with,
+    AIR_STATE, BlockPos, ChunkColumn, ChunkGenerator, ItemStack, World, block_id_of_name,
+    block_index, block_of_state, item_name_of_id, state_with,
 };
 use verdigris_worldgen::biome_names;
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
-use super::farmland;
+use super::{bonemeal, farmland, sea};
 use crate::simulation::conditions::Conditions;
-use crate::simulation::level::{Level, PLACE};
+use crate::simulation::level::{Effect, Level, PLACE};
 use crate::simulation::light::{Given, Reading};
 use crate::simulation::reactions;
 use crate::simulation::sky::Sky;
@@ -20,14 +21,35 @@ use crate::simulation::ticking::TickingSections;
 const EMPTY: [u16; 4096] = [AIR_STATE; 4096];
 const CHUNKS: std::ops::Range<i32> = -2..2;
 
-const FAMILIES: [&str; 7] = [
-    "culture",
-    "culture2",
-    "farm",
-    "glace ombre ciel",
-    "herbe",
-    "terre labouree, pierre posee",
-    "labouree tick",
+const UNTOLD: [&str; 28] = [
+    "bambou",
+    "bambou_bm",
+    "canne",
+    "champ",
+    "chor",
+    "corail plante tick",
+    "corail sec, voisin",
+    "corail tick",
+    "froid",
+    "glace givree age 3",
+    "glace givree entouree",
+    "glace givree entouree 1",
+    "glace givree posee",
+    "glace givree seule",
+    "glace givree tick",
+    "liane",
+    "oeil ferme rtick",
+    "oeil ouvert entoure",
+    "oeil ouvert rtick",
+    "prec",
+    "precf",
+    "precf5",
+    "simple",
+    "simple_bm",
+    "tete",
+    "tete_bm",
+    "tige",
+    "tige_bm",
 ];
 
 const FRESHLY_LIT: [&str; 9] = [
@@ -169,6 +191,22 @@ fn cells(world: &World) -> Cells {
     cells
 }
 
+fn dropped(level: &Level<'_>) -> Vec<String> {
+    let drops = level.effects.iter().filter_map(|effect| match effect {
+        Effect::Drop { stack, .. } => Some(stack),
+        _ => None,
+    });
+    drops
+        .map(|stack| match stack {
+            ItemStack::Item { item, count, .. } => {
+                let name = item_name_of_id(*item).unwrap();
+                format!("{count} {}", name.trim_start_matches("minecraft:"))
+            }
+            ItemStack::Empty => String::new(),
+        })
+        .collect()
+}
+
 fn expected(vector: &Value) -> BTreeSet<(i32, i32, i32, String)> {
     let diff = vector["diff"].as_array().unwrap().iter();
     diff.map(|entry| {
@@ -198,6 +236,19 @@ fn steps_taken(seed: i64, reached: &Lcg) -> Option<u64> {
 fn act(level: &mut Level<'_>, vector: &Value, pos: BlockPos) -> Option<bool> {
     let state = level.state(pos);
     match vector["action"].as_str().unwrap() {
+        "bm" => return Some(bonemeal::fertilize(level, pos)),
+        "water" => {
+            let face = match vector["face"].as_str().unwrap() {
+                "up" => Direction::Up,
+                "down" => Direction::Down,
+                "north" => Direction::North,
+                "south" => Direction::South,
+                "west" => Direction::West,
+                "east" => Direction::East,
+                other => panic!("face inconnue : {other}"),
+            };
+            sea::fertilize(level, pos, face);
+        }
         "rtick" => reactions::random_tick(level, pos, state),
         "tick" => reactions::block_tick(level, pos, state),
         "set" => {
@@ -248,10 +299,16 @@ fn replay(vector: &Value) -> Result<(), String> {
         block: light[2],
     });
     let accepted = act(&mut level, vector, pos);
+    let drops = dropped(&level);
     if let Some(accepted) = accepted
         && vector["accepted"] != accepted
     {
         return Err(format!("retour {accepted}"));
+    }
+    if let Some(wanted) = vector["drops"].as_array()
+        && *wanted != drops
+    {
+        return Err(format!("butin {drops:?} au lieu de {wanted:?}"));
     }
     let (found, wanted) = (stage.changes(), expected(vector));
     let differs = if vector["cut_diff"] == true {
@@ -272,8 +329,7 @@ fn replay(vector: &Value) -> Result<(), String> {
 }
 
 fn is_known(vector: &Value) -> bool {
-    let family = vector["family"].as_str().unwrap();
-    FAMILIES.contains(&family) || vector["action"] == "fall"
+    !UNTOLD.contains(&vector["family"].as_str().unwrap())
 }
 
 #[test]
@@ -299,7 +355,7 @@ fn official_cases_replay() {
         known.len(),
         failures.join("\n")
     );
-    assert_eq!(known.len(), 83);
+    assert_eq!(known.len(), 219);
 }
 
 #[test]

@@ -364,15 +364,11 @@ impl FeatureRegistry {
     }
 
     fn parse_placed_list(&mut self, v: Option<&Value>) -> Result<Vec<PlacedRef>, FeatureError> {
-        let arr = match v.and_then(Value::as_array) {
-            Some(a) => a,
-            None => return Ok(Vec::new()),
-        };
-        let mut out = Vec::with_capacity(arr.len());
-        for e in arr {
-            out.push(self.parse_placed_ref(e)?);
+        match v {
+            Some(Value::Array(list)) => list.iter().map(|e| self.parse_placed_ref(e)).collect(),
+            Some(single) => Ok(vec![self.parse_placed_ref(single)?]),
+            None => Ok(Vec::new()),
         }
-        Ok(out)
     }
 
     pub(crate) fn parse_placed_ref(&mut self, v: &Value) -> Result<PlacedRef, FeatureError> {

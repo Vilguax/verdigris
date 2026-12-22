@@ -9,7 +9,6 @@ use crate::feature::region::Region;
 use crate::feature::states::{StateSet, property, with_property};
 use crate::feature::survival::survives;
 use crate::feature::tree::kinds::named_state;
-use crate::xoroshiro::Xoroshiro;
 
 fn carpets() -> Result<&'static StateSet, FeatureError> {
     static S: OnceLock<Result<StateSet, FeatureError>> = OnceLock::new();
@@ -70,9 +69,28 @@ fn with_sides<R: Region>(
     Ok(state)
 }
 
+fn wall_above<R: Region>(region: &R, top: Pos) -> Result<Option<(u32, u32)>, FeatureError> {
+    let old = read(region, top)?;
+    let open = match carpets()?.contains(old) {
+        true => !lies_flat(old),
+        false => physics_of_state(old).is_replaceable(),
+    };
+    if !open {
+        return Ok(None);
+    }
+    let default = named_state("pale_moss_carpet")?;
+    let raised = with_property(default, "bottom", "false").unwrap_or(default);
+    Ok(Some((old, with_sides(region, raised, top, true)?)))
+}
+
+pub(crate) fn climbing<R: Region>(region: &R, pos: Pos) -> Result<Option<u32>, FeatureError> {
+    let wall = wall_above(region, above(pos))?;
+    Ok(wall.and_then(|(old, wall)| (has_side(wall) && wall != old).then_some(wall)))
+}
+
 pub(crate) fn place<R: Region>(
     region: &mut R,
-    region_rng: &mut Xoroshiro,
+    mut keeps_side: impl FnMut() -> bool,
     pos: Pos,
 ) -> Result<(), FeatureError> {
     let default = named_state("pale_moss_carpet")?;
@@ -83,18 +101,11 @@ pub(crate) fn place<R: Region>(
     let ground = with_sides(region, flat, pos, true)?;
     put(region, pos, ground)?;
     let top = above(pos);
-    let old = read(region, top)?;
-    let open = match carpets()?.contains(old) {
-        true => !lies_flat(old),
-        false => physics_of_state(old).is_replaceable(),
-    };
-    if !open {
+    let Some((old, mut wall)) = wall_above(region, top)? else {
         return Ok(());
-    }
-    let raised = with_property(default, "bottom", "false").unwrap_or(default);
-    let mut wall = with_sides(region, raised, top, true)?;
+    };
     for side in Direction::HORIZONTAL {
-        if side_of(wall, side) != "none" && !region_rng.next_boolean() {
+        if side_of(wall, side) != "none" && !keeps_side() {
             wall = with_property(wall, side.name(), "none").unwrap_or(wall);
         }
     }

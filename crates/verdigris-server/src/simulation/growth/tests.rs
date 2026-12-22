@@ -4,8 +4,8 @@ use verdigris_protocol::{AIR_STATE, BlockPos, ItemStack, WORLD_MAX_Y, World, ite
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
 use super::kinds::{aged, named, with};
-use super::random_tick;
 use super::vectors::read_state;
+use super::{placed_by_hand, random_tick};
 use crate::loot::{block_drops, block_loot};
 use crate::mining_gear::Tool;
 use crate::simulation::conditions::Conditions;
@@ -176,6 +176,33 @@ fn slabs_hold_light_back_on_their_flat_side() {
     assert_eq!(light(&garden), 13);
     garden.build(FIELD, named("glass"));
     assert_eq!(light(&garden), 15);
+}
+
+#[test]
+fn leaves_fall_only_when_wild_and_far_from_a_trunk() {
+    let mut garden = Garden::new();
+    let leaf = above(FIELD, 3);
+    for (state, left) in [
+        ("oak_leaves[distance=7]", None),
+        (
+            "oak_leaves[distance=6]",
+            Some(read_state("oak_leaves[distance=6]")),
+        ),
+        (
+            "oak_leaves[distance=7,persistent=true]",
+            Some(read_state("oak_leaves[distance=7,persistent=true]")),
+        ),
+    ] {
+        garden.build(leaf, read_state(state));
+        garden.tick(leaf, 1);
+        assert_eq!(garden.state(leaf), left.unwrap_or(AIR_STATE), "{state}");
+    }
+    garden.build(leaf, AIR_STATE);
+    garden.build(above(leaf, 1), named("oak_log"));
+    let placed = probe(&garden.world, |level| {
+        placed_by_hand(level, leaf, named("oak_leaves"))
+    });
+    assert_eq!(placed, read_state("oak_leaves[distance=1,persistent=true]"));
 }
 
 #[test]

@@ -42,6 +42,10 @@ fn matched_maps() -> &'static [u8] {
     })
 }
 
+pub(crate) fn stops(map: Heightmap, state: u16) -> bool {
+    matches(state, slot(map))
+}
+
 fn matches(state: u16, slot: usize) -> bool {
     matched_maps()
         .get(state as usize)

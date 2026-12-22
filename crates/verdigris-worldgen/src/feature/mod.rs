@@ -19,6 +19,7 @@ mod heightmaps;
 mod ice;
 mod lakes;
 mod lichen;
+pub mod living;
 mod mushrooms;
 mod noise_provider;
 pub mod numbers;

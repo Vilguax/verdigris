@@ -51,6 +51,8 @@ pub(crate) fn read<R: Region>(region: &R, (x, y, z): Pos) -> Result<u32, Feature
     Ok(region.read_block(x, y, z)?.into())
 }
 
+pub(crate) const SIDES: [usize; 6] = [0, 1, 2, 3, 4, 5];
+
 #[derive(Clone, Debug)]
 pub(crate) struct FaceBlock {
     bare: u32,
@@ -92,6 +94,54 @@ impl FaceBlock {
             self.bare
         };
         Ok(with_property(base, DIRECTIONS[face], "true"))
+    }
+
+    pub(crate) fn next_growth<R: Region>(
+        &self,
+        region: &R,
+        state: u32,
+        pos: Pos,
+        face: usize,
+        side: usize,
+    ) -> Result<Option<(Pos, u32)>, FeatureError> {
+        if side / 2 == face / 2 || !has_face(state, face) || has_face(state, side) {
+            return Ok(None);
+        }
+        let beside = step(pos, side);
+        let candidates = [
+            (pos, side),
+            (beside, face),
+            (step(beside, face), opposite(side)),
+        ];
+        for (target, on) in candidates {
+            let old = read(region, target)?;
+            let free =
+                self.own.contains(old) || old == self.source || physics_of_state(old).is_air();
+            if free && let Some(grown) = self.with_face(region, old, target, on)? {
+                return Ok(Some((target, grown)));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn spread<R: Region>(
+        &self,
+        region: &mut R,
+        rng: &mut FeatureRng,
+        state: u32,
+        pos: Pos,
+        face: usize,
+    ) -> Result<bool, FeatureError> {
+        let mut order = SIDES;
+        rng.shuffle(&mut order);
+        for side in order {
+            if let Some(((x, y, z), grown)) = self.next_growth(region, state, pos, face, side)?
+                && region.place_block(x, y, z, grown as u16)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -196,51 +246,11 @@ impl MultifaceGrowth {
             };
             region.place_block(pos.0, pos.1, pos.2, state as u16)?;
             if rng.next_float() < self.spread {
-                self.spread_from(region, rng, state, pos, face)?;
+                self.block.spread(region, rng, state, pos, face)?;
             }
             return Ok(true);
         }
         Ok(false)
-    }
-
-    fn spread_from<R: Region>(
-        &self,
-        region: &mut R,
-        rng: &mut FeatureRng,
-        state: u32,
-        pos: Pos,
-        face: usize,
-    ) -> Result<(), FeatureError> {
-        let mut order = [0, 1, 2, 3, 4, 5];
-        rng.shuffle(&mut order);
-        for side in order {
-            if side / 2 == face / 2 || !has_face(state, face) || has_face(state, side) {
-                continue;
-            }
-            let beside = step(pos, side);
-            let candidates = [
-                (pos, side),
-                (beside, face),
-                (step(beside, face), opposite(side)),
-            ];
-            for (target, on) in candidates {
-                let old = read(region, target)?;
-                let free = self.block.own.contains(old)
-                    || old == self.block.source
-                    || physics_of_state(old).is_air();
-                if !free {
-                    continue;
-                }
-                let Some(grown) = self.block.with_face(region, old, target, on)? else {
-                    continue;
-                };
-                if region.place_block(target.0, target.1, target.2, grown as u16)? {
-                    return Ok(());
-                }
-                break;
-            }
-        }
-        Ok(())
     }
 }
 

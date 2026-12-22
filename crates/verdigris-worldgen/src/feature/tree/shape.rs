@@ -214,6 +214,10 @@ fn after_change<R: Region>(
     })
 }
 
+pub(crate) fn reacts(state: u32) -> Result<bool, FeatureError> {
+    Ok(Reactions::get()?.of(state) != Reaction::Still)
+}
+
 pub(crate) fn next_state<R: Region>(
     region: &R,
     state: u32,
@@ -232,8 +236,10 @@ fn react<R: Region>(
     let state = read(region, pos)?;
     let after = after_change(region, reactions, state, pos, from)?;
     if after != state {
-        region.place_block(pos.0, pos.1, pos.2, after as u16)?;
+        region.settle_block(pos.0, pos.1, pos.2, after as u16)?;
     }
+    let neighbor = read(region, from.from(pos))?;
+    region.note_change_beside(pos, after as u16, neighbor as u16);
     Ok(())
 }
 

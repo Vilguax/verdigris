@@ -929,6 +929,13 @@ La lumière n'est pas toujours nulle, ce que supposait §8.7. Dans un chunk dont
 Ailleurs elle vaut 0. Cela dépend de l'ordonnancement de vanilla : l'oracle le note dans le
 masque de `order`, et le serveur garde 0 (`Region::brightness`).
 
+### Mêmes règles dans un monde vivant (`feature/living.rs`)
+Le serveur fait pousser arbres et plaques avec ces features. `living.rs` expose la survie, les
+réactions de forme, le tapis de mousse pâle et le lichen. `FeatureRng::of_level` tire dans le
+générateur du monde et `into_level` le rend ; `DecorationContext::in_level` n'a pas d'aléa de région.
+Un `Region` vivant peut distinguer `settle_block` (réaction au contour d'un arbre), planifier un tick
+(`schedule_tick`) et apprendre qu'un voisin a changé (`note_change_beside`) : sans effet à la génération.
+
 ## Lacs, sources, lichen, magma, rochers et gel (spec 09 §9.6, §9.7, §9.10 à §9.14)
 `feature/lakes.rs` (lacs et sources), `lichen.rs`, `rocks.rs`, `climate.rs` (gel). La
 température au bloc est celle des règles de matériaux (`cold_enough_to_snow`, partagée).

@@ -3,8 +3,8 @@ use std::sync::{LazyLock, Mutex};
 use verdigris_protocol::mth::Direction;
 use verdigris_protocol::survival::{SOUND_SOURCE_BLOCKS, SoundAt, packet_ids, sound_payload};
 use verdigris_protocol::{
-    BlockPos, GameMode, ItemStack, SOUND_EVENT_REGISTRY, State, UseItemOn, World, block_of_state,
-    is_air, item_id_of_name, static_registry_id, tag_ids,
+    AIR_STATE, BlockPos, GameMode, ItemStack, SOUND_EVENT_REGISTRY, State, UseItemOn, World,
+    block_of_state, is_air, item_id_of_name, static_registry_id, tag_ids,
 };
 
 use crate::dice::Luck;
@@ -12,7 +12,7 @@ use crate::placement::{Placement, offset};
 use crate::player::{ActionResult, PlayerState, write_tracked};
 use crate::registry::PlayerRegistry;
 use crate::simulation::growth::kinds::{Kinds, named};
-use crate::simulation::growth::survives;
+use crate::simulation::growth::{bonemeal, placed_by_hand};
 use crate::simulation::probe;
 use crate::teleport::next_rand;
 use crate::transport::ClientStream as TcpStream;
@@ -21,9 +21,11 @@ use crate::{Framing, Session, emit_slot_updates, frame_arc, push_frame};
 
 const SOUND_RANGE: f64 = 16.0;
 const TOOL_WEAR: i32 = 1;
+const AIR: i32 = AIR_STATE as i32;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Chore {
+    Fertilize { pos: BlockPos, face: Direction },
     Trample { pos: BlockPos, fall: f64 },
 }
 
@@ -50,6 +52,10 @@ pub(crate) fn landed(registry: &PlayerRegistry, cell: [i32; 3], ground: i32, fal
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Deed {
+    Fertilized {
+        pos: BlockPos,
+        face: Direction,
+    },
     Worked {
         pos: BlockPos,
         sound: &'static str,
@@ -107,23 +113,28 @@ fn work_of(world: &World, pos: BlockPos, face: Direction, item: i32) -> Option<W
 }
 
 pub(crate) fn rooted(world: &World, placement: Placement) -> Placement {
-    let (pos, state) = match &placement {
-        Placement::Place { write, state, .. } => (*write, *state),
-        Placement::PlacePair { writes, .. } => writes[0],
-        Placement::Fuse { .. } | Placement::Nothing => return placement,
+    let settled = |pos, state| {
+        i32::from(probe(world, |level| {
+            placed_by_hand(level, pos, state as u16)
+        }))
     };
-    if probe(world, |level| survives(level, pos, state as u16)) {
-        return placement;
-    }
     match placement {
-        Placement::Place { write, resync, .. } if state as u16 == named("farmland") => {
-            Placement::Place {
+        Placement::Place {
+            write,
+            state,
+            resync,
+        } => match settled(write, state) {
+            AIR if state != AIR => Placement::Nothing,
+            state => Placement::Place {
                 write,
-                state: i32::from(named("dirt")),
+                state,
                 resync,
-            }
+            },
+        },
+        Placement::PlacePair { writes, .. } if settled(writes[0].0, writes[0].1) == AIR => {
+            Placement::Nothing
         }
-        _ => Placement::Nothing,
+        other => other,
     }
 }
 
@@ -138,6 +149,9 @@ impl PlayerState {
             return None;
         }
         let item = self.inventory.selected_item()?.item;
+        if item_id_of_name("minecraft:bone_meal") == Some(item) {
+            return self.fertilize(world, packet, face);
+        }
         let work = work_of(world, pos, face, item)?;
         let (mut changed, mut lost) = (Vec::new(), Vec::new());
         let written = write_tracked(
@@ -157,6 +171,28 @@ impl PlayerState {
             updates: vec![(pos, written)],
             changed,
             lost,
+            ack: packet.sequence,
+        })
+    }
+
+    fn fertilize(
+        &mut self,
+        world: &World,
+        packet: &UseItemOn,
+        face: Direction,
+    ) -> Option<ActionResult> {
+        let pos = packet.pos;
+        if !probe(world, |level| bonemeal::accepts(level, pos, face)) {
+            return None;
+        }
+        if self.mode == GameMode::Survival {
+            self.inventory.consume_one(self.inventory.selected);
+        }
+        self.deed = Some(Deed::Fertilized { pos, face });
+        Some(ActionResult::Respond {
+            updates: Vec::new(),
+            changed: Vec::new(),
+            lost: Vec::new(),
             ack: packet.sequence,
         })
     }
@@ -194,6 +230,9 @@ pub(crate) async fn publish(
     };
     let selected = session.player.inventory.selected;
     match deed {
+        Deed::Fertilized { pos, face } => {
+            session.registry.chores.add(Chore::Fertilize { pos, face });
+        }
         Deed::Worked { pos, sound, roots } => {
             play_at(session, pos, sound);
             if let Some(face) = roots

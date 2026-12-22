@@ -1,6 +1,6 @@
 use verdigris_protocol::{
-    BLOCK_REGISTRY, block_id_of_name, blocks_data, default_state_of_name, property_of, tag_ids,
-    with_property,
+    BLOCK_REGISTRY, block_id_of_name, block_of_state, blocks_data, default_state_of_name,
+    property_of, tag_ids, with_property,
 };
 
 pub(crate) struct Kinds(Vec<bool>);
@@ -41,6 +41,14 @@ impl Kinds {
 pub(crate) fn named(name: &str) -> u16 {
     default_state_of_name(&format!("minecraft:{name}"))
         .unwrap_or_else(|| panic!("bloc absent : {name}")) as u16
+}
+
+pub(super) fn same_block(state: u16, other: u16) -> bool {
+    block_of_state(i32::from(state)) == block_of_state(i32::from(other))
+}
+
+pub(super) fn is_a(state: u16, name: &str) -> bool {
+    same_block(state, named(name))
 }
 
 pub(crate) fn text(state: u16, name: &str) -> &'static str {

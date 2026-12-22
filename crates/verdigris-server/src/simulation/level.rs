@@ -34,6 +34,7 @@ pub(crate) const CLIENTS: u16 = 2;
 pub(crate) const FIXED_SHAPES: u16 = 16;
 pub(crate) const SILENT_SHAPES: u16 = 32;
 pub(crate) const UNSEEN: u16 = 512;
+pub(crate) const QUIET: u16 = 256 | 4;
 pub(crate) const PLACE: u16 = NEIGHBORS | CLIENTS;
 
 const SHAPE_DEPTH: i32 = 512;
@@ -252,6 +253,10 @@ impl<'a> Level<'a> {
                     sections(pos.z).any(|z| self.sections.may_glow((x, z), section as usize))
                 })
             })
+    }
+
+    pub(crate) fn seed(&self) -> i64 {
+        self.world.seed()
     }
 
     pub(crate) fn biome(&mut self, pos: BlockPos) -> u16 {

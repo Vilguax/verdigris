@@ -57,6 +57,14 @@ pub trait Region {
         self.write_block(x, y, z, state)
     }
 
+    fn settle_block(&mut self, x: i32, y: i32, z: i32, state: u16) -> Result<bool, FeatureError> {
+        self.place_block(x, y, z, state)
+    }
+
+    fn schedule_tick(&mut self, _x: i32, _y: i32, _z: i32, _state: u16) {}
+
+    fn note_change_beside(&mut self, _at: (i32, i32, i32), _state: u16, _neighbor: u16) {}
+
     fn note_entity(&mut self, _at: (i32, i32, i32), _entity: GeneratedEntity) {}
 }
 

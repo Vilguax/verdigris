@@ -1,9 +1,16 @@
 use crate::arith::{F32_FACTOR, F64_FACTOR};
+use crate::lcg::Lcg;
 use crate::xoroshiro::Xoroshiro;
 
 #[derive(Clone, Debug)]
+enum Core {
+    Decoration(Xoroshiro),
+    Level(Lcg),
+}
+
+#[derive(Clone, Debug)]
 pub struct FeatureRng {
-    core: Xoroshiro,
+    core: Core,
     next_gaussian: f64,
     have_gaussian: bool,
 }
@@ -11,19 +18,36 @@ pub struct FeatureRng {
 impl FeatureRng {
     pub fn new(seed: i64) -> Self {
         Self {
-            core: Xoroshiro::from_seed(seed),
+            core: Core::Decoration(Xoroshiro::from_seed(seed)),
             next_gaussian: 0.0,
             have_gaussian: false,
         }
     }
 
+    pub fn of_level(rng: Lcg) -> Self {
+        Self {
+            core: Core::Level(rng),
+            next_gaussian: 0.0,
+            have_gaussian: false,
+        }
+    }
+
+    pub fn into_level(self) -> Option<Lcg> {
+        match self.core {
+            Core::Level(rng) => Some(rng),
+            Core::Decoration(_) => None,
+        }
+    }
+
     pub fn set_seed(&mut self, seed: i64) {
-        self.core = Xoroshiro::from_seed(seed);
+        self.core = Core::Decoration(Xoroshiro::from_seed(seed));
     }
 
     pub fn next_bits(&mut self, bits: u32) -> i32 {
-        let raw = self.core.next_long() as u64;
-        (raw >> (64 - bits)) as i32
+        match &mut self.core {
+            Core::Decoration(core) => (core.next_long() as u64 >> (64 - bits)) as i32,
+            Core::Level(core) => core.next_bits(bits),
+        }
     }
 
     pub fn next_int(&mut self) -> i32 {
@@ -181,6 +205,20 @@ mod tests {
         for _ in 0..4 {
             assert_eq!(a.next_int_bounded(16), b.next_int_bounded(16));
         }
+    }
+
+    #[test]
+    fn a_level_core_draws_like_the_level() {
+        let mut level = Lcg::from_seed(777);
+        let mut lent = FeatureRng::of_level(level.clone());
+        for bound in 1..40 {
+            assert_eq!(lent.next_int_bounded(bound), level.next_int_bounded(bound));
+            assert_eq!(lent.next_float(), level.next_float());
+            assert_eq!(lent.next_boolean(), level.next_boolean());
+            assert_eq!(lent.next_double(), level.next_double());
+        }
+        assert_eq!(lent.into_level(), Some(level));
+        assert_eq!(FeatureRng::new(1).into_level(), None);
     }
 
     #[test]

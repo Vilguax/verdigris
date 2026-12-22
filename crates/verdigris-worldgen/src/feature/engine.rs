@@ -135,7 +135,7 @@ pub struct DecorationContext {
     placed: Vec<Pos>,
     unimplemented: usize,
     ore: OreScratch,
-    region_rng: Xoroshiro,
+    region_rng: Option<Xoroshiro>,
 }
 
 impl Default for DecorationContext {
@@ -144,7 +144,7 @@ impl Default for DecorationContext {
             placed: Vec::new(),
             unimplemented: 0,
             ore: OreScratch::default(),
-            region_rng: Xoroshiro::from_seed(0),
+            region_rng: Some(Xoroshiro::from_seed(0)),
         }
     }
 }
@@ -152,6 +152,13 @@ impl Default for DecorationContext {
 impl DecorationContext {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn in_level() -> Self {
+        Self {
+            region_rng: None,
+            ..Self::default()
+        }
     }
 
     pub fn placed(&self) -> &[Pos] {
@@ -253,11 +260,13 @@ impl Decoration {
         let seed = zoom_seed(level_seed);
         let min_x = cx.wrapping_mul(16);
         let min_z = cz.wrapping_mul(16);
-        ctx.region_rng = Xoroshiro::from_seed(level_seed)
-            .fork_positional()
-            .from_hash_of(REGION_RANDOM)
-            .fork_positional()
-            .at(min_x, 0, min_z);
+        ctx.region_rng = Some(
+            Xoroshiro::from_seed(level_seed)
+                .fork_positional()
+                .from_hash_of(REGION_RANDOM)
+                .fork_positional()
+                .at(min_x, 0, min_z),
+        );
         let mut rng = FeatureRng::new(0);
         let decoration_seed = rng.set_decoration_seed(level_seed, min_x, min_z);
         let empty: BTreeSet<u16> = BTreeSet::new();
@@ -777,7 +786,7 @@ pub(crate) fn place_feature<R: Region>(
             run_scattered_ore(cfg, region, rng, pos.0, pos.1, pos.2)
         }
         CompiledFeature::Disk(cfg) => run_disk(cfg, region, rng, pos.0, pos.1, pos.2),
-        CompiledFeature::SimpleBlock(cfg) => cfg.run(region, rng, &mut ctx.region_rng, pos),
+        CompiledFeature::SimpleBlock(cfg) => cfg.run(region, rng, ctx.region_rng.as_mut(), pos),
         CompiledFeature::BlockColumn(cfg) => cfg.run(region, rng, pos),
         CompiledFeature::Lake(cfg) => cfg.run(region, rng, rc.zoom_seed, pos),
         CompiledFeature::Spring(cfg) => cfg.run(region, pos),
