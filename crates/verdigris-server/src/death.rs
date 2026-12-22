@@ -1,0 +1,287 @@
+use tokio::net::TcpStream;
+use tracing::info;
+
+use verdigris_protocol::damage::{GENERIC_KILL, damage_type};
+use verdigris_protocol::survival::{
+    ENTITY_EVENT_DEATH, ENTITY_EVENT_POOF, entity_event_payload, packet_ids,
+    player_combat_kill_payload,
+};
+use verdigris_protocol::{
+    Arg, Component, GameMode, ItemStack, container_set_slot_payload, player_display_name,
+    remove_entities_payload, set_cursor_item_payload, system_chat_payload,
+};
+
+use crate::craft_menu::RESULT_SLOT;
+use crate::player::PlayerState;
+use crate::registry::PlayerHandle;
+use crate::survival::{self, send, send_and_show};
+use crate::vitals::DamageSource;
+use crate::{
+    Framing, Session, State, force_close_menu, frame_arc, play_cb, push_frame, send_selector_error,
+    send_system_line, sync_equipment, teleport,
+};
+
+struct Loot {
+    eye: [f64; 3],
+    stacks: Vec<ItemStack>,
+    emptied: Vec<i16>,
+    cursor_emptied: bool,
+}
+
+fn collect_loot(player: &mut PlayerState) -> Loot {
+    let mut loot = Loot {
+        eye: player.bucket_eye(),
+        stacks: Vec::new(),
+        emptied: Vec::new(),
+        cursor_emptied: false,
+    };
+    if player.window_slot(RESULT_SLOT) != ItemStack::Empty {
+        loot.emptied.push(RESULT_SLOT);
+    }
+    for case in 1..=45 {
+        let stack = player.window_slot(case);
+        if stack == ItemStack::Empty {
+            continue;
+        }
+        player.set_window_slot(case, ItemStack::Empty);
+        loot.emptied.push(case);
+        loot.stacks.push(stack);
+    }
+    let held = player.cursor();
+    if held != ItemStack::Empty {
+        player.menu.cursor = None;
+        loot.cursor_emptied = true;
+        loot.stacks.push(held);
+    }
+    player.menu.results.clear();
+    player.reset_drag();
+    loot
+}
+
+fn spill(session: &Session<'_>, loot: Loot) {
+    if loot.stacks.is_empty() {
+        return;
+    }
+    info!(
+        player = %session.player.name,
+        piles = loot.stacks.len(),
+        "inventaire jeté à la mort"
+    );
+    session.registry.items.burst(loot.eye, loot.stacks);
+}
+
+fn death_message(source: &DamageSource, name: &str, uuid: u128) -> Component {
+    let key = damage_type(source.kind).map_or_else(
+        || "death.attack.generic".to_owned(),
+        |kind| kind.death_message_key(),
+    );
+    Component::translate(key).with(Arg::Comp(Box::new(player_display_name(name, uuid))))
+}
+
+pub(crate) async fn die(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    source: &DamageSource,
+) -> bool {
+    let entity_id = session.entity_id;
+    let message = death_message(source, &session.player.name, session.uuid);
+    info!(player = %session.player.name, degats = source.kind, "mort du joueur");
+    let screen = player_combat_kill_payload(entity_id, &message);
+    let id = packet_ids::clientbound::PLAYER_COMBAT_KILL;
+    if send(stream, framing, id, &screen).await
+        || tell_everyone(stream, framing, session, &message).await
+    {
+        return true;
+    }
+    if session.player.mode != GameMode::Spectator && lose_inventory(stream, framing, session).await
+    {
+        return true;
+    }
+    let collapse = entity_event_payload(entity_id, ENTITY_EVENT_DEATH);
+    let id = packet_ids::clientbound::ENTITY_EVENT;
+    send_and_show(stream, framing, session, id, &collapse).await
+        || survival::publish_data(stream, framing, session).await
+        || survival::send_gauges(stream, framing, session).await
+}
+
+async fn tell_everyone(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &Session<'_>,
+    message: &Component,
+) -> bool {
+    let line = system_chat_payload(message, false);
+    if let Some(frame) = frame_arc(play_cb::SYSTEM_CHAT, &line) {
+        for handle in session.registry.players() {
+            if handle.uuid != session.uuid {
+                push_frame(&[handle.sender], &frame);
+            }
+        }
+    }
+    send(stream, framing, play_cb::SYSTEM_CHAT, &line).await
+}
+
+async fn lose_inventory(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+) -> bool {
+    let window = session.player.menu.open.as_ref().map(|open| open.window_id);
+    if let Some(window_id) = window
+        && force_close_menu(stream, framing, State::Play, session, window_id).await
+    {
+        return true;
+    }
+    let loot = collect_loot(&mut session.player);
+    for &case in &loot.emptied {
+        let state_id = session.player.next_container_state_id();
+        let emptied = container_set_slot_payload(0, state_id, case, ItemStack::Empty);
+        if send(stream, framing, play_cb::CONTAINER_SET_SLOT, &emptied).await {
+            return true;
+        }
+    }
+    if loot.cursor_emptied {
+        let emptied = set_cursor_item_payload(ItemStack::Empty);
+        if send(stream, framing, play_cb::SET_CURSOR_ITEM, &emptied).await {
+            return true;
+        }
+    }
+    spill(session, loot);
+    sync_equipment(session);
+    false
+}
+
+pub(crate) async fn vanish(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+) -> bool {
+    let entity_id = session.entity_id;
+    let smoke = entity_event_payload(entity_id, ENTITY_EVENT_POOF);
+    let id = packet_ids::clientbound::ENTITY_EVENT;
+    if send_and_show(stream, framing, session, id, &smoke).await {
+        return true;
+    }
+    let withdrawal = session.registry.withdraw(session.uuid);
+    let removal = remove_entities_payload(&[entity_id]);
+    if let Some(frame) = frame_arc(play_cb::REMOVE_ENTITIES, &removal) {
+        push_frame(&withdrawal.observers, &frame);
+    }
+    if withdrawal.seen.is_empty() {
+        return false;
+    }
+    let unseen = remove_entities_payload(&withdrawal.seen);
+    send(stream, framing, play_cb::REMOVE_ENTITIES, &unseen).await
+}
+
+fn kill_feedback(targets: &[PlayerHandle]) -> Component {
+    match targets {
+        [target] => Component::translate("commands.kill.success.single").with(Arg::Comp(Box::new(
+            player_display_name(&target.name, target.uuid),
+        ))),
+        _ => Component::translate("commands.kill.success.multiple")
+            .with(Arg::Int(targets.len() as i32)),
+    }
+}
+
+pub(crate) async fn handle_kill(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    args: &str,
+) -> bool {
+    let token = args.split_whitespace().next().unwrap_or("@s");
+    let selected = teleport::resolve_targets(
+        session.registry.players(),
+        session.uuid,
+        session.player.pos,
+        token,
+        &mut session.rng,
+    );
+    let mut targets = match selected {
+        Ok(targets) => targets,
+        Err(err) => return send_selector_error(stream, framing, err, token).await,
+    };
+    targets.retain(|target| session.registry.is_alive(target.uuid));
+    if targets.is_empty() {
+        let err = teleport::SelectError::NotFound;
+        return send_selector_error(stream, framing, err, token).await;
+    }
+    let source = DamageSource::environment(GENERIC_KILL);
+    for target in &targets {
+        if target.uuid != session.uuid {
+            session.registry.hurt(target.uuid, source, f32::MAX);
+        } else if survival::hurt(stream, framing, session, &source, f32::MAX).await {
+            return true;
+        }
+    }
+    send_system_line(stream, framing, &kill_feedback(&targets)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::ItemSlot;
+    use verdigris_protocol::Content;
+    use verdigris_protocol::damage::OUT_OF_WORLD;
+
+    #[test]
+    fn butin_complet_avec_position() {
+        let mut player = PlayerState::with_mode("Alice", GameMode::Survival);
+        player.pos = (1.5, -200.0, 2.5);
+        for (case, pile) in [
+            (2, ItemStack::new(1, 1)),
+            (9, ItemStack::new(1, 64)),
+            (36, ItemStack::new(55, 3)),
+            (45, ItemStack::new(1, 2)),
+        ] {
+            player.set_window_slot(case, pile);
+        }
+        player.menu.cursor = Some(ItemSlot::new(1, 5));
+        let loot = collect_loot(&mut player);
+        assert_eq!(loot.eye, [1.5, -200.0 + 1.62, 2.5]);
+        assert_eq!(loot.emptied, [0, 2, 9, 36, 45]);
+        assert!(loot.cursor_emptied);
+        assert_eq!(
+            loot.stacks,
+            [
+                ItemStack::new(1, 1),
+                ItemStack::new(1, 64),
+                ItemStack::new(55, 3),
+                ItemStack::new(1, 2),
+                ItemStack::new(1, 5)
+            ]
+        );
+        assert!((0..46).all(|case| player.window_slot(case) == ItemStack::Empty));
+        assert_eq!(player.cursor(), ItemStack::Empty);
+        let nothing = collect_loot(&mut player);
+        assert!(nothing.stacks.is_empty() && nothing.emptied.is_empty());
+    }
+
+    #[test]
+    fn la_grille_tombe_mais_pas_son_resultat() {
+        let planks = verdigris_protocol::item_id_of_name("minecraft:oak_planks").unwrap();
+        let mut player = PlayerState::with_mode("Alice", GameMode::Survival);
+        for case in 1..=4 {
+            player.set_window_slot(case, ItemStack::new(planks, 1));
+        }
+        assert_ne!(player.window_slot(RESULT_SLOT), ItemStack::Empty);
+        let loot = collect_loot(&mut player);
+        assert_eq!(loot.stacks, vec![ItemStack::new(planks, 1); 4]);
+        assert_eq!(loot.emptied, [0, 1, 2, 3, 4]);
+        assert_eq!(player.window_slot(RESULT_SLOT), ItemStack::Empty);
+        assert!(player.menu.results.is_empty(), "aucune trame en retard");
+    }
+
+    #[test]
+    fn message_avec_le_nom_cliquable() {
+        let source = DamageSource::environment(OUT_OF_WORLD);
+        let message = death_message(&source, "Alice", 7);
+        let Content::Translatable { key, args } = message.content else {
+            panic!("message traduisible attendu");
+        };
+        assert_eq!(key, "death.attack.outOfWorld");
+        assert_eq!(args, [Arg::Comp(Box::new(player_display_name("Alice", 7)))]);
+    }
+}

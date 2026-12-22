@@ -7,9 +7,10 @@ use verdigris_protocol::survival::{
     set_experience_payload, set_health_payload, sound_payload,
 };
 use verdigris_protocol::{
-    EntityDataValue, SOUND_EVENT_REGISTRY, set_entity_data_payload, static_registry_id,
+    EntityDataValue, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload, static_registry_id,
 };
 
+use crate::death;
 use crate::registry::{OutboundSender, PublicVitals};
 use crate::teleport::next_rand;
 use crate::vitals::{BLOCK_COST, Blow, DamageSource, Env, Event, Gauges, Movement, Rules, Vitals};
@@ -54,6 +55,28 @@ impl Survival {
         }
         due
     }
+}
+
+pub(crate) fn ignores(session: &Session<'_>, packet: &Serverbound) -> bool {
+    session.survival.vitals.is_dead()
+        && matches!(
+            packet,
+            Serverbound::PlayMovePlayerPos(_)
+                | Serverbound::PlayMovePlayerPosRot(_)
+                | Serverbound::PlayMovePlayerRot(_)
+                | Serverbound::PlayMovePlayerStatus(_)
+                | Serverbound::PlayPlayerAbilities { .. }
+                | Serverbound::PlayPlayerAction(_)
+                | Serverbound::PlayPlayerCommand(_)
+                | Serverbound::PlayPlayerInput(_)
+                | Serverbound::PlayUseItemOn(_)
+                | Serverbound::PlayUseItem(_)
+                | Serverbound::PlaySetCarriedItem(_)
+                | Serverbound::PlaySetCreativeModeSlot(_)
+                | Serverbound::PlayPickItemFromBlock(_)
+                | Serverbound::PlayPunch
+                | Serverbound::ContainerClick(_)
+        )
 }
 
 pub(crate) struct Step {
@@ -161,13 +184,18 @@ fn neighbours(session: &Session<'_>) -> Vec<OutboundSender> {
         .players_within(session.player.pos, SOUND_RANGE, session.uuid)
 }
 
-async fn send(stream: &mut TcpStream, framing: &Framing, id: i32, payload: &[u8]) -> bool {
+pub(crate) async fn send(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    id: i32,
+    payload: &[u8],
+) -> bool {
     write_packet(stream, framing, State::Play, id, payload)
         .await
         .is_err()
 }
 
-async fn send_and_show(
+pub(crate) async fn send_and_show(
     stream: &mut TcpStream,
     framing: &Framing,
     session: &Session<'_>,
@@ -211,12 +239,31 @@ async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'
     let mut events = Vec::new();
     session.survival.vitals.tick(&env, rules, &mut events);
     for event in events {
-        let Event::Struck { source, blow } = event;
-        if show_blow(stream, framing, session, &source, blow).await {
+        let closed = match event {
+            Event::Struck { source, blow } => {
+                show_blow(stream, framing, session, &source, blow).await
+            }
+            Event::Vanished => death::vanish(stream, framing, session).await,
+        };
+        if closed {
             return true;
         }
     }
     publish(stream, framing, session).await
+}
+
+pub(crate) async fn hurt(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    source: &DamageSource,
+    amount: f32,
+) -> bool {
+    let rules = rules(session);
+    match session.survival.vitals.hurt(source, amount, rules) {
+        Some(blow) => show_blow(stream, framing, session, source, blow).await,
+        None => false,
+    }
 }
 
 async fn show_blow(
@@ -226,9 +273,19 @@ async fn show_blow(
     source: &DamageSource,
     blow: Blow,
 ) -> bool {
-    if !blow.full {
-        return false;
+    if blow.full && show_full_blow(stream, framing, session, source, blow.died).await {
+        return true;
     }
+    blow.died && death::die(stream, framing, session, source).await
+}
+
+async fn show_full_blow(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    source: &DamageSource,
+    died: bool,
+) -> bool {
     let payload = damage_event_payload(
         session.entity_id,
         source.kind,
@@ -242,7 +299,7 @@ async fn show_blow(
     }
     let effects = damage_type(source.kind).map_or(DamageEffects::Hurt, |kind| kind.effects);
     let listeners = neighbours(session);
-    play_sound(session, hurt_noise(effects, blow.died), &listeners);
+    play_sound(session, hurt_noise(effects, died), &listeners);
     false
 }
 
@@ -263,7 +320,11 @@ async fn announce(stream: &mut TcpStream, framing: &Framing, session: &mut Sessi
         .await
 }
 
-async fn send_gauges(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'_>) -> bool {
+pub(crate) async fn send_gauges(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+) -> bool {
     let Some(gauges) = session.survival.vitals.take_gauges() else {
         return false;
     };
@@ -285,7 +346,7 @@ async fn publish(stream: &mut TcpStream, framing: &Framing, session: &mut Sessio
     send_gauges(stream, framing, session).await || publish_data(stream, framing, session).await
 }
 
-async fn publish_data(
+pub(crate) async fn publish_data(
     stream: &mut TcpStream,
     framing: &Framing,
     session: &mut Session<'_>,

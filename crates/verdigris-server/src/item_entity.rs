@@ -23,6 +23,8 @@ const MOTION_EPSILON_SQUARED: f64 = 1.0e-7;
 const IMPULSE_SQUARED: f64 = 0.01;
 const THROW_SPEED: f64 = 0.3;
 const HAND_DROP: f64 = 0.3;
+const BURST_SPEED: f64 = 0.5;
+const BURST_LIFT: f64 = 0.2;
 const SCATTER_SPREAD: f64 = 0.114_85;
 const BLOCK_DROP_DELAY: i32 = 10;
 const BLOCK_DROP_SPREAD: f64 = 0.25;
@@ -101,6 +103,12 @@ fn throw_velocity(yaw: f32, pitch: f32, rng: &mut u64) -> [f64; 3] {
         -pitch.sin() * THROW_SPEED + 0.1 + lift,
         yaw.cos() * pitch.cos() * THROW_SPEED + angle.sin() * radius,
     ]
+}
+
+fn burst_velocity(rng: &mut u64) -> [f64; 3] {
+    let speed = BURST_SPEED * unit(rng);
+    let angle = unit(rng) * std::f64::consts::TAU;
+    [angle.cos() * speed, BURST_LIFT, angle.sin() * speed]
 }
 
 fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -414,6 +422,19 @@ impl ItemEntities {
         );
     }
 
+    pub fn burst(&self, eye: [f64; 3], stacks: Vec<ItemStack>) {
+        let mut store = self.lock();
+        for stack in stacks {
+            let velocity = burst_velocity(&mut store.rng);
+            store.insert(
+                [eye[0], eye[1] - HAND_DROP, eye[2]],
+                velocity,
+                stack,
+                THROW_DELAY,
+            );
+        }
+    }
+
     pub fn scatter(&self, from: BlockPos, stack: ItemStack) {
         let mut store = self.lock();
         let room = 1.0 - ITEM_SIZE;
@@ -612,6 +633,29 @@ mod tests {
             let [_, y, _] = throw_velocity(0.0, -90.0, &mut rng);
             assert!((0.3..=0.5).contains(&y));
         }
+    }
+
+    #[test]
+    fn a_burst_spreads_every_stack_around_the_eyes() {
+        let (registry, world, _channels) = scene(1);
+        let stacks = (1..=40).map(stone).collect();
+        registry.items.burst([0.5, -58.38, 0.5], stacks);
+        let store = registry.items.lock();
+        assert_eq!(store.items.len(), 40);
+        for item in store.items.values() {
+            assert_eq!(item.body.pos, [0.5, -58.38 - 0.3, 0.5]);
+            assert_eq!(item.pickup_delay, 40);
+            let [x, y, z] = item.body.velocity;
+            assert!((y - 0.2).abs() < 1e-3 && x.hypot(z) < 0.501);
+        }
+        let sides = |axis: usize| {
+            let ahead = store.items.values();
+            ahead.filter(|item| item.body.velocity[axis] > 0.0).count()
+        };
+        assert!((5..35).contains(&sides(0)) && (5..35).contains(&sides(2)));
+        drop(store);
+        run(&registry, &world, 1);
+        assert_eq!(counts(&registry).iter().sum::<i32>(), 820);
     }
 
     #[test]

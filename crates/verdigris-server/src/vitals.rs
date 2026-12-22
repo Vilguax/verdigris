@@ -26,6 +26,7 @@ pub const HURT_COOLDOWN_GUARD: i32 = 10;
 pub const LOADING_TICKS: i32 = 60;
 pub const VOID_Y: f64 = (WORLD_MIN_Y - 64) as f64;
 pub const VOID_DAMAGE: f32 = 4.0;
+pub const VANISH_TICKS: u32 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attacker {
@@ -107,6 +108,7 @@ impl Movement {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
     Struck { source: DamageSource, blow: Blow },
+    Vanished,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -128,6 +130,7 @@ pub struct Vitals {
     hurt_cooldown: i32,
     last_hurt: f32,
     loading: i32,
+    dead_ticks: u32,
     sent: Option<(f32, i32, bool)>,
 }
 
@@ -144,6 +147,7 @@ impl Vitals {
             hurt_cooldown: 0,
             last_hurt: 0.0,
             loading: LOADING_TICKS,
+            dead_ticks: 0,
             sent: None,
         }
     }
@@ -241,6 +245,13 @@ impl Vitals {
     }
 
     pub fn tick(&mut self, env: &Env, rules: Rules, events: &mut Vec<Event>) {
+        if self.is_dead() {
+            self.dead_ticks = self.dead_ticks.saturating_add(1);
+            if self.dead_ticks == VANISH_TICKS {
+                events.push(Event::Vanished);
+            }
+            return;
+        }
         self.loading = (self.loading - 1).max(0);
         self.hurt_cooldown = (self.hurt_cooldown - 1).max(0);
         if env.y < VOID_Y {
@@ -398,7 +409,7 @@ mod tests {
         for tick in 1..=ticks {
             let mut events = Vec::new();
             vitals.tick(&Env { y: -200.0 }, rules(mode), &mut events);
-            if !events.is_empty() {
+            if matches!(events[..], [Event::Struck { .. }]) {
                 blows.push((tick, vitals.health()));
             }
         }
@@ -589,6 +600,16 @@ mod tests {
             vitals.hurt(&source, 6.0, rules);
             assert_eq!(vitals.health(), expected);
         }
+    }
+
+    #[test]
+    fn disparition_vingt_ticks_apres_la_mort() {
+        let mut vitals = loaded();
+        hurt(&mut vitals, GENERIC_KILL, f32::MAX, survival());
+        assert!(pass(&mut vitals, 19, survival()).is_empty());
+        assert_eq!(pass(&mut vitals, 1, survival()), [Event::Vanished]);
+        assert!(pass(&mut vitals, 100, survival()).is_empty());
+        assert!(vitals.is_dead());
     }
 
     #[test]

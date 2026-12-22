@@ -17,7 +17,7 @@ use crate::item_entity::ItemEntities;
 use crate::login_control::Seats;
 use crate::playerdata::PlayerStore;
 use crate::time::move_to_marker;
-use crate::vitals::MAX_HEALTH;
+use crate::vitals::{DamageSource, MAX_HEALTH};
 use crate::weather::Weather;
 
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
@@ -71,6 +71,10 @@ pub enum ControlMsg {
     },
     Disconnect {
         reason: Box<Component>,
+    },
+    Hurt {
+        source: DamageSource,
+        amount: f32,
     },
 }
 
@@ -268,6 +272,11 @@ pub struct MetaUpdate {
 pub struct TickOutput {
     pub actions: Vec<ObserverActions>,
     pub meta: Vec<MetaUpdate>,
+}
+
+pub struct Withdrawal {
+    pub observers: Vec<OutboundSender>,
+    pub seen: Vec<i32>,
 }
 
 pub struct Departure {
@@ -781,6 +790,44 @@ impl PlayerRegistry {
             observers,
             remaining,
         }
+    }
+
+    pub fn withdraw(&self, uuid: u128) -> Withdrawal {
+        let mut slots = self.slots.lock().unwrap();
+        let Some(slot) = slots.get_mut(&uuid) else {
+            return Withdrawal {
+                observers: Vec::new(),
+                seen: Vec::new(),
+            };
+        };
+        slot.ready = false;
+        let entity_id = slot.entity_id;
+        let watching = std::mem::take(&mut slot.observers);
+        let mut seen = Vec::new();
+        for other in slots.values_mut() {
+            if other.observers.remove(&entity_id) {
+                seen.push(other.entity_id);
+            }
+        }
+        Withdrawal {
+            observers: observer_senders(&slots, &watching),
+            seen,
+        }
+    }
+
+    pub fn is_alive(&self, uuid: u128) -> bool {
+        let slots = self.slots.lock().unwrap();
+        slots
+            .get(&uuid)
+            .is_some_and(|slot| slot.meta.vitals.health > 0.0)
+    }
+
+    pub fn hurt(&self, uuid: u128, source: DamageSource, amount: f32) -> bool {
+        self.sender_of(uuid).is_some_and(|sender| {
+            sender
+                .send(Outbound::Control(ControlMsg::Hurt { source, amount }))
+                .is_ok()
+        })
     }
 
     pub fn set_latency(&self, uuid: u128, latency_ms: i32) {
@@ -1407,6 +1454,49 @@ mod tests {
         assert!(slot.observers.is_empty());
         assert!(!slot.ready);
         assert_eq!(slot.tracked.base_position(), (0.5, -60.0, 0.5));
+    }
+
+    #[test]
+    fn withdraw_breaks_sight_both_ways_until_activation() {
+        let reg = registry();
+        let (tx_a, _rx_a) = unbounded_channel();
+        let (tx_b, _rx_b) = unbounded_channel();
+        reg.register(1, 10, (0.5, -60.0, 0.5), "Alice".to_owned(), 0, 0, tx_a);
+        reg.register(2, 11, (0.5, -60.0, 0.5), "Bob".to_owned(), 0, 0, tx_b);
+        for uuid in [1, 2] {
+            reg.update_sent_chunks(uuid, &full_square((0, 0)));
+            reg.activate(uuid);
+        }
+        reg.tick(256);
+        let withdrawal = reg.withdraw(1);
+        assert_eq!(withdrawal.observers.len(), 1);
+        assert_eq!(withdrawal.seen, [11]);
+        assert!(reg.tick(256).actions.is_empty());
+        assert!(reg.withdraw(1).observers.is_empty());
+        assert!(reg.withdraw(99).seen.is_empty());
+        reg.activate(1);
+        let actions = reg.tick(256).actions;
+        assert_eq!(actions.len(), 2);
+        assert!(actions.iter().all(|action| action.entered.len() == 1));
+    }
+
+    #[test]
+    fn hurt_reaches_the_target_task_and_health_marks_the_dead() {
+        let reg = registry();
+        let (tx, mut rx) = unbounded_channel();
+        reg.register(1, 10, (0.5, -60.0, 0.5), "Alice".to_owned(), 0, 0, tx);
+        let source = DamageSource::environment(19);
+        assert!(reg.hurt(1, source, 3.0));
+        assert!(!reg.hurt(2, source, 3.0));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Outbound::Control(ControlMsg::Hurt { source: received, amount }))
+                if received == source && amount == 3.0
+        ));
+        assert!(reg.is_alive(1));
+        reg.publish_vitals(1, PublicVitals { health: 0.0 });
+        assert!(!reg.is_alive(1));
+        assert!(!reg.is_alive(2));
     }
 
     #[test]

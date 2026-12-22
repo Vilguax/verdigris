@@ -11,7 +11,7 @@ use tokio::time::{Duration, Instant, sleep, timeout};
 use verdigris_protocol::survival::packet_ids::clientbound as cb;
 use verdigris_protocol::{
     GameMode, decode_compressed_frame, decode_frame, encode_compressed_frame, encode_frame,
-    read_var_int, write_f32, write_f64, write_string, write_u16, write_var_int,
+    item_id_of_name, read_var_int, write_f32, write_f64, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{ChunkStore, KeepAliveConfig, PlayerRegistry, run_with_registry};
 
@@ -21,6 +21,22 @@ const SET_ENTITY_DATA: i32 = 0x65;
 const SYSTEM_CHAT: i32 = 0x7C;
 const TAB_LIST: i32 = 0x7D;
 const PLAYER_ABILITIES: i32 = 0x41;
+const CONTAINER_SET_SLOT: i32 = 0x14;
+const SET_EQUIPMENT: i32 = 0x68;
+const REMOVE_ENTITIES: i32 = 0x4E;
+const SET_TIME: i32 = 0x73;
+const BUNDLE_DELIMITER: i32 = 0x00;
+const ADD_ENTITY: i32 = 0x01;
+const ITEM_ENTITY_TYPE: u8 = 72;
+const ITEM_FRAMES: [i32; 7] = [
+    ADD_ENTITY,
+    0x23,
+    0x36,
+    0x37,
+    REMOVE_ENTITIES,
+    SET_ENTITY_DATA,
+    0x67,
+];
 const SPAWN: [f64; 3] = [0.5, -60.0, 0.5];
 const VOID: [f64; 3] = [0.5, -200.0, 0.5];
 
@@ -177,12 +193,17 @@ impl Client {
     }
 
     async fn wait_for(&mut self, id: i32) -> Frame {
-        loop {
-            let frame = self.next().await;
-            if frame.id == id {
-                return frame;
+        let search = async {
+            loop {
+                let frame = self.next().await;
+                if frame.id == id {
+                    return frame;
+                }
             }
-        }
+        };
+        timeout(Duration::from_secs(20), search)
+            .await
+            .unwrap_or_else(|_| panic!("trame {id:#04x} attendue"))
     }
 
     async fn collect_for(&mut self, duration: Duration) -> Vec<Frame> {
@@ -263,6 +284,73 @@ fn of(frames: &[Frame], id: i32) -> Vec<Vec<u8>> {
         .filter(|frame| frame.id == id)
         .map(|frame| frame.body.clone())
         .collect()
+}
+
+struct GroundItem {
+    entity_id: i32,
+    item: i32,
+    count: i32,
+}
+
+fn leading_id(frame: &Frame) -> Option<i32> {
+    read_var_int(&frame.body).ok().flatten().map(|(id, _)| id)
+}
+
+fn ground_items(frames: &[Frame]) -> Vec<GroundItem> {
+    frames
+        .windows(2)
+        .filter(|pair| pair[0].id == ADD_ENTITY && pair[1].id == SET_ENTITY_DATA)
+        .filter_map(|pair| {
+            let (entity_id, header) = read_var_int(&pair[0].body).unwrap().unwrap();
+            if pair[0].body[header + 16] != ITEM_ENTITY_TYPE {
+                return None;
+            }
+            let data = &pair[1].body[header + 2..];
+            let (count, used) = read_var_int(data).unwrap().unwrap();
+            let (item, _) = read_var_int(&data[used..]).unwrap().unwrap();
+            Some(GroundItem {
+                entity_id,
+                item,
+                count,
+            })
+        })
+        .collect()
+}
+
+fn without_ground_items(frames: &[Frame]) -> Vec<Frame> {
+    let items: Vec<i32> = ground_items(frames)
+        .iter()
+        .map(|item| item.entity_id)
+        .collect();
+    let about_item = |frame: &Frame| {
+        let id = match frame.id {
+            REMOVE_ENTITIES => read_var_int(&frame.body[1..]).ok().flatten().map(|id| id.0),
+            _ => leading_id(frame),
+        };
+        ITEM_FRAMES.contains(&frame.id) && id.is_some_and(|id| items.contains(&id))
+    };
+    let mut kept = Vec::new();
+    for (index, frame) in frames.iter().enumerate() {
+        let edge = frame.id == BUNDLE_DELIMITER
+            && (frames.get(index + 1).is_some_and(about_item)
+                || index > 0 && about_item(&frames[index - 1]));
+        if !edge && !about_item(frame) {
+            kept.push(frame.clone());
+        }
+    }
+    kept
+}
+
+fn order(frames: &[Frame]) -> Vec<i32> {
+    without_ground_items(frames)
+        .iter()
+        .map(|frame| frame.id)
+        .filter(|&id| id != SET_TIME)
+        .collect()
+}
+
+fn mentions(body: &[u8], text: &str) -> bool {
+    body.windows(text.len()).any(|part| part == text.as_bytes())
 }
 
 fn healths(frames: &[Frame]) -> Vec<f32> {
@@ -388,6 +476,8 @@ async fn createur_et_spectateur_meurent_dans_le_vide() {
     for mode in ["creative", "spectator"] {
         let addr = start_server().await;
         let mut alice = Client::join(addr, "Alice").await;
+        alice.command("give Alice stone 5").await;
+        alice.wait_for(SYSTEM_CHAT).await;
         alice.game_mode(mode).await;
         alice.teleport(VOID).await;
         let frames = alice.collect_for(Duration::from_millis(3500)).await;
@@ -397,6 +487,11 @@ async fn createur_et_spectateur_meurent_dans_le_vide() {
             "{mode}"
         );
         assert_close(&healths(&frames), &VOID_HEALTHS);
+        let screens = of(&frames, cb::PLAYER_COMBAT_KILL);
+        assert_eq!(screens.len(), 1);
+        assert!(mentions(&screens[0], "death.attack.outOfWorld"));
+        let emptied = of(&frames, CONTAINER_SET_SLOT).len();
+        assert_eq!(emptied, usize::from(mode == "creative"), "{mode}");
     }
 }
 
@@ -463,4 +558,149 @@ async fn regeneration_rapide_apres_un_coup_de_vide() {
     let expected = [16.8333, 17.5, 18.0, 18.5, 18.8333, 19.0, 19.1667, 19.3333];
     assert!(healths.len() >= expected.len(), "{healths:?}");
     assert_close(&healths[..expected.len()], &expected);
+}
+
+#[tokio::test]
+async fn kill_sur_soi_suit_l_ordre_vanilla() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut bob = Client::join(addr, "Bob").await;
+    bob.collect_for(Duration::from_millis(400)).await;
+    for item in ["stone 5", "dirt 3", "bread 2"] {
+        alice.command(&format!("give Alice {item}")).await;
+        alice.wait_for(SYSTEM_CHAT).await;
+    }
+    bob.wait_for(SET_EQUIPMENT).await;
+    for client in [&mut alice, &mut bob] {
+        client.collect_for(Duration::from_millis(200)).await;
+    }
+
+    alice.command("kill").await;
+    let frames = alice.collect_for(Duration::from_millis(700)).await;
+    assert_eq!(
+        order(&frames),
+        [
+            cb::DAMAGE_EVENT,
+            cb::PLAYER_COMBAT_KILL,
+            SYSTEM_CHAT,
+            CONTAINER_SET_SLOT,
+            CONTAINER_SET_SLOT,
+            CONTAINER_SET_SLOT,
+            cb::ENTITY_EVENT,
+            SET_ENTITY_DATA,
+            cb::SET_HEALTH,
+            SYSTEM_CHAT,
+        ]
+    );
+    assert_eq!(of(&frames, cb::DAMAGE_EVENT), [alice.own("13 00 00 00")]);
+    let screen = &of(&frames, cb::PLAYER_COMBAT_KILL)[0];
+    assert!(mentions(screen, "death.attack.genericKill"));
+    assert!(mentions(screen, "/tell Alice "));
+    let lines = of(&frames, SYSTEM_CHAT);
+    let mut announced = screen[1..].to_vec();
+    announced.push(0);
+    assert_eq!(lines[0], announced);
+    assert!(mentions(&lines[1], "commands.kill.success.single"));
+    let emptied = of(&frames, CONTAINER_SET_SLOT);
+    let states: Vec<u8> = emptied.iter().map(|body| body[1]).collect();
+    assert_eq!(states, [states[0], states[0] + 1, states[0] + 2]);
+    for (body, case) in emptied.iter().zip([36u8, 37, 38]) {
+        assert_eq!(body[..1], [0x00]);
+        assert_eq!(body[2..], [0x00, case, 0x00]);
+    }
+    let mut collapse = alice.entity_id.to_be_bytes().to_vec();
+    collapse.push(0x03);
+    assert_eq!(of(&frames, cb::ENTITY_EVENT), [collapse.clone()]);
+    assert_eq!(
+        of(&without_ground_items(&frames), SET_ENTITY_DATA),
+        [alice.own("09 03 00000000 ff")]
+    );
+    assert_eq!(of(&frames, cb::SET_HEALTH), [hex("00000000 14 40a00000")]);
+
+    alice.move_to([5.5, -60.0, 0.5], true).await;
+    let seen = bob.collect_for(Duration::from_millis(900)).await;
+    assert_eq!(
+        order(&seen),
+        [
+            cb::DAMAGE_EVENT,
+            cb::SOUND,
+            SYSTEM_CHAT,
+            SET_EQUIPMENT,
+            cb::ENTITY_EVENT,
+            SET_ENTITY_DATA,
+            cb::ENTITY_EVENT,
+            REMOVE_ENTITIES,
+        ],
+        "aucun deplacement apres la mort"
+    );
+    assert_eq!(sound_ids(&seen), [1316]);
+    assert_eq!(of(&seen, SYSTEM_CHAT), [lines[0].clone()]);
+    assert_eq!(of(&seen, SET_EQUIPMENT), [alice.own("00 00")]);
+    let mut smoke = alice.entity_id.to_be_bytes().to_vec();
+    smoke.push(0x3C);
+    assert_eq!(of(&seen, cb::ENTITY_EVENT), [collapse, smoke.clone()]);
+    let mut removed = vec![0x01];
+    removed.extend_from_slice(&var_int(alice.entity_id));
+    assert_eq!(of(&without_ground_items(&seen), REMOVE_ENTITIES), [removed]);
+    let fallen: Vec<(i32, i32)> = ground_items(&seen)
+        .iter()
+        .map(|item| (item.item, item.count))
+        .collect();
+    let given = [("stone", 5), ("dirt", 3), ("bread", 2)];
+    assert_eq!(
+        fallen,
+        given.map(|(name, count)| (
+            item_id_of_name(&format!("minecraft:{name}")).unwrap(),
+            count
+        )),
+        "l'inventaire tombe au sol"
+    );
+    let events: Vec<&Frame> = seen
+        .iter()
+        .filter(|frame| frame.id == cb::ENTITY_EVENT)
+        .collect();
+    let delay = events[1].at - events[0].at;
+    assert!(
+        delay > Duration::from_millis(900) && delay < Duration::from_millis(1300),
+        "vingt ticks attendus, mesure {delay:?}"
+    );
+    let mut all = frames;
+    all.extend(alice.collect_for(Duration::from_millis(100)).await);
+    assert_eq!(ground_items(&all).len(), 3, "le mort voit aussi ses objets");
+    assert_eq!(order(&all)[10..], [cb::ENTITY_EVENT, REMOVE_ENTITIES]);
+    assert_eq!(of(&all, cb::ENTITY_EVENT)[1], smoke);
+}
+
+#[tokio::test]
+async fn kill_sur_des_cibles() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut bob = Client::join(addr, "Bob").await;
+    let mut carol = Client::join(addr, "Carol").await;
+    alice.collect_for(Duration::from_millis(200)).await;
+
+    alice.command("kill Carol").await;
+    let line = alice.wait_for(SYSTEM_CHAT).await;
+    assert!(mentions(&line.body, "commands.kill.success.single"));
+    assert!(mentions(&line.body, "/tell Carol "));
+    let screen = carol.wait_for(cb::PLAYER_COMBAT_KILL).await;
+    assert!(mentions(&screen.body, "/tell Carol "));
+    alice.collect_for(Duration::from_millis(200)).await;
+
+    alice.command("kill @a").await;
+    bob.wait_for(cb::PLAYER_COMBAT_KILL).await;
+    let frames = alice.collect_for(Duration::from_millis(500)).await;
+    let lines = of(&frames, SYSTEM_CHAT);
+    let feedback = lines
+        .iter()
+        .find(|body| mentions(body, "commands.kill.success.multiple"))
+        .expect("retour multiple");
+    assert!(
+        feedback.windows(4).any(|part| part == [0, 0, 0, 2]),
+        "Carol, deja morte, n'est pas comptee"
+    );
+
+    alice.command("kill Bob").await;
+    let line = alice.wait_for(SYSTEM_CHAT).await;
+    assert!(mentions(&line.body, "argument.entity.notfound.entity"));
 }

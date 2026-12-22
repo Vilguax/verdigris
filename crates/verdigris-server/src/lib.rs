@@ -5,6 +5,7 @@ mod console;
 mod container_menu;
 mod craft_menu;
 mod dates;
+mod death;
 mod decoration;
 mod difficulty;
 mod digging;
@@ -2349,6 +2350,9 @@ async fn apply_outbound(
             false
         }
         Outbound::Control(ControlMsg::Disconnect { .. }) => true,
+        Outbound::Control(ControlMsg::Hurt { source, amount }) => {
+            survival::hurt(stream, framing, session, &source, amount).await
+        }
     }
 }
 
@@ -2535,6 +2539,7 @@ async fn dispatch_play_packet(
             record_suggestion(suggest, session.player.permission_level, id, &text);
             false
         }
+        other if survival::ignores(session, &other) => false,
         other => handle_play_packet(stream, framing, state, other, ka, session, now).await,
     }
 }
@@ -2688,6 +2693,7 @@ async fn execute_command(
             handle_teleport(stream, framing, session, remainder(command, name)).await
         }
         "time" => handle_time(stream, framing, session, remainder(command, name)).await,
+        "kill" => death::handle_kill(stream, framing, session, remainder(command, name)).await,
         "weather" => handle_weather(stream, framing, session, remainder(command, name)).await,
         name if admin::handles(name) => {
             administer(session, name, command).await;
@@ -3426,7 +3432,7 @@ async fn pick_up_items(
     state: State,
     session: &mut Session<'_>,
 ) -> bool {
-    if session.player.mode == GameMode::Spectator {
+    if session.player.mode == GameMode::Spectator || session.survival.vitals.is_dead() {
         return false;
     }
     let registry = Arc::clone(&session.registry);

@@ -665,3 +665,14 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   `f32`, donc le premier point de faim tombe au 241e.
 - En peaceful la régénération paisible (1 PV par seconde) s'ajoute à la régénération
   rapide quand la faim est pleine et la saturation non nulle.
+- Mort (`death.rs`) : écran de mort, message à tous, inventaire jeté puis vidé case par
+  case, effondrement, santé à 0, puis fumée et retrait des deux côtés 20 ticks plus tard.
+  `PlayerRegistry::withdraw` coupe la vue dans les deux sens sans libérer l'identifiant.
+  Un spectateur tué garde son inventaire.
+- `ItemEntities::burst` éparpille les piles du mort : 0,3 sous les yeux, vitesse
+  horizontale uniforme de 0 à 0,5 dans une direction au hasard, 0,2 vers le haut, 40
+  ticks avant ramassage. Mesuré sur 518 objets du serveur officiel.
+- Un joueur mort n'est plus écouté pour ses mouvements, ses actions et ses clics ;
+  le chat et les commandes passent. `/kill` ne compte pas les cibles déjà mortes.
+- Blesser un autre joueur : `PlayerRegistry::hurt(uuid, source, montant)` dépose le
+  coup dans sa session, qui seule modifie ses jauges.
