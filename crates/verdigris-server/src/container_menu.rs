@@ -6,7 +6,7 @@ use verdigris_protocol::{
     ItemStack, MENU_REGISTRY, RecipesUsed, World, block_of_state, container_block_entity_type,
     container_close_payload, container_set_content_payload, container_set_data_payload,
     container_set_slot_payload, open_screen_payload, set_cursor_item_payload, state_to_block,
-    static_registry_id,
+    static_registry_id, system_chat_payload,
 };
 
 use crate::craft_menu::RESULT_SLOT;
@@ -54,6 +54,7 @@ pub(crate) enum MenuFrame {
     Close {
         window_id: i32,
     },
+    SpectatorRefused,
 }
 
 impl MenuFrame {
@@ -109,6 +110,11 @@ impl MenuFrame {
                 play_cb::CONTAINER_CLOSE,
                 container_close_payload(*window_id),
             ),
+            MenuFrame::SpectatorRefused => {
+                let mut refusal = Component::translate("container.spectatorCantOpen");
+                refusal.style.color = Some("red".to_owned());
+                (play_cb::SYSTEM_CHAT, system_chat_payload(&refusal, true))
+            }
         }
     }
 }
@@ -219,12 +225,23 @@ pub(crate) fn open(player: &mut PlayerState, world: &World, pos: BlockPos) -> Ve
     let Some(menu_type) = static_registry_id(MENU_REGISTRY, menu.menu_type) else {
         return Vec::new();
     };
-    let entity = world.block_entity(pos);
+    let spectator = player.mode == GameMode::Spectator;
+    let entity = if spectator {
+        world.block_entity(pos)
+    } else {
+        world.open_container(pos)
+    };
     if menu.kind.is_stored() && entity.is_none() {
         return Vec::new();
     }
     let window_id = player.menu.last_window_id % WINDOW_ID_CYCLE + 1;
     player.menu.last_window_id = window_id;
+    let sealed = entity
+        .as_ref()
+        .is_some_and(|entity| entity.loot().is_some());
+    if spectator && sealed {
+        return vec![MenuFrame::SpectatorRefused];
+    }
     player.reset_drag();
     let mut open = OpenMenu::new(menu.kind, window_id, pos, block_of_state(state));
     if let Some(entity) = &entity {

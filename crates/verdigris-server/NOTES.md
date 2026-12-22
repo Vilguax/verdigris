@@ -201,6 +201,12 @@ protocole. Le générateur `flat` reste inchangé.
 - Une lecture à plus d'un chunk du centre rend de l'air, chargé ou non (`TerrainRegion`) : sinon
   le résultat dépendrait des prototypes présents. Aucune n'a été relevée sur 245 décorations.
 
+- L'écart avec un monde vanilla vient de là. Sur 1172 chunks (`generated_entities` comparé au monde du
+  jar), les coffres, générateurs et sables suspects diffèrent dans 4 chunks, soit 3 donjons sur 80 chunks
+  occupés. Pour chacun des trois, décorer les mêmes chunks dans un autre ordre redonne le contenu exact
+  de vanilla, graines comprises (autour de l'un d'eux, seul le sculk des chunks voisins change).
+  `tests-data/oracle-coffres/generes.json` garde 29 de ces chunks, tous identiques.
+
 ### Invariants
 
 - Un seul `Mutex`. La décoration est sérialisée sous verrou, seul le terrain est parallèle.
@@ -216,6 +222,7 @@ protocole. Le générateur `flat` reste inchangé.
 ### Hors périmètre
 
 - Aucun prototype n'est conservé sur disque.
+- Un coffre ou un générateur d'un chunk enregistré avant le format 4 reste vide.
 - Structures et features non écrites (`Unimplemented`) ne posent rien.
 - Aucun calcul d'éclairage nouveau n'est introduit par la décoration.
 - Les erreurs de remplissage de terrain insèrent un prototype d'air (biomes normaux)
@@ -546,6 +553,8 @@ refusée (hors portée, spectateur, action ignorée) ne modifie rien et ne journ
 
 Un clic droit sur un coffre, un coffre piégé, un tonneau, un établi ou un fourneau ouvre son écran (`container_menu.rs`),
 sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder, jamais modifier.
+Devant un coffre au butin pas encore tiré, il reçoit `container.spectatorCantOpen` dans la barre d'action et
+la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 
 - Le moteur de clic de `menu.rs` est commun à toutes les fenêtres : `Place::of(kind, slot)` traduit un
   numéro de case en emplacement réel. La fenêtre 0 garde ses propres accès (`window_slot`), utilisés par

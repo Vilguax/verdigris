@@ -4,7 +4,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 use tracing::error;
-use verdigris_protocol::{ChunkColumn, ChunkGenerator, biome_index, block_index, plains_biome_id};
+use verdigris_protocol::static_registries::ENTITY_TYPE_REGISTRY;
+use verdigris_protocol::{
+    BlockEntity, ChunkColumn, ChunkGenerator, MIN_Y, PendingLoot, biome_index, block_entity_type,
+    block_index, plains_biome_id, static_registry_id,
+};
+use verdigris_worldgen::feature::region::GeneratedEntity;
 use verdigris_worldgen::feature::{
     Decoration, DecorationContext, EmissionPlan, ProtoChunk, TerrainFeatureWorld,
 };
@@ -123,6 +128,9 @@ impl DecoratedGenerator {
                 }
             }
         }
+        for ((x, y, z), generated) in world.generated_entities(cx, cz) {
+            keep_generated(&mut column, (x & 15) as u8, y, (z & 15) as u8, generated);
+        }
         column
     }
 
@@ -229,6 +237,25 @@ impl DecoratedGenerator {
     }
 }
 
+fn keep_generated(column: &mut ChunkColumn, x: u8, y: i32, z: u8, generated: &GeneratedEntity) {
+    let state = column.state_at(x as usize, (y - MIN_Y) as usize, z as usize);
+    let Some(kind) = block_entity_type(i32::from(state)) else {
+        return;
+    };
+    let mut entity = BlockEntity::empty(kind);
+    let kept = match generated {
+        GeneratedEntity::Loot { table, seed } => entity.set_loot(PendingLoot {
+            table: table.clone(),
+            seed: *seed,
+        }),
+        GeneratedEntity::Spawner(creature) => static_registry_id(ENTITY_TYPE_REGISTRY, creature)
+            .is_some_and(|creature| entity.set_creature(creature)),
+    };
+    if kept {
+        column.insert_block_entity(x, y, z, entity);
+    }
+}
+
 const TERRAIN_WORKERS: usize = 16;
 const RESIDENT_LIMIT: usize = 4096;
 
@@ -263,10 +290,13 @@ impl ChunkGenerator for DecoratedGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
     use std::sync::{Barrier, OnceLock, mpsc};
     use std::thread;
     use std::time::Duration;
+    use verdigris_protocol::static_registries::{BLOCK_ENTITY_TYPE_REGISTRY, static_registry_name};
     use verdigris_protocol::{FlatGenerator, default_state_of_name};
+    use verdigris_worldgen::AquiferMode;
     use verdigris_worldgen::chunk_fill::CHUNK_WIDTH;
 
     const GUARD: Duration = Duration::from_secs(120);
@@ -556,5 +586,40 @@ mod tests {
         assert_eq!(column.sections[0].states[block_index(0, 1, 0)], dirt);
         assert_eq!(column.sections[0].states[block_index(0, 2, 0)], dirt);
         assert_eq!(column.sections[0].states[block_index(0, 3, 0)], grass);
+    }
+
+    fn generated_entities(column: &ChunkColumn, cx: i32, cz: i32) -> Value {
+        let mut found = Vec::new();
+        for (x, z, y, entity) in column.block_entities() {
+            let kind = static_registry_name(BLOCK_ENTITY_TYPE_REGISTRY, entity.kind()).unwrap();
+            let (x, z) = (cx * 16 + i32::from(x), cz * 16 + i32::from(z));
+            let shown = match (entity.loot(), entity.creature()) {
+                (Some(loot), _) => json!([x, y, z, kind, loot.table, loot.seed]),
+                (None, Some(creature)) => {
+                    let creature = static_registry_name(ENTITY_TYPE_REGISTRY, creature).unwrap();
+                    json!([x, y, z, kind, creature])
+                }
+                (None, None) => continue,
+            };
+            found.push(((x, y, z), shown));
+        }
+        found.sort_by_key(|(at, _)| *at);
+        found.into_iter().map(|(_, shown)| shown).collect()
+    }
+
+    #[test]
+    fn generated_chests_and_spawners_match_vanilla() {
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests-data/oracle-coffres/generes.json"
+        ));
+        let chunks: Vec<Value> = serde_json::from_str(text).unwrap();
+        let carved = WorldGenerator::with_options(SEED, AquiferMode::Noise, true).unwrap();
+        let world = decorated(Arc::new(carved));
+        for chunk in &chunks {
+            let [cx, cz] = [0, 1].map(|at| chunk[at].as_i64().unwrap() as i32);
+            let found = generated_entities(&world.generate(cx, cz), cx, cz);
+            assert_eq!(found, chunk[2], "chunk {cx} {cz}");
+        }
     }
 }

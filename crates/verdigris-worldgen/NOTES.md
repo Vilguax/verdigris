@@ -1002,8 +1002,8 @@ comptent l'autre pour leur épaisseur, sauf face à face. Une réaction qui
 programme un tick n'est retenue que le temps d'un gabarit : vanilla la garde dans le chunk, ce
 qui ne compterait que si deux gabarits touchaient la même stalactite.
 `Region::note_entity` garde la table et la graine de butin d'un coffre ou d'un sable suspect et
-la créature d'un générateur, lues par `TerrainFeatureWorld::generated_entities`. `BlockEntity`
-et le format de chunk n'ont pas de champ pour elles : elles se perdent à l'émission.
+la créature d'un générateur, lues par `TerrainFeatureWorld::generated_entities` et reportées
+dans la colonne émise par `keep_generated` (`decoration.rs` du serveur).
 
 ### Sculk et glaces (`feature/sculk.rs`, `ice.rs`, `exact_trig.rs`)
 `sculk_patch_ancient_city` n'est posée par aucun biome : les cités la prendront par

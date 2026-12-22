@@ -13,6 +13,7 @@ Un client 26.3 vanilla :
 - reçoit les 32 registres synchronisés et les tags, puis entre en play ;
 - apparaît sur un monde au relief vanilla (ou plat selon la configuration), reçoit ses chunks autour de lui et les voit se charger ou s'oublier quand il se déplace ;
 - casse et pose des blocs à portée ; en survie, la casse prend le temps de l'outil, les autres joueurs voient les fissures et le butin tombe au sol ;
+- trouve dans les donjons et les puits du désert les coffres, générateurs et sables suspects de vanilla ; un coffre se remplit à la première ouverture ou à la casse, avec les mêmes objets aux mêmes cases (les générateurs montrent leur créature sans la faire apparaître, la brosse manque) ;
 - a de la vie, de la faim et de la saturation : chutes, noyade, suffocation, lave, feu et vide blessent, un joueur bien nourri se soigne, la mort jette l'inventaire au sol avec une part de l'expérience et le bouton Réapparaître remet en jeu ;
 - gagne de l'expérience : les minerais et les générateurs de monstres lâchent des orbes qui volent vers lui, et `/experience` (ou `/xp`) en donne, en fixe et en lit ; la barre est gardée d'une session à l'autre ;
 - utilise la molette (`pick_item_from_block`, 0x24) : l'objet correspondant à l'état du bloc visé est recherché dans l'inventaire principal suivi (36 cases, index 0 à 8 pour la barre, 9 à 35 pour la réserve) ; selon le cas la case choisie change, une occurrence en réserve est échangée, ou l'objet est ajouté en créatif, puis le serveur émet les `container_set_slot` (0x14) utiles dans l'ordre croissant des index avec un compteur d'état par joueur, suivis d'un `set_held_slot` (0x6B) ;
@@ -146,7 +147,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tests-data/oracle-materiaux` | Blocs vanilla après les règles de matériaux : 48 chunks au statut terrain, un identifiant de bloc u16 par case |
 | `tests-data/oracle-carvers` | Blocs vanilla avec grottes et canyons : 48 chunks au statut terrain, même format que `oracle-materiaux` |
 | `tests-data/oracle-features-fer`, `oracle-features-minerais` | Décoration vanilla : 84 chunks chacun, monde complet où seules quelques placed features sont actives (fer et argile ; 24 minerais et 3 disques) |
-| `tests-data/oracle-coffres` | Butin vanilla : `coffres.json` donne, par table et par graine, les cases remplies par le jeu (1136 coffres, 58 tables) |
+| `tests-data/oracle-coffres` | Butin vanilla : `coffres.json` donne, par table et par graine, les cases remplies par le jeu (1136 coffres, 58 tables) ; `generes.json` donne les coffres, générateurs et sables suspects de 29 chunks d'un monde vanilla |
 | `tests-data/oracle-minage` | Minage vanilla : `outils.tsv` donne, par outil, l'empreinte FNV-1a de sa vitesse et de son droit au butin sur les 35 723 états ; `butin.tsv` donne, par bloc et par outil (0 main nue, 1 cisailles, 2 pioche en fer), les totaux de 500 tirages de sa table (objet, tirages qui le donnent, quantité) sur la graine 26 |
 
 ## Données du jeu

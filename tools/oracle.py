@@ -282,6 +282,28 @@ def export_blocks(region_dir, out_dir, wanted):
     print(f"{len(index)} chunks exportes vers {out}")
 
 
+def entity_row(entity):
+    row = [entity["x"], entity["y"], entity["z"], entity["id"]]
+    if "LootTable" in entity:
+        return row + [entity["LootTable"], entity["LootTableSeed"]]
+    if entity["id"] == "minecraft:mob_spawner":
+        return row + [entity["SpawnData"]["entity"]["id"]]
+    return None
+
+
+def export_entities(region_dir, target, wanted):
+    lines = []
+    for region in sorted(Path(region_dir).glob("r.*.mca")):
+        for chunk in region_chunks(region):
+            pos = (chunk["xPos"], chunk["zPos"])
+            if chunk["Status"] != "minecraft:full" or (wanted and pos not in wanted):
+                continue
+            rows = filter(None, map(entity_row, chunk.get("block_entities", [])))
+            lines.append(json.dumps([*pos, sorted(rows)], separators=(",", ":")))
+    Path(target).write_text("[\n" + ",\n".join(lines) + "\n]\n", encoding="utf-8", newline="\n")
+    print(f"{target}: {len(lines)} chunks")
+
+
 def parse_chunks(args):
     return {tuple(int(v) for v in a.split(",")) for a in args}
 
@@ -296,10 +318,13 @@ if __name__ == "__main__":
         export_blocks(args[1], args[2], parse_chunks(args[3:]))
     elif len(args) >= 3 and args[0] == "export-biomes":
         export_biomes(args[1], args[2], parse_chunks(args[3:]))
+    elif len(args) >= 3 and args[0] == "export-entites":
+        export_entities(args[1], args[2], parse_chunks(args[3:]))
     elif len(args) >= 3 and args[0] == "export":
         export(args[1], args[2], parse_chunks(args[3:]), fluids="--fluides" in flags)
     else:
         raise SystemExit("usage: oracle.py datapack <server.jar> <dossier datapack> [--aquiferes] [--carvers]\n"
                          "       oracle.py export <dossier region> <dossier sortie> [cx,cz ...] [--fluides]\n"
                          "       oracle.py export-biomes <dossier region> <dossier sortie> [cx,cz ...]\n"
-                         "       oracle.py export-blocs <dossier region> <dossier sortie> [cx,cz ...]")
+                         "       oracle.py export-blocs <dossier region> <dossier sortie> [cx,cz ...]\n"
+                         "       oracle.py export-entites <dossier region> <fichier sortie> [cx,cz ...]")

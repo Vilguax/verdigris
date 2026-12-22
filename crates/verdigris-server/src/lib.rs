@@ -677,7 +677,9 @@ where
     let generator = setup.into_generator().map_err(std::io::Error::other)?;
     let loader = DiskLoader::new(Arc::clone(&store));
     let world = Arc::new(
-        World::with_loader(generator, Box::new(loader)).with_generation_limit(chunk_gen_permits()),
+        World::with_loader(generator, Box::new(loader))
+            .with_generation_limit(chunk_gen_permits())
+            .with_loot(chest_loot().map_err(std::io::Error::other)?),
     );
     info!(
         monde = %store.base().display(),
@@ -764,7 +766,8 @@ where
     let loader = DiskLoader::new(Arc::clone(&store));
     let world = Arc::new(
         World::with_loader(Box::new(generator), Box::new(loader))
-            .with_generation_limit(chunk_gen_permits()),
+            .with_generation_limit(chunk_gen_permits())
+            .with_loot(chest_loot().map_err(std::io::Error::other)?),
     );
     info!(monde = %store.base().display(), "monde plat partagé prêt");
     run_core(listener, keep_alive, world, store, players, None, shutdown).await
