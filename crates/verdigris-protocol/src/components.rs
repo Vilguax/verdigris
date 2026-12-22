@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock};
 use crate::blocks;
 use crate::component_shape::{check_component, component_type_id};
 use crate::error::ProtocolError;
-use crate::play::take_var_int;
+use crate::play::{take_bool, take_var_int};
 use crate::varint::{read_var_int, write_var_int};
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -20,6 +20,21 @@ pub struct ComponentIds {
     pub max_damage: i32,
     pub damage: i32,
     pub unbreakable: i32,
+    pub enchantments: i32,
+    pub dye: i32,
+    pub dyed_color: i32,
+    pub map_id: i32,
+    pub map_post_processing: i32,
+    pub charged_projectiles: i32,
+    pub bundle_contents: i32,
+    pub potion_contents: i32,
+    pub written_book_content: i32,
+    pub firework_explosion: i32,
+    pub fireworks: i32,
+    pub banner_patterns: i32,
+    pub base_color: i32,
+    pub pot_decorations: i32,
+    pub container: i32,
 }
 
 pub fn component_ids() -> &'static ComponentIds {
@@ -32,6 +47,21 @@ pub fn component_ids() -> &'static ComponentIds {
             max_damage: id("minecraft:max_damage"),
             damage: id("minecraft:damage"),
             unbreakable: id("minecraft:unbreakable"),
+            enchantments: id("minecraft:enchantments"),
+            dye: id("minecraft:dye"),
+            dyed_color: id("minecraft:dyed_color"),
+            map_id: id("minecraft:map_id"),
+            map_post_processing: id("minecraft:map_post_processing"),
+            charged_projectiles: id("minecraft:charged_projectiles"),
+            bundle_contents: id("minecraft:bundle_contents"),
+            potion_contents: id("minecraft:potion_contents"),
+            written_book_content: id("minecraft:written_book_content"),
+            firework_explosion: id("minecraft:firework_explosion"),
+            fireworks: id("minecraft:fireworks"),
+            banner_patterns: id("minecraft:banner_patterns"),
+            base_color: id("minecraft:base_color"),
+            pot_decorations: id("minecraft:pot_decorations"),
+            container: id("minecraft:container"),
         }
     });
     &IDS
@@ -134,6 +164,19 @@ impl ItemComponents {
         self.edited(|patch| patch.clear(ty))
     }
 
+    pub(crate) fn with_unless_default(
+        &self,
+        ty: i32,
+        value: Vec<u8>,
+        default: &[u8],
+    ) -> Option<Self> {
+        if value == default {
+            Some(self.restored(ty))
+        } else {
+            self.with(ty, value).ok()
+        }
+    }
+
     fn number(&self, ty: i32, default: i32) -> i32 {
         if self.is_removed(ty) {
             return 0;
@@ -149,6 +192,40 @@ impl ItemComponents {
 
     pub fn max_damage(&self, item: i32) -> i32 {
         self.number(component_ids().max_damage, blocks::max_damage(item))
+    }
+
+    fn has_durability(&self, ty: i32, item: i32) -> bool {
+        self.get(ty).is_some() || blocks::max_damage(item) > 0 && !self.is_removed(ty)
+    }
+
+    fn overfills(&self, ty: i32, optional: bool) -> Result<bool, ProtocolError> {
+        let Some(mut value) = self.get(ty) else {
+            return Ok(false);
+        };
+        for _ in 0..take_count(&mut value)? {
+            if optional && !take_bool(&mut value)? {
+                continue;
+            }
+            let item = take_var_int(&mut value)?;
+            let count = take_var_int(&mut value)?;
+            if count > Self::read(&mut value)?.max_stack_size(item) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn fits(&self, item: i32, count: i32) -> bool {
+        let ids = component_ids();
+        let max = self.max_stack_size(item);
+        let overfilled = [
+            (ids.container, true),
+            (ids.bundle_contents, false),
+            (ids.charged_projectiles, false),
+        ]
+        .into_iter()
+        .any(|(ty, optional)| self.overfills(ty, optional).unwrap_or(true));
+        count <= max && (max == 1 || !self.has_durability(ids.max_damage, item)) && !overfilled
     }
 
     pub fn is_damageable(&self, item: i32) -> bool {

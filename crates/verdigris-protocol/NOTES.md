@@ -120,9 +120,16 @@
 - Logique pure : `CraftingInput::new(côté, grille)` réduit la grille à la boîte de ses cases pleines,
   `craft` rend la recette et la pile, `craft_remainders` les restes case par case.
 - Une famille de recettes répond à trois questions dans `RecipeKind` : `takes` (combien de cases
-  pleines), `assemble` (le résultat, ou `None` si la grille ne correspond pas) et `remainders`. Les 31
-  recettes spéciales y entrent en ajoutant leur bras : la recherche suit déjà l'ordre alphabétique des
-  identifiants, toutes familles confondues. En attendant, elles ne donnent rien.
+  pleines), `assemble` (le résultat, ou `None` si la grille ne correspond pas) et `remainders`. La
+  recherche suit l'ordre alphabétique des identifiants, toutes familles confondues : papier et
+  poudre donnent donc `firework_rocket`, jamais `firework_rocket_simple`.
+- Les recettes spéciales sont vérifiées contre `tests/data/special-crafting-26.3.txt` : des grilles tirées
+  au hasard, fabriquées par le `server.jar` à travers `tools/RecipeProbe.java` (recette, résultat, restes).
+- Teintures (`dye_crafting.rs`) : la couleur vient du composant `dye` de la pile, l'objet doit en plus être
+  dans le tag `dyes`. Une forme d'explosion inconnue devient la petite boule.
+- Un résultat qui dépasse sa taille de pile, qui est à la fois empilable et usable, ou dont le contenu
+  déborde devient une pile vide, comme en vanilla. Exception relevée sur le jar : une transmutation d'un
+  seul objet ne correspond alors pas du tout.
 - Un ingrédient ne regarde que l'objet, jamais la quantité ni les composants.
 - Si aucune recette ne correspond plus au calcul des restes, chaque case rend une copie de son contenu,
   comme vanilla. L'appelant ne doit donc demander les restes que d'une grille qui donne un résultat.

@@ -1,5 +1,7 @@
 use std::sync::OnceLock;
 
+use crate::components::ItemComponents;
+use crate::dye_crafting::{StarParts, dye_item, fade_star, firework_rocket, firework_star};
 use crate::play::ItemStack;
 use crate::recipes::{
     Ingredient, Recipe, RecipeKind, RecipeResult, ShapedRecipe, TransmuteRecipe, recipe_book,
@@ -21,6 +23,19 @@ fn item_of(stack: &ItemStack) -> Option<i32> {
         ItemStack::Item { item, .. } => Some(*item),
         ItemStack::Empty => None,
     }
+}
+
+pub(crate) fn stack_parts(stack: &ItemStack) -> Option<(i32, &ItemComponents)> {
+    match stack {
+        ItemStack::Item {
+            item, components, ..
+        } => Some((*item, components)),
+        ItemStack::Empty => None,
+    }
+}
+
+pub(crate) fn set_once<T>(slot: &mut Option<T>, value: T) -> Option<()> {
+    slot.replace(value).is_none().then_some(())
 }
 
 impl CraftingInput {
@@ -52,7 +67,7 @@ impl CraftingInput {
         &self.cells
     }
 
-    fn filled(&self) -> impl Iterator<Item = (&ItemStack, i32)> {
+    pub(crate) fn filled(&self) -> impl Iterator<Item = (&ItemStack, i32)> {
         self.cells
             .iter()
             .filter_map(|stack| item_of(stack).map(|item| (stack, item)))
@@ -64,17 +79,14 @@ pub struct Crafted {
     pub result: ItemStack,
 }
 
-fn bounded(result: ItemStack) -> ItemStack {
-    match result {
+fn checked(result: ItemStack) -> ItemStack {
+    match &result {
         ItemStack::Item {
             count,
             item,
             components,
-        } => {
-            let count = count.min(components.max_stack_size(item));
-            ItemStack::with_components(item, count, components)
-        }
-        ItemStack::Empty => ItemStack::Empty,
+        } if components.fits(*item, *count) => result,
+        _ => ItemStack::Empty,
     }
 }
 
@@ -164,7 +176,7 @@ fn transmute(recipe: &TransmuteRecipe, input: &CraftingInput) -> Option<ItemStac
     };
     let count = recipe.count + added;
     let result = recipe.result_item.unwrap_or(*item);
-    if count == 1 && result == *item {
+    if count == 1 && (result == *item || !components.fits(result, count)) {
         return None;
     }
     Some(ItemStack::with_components(
@@ -182,11 +194,19 @@ impl RecipeKind {
             Self::Transmute(transmute) => {
                 (transmute.min..=transmute.max).contains(&(filled as i32 - 1))
             }
+            Self::Dye { .. }
+            | Self::FireworkStar { .. }
+            | Self::FireworkStarFade { .. }
+            | Self::FireworkRocket { .. } => filled >= 2,
             _ => false,
         }
     }
 
     fn assemble(&self, input: &CraftingInput) -> Option<ItemStack> {
+        self.build(input).map(checked)
+    }
+
+    fn build(&self, input: &CraftingInput) -> Option<ItemStack> {
         match self {
             Self::Shaped(shaped) => shaped_matches(shaped, input).then(|| stack_of(&shaped.result)),
             Self::Shapeless {
@@ -194,6 +214,39 @@ impl RecipeKind {
                 result,
             } => shapeless_matches(ingredients, input).then(|| stack_of(result)),
             Self::Transmute(recipe) => transmute(recipe, input),
+            Self::Dye {
+                target,
+                dye,
+                result,
+            } => dye_item(input, target, dye, result),
+            Self::FireworkStar {
+                shapes,
+                trail,
+                twinkle,
+                fuel,
+                dye,
+                result,
+            } => {
+                let parts = StarParts {
+                    shapes,
+                    trail,
+                    twinkle,
+                    fuel,
+                    dye,
+                };
+                firework_star(input, &parts, result)
+            }
+            Self::FireworkStarFade {
+                target,
+                dye,
+                result,
+            } => fade_star(input, target, dye, result),
+            Self::FireworkRocket {
+                shell,
+                fuel,
+                star,
+                result,
+            } => firework_rocket(input, shell, fuel, star, result),
             _ => None,
         }
     }
@@ -222,7 +275,7 @@ fn candidates(filled: usize) -> &'static [&'static Recipe] {
 pub fn craft(input: &CraftingInput, hint: Option<&'static Recipe>) -> Option<Crafted> {
     let known = candidates(input.filled().count()).iter().copied();
     hint.into_iter().chain(known).find_map(|recipe| {
-        let result = bounded(recipe.kind.assemble(input)?);
+        let result = recipe.kind.assemble(input)?;
         Some(Crafted { recipe, result })
     })
 }
@@ -238,11 +291,93 @@ pub fn craft_remainders(input: &CraftingInput) -> Vec<ItemStack> {
 mod tests {
     use super::*;
     use crate::blocks::item_id_of_name;
-    use crate::components::ItemComponents;
+    use crate::components::component_ids;
     use crate::network::network_data;
+    use crate::play::take_var_int;
 
     fn id(name: &str) -> i32 {
         item_id_of_name(&format!("minecraft:{name}")).unwrap()
+    }
+
+    const SPECIAL_CORPUS: &str = include_str!("../tests/data/special-crafting-26.3.txt");
+
+    fn unhex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn stacks(text: &str) -> Vec<ItemStack> {
+        let bytes = unhex(text);
+        let mut cursor = bytes.as_slice();
+        let mut out = Vec::new();
+        while !cursor.is_empty() {
+            let count = take_var_int(&mut cursor).unwrap();
+            out.push(if count == 0 {
+                ItemStack::Empty
+            } else {
+                let item = take_var_int(&mut cursor).unwrap();
+                let components = ItemComponents::read(&mut cursor).unwrap();
+                ItemStack::with_components(item, count, components)
+            });
+        }
+        out
+    }
+
+    fn with_sorted_enchantments(stack: ItemStack) -> ItemStack {
+        let ty = component_ids().enchantments;
+        let ItemStack::Item {
+            count,
+            item,
+            components,
+        } = stack
+        else {
+            return stack;
+        };
+        let Some(value) = components.get(ty) else {
+            return ItemStack::with_components(item, count, components);
+        };
+        let mut levels: Vec<&[u8]> = value[1..].chunks(2).collect();
+        levels.sort_unstable();
+        let sorted = [&value[..1], &levels.concat()].concat();
+        ItemStack::with_components(item, count, components.with(ty, sorted).unwrap())
+    }
+
+    fn special_disagreements(corpus: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for line in corpus.lines() {
+            let mut fields = line.split(' ');
+            let cells = stacks(fields.next().unwrap());
+            let expected = fields.next().filter(|id| *id != "-").map(|id| {
+                let mut result = stacks(fields.next().unwrap());
+                let result = with_sorted_enchantments(result.remove(0));
+                (id.to_owned(), result, stacks(fields.next().unwrap()))
+            });
+            let found = CraftingInput::new(3, &cells).and_then(|input| {
+                let crafted = craft(&input, None)?;
+                Some((
+                    crafted.recipe.id.clone(),
+                    with_sorted_enchantments(crafted.result),
+                    crafted.recipe.kind.remainders(&input),
+                ))
+            });
+            if found != expected {
+                out.push(format!("{line}\n  {found:?}\n  {expected:?}"));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn special_recipes_agree_with_the_vanilla_corpus() {
+        let out = special_disagreements(SPECIAL_CORPUS);
+        assert!(
+            out.is_empty(),
+            "{} ecarts\n{}",
+            out.len(),
+            out[..out.len().min(8)].join("\n")
+        );
     }
 
     fn grid(side: usize, names: &[&str]) -> Vec<ItemStack> {
@@ -326,7 +461,11 @@ mod tests {
                     continue;
                 };
                 let crafted = craft_grid(3, &cells).unwrap();
-                assert_eq!(crafted.recipe.id, recipe.id, "décalage {shift}");
+                let found_id = match recipe.id.as_str() {
+                    "minecraft:firework_rocket_simple" => "minecraft:firework_rocket",
+                    id => id,
+                };
+                assert_eq!(crafted.recipe.id, found_id, "décalage {shift}");
                 *found += 1;
             }
         }

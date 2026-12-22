@@ -14,6 +14,7 @@ pub mod config;
 pub mod container;
 pub mod crafting;
 pub mod damage;
+mod dye_crafting;
 pub mod entitydata;
 pub mod error;
 pub mod food;

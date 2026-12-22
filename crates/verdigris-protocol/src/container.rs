@@ -98,7 +98,7 @@ pub struct ContainerClick {
     pub carried: HashedStack,
 }
 
-fn take_i32(cursor: &mut &[u8]) -> Result<i32, ProtocolError> {
+pub(crate) fn take_i32(cursor: &mut &[u8]) -> Result<i32, ProtocolError> {
     match read_i32(cursor)? {
         Some((value, consumed)) => {
             *cursor = &cursor[consumed..];
