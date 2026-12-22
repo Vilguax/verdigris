@@ -27,6 +27,7 @@ mod loot;
 mod menu;
 mod mining;
 mod persistence;
+mod place_recipe;
 mod placement;
 mod player;
 mod playerdata;
@@ -4175,6 +4176,10 @@ async fn handle_play_packet(
         }
         Serverbound::PlayLockDifficulty(locked) => {
             difficulty::handle_lock(stream, framing, session, locked).await
+        }
+        Serverbound::PlaceRecipe(request) => {
+            let frames = container_menu::place(&mut session.player, session.world, &request);
+            emit_menu_frames(stream, framing, state, &frames).await
         }
         Serverbound::ChangeBookSettings(change) => {
             session.player.book.configure(change);

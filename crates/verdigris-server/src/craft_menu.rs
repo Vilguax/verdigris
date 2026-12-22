@@ -1,12 +1,15 @@
-use verdigris_protocol::{CraftingInput, GameMode, ItemStack, craft, craft_remainders};
+use verdigris_protocol::recipes::Recipe;
+use verdigris_protocol::{
+    CraftingInput, FURNACE_INPUT, GameMode, ItemStack, craft, craft_remainders,
+};
 
 use crate::item_slot::{slot_of, stack_of};
 use crate::menu::{DroppedStack, MenuKind};
 use crate::player::{ItemSlot, PlayerState};
 
 pub(crate) const RESULT_SLOT: i16 = 0;
-const INVENTORY_SIDE: usize = 2;
-const TABLE_SIDE: usize = 3;
+pub(crate) const INVENTORY_SIDE: usize = 2;
+pub(crate) const TABLE_SIDE: usize = 3;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct CraftResult {
@@ -33,10 +36,21 @@ impl PlayerState {
         CraftingInput::new(side, &grid).map(|input| (side, input))
     }
 
-    pub(crate) fn recompute_result(&mut self, kind: MenuKind) {
+    pub(crate) fn shows(&self, kind: MenuKind, recipe: &'static Recipe) -> bool {
+        if let MenuKind::Furnace(_) = kind {
+            let input = self.menu_get(FURNACE_INPUT as i16);
+            let mut needs = recipe.kind.requirements().into_iter();
+            return input.is_some_and(|input| needs.any(|need| need.accepts(input.item)));
+        }
+        self.crafting_input(kind)
+            .and_then(|(_, input)| craft(&input, Some(recipe)))
+            .is_some_and(|crafted| std::ptr::eq(crafted.recipe, recipe))
+    }
+
+    pub(crate) fn recompute_result(&mut self, kind: MenuKind, hint: Option<&'static Recipe>) {
         let crafted = self
             .crafting_input(kind)
-            .and_then(|(_, input)| craft(&input, None));
+            .and_then(|(_, input)| craft(&input, hint));
         let result = crafted.map_or_else(CraftResult::default, |crafted| CraftResult {
             stack: slot_of(crafted.result),
             recipe: Some(&crafted.recipe.id),

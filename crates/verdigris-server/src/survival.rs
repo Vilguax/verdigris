@@ -128,6 +128,7 @@ pub(crate) fn ignores(session: &Session<'_>, packet: &Serverbound) -> bool {
                 | Serverbound::PlayPickItemFromBlock(_)
                 | Serverbound::PlayPunch
                 | Serverbound::ContainerClick(_)
+                | Serverbound::PlaceRecipe(_)
         )
 }
 

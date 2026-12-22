@@ -267,9 +267,9 @@ impl PlayerState {
 
     fn grid_written(&mut self, place: Place) {
         match (place, self.menu_kind()) {
-            (Place::Crafting(_), _) => self.recompute_result(MenuKind::Inventory),
+            (Place::Crafting(_), _) => self.recompute_result(MenuKind::Inventory, None),
             (Place::Cell(_), MenuKind::CraftingTable) => {
-                self.recompute_result(MenuKind::CraftingTable);
+                self.recompute_result(MenuKind::CraftingTable, None);
             }
             _ => {}
         }

@@ -584,6 +584,19 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - Une recette sans affichage (`firework_rocket`, réparation) n'entre jamais dans le livre. Une recette
   inconnue du livre se fabrique quand même.
 
+## Remplissage par le livre (`place_recipe.rs`)
+
+- `container_menu::place` vérifie la demande en silence : fenêtre ouverte et à portée, pas de spectateur,
+  recette connue, faite pour ce menu et tenant dans sa grille. `Plan` donne les cases à remplir et à vider.
+- Le stock compte la grille d'abord, puis les 36 cases, sans les piles usées, enchantées ou nommées. Chaque
+  ingrédient reçoit un seul type d'objet : `Stock::assign` déplace les choix déjà faits s'il le faut. Vanilla
+  prend un ordre de hachage, ici l'objet déjà en grille passe devant.
+- À l'établi, la case 0 part une seule fois, calculée avec la recette demandée comme indice, même si rien ne
+  bouge. Dans la grille 2x2, une trame de case 0 par case vidée puis par case remplie (déduit, pas capturé).
+- Ordre des trames : case 0, fantôme, cases changées, données du fourneau. Comme vanilla en survie, la
+  demande est abandonnée si la grille ne peut pas revenir dans l'inventaire ; en créatif, le reste demeure.
+- Au fourneau, la sortie retourne aussi dans l'inventaire. L'expérience due reste dans le bloc.
+
 ## Objets au sol
 
 - `item_physics.rs` est pur : un pas de simulation à partir d'une fonction qui donne l'état d'un bloc.

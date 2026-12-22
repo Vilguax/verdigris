@@ -6,7 +6,7 @@ use verdigris_protocol::recipe_display::{
     BOOK_TYPES, BookSettings, ChangeBookSettings, HIGHLIGHT_FLAG, NOTIFICATION_FLAG,
     recipe_book_add_payload, recipe_book_settings_payload,
 };
-use verdigris_protocol::recipes::recipe_book;
+use verdigris_protocol::recipes::{Recipe, recipe_book};
 use verdigris_protocol::{GameMode, World, block_id_of_name, block_of_state};
 
 use crate::player::PlayerState;
@@ -75,6 +75,13 @@ impl PlayerBook {
                 recipe_book_add_payload(known, true),
             ),
         ]
+    }
+
+    pub(crate) fn known_recipe(&self, display: i32) -> Option<&'static Recipe> {
+        let index = recipe_book().index_of_display(display)?;
+        self.known
+            .contains(&index)
+            .then(|| &recipe_book().recipes()[index])
     }
 
     pub(crate) fn see(&mut self, display: i32) {

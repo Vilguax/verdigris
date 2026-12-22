@@ -1,4 +1,6 @@
-use verdigris_protocol::recipe_display::{recipe_book_add_payload, update_recipes_payload};
+use verdigris_protocol::recipe_display::{
+    place_ghost_recipe_payload, recipe_book_add_payload, update_recipes_payload,
+};
 use verdigris_protocol::recipes::recipe_book;
 
 use super::*;
@@ -15,6 +17,11 @@ const BOOK_FRAMES: [i32; 3] = [
     clientbound::RECIPE_BOOK_ADD,
     clientbound::CONTAINER_SET_SLOT,
     clientbound::SET_CURSOR_ITEM,
+];
+
+const PLACED_FRAMES: [i32; 2] = [
+    clientbound::PLACE_GHOST_RECIPE,
+    clientbound::CONTAINER_SET_SLOT,
 ];
 
 impl Client {
@@ -35,6 +42,14 @@ impl Client {
             panic!("paquet {last:#04x} jamais reçu");
         }
         frames
+    }
+
+    async fn place_recipe(&mut self, display: i32, use_max: bool) -> Vec<Frame> {
+        let mut body = vec![1];
+        write_var_int(display, &mut body);
+        body.push(use_max.into());
+        self.send(serverbound::PLACE_RECIPE, &body).await;
+        self.settle_on(&PLACED_FRAMES).await
     }
 
     async fn use_held(&mut self, yaw: f32, pitch: f32) {
@@ -126,6 +141,66 @@ async fn recipes_unlock_before_the_slots_that_earned_them() {
     for boat in ["acacia_boat", "bamboo_raft", "birch_boat"] {
         let expected = unlock(&format!("minecraft:{boat}")).1;
         while alice.until(clientbound::RECIPE_BOOK_ADD).await != expected {}
+    }
+    server.discard().await;
+}
+
+#[tokio::test]
+async fn the_book_fills_the_table_or_shows_a_ghost() {
+    let server = Server::start("remplissage").await;
+    let mut alice = Client::join(server.addr, "Alice").await;
+    let table = BlockPos { x: 2, y: -60, z: 0 };
+    for (case, name, count) in [
+        (36, "minecraft:crafting_table", 1),
+        (37, "minecraft:cobblestone", 3),
+        (38, "minecraft:oak_planks", 9),
+    ] {
+        let stack = ItemStack::new(id(name), count);
+        alice.creative_slot(case, &stack).await;
+    }
+    let furnace = unlock("minecraft:furnace").1;
+    while alice.until(clientbound::RECIPE_BOOK_ADD).await != furnace {}
+    alice.use_item_on(table.offset(0, -1, 0)).await;
+    alice.settle().await;
+    alice.use_item_on(table).await;
+    alice.until(clientbound::CONTAINER_SET_CONTENT).await;
+
+    let set = |state, slot, name: &str, count| {
+        let stack = match count {
+            0 => ItemStack::Empty,
+            _ => ItemStack::new(id(name), count),
+        };
+        let payload = container_set_slot_payload(1, state, slot, stack);
+        (clientbound::CONTAINER_SET_SLOT, payload)
+    };
+    let planks = "minecraft:oak_planks";
+    let mut filled = vec![set(2, 0, "minecraft:crafting_table", 1)];
+    filled.extend(
+        (3..)
+            .zip([1, 2, 4, 5])
+            .map(|(s, slot)| set(s, slot, planks, 1)),
+    );
+    filled.push(set(7, 39, planks, 5));
+    assert_eq!(alice.place_recipe(339, false).await, filled);
+
+    let furnace = recipe_book().recipe("minecraft:furnace").unwrap();
+    let mut emptied = vec![
+        set(8, 0, planks, 0),
+        (
+            clientbound::PLACE_GHOST_RECIPE,
+            place_ghost_recipe_payload(1, furnace, 657),
+        ),
+    ];
+    emptied.extend(
+        (9..)
+            .zip([1, 2, 4, 5])
+            .map(|(s, slot)| set(s, slot, planks, 0)),
+    );
+    emptied.push(set(13, 39, planks, 9));
+    assert_eq!(alice.place_recipe(657, true).await, emptied);
+
+    for unusable in [0, -1, 1746] {
+        assert!(alice.place_recipe(unusable, false).await.is_empty());
     }
     server.discard().await;
 }

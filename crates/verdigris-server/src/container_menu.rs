@@ -1,4 +1,6 @@
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
+use verdigris_protocol::recipe_display::{PlaceRecipe, place_ghost_recipe_payload};
+use verdigris_protocol::recipes::Recipe;
 use verdigris_protocol::{
     BlockEntity, BlockPos, Component, ContainerClick, FURNACE_OUTPUT, FurnaceKind, GameMode,
     ItemStack, MENU_REGISTRY, RecipesUsed, World, block_of_state, container_block_entity_type,
@@ -10,6 +12,7 @@ use verdigris_protocol::{
 use crate::craft_menu::RESULT_SLOT;
 use crate::item_slot::{slot_of, stack_of};
 use crate::menu::{ClickOutcome, MenuKind, OpenMenu};
+use crate::place_recipe::{Placement, Plan};
 use crate::player::{CREATIVE_REACH, PlayerState, SURVIVAL_REACH, SlotUpdate};
 use crate::{Cause, Loss};
 
@@ -42,6 +45,11 @@ pub(crate) enum MenuFrame {
         window_id: i32,
         id: i16,
         value: i16,
+    },
+    Ghost {
+        window_id: i32,
+        recipe: &'static Recipe,
+        display: i32,
     },
     Close {
         window_id: i32,
@@ -88,6 +96,14 @@ impl MenuFrame {
             } => (
                 play_cb::CONTAINER_SET_DATA,
                 container_set_data_payload(*window_id, *id, *value),
+            ),
+            MenuFrame::Ghost {
+                window_id,
+                recipe,
+                display,
+            } => (
+                play_cb::PLACE_GHOST_RECIPE,
+                place_ghost_recipe_payload(*window_id, recipe, *display),
             ),
             MenuFrame::Close { window_id } => (
                 play_cb::CONTAINER_CLOSE,
@@ -243,18 +259,25 @@ fn still_valid(player: &PlayerState, world: &World, open: &OpenMenu) -> bool {
 }
 
 fn apply_click(player: &mut PlayerState, world: &World, packet: &ContainerClick) -> ClickOutcome {
+    with_cells(player, world, |player| {
+        if player.mode == GameMode::Spectator {
+            return ClickOutcome::default();
+        }
+        player.container_click(packet.slot, packet.button, packet.mode)
+    })
+}
+
+fn with_cells<R: Default>(
+    player: &mut PlayerState,
+    world: &World,
+    run: impl FnOnce(&mut PlayerState) -> R,
+) -> R {
     let container = player
         .menu
         .open
         .as_ref()
         .filter(|open| open.kind.is_stored())
         .map(|open| open.pos);
-    let run = |player: &mut PlayerState| {
-        if player.mode == GameMode::Spectator {
-            return ClickOutcome::default();
-        }
-        player.container_click(packet.slot, packet.button, packet.mode)
-    };
     let Some(pos) = container else {
         return run(player);
     };
@@ -306,7 +329,7 @@ pub(crate) fn click(
         }
         progress = progress_of(world.block_entity(pos).as_ref());
     }
-    let mut frames = result_frames(player, &outcome);
+    let mut frames = result_frames(player, outcome.results.clone());
     if state_match && player.mode != GameMode::Spectator {
         frames.extend(corrections(player, packet, &outcome));
         if let Some(open) = player.menu.open.as_mut() {
@@ -322,20 +345,70 @@ pub(crate) fn click(
     }
 }
 
-fn result_frames(player: &mut PlayerState, outcome: &ClickOutcome) -> Vec<MenuFrame> {
-    let Some(open) = player.menu.open.as_mut() else {
+fn slot_frame(player: &mut PlayerState, slot: i16, stack: ItemStack) -> MenuFrame {
+    let (window_id, state_id) = match player.menu.open.as_mut() {
+        Some(open) => (open.window_id, open.next_state_id()),
+        None => (0, player.next_container_state_id()),
+    };
+    MenuFrame::Slot {
+        window_id,
+        state_id,
+        slot,
+        stack,
+    }
+}
+
+fn result_frames(player: &mut PlayerState, results: Vec<ItemStack>) -> Vec<MenuFrame> {
+    results
+        .into_iter()
+        .map(|stack| slot_frame(player, RESULT_SLOT, stack))
+        .collect()
+}
+
+pub(crate) fn place(
+    player: &mut PlayerState,
+    world: &World,
+    request: &PlaceRecipe,
+) -> Vec<MenuFrame> {
+    let reachable = match &player.menu.open {
+        Some(open) => open.window_id == request.window_id && still_valid(player, world, open),
+        None => request.window_id == 0,
+    };
+    let kind = player.menu_kind();
+    let plan = player
+        .book
+        .known_recipe(request.display)
+        .and_then(|recipe| Plan::new(kind, recipe));
+    let Some(plan) = plan.filter(|_| reachable && player.mode != GameMode::Spectator) else {
         return Vec::new();
     };
-    outcome
-        .results
-        .iter()
-        .map(|stack| MenuFrame::Slot {
-            window_id: open.window_id,
-            state_id: open.next_state_id(),
-            slot: RESULT_SLOT,
-            stack: stack.clone(),
-        })
-        .collect()
+    let before = player.menu_contents();
+    let placement = with_cells(player, world, |player| {
+        player.place_recipe(&plan, request.use_max)
+    });
+    let results = std::mem::take(&mut player.menu.results);
+    let mut frames = result_frames(player, results);
+    if placement == Placement::Ghost {
+        frames.push(MenuFrame::Ghost {
+            window_id: request.window_id,
+            recipe: plan.recipe,
+            display: request.display,
+        });
+    }
+    let changes = (0..).zip(before.into_iter().zip(player.menu_contents()));
+    for (slot, (old, new)) in changes.skip(kind.first_cell() as usize) {
+        if old != new {
+            frames.push(slot_frame(player, slot, new));
+        }
+    }
+    if let Some(open) = player.menu.open.as_mut() {
+        remember_cells(open);
+        if matches!(kind, MenuKind::Furnace(_)) {
+            let progress = progress_of(world.block_entity(open.pos).as_ref());
+            frames.extend(progress_frames(open, progress, false));
+        }
+    }
+    frames
 }
 
 fn corrections(

@@ -143,6 +143,10 @@ impl FurnaceKind {
         }
     }
 
+    pub fn cooks(self, recipe: &'static Recipe) -> bool {
+        self.cooking(recipe).is_some()
+    }
+
     pub(crate) fn recipe_id(self, id: &str) -> Option<&'static str> {
         let recipe = recipe_book().recipe(id)?;
         self.cooking(recipe).map(|_| recipe.id.as_str())
