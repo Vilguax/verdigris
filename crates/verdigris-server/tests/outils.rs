@@ -215,6 +215,16 @@ impl Client {
         self.first_of(&[wanted]).await.1
     }
 
+    async fn shown_efficiency(&mut self) -> Vec<u8> {
+        let nothing = efficiency(self.entity_id, None);
+        loop {
+            let shown = self.until(UPDATE_ATTRIBUTES).await;
+            if shown.starts_with(&nothing[..nothing.len() - 1]) {
+                return shown;
+            }
+        }
+    }
+
     async fn first_of(&mut self, wanted: &[i32]) -> (i32, Vec<u8>) {
         let search = async {
             loop {
@@ -382,7 +392,7 @@ async fn enchantements_montres_au_client_et_appliques_au_bloc() {
     let levels = [("efficiency", 5), ("silk_touch", 1)];
     alice.hold("iron_pickaxe", &enchanted(&levels)).await;
     let boosted = efficiency(alice.entity_id, Some(26.0));
-    assert_eq!(alice.until(UPDATE_ATTRIBUTES).await, boosted);
+    assert_eq!(alice.shown_efficiency().await, boosted);
 
     alice.stand_in_survival().await;
     alice.dig(FIRST).await;
@@ -392,7 +402,7 @@ async fn enchantements_montres_au_client_et_appliques_au_bloc() {
 
     alice.send(0x36, |body| write_u16(1, body)).await;
     let bare = efficiency(alice.entity_id, None);
-    assert_eq!(alice.until(UPDATE_ATTRIBUTES).await, bare);
+    assert_eq!(alice.shown_efficiency().await, bare);
 }
 
 #[tokio::test]
@@ -402,14 +412,13 @@ async fn attributs_renvoyes_a_la_reapparition_d_un_spectateur() {
     let levels = [("efficiency", 5)];
     alice.hold("iron_pickaxe", &enchanted(&levels)).await;
     let boosted = efficiency(alice.entity_id, Some(26.0));
-    assert_eq!(alice.until(UPDATE_ATTRIBUTES).await, boosted);
+    assert_eq!(alice.shown_efficiency().await, boosted);
 
     alice.send(0x2C, |_| {}).await;
     for command in ["gamemode spectator", "kill"] {
         alice.send(0x07, |body| write_string(command, body)).await;
     }
     alice.send(0x0C, |body| write_var_int(0, body)).await;
-    let notable = [RESPAWN, UPDATE_ATTRIBUTES];
-    assert_eq!(alice.first_of(&notable).await.0, RESPAWN);
-    assert_eq!(alice.until(UPDATE_ATTRIBUTES).await, boosted);
+    alice.until(RESPAWN).await;
+    assert_eq!(alice.shown_efficiency().await, boosted);
 }

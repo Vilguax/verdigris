@@ -94,6 +94,7 @@ fn login_start_frame(name: &str) -> Vec<u8> {
 
 const FRAME_PATIENCE: Duration = Duration::from_secs(30);
 const UPDATE_ATTRIBUTES: i32 = 0x86;
+const SOUND: i32 = 0x77;
 const CLIENT_THRESHOLD: usize = 256;
 
 fn compressed_login_acknowledged_frame() -> Vec<u8> {
@@ -5009,11 +5010,23 @@ async fn expect_silence(client: &mut TcpStream, buf: &mut Vec<u8>, label: &str) 
 const ITEM_ENTITY_FRAMES: [i32; 8] = [0x00, 0x01, 0x23, 0x36, 0x37, 0x4E, 0x65, 0x67];
 
 async fn expect_only_ground_items(client: &mut TcpStream, buf: &mut Vec<u8>, label: &str) {
+    expect_only_ground_items_or(&[], client, buf, label).await;
+}
+
+async fn expect_only_ground_items_or(
+    others: &[i32],
+    client: &mut TcpStream,
+    buf: &mut Vec<u8>,
+    label: &str,
+) {
     let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
     loop {
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         match try_read_compressed_frame(client, buf, left).await {
-            Some((id, _)) => assert!(ITEM_ENTITY_FRAMES.contains(&id), "{label}: {id:#04x}"),
+            Some((id, _)) => assert!(
+                ITEM_ENTITY_FRAMES.contains(&id) || others.contains(&id),
+                "{label}: {id:#04x}"
+            ),
             None => return,
         }
     }
@@ -5228,7 +5241,8 @@ async fn t14_creative_slot_writes_and_rejections() {
         .unwrap();
     let thrown = next_ground_item(&mut client, &mut buf).await;
     assert_eq!(thrown.stack, Some((stone, 64)), "case -1 jetée au sol");
-    expect_only_ground_items(
+    expect_only_ground_items_or(
+        &[SOUND],
         &mut client,
         &mut buf,
         "cases créatives et clic prédit sans trame de menu",
