@@ -11,9 +11,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant, sleep, timeout};
 
 use verdigris_protocol::{
-    BlockPos, FlatGenerator, GameMode, World, decode_compressed_frame, decode_frame,
-    default_state_of_name, encode_compressed_frame, encode_frame, read_var_int, write_f64,
-    write_i64, write_string, write_u16, write_var_int,
+    BlockPos, FlatGenerator, GameMode, ItemStack, World, decode_compressed_frame, decode_frame,
+    default_state_of_name, encode_compressed_frame, encode_frame, item_id_of_name, read_var_int,
+    write_f32, write_f64, write_i64, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty, run_with_registry,
@@ -25,6 +25,7 @@ const START: i32 = 0;
 const STOP: i32 = 3;
 
 const ADD_ENTITY: i32 = 0x01;
+const CONTAINER_SET_CONTENT: i32 = 0x12;
 const LOGIN: i32 = 0x32;
 const REMOVE_ENTITIES: i32 = 0x4E;
 const SET_ENTITY_DATA: i32 = 0x65;
@@ -94,6 +95,20 @@ impl Drop for TestWorld {
 }
 
 async fn world_with(blocks: &[(BlockPos, &str)]) -> TestWorld {
+    prepared(|world| {
+        for (pos, block) in blocks {
+            place(world, *pos, block);
+        }
+    })
+    .await
+}
+
+fn place(world: &World, pos: BlockPos, block: &str) {
+    let state = default_state_of_name(&format!("minecraft:{block}")).unwrap();
+    world.set_state(pos.x, pos.y, pos.z, state as u16);
+}
+
+async fn prepared(prepare: impl FnOnce(&World)) -> TestWorld {
     let sequence = WORLDS.fetch_add(1, Ordering::Relaxed);
     let base = std::env::temp_dir().join(format!(
         "verdigris-experience-{}-{sequence}",
@@ -102,10 +117,7 @@ async fn world_with(blocks: &[(BlockPos, &str)]) -> TestWorld {
     let _ = std::fs::remove_dir_all(&base);
     let store = ChunkStore::new(&base);
     let world = World::new(Box::new(FlatGenerator::new().unwrap()));
-    for (pos, block) in blocks {
-        let state = default_state_of_name(&format!("minecraft:{block}")).unwrap();
-        world.set_state(pos.x, pos.y, pos.z, state as u16);
-    }
+    prepare(&world);
     flush_dirty(&world, &store);
     TestWorld::serve(base).await
 }
@@ -121,6 +133,7 @@ struct Client {
     stream: TcpStream,
     buf: Vec<u8>,
     entity_id: i32,
+    total: i32,
 }
 
 impl Client {
@@ -129,6 +142,7 @@ impl Client {
             stream: TcpStream::connect(world.addr).await.unwrap(),
             buf: Vec::new(),
             entity_id: 0,
+            total: 0,
         };
         let handshake = packet(0x00, |body| {
             write_var_int(777, body);
@@ -265,6 +279,28 @@ impl Client {
         }
     }
 
+    async fn take_cooked(&mut self, furnace: BlockPos) {
+        self.send(0x42, |body| {
+            write_var_int(0, body);
+            write_i64(furnace.to_long(), body);
+            write_var_int(1, body);
+            for _ in 0..3 {
+                write_f32(0.5, body);
+            }
+            body.extend([0, 0]);
+            write_var_int(9, body);
+        })
+        .await;
+        let content = numbers(&self.until(CONTAINER_SET_CONTENT).await);
+        self.send(0x12, |body| {
+            write_var_int(content[0], body);
+            write_var_int(content[1], body);
+            write_u16(2, body);
+            body.extend([0, 0, 0, 0]);
+        })
+        .await;
+    }
+
     async fn gather(&mut self, source: [f64; 3]) -> i32 {
         let mut orbs = HashMap::new();
         let mut gained = 0;
@@ -288,7 +324,8 @@ impl Client {
                     orbs.remove(&numbers(&body)[1]);
                 }
                 SET_EXPERIENCE if gained > 0 && orbs.is_empty() => {
-                    assert_eq!(read_bar(&body).2, gained);
+                    self.total += gained;
+                    assert_eq!(read_bar(&body).2, self.total);
                     return gained;
                 }
                 _ => {}
@@ -483,4 +520,33 @@ async fn experience_survives_a_quit_and_a_restart() {
     }
     let mut alice = Client::join(&world, "Alice").await;
     assert_eq!(alice.bar().await, (0x3f43_0c31, 8, 107));
+}
+
+#[tokio::test]
+async fn cooked_items_pay_whoever_takes_them_or_breaks_the_furnace() {
+    let emptied = BlockPos { x: 2, y: -60, z: 0 };
+    let broken = BlockPos { x: 2, y: -60, z: 2 };
+    let world = prepared(|world| {
+        for BlockPos { x, y, z } in [emptied, broken] {
+            place(world, BlockPos { x, y, z }, "blast_furnace");
+            for (slot, name, count) in [(0, "raw_iron", 10), (1, "coal", 2)] {
+                let item = item_id_of_name(&format!("minecraft:{name}")).unwrap();
+                assert!(world.set_block_entity_slot(x, y, z, slot, ItemStack::new(item, count)));
+            }
+        }
+        for _ in 0..1001 {
+            world.tick_furnaces(|_, _| true);
+        }
+    })
+    .await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.walk_to(0.5, 0.5).await;
+    alice.command("give Alice minecraft:iron_pickaxe 1").await;
+    alice.take_cooked(emptied).await;
+    let gained = timeout(PATIENCE, alice.gather([0.5, -60.0, 0.5])).await;
+    assert_eq!(gained.expect("rien pour la prise"), 7);
+    alice.send(0x13, |body| body.push(1)).await;
+    alice.dig(broken, TICK * 25).await;
+    let gained = timeout(PATIENCE, alice.gather([2.5, -59.5, 2.5])).await;
+    assert_eq!(gained.expect("rien pour la casse"), 7);
 }

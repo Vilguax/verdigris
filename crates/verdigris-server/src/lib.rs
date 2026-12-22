@@ -4165,7 +4165,7 @@ async fn handle_play_packet(
             let response = container_menu::click(&mut session.player, session.world, &click);
             throw_losses(&session.registry, &session.player, &response.losses);
             let (x, y, z) = session.player.pos;
-            furnaces::release_experience([x, y, z], &response.cooked);
+            furnaces::release_experience(&session.registry, [x, y, z], &response.cooked);
             let cooked = response.cooked.keys().copied();
             session.player.book.award_used(cooked);
             let news = session.player.book_news();

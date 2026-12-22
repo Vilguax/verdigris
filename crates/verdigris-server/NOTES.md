@@ -540,8 +540,8 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   (`PLAY_SIMULATION_DISTANCE`). Plus loin ou sans joueur, ils s'arrêtent, sans rattrapage au retour.
 - Un changement de l'état `lit` part en `block_update` à tous ceux qui ont le chunk.
 - Un fourneau cassé rend son contenu comme un coffre. L'expérience due part au tick suivant, au centre du
-  bloc, par `release_experience`, seul point où brancher les orbes : partie entière de compteur ×
-  expérience, plus un point avec la probabilité du reste, recette par recette.
+  bloc, par `release_experience` : partie entière de compteur × expérience, plus un point avec la
+  probabilité du reste, recette par recette. Chaque recette lâche ses propres orbes.
 - L'écran suit les quatre valeurs de cuisson (`container_set_data`) : toutes à l'ouverture et après un
   contenu complet, puis les seules valeurs changées, après les cases, à chaque tick et après chaque clic.
 - La case combustible prend aussi un seau vide, un seul. La case de sortie refuse tout dépôt, mais se vide

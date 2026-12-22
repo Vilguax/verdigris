@@ -1,6 +1,5 @@
 use std::sync::{LazyLock, Mutex};
 
-use tracing::debug;
 use verdigris_protocol::{RecipeKind, RecipesUsed, World, chebyshev, chunk_coord, recipe_book};
 
 use crate::registry::PlayerRegistry;
@@ -30,13 +29,13 @@ pub(crate) fn tick(registry: &PlayerRegistry, world: &World) {
     diffuse_block_changes(registry, world, NOBODY, &switched);
     for (pos, used) in world.take_spilled_cooking() {
         let center = [pos.x, pos.y, pos.z].map(|block| f64::from(block) + 0.5);
-        release_experience(center, &used);
+        release_experience(registry, center, &used);
     }
 }
 
-pub(crate) fn release_experience(at: [f64; 3], used: &RecipesUsed) {
+pub(crate) fn release_experience(registry: &PlayerRegistry, at: [f64; 3], used: &RecipesUsed) {
     for points in experience_points(used, draw) {
-        debug!(?at, points, "expérience de cuisson");
+        registry.drop_experience(at, points);
     }
 }
 
