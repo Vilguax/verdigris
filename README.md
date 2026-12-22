@@ -69,6 +69,8 @@ Avant d'entrer, un joueur passe les contrôles de vanilla dans le même ordre : 
 
 Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla : `/op`, `/deop`, `/ban`, `/ban-ip`, `/pardon`, `/pardon-ip`, `/banlist` et `/whitelist on|off|list|reload|add|remove`. Chaque changement est écrit aussitôt, y compris `white-list` dans `server.properties`, et annoncé aux autres opérateurs connectés. Un joueur jamais venu est accepté : son UUID hors ligne est calculé depuis le nom tel que tapé, donc avec ses majuscules.
 
+`/kick <joueur> [raison]` demande aussi le niveau 3. Au niveau 4 : `/save-all` écrit tout de suite les chunks modifiés et les joueurs connectés, `/save-off` suspend l'écriture périodique des chunks jusqu'à `/save-on` (les joueurs restent sauvegardés, comme en vanilla, et l'arrêt écrit toujours tout), `/stop` prévient les joueurs, sauvegarde et termine le processus avec le code 0.
+
 ## Génération du monde
 
 Deux générateurs sont disponibles, choisis au démarrage par `level-type` et `level-seed`, ou par variables d'environnement :
@@ -90,7 +92,7 @@ Les chunks modifiés (blocs posés ou cassés) sont sauvegardés sur disque dans
 
 - Répertoire du monde : clé `level-name` ou variable `VERDIGRIS_WORLD` (défaut `world`). Les chunks vivent dans `<monde>/chunks/<x>.<z>.bin`.
 - Au premier besoin d'un chunk, le serveur le charge depuis son fichier s'il existe, sinon il le génère.
-- Seuls les chunks effectivement modifiés sont écrits. L'écriture a lieu au plus tard toutes les 30 secondes, et systématiquement lors d'un arrêt propre (`Ctrl+C`) avant la fin du processus. Chaque passage journalise le nombre de chunks écrits.
+- Seuls les chunks effectivement modifiés sont écrits. L'écriture a lieu au plus tard toutes les 30 secondes, et systématiquement lors d'un arrêt propre (`Ctrl+C` ou `/stop`) avant la fin du processus. Chaque passage journalise le nombre de chunks écrits.
 - Chaque écriture remplace le fichier cible de façon atomique (fichier temporaire puis renommage) et ne laisse aucun fichier temporaire après succès.
 - Format maison : en-tête clair (magique `VRDG`, version de format, version de jeu) puis corps zlib de sections palettisées auto-descriptives. Un fichier illisible (mauvaise version, en-tête ou corps corrompu) est renommé en `<x>.<z>.bin.rejete` et le chunk est régénéré.
 

@@ -83,6 +83,10 @@
   hors ligne du nom tapé. Pour retirer une entrée, la liste elle-même passe en premier.
 - `/ban-ip <joueur>` lit l'adresse gardée dans la case du registre. `login_control::refusal`
   est revu juste avant l'entrée en jeu : un ban posé pendant le chargement compte.
+- `CoreLink` relie les commandes à la boucle du monde : `SaveChunks` y est traité entre deux
+  ticks, jamais en même temps que l'écriture périodique, et `Stop` en sort comme `Ctrl+C`.
+- `/save-all` attend la réponse de toutes les sessions, donc celle de l'auteur : elle part
+  dans sa propre tâche (`waits_for_sessions`), sinon le joueur s'attendrait lui-même.
 - Écarts : hors ligne vanilla cherche l'UUID officiel d'un nom inconnu, ici jamais de réseau ;
   `/deop` ne retire pas un nom de `VERDIGRIS_OPS`, qui garde son niveau ; pas de sélecteur
   (`@a`) dans ces commandes, et les anciennes (`gamemode`, `time`...) ne s'annoncent pas.
@@ -112,7 +116,8 @@
   préserve l'invariance octet pour octet des sous-arbres des commandes existantes.
   La conformité réelle côté client est validée par le scénario d'intégration TCP
   Alice/Bob qui exécute `/give` avec un flux client complet.
-- Les commandes d'administration suivent la même règle, après `kill` (`add_list_commands`).
+- Les commandes d'administration suivent la même règle, après `kill` (`add_list_commands`,
+  `add_session_commands`).
 
 ## Ordonnancement de la génération des chunks
 

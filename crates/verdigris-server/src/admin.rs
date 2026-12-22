@@ -1,6 +1,9 @@
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
 use tracing::{error, info};
 use verdigris_protocol::{
@@ -12,9 +15,11 @@ use crate::access::{
     AccessLists, Ban, BanDetails, DISCONNECT_BANNED, DISCONNECT_NOT_WHITELISTED, IpBan, Profile,
 };
 use crate::registry::{ControlMsg, Outbound, PlayerHandle, PlayerRegistry};
-use crate::{broadcast_permission_change, system_chat_frame};
+use crate::{broadcast_permission_change, persistence, select_players, system_chat_frame};
 
 const DISCONNECT_IP_BANNED: &str = "multiplayer.disconnect.ip_banned";
+const DISCONNECT_KICKED: &str = "multiplayer.disconnect.kicked";
+const NO_PLAYER_FOUND: &str = "argument.entity.notfound.player";
 const UNKNOWN_PLAYER: &str = "argument.player.unknown";
 const WRONG_ARGUMENT: &str = "command.unknown.argument";
 const COMMAND_FAILED: &str = "command.failed";
@@ -23,6 +28,51 @@ const COMMAND_FAILED: &str = "command.failed";
 pub(crate) struct Source {
     pub(crate) name: String,
     pub(crate) uuid: Option<u128>,
+}
+
+pub(crate) enum CoreRequest {
+    SaveChunks(oneshot::Sender<bool>),
+    Stop,
+}
+
+pub(crate) struct CoreLink {
+    requests: Mutex<Option<UnboundedSender<CoreRequest>>>,
+    autosave: AtomicBool,
+}
+
+impl CoreLink {
+    pub(crate) fn new() -> Self {
+        CoreLink {
+            requests: Mutex::new(None),
+            autosave: AtomicBool::new(true),
+        }
+    }
+
+    pub(crate) fn attach(&self) -> UnboundedReceiver<CoreRequest> {
+        let (sender, requests) = unbounded_channel();
+        *self.requests.lock().unwrap() = Some(sender);
+        requests
+    }
+
+    pub(crate) fn autosave(&self) -> bool {
+        self.autosave.load(Ordering::Relaxed)
+    }
+
+    fn switch_autosave(&self, active: bool) -> bool {
+        self.autosave.swap(active, Ordering::Relaxed) != active
+    }
+
+    fn ask(&self, request: CoreRequest) {
+        if let Some(requests) = &*self.requests.lock().unwrap() {
+            let _ = requests.send(request);
+        }
+    }
+
+    async fn save_chunks(&self) -> bool {
+        let (done, saved) = oneshot::channel();
+        self.ask(CoreRequest::SaveChunks(done));
+        saved.await.unwrap_or(false)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -98,8 +148,23 @@ fn text(value: impl Into<String>) -> Arg {
 pub(crate) fn handles(name: &str) -> bool {
     matches!(
         name,
-        "op" | "deop" | "ban" | "ban-ip" | "pardon" | "pardon-ip" | "banlist" | "whitelist"
+        "op" | "deop"
+            | "ban"
+            | "ban-ip"
+            | "pardon"
+            | "pardon-ip"
+            | "banlist"
+            | "whitelist"
+            | "kick"
+            | "stop"
+            | "save-all"
+            | "save-on"
+            | "save-off"
     )
+}
+
+pub(crate) fn waits_for_sessions(name: &str) -> bool {
+    name == "save-all"
 }
 
 pub(crate) async fn execute(
@@ -109,16 +174,11 @@ pub(crate) async fn execute(
     mut reply: impl FnMut(Component),
 ) {
     info!(auteur = %source.name, commande = ?input, "commande d'administration");
-    let outcome = {
-        let (registry, source, input) = (Arc::clone(registry), source.clone(), input.to_owned());
-        spawn_blocking(move || change_lists(&registry, &source, &input)).await
-    };
-    let outcome = outcome.unwrap_or_else(|err| {
-        error!(erreur = %err, "commande d'administration interrompue");
-        Err(failure(COMMAND_FAILED))
-    });
-    match outcome {
-        Err(errors) => errors.into_iter().for_each(reply),
+    let mut report = |outcome: Outcome| match outcome {
+        Err(errors) => {
+            errors.into_iter().for_each(&mut reply);
+            false
+        }
         Ok(lines) => {
             for line in lines {
                 match line {
@@ -129,8 +189,122 @@ pub(crate) async fn execute(
                     }
                 }
             }
+            true
+        }
+    };
+    match input.split_whitespace().next().unwrap_or("") {
+        "kick" => {
+            report(kick(registry, source, input));
+        }
+        "save-on" => {
+            report(switch_autosave(registry, input, true));
+        }
+        "save-off" => {
+            report(switch_autosave(registry, input, false));
+        }
+        "save-all" => {
+            if report(announce_save(input)) {
+                report(save_all(registry).await);
+            }
+        }
+        "stop" => {
+            if report(announce_stop(input)) {
+                registry.core.ask(CoreRequest::Stop);
+            }
+        }
+        _ => {
+            let (registry, source) = (Arc::clone(registry), source.clone());
+            let input = input.to_owned();
+            let change = spawn_blocking(move || change_lists(&registry, &source, &input));
+            report(change.await.unwrap_or_else(|err| {
+                error!(erreur = %err, "commande d'administration interrompue");
+                Err(failure(COMMAND_FAILED))
+            }));
         }
     }
+}
+
+fn bare_command(input: &str) -> Result<(), Vec<Component>> {
+    let mut words = Words::new(input);
+    words.required()?;
+    words.end()
+}
+
+fn kick(registry: &PlayerRegistry, source: &Source, input: &str) -> Outcome {
+    let mut words = Words::new(input);
+    words.required()?;
+    let selector = words.required()?;
+    let targets = if selector.starts_with('@') {
+        let players = registry.players();
+        let author = source.uuid.unwrap_or_default();
+        let place = players
+            .iter()
+            .find(|handle| handle.uuid == author)
+            .map_or((0.0, 0.0, 0.0), |handle| (handle.x, handle.y, handle.z));
+        select_players(players, author, place, selector)
+    } else {
+        connected(registry, selector).into_iter().collect()
+    };
+    if targets.is_empty() {
+        return Err(failure(NO_PLAYER_FOUND));
+    }
+    let (reason, shown) = match words.rest() {
+        "" => {
+            let reason = Component::translate(DISCONNECT_KICKED);
+            (reason.clone(), Arg::Comp(Box::new(reason)))
+        }
+        reason => (Component::text(reason), text(reason)),
+    };
+    let mut lines = Vec::with_capacity(targets.len());
+    for handle in targets {
+        disconnect(&handle, &reason);
+        lines.push(Line::Announced(
+            Component::translate("commands.kick.success")
+                .with(text(handle.name))
+                .with(shown.clone()),
+        ));
+    }
+    Ok(lines)
+}
+
+fn switch_autosave(registry: &PlayerRegistry, input: &str, active: bool) -> Outcome {
+    bare_command(input)?;
+    let (done, already) = if active {
+        ("commands.save.enabled", "commands.save.alreadyOn")
+    } else {
+        ("commands.save.disabled", "commands.save.alreadyOff")
+    };
+    if !registry.core.switch_autosave(active) {
+        return Err(failure(already));
+    }
+    announced(Component::translate(done))
+}
+
+fn announce_save(input: &str) -> Outcome {
+    let mut words = Words::new(input);
+    words.required()?;
+    match words.next() {
+        None => {}
+        Some("flush") => words.end()?,
+        Some(other) => return Err(words.wrong_argument(other)),
+    }
+    Ok(vec![Line::Private(Component::translate(
+        "commands.save.saving",
+    ))])
+}
+
+async fn save_all(registry: &PlayerRegistry) -> Outcome {
+    let players = persistence::request_saves(registry);
+    let (chunks, players) = tokio::join!(registry.core.save_chunks(), players.finish());
+    if !(chunks && players) {
+        return Err(failure("commands.save.failed"));
+    }
+    announced(Component::translate("commands.save.success"))
+}
+
+fn announce_stop(input: &str) -> Outcome {
+    bare_command(input)?;
+    announced(Component::translate("commands.stop.stopping"))
 }
 
 fn announce(registry: &PlayerRegistry, source: &Source, component: &Component) {
@@ -732,13 +906,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn kick_reaches_one_player_or_all_of_them() {
+        let bench = Bench::new(false, false);
+        let mut chief = bench.connect("Chef", "10.0.0.1");
+        let mut verdi = bench.connect("Verdi", "10.0.0.2");
+        assert_eq!(
+            bench.run("kick verdi  Dehors  vite").await,
+            says("commands.kick.success", &["Verdi", "Dehors  vite"])
+        );
+        assert_eq!(expelled(&mut verdi), Some(Component::text("Dehors  vite")));
+        for target in ["Absent", "@inconnu"] {
+            let refused = bench.run(&format!("kick {target}")).await;
+            assert_eq!(refused, failure("argument.entity.notfound.player"));
+        }
+        assert_eq!(expelled(&mut chief), None);
+        assert_eq!(bench.run("kick @a").await.len(), 2);
+        let reason = Component::translate("multiplayer.disconnect.kicked");
+        assert_eq!(expelled(&mut chief), Some(reason.clone()));
+        assert_eq!(expelled(&mut verdi), Some(reason));
+    }
+
+    #[tokio::test]
+    async fn saving_and_stopping_go_through_the_world_loop() {
+        let bench = Bench::new(false, false);
+        let saving = Component::translate("commands.save.saving");
+        let failed = failure("commands.save.failed").remove(0);
+        assert_eq!(
+            bench.run("save-all").await,
+            [saving.clone(), failed.clone()]
+        );
+
+        let mut requests = bench.registry.core.attach();
+        let world = tokio::spawn(async move {
+            for healthy in [true, false] {
+                match requests.recv().await {
+                    Some(CoreRequest::SaveChunks(done)) => done.send(healthy).unwrap(),
+                    _ => panic!("sauvegarde attendue"),
+                }
+            }
+            matches!(requests.recv().await, Some(CoreRequest::Stop))
+        });
+        let success = Component::translate("commands.save.success");
+        assert_eq!(bench.run("save-all flush").await, [saving.clone(), success]);
+        assert_eq!(bench.run("save-all").await, [saving, failed]);
+        assert_eq!(bench.run("stop").await, says("commands.stop.stopping", &[]));
+        assert!(world.await.unwrap());
+
+        for (input, key, active) in [
+            ("save-on", "commands.save.alreadyOn", true),
+            ("save-off", "commands.save.disabled", false),
+            ("save-off", "commands.save.alreadyOff", false),
+            ("save-on", "commands.save.enabled", true),
+        ] {
+            let expected = match key.contains("already") {
+                true => failure(key),
+                false => says(key, &[]),
+            };
+            assert_eq!(bench.run(input).await, expected, "{input}");
+            assert_eq!(bench.registry.core.autosave(), active, "{input}");
+        }
+    }
+
+    #[tokio::test]
     async fn malformed_commands_point_at_the_mistake() {
         let bench = Bench::new(false, false);
         let unknown = |input: &str| {
             let end = input.trim_end().chars().count();
             unknown_command_components(input, end)
         };
-        for input in ["op", "ban-ip", "whitelist", "whitelist add"] {
+        for input in ["op", "ban-ip", "whitelist", "whitelist add", "kick"] {
             assert_eq!(bench.run(input).await, unknown(input), "{input}");
         }
         for (input, cursor) in [
@@ -746,6 +982,8 @@ mod tests {
             ("banlist x", 8),
             ("banlist ips x", 12),
             ("whitelist on x", 13),
+            ("stop tout", 5),
+            ("save-all vite", 9),
             ("whitelist xé", 10),
         ] {
             let expected = syntax_error_components("command.unknown.argument", input, cursor);

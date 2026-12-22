@@ -40,6 +40,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use access::{AccessLists, BANNED_IPS_FILE, BANNED_PLAYERS_FILE, USERCACHE_FILE};
+use admin::CoreRequest;
 pub use generator::{
     DEFAULT_SEED, GENERATOR_ENV, GENERATOR_FLAT, GENERATOR_NOISE, GenMetrics, GeneratorKind,
     GeneratorSetup, NoiseGenerator, SEED_ENV, parse_generator_kind, parse_seed,
@@ -732,19 +733,24 @@ where
 }
 
 pub fn flush_dirty(world: &World, store: &ChunkStore) -> usize {
+    flush_chunks(world, store).0
+}
+
+fn flush_chunks(world: &World, store: &ChunkStore) -> (usize, usize) {
     let pending = world.take_dirty();
-    let mut written = 0usize;
+    let (mut written, mut failed) = (0, 0);
     for (x, z, column) in pending {
         match store.save_chunk(x, z, &column) {
             Ok(()) => written += 1,
             Err(err) => {
                 error!(x, z, erreur = %err, "écriture de chunk échouée, remis en attente");
                 world.mark_dirty(x, z);
+                failed += 1;
             }
         }
     }
     info!(chunks_ecrits = written, "flush");
-    written
+    (written, failed)
 }
 
 async fn run_core<F>(
@@ -777,6 +783,7 @@ where
     let mut entity_ticker = TickClock::start();
     entity_ticker.tick().await;
     tokio::pin!(shutdown);
+    let mut requests = players.core.attach();
 
     loop {
         tokio::select! {
@@ -801,7 +808,9 @@ where
                 }
             },
             _ = ticker.tick() => {
-                flush_dirty(&world, &store);
+                if players.core.autosave() {
+                    flush_dirty(&world, &store);
+                }
                 tokio::spawn(persistence::request_saves(&players).finish());
             }
             _ = latency_ticker.tick() => {
@@ -815,9 +824,17 @@ where
                 run_entity_tick(&players, compression::threshold());
                 players.items.tick(&players, &world);
             }
+            Some(request) = requests.recv() => match request {
+                CoreRequest::SaveChunks(done) => {
+                    let (_, failed) = flush_chunks(&world, &store);
+                    let _ = done.send(failed == 0);
+                }
+                CoreRequest::Stop => break,
+            },
             _ = &mut shutdown => break,
         }
     }
+    drop(requests);
 
     info!("arrêt demandé, flush final");
     persistence::disconnect_all(&players).await;
@@ -2643,7 +2660,7 @@ async fn execute_command(
         "time" => handle_time(stream, framing, session, remainder(command, name)).await,
         "weather" => handle_weather(stream, framing, session, remainder(command, name)).await,
         name if admin::handles(name) => {
-            administer(session, command).await;
+            administer(session, name, command).await;
             false
         }
         _ => {
@@ -2653,7 +2670,7 @@ async fn execute_command(
     }
 }
 
-async fn administer(session: &Session<'_>, command: &str) {
+async fn administer(session: &Session<'_>, name: &str, command: &str) {
     let Some(sender) = session.registry.sender_of(session.uuid) else {
         return;
     };
@@ -2661,12 +2678,21 @@ async fn administer(session: &Session<'_>, command: &str) {
         name: session.player.name.clone(),
         uuid: Some(session.uuid),
     };
-    admin::execute(&session.registry, &source, command, |line| {
-        if let Some(frame) = system_chat_frame(&line) {
-            let _ = sender.send(Outbound::Frame(frame));
-        }
-    })
-    .await;
+    let registry = Arc::clone(&session.registry);
+    let input = command.to_owned();
+    let execution = async move {
+        admin::execute(&registry, &source, &input, |line| {
+            if let Some(frame) = system_chat_frame(&line) {
+                let _ = sender.send(Outbound::Frame(frame));
+            }
+        })
+        .await;
+    };
+    if admin::waits_for_sessions(name) {
+        tokio::spawn(execution);
+    } else {
+        execution.await;
+    }
 }
 
 fn remainder<'a>(command: &'a str, name: &str) -> &'a str {

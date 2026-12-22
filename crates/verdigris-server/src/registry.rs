@@ -11,6 +11,7 @@ use verdigris_protocol::{
 };
 
 use crate::access::AccessLists;
+use crate::admin::CoreLink;
 use crate::item_entity::ItemEntities;
 use crate::login_control::Seats;
 use crate::playerdata::PlayerStore;
@@ -331,6 +332,7 @@ pub struct Watcher<'a> {
 pub struct PlayerRegistry {
     pub(crate) items: ItemEntities,
     pub(crate) seats: Seats,
+    pub(crate) core: CoreLink,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -375,6 +377,7 @@ impl PlayerRegistry {
         PlayerRegistry {
             items: ItemEntities::new(),
             seats: Seats::default(),
+            core: CoreLink::new(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,

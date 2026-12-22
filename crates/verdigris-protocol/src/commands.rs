@@ -41,6 +41,7 @@ pub const ENTITY_EVENT_PERMISSION_BASE: u8 = 24;
 pub const MAX_PERMISSION_LEVEL: u8 = 4;
 pub const RESTRICTED_LEVEL: u8 = 2;
 const ADMIN_LEVEL: u8 = 3;
+const OWNER_LEVEL: u8 = 4;
 
 pub const CHAT_TYPE_CHAT_HOLDER: i32 = 1;
 pub const CHAT_TYPE_MSG_INCOMING_HOLDER: i32 = 3;
@@ -320,6 +321,7 @@ fn full_tree() -> Vec<Node> {
     b.argument(kill, "targets", Parser::Entity { flags: 0 }, 2, true, false);
 
     add_list_commands(&mut b);
+    add_session_commands(&mut b);
 
     b.nodes
 }
@@ -354,6 +356,21 @@ fn add_list_commands(b: &mut Builder) {
         let change = b.literal(whitelist, name, level, false);
         b.argument(change, "targets", Parser::GameProfile, level, true, false);
     }
+}
+
+fn add_session_commands(b: &mut Builder) {
+    let kick = b.literal(0, "kick", ADMIN_LEVEL, false);
+    let players = Parser::Entity {
+        flags: ENTITY_PLAYERS_ONLY,
+    };
+    let targets = b.argument(kick, "targets", players, ADMIN_LEVEL, true, false);
+    b.argument(targets, "reason", Parser::Message, ADMIN_LEVEL, true, false);
+
+    b.literal(0, "stop", OWNER_LEVEL, true);
+    let save_all = b.literal(0, "save-all", OWNER_LEVEL, true);
+    b.literal(save_all, "flush", OWNER_LEVEL, true);
+    b.literal(0, "save-on", OWNER_LEVEL, true);
+    b.literal(0, "save-off", OWNER_LEVEL, true);
 }
 
 fn flags_for(node: &Node) -> u8 {
@@ -970,7 +987,7 @@ mod tests {
     }
 
     #[test]
-    fn list_commands_start_at_level_three() {
+    fn administration_starts_at_level_three() {
         let admin = &root_command_names(3)[13..];
         assert_eq!(
             admin,
@@ -982,9 +999,15 @@ mod tests {
                 "pardon",
                 "pardon-ip",
                 "banlist",
-                "whitelist"
+                "whitelist",
+                "kick"
             ]
         );
+        assert_eq!(
+            &root_command_names(4)[22..],
+            ["stop", "save-all", "save-on", "save-off"]
+        );
+        assert_eq!(command_usage(4, "save-all").unwrap(), "/save-all [flush]");
         assert_eq!(root_command_names(2).len(), 13);
         assert!(!command_visible(2, "op") && command_visible(3, "op"));
         assert_eq!(
@@ -1175,7 +1198,7 @@ mod tests {
             .windows(targets.len())
             .filter(|w| *w == targets.as_slice())
             .count();
-        assert_eq!(occurrences, 2, "targets de msg et de give");
+        assert_eq!(occurrences, 3, "targets de msg, de give et de kick");
         let mut count = vec![0x06, 0x00, 0x05];
         count.extend_from_slice(b"count");
         count.extend_from_slice(&[0x03, 0x01, 0x00, 0x00, 0x00, 0x01]);
@@ -1521,6 +1544,11 @@ mod tests {
                 "pardon-ip",
                 "banlist",
                 "whitelist",
+                "kick",
+                "stop",
+                "save-all",
+                "save-on",
+                "save-off",
             ],
             "les littéraux racine gardent leur ordre, teleport/tp non déplacés"
         );
