@@ -62,6 +62,7 @@ pub const TIME_MARKERS: [&str; 4] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Parser {
+    Integer,
     IntegerMin(i32),
     StringGreedy,
     StringWord,
@@ -78,7 +79,7 @@ pub enum Parser {
 impl Parser {
     fn id(self) -> i32 {
         match self {
-            Parser::IntegerMin(_) => PARSER_INTEGER,
+            Parser::Integer | Parser::IntegerMin(_) => PARSER_INTEGER,
             Parser::StringGreedy | Parser::StringWord => PARSER_STRING,
             Parser::Message => PARSER_MESSAGE,
             Parser::Entity { .. } => PARSER_ENTITY,
@@ -93,6 +94,7 @@ impl Parser {
 
     fn write_properties(self, out: &mut Vec<u8>) {
         match self {
+            Parser::Integer => out.push(0x00),
             Parser::IntegerMin(min) => {
                 out.push(0x01);
                 write_i32(min, out);
@@ -324,11 +326,33 @@ fn full_tree() -> Vec<Node> {
     for name in ["peaceful", "easy", "normal", "hard"] {
         b.literal(difficulty, name, 2, true);
     }
-
+    add_experience_commands(&mut b);
     add_list_commands(&mut b);
     add_session_commands(&mut b);
 
     b.nodes
+}
+
+fn add_experience_commands(b: &mut Builder) {
+    let experience = b.literal(0, "experience", 2, false);
+    let players = Parser::Entity {
+        flags: ENTITY_PLAYERS_ONLY,
+    };
+    for (action, amount) in [("add", Parser::Integer), ("set", Parser::IntegerMin(0))] {
+        let action = b.literal(experience, action, 2, false);
+        let target = b.argument(action, "target", players, 2, false, false);
+        let amount = b.argument(target, "amount", amount, 2, true, false);
+        b.literal(amount, "points", 2, true);
+        b.literal(amount, "levels", 2, true);
+    }
+    let query = b.literal(experience, "query", 2, false);
+    let player = Parser::Entity {
+        flags: ENTITY_PLAYERS_ONLY | ENTITY_SINGLE,
+    };
+    let target = b.argument(query, "target", player, 2, false, false);
+    b.literal(target, "points", 2, true);
+    b.literal(target, "levels", 2, true);
+    b.redirect_literal(0, "xp", 2, experience);
 }
 
 fn add_list_commands(b: &mut Builder) {
@@ -998,6 +1022,8 @@ mod tests {
             "weather",
             "kill",
             "difficulty",
+            "experience",
+            "xp",
         ] {
             assert!(names.contains(&expected), "{expected} manquant");
         }
@@ -1005,7 +1031,7 @@ mod tests {
 
     #[test]
     fn administration_starts_at_level_three() {
-        let admin = &root_command_names(3)[14..];
+        let admin = &root_command_names(3)[16..];
         assert_eq!(
             admin,
             [
@@ -1021,11 +1047,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            &root_command_names(4)[23..],
+            &root_command_names(4)[25..],
             ["stop", "save-all", "save-on", "save-off"]
         );
         assert_eq!(command_usage(4, "save-all").unwrap(), "/save-all [flush]");
-        assert_eq!(root_command_names(2).len(), 14);
+        assert_eq!(root_command_names(2).len(), 16);
         assert!(!command_visible(2, "op") && command_visible(3, "op"));
         assert_eq!(
             command_usage(3, "ban").unwrap(),
@@ -1105,6 +1131,33 @@ mod tests {
         let mut out = Vec::new();
         Parser::IntegerMin(1).write_properties(&mut out);
         assert_eq!(out, vec![0x01, 0x00, 0x00, 0x00, 0x01]);
+    }
+
+    #[test]
+    fn unbounded_integer_carries_no_bound() {
+        let mut out = Vec::new();
+        write_var_int(Parser::Integer.id(), &mut out);
+        Parser::Integer.write_properties(&mut out);
+        assert_eq!(out, [0x03, 0x00]);
+    }
+
+    #[test]
+    fn experience_and_xp_share_one_tree() {
+        assert_eq!(
+            command_usage(4, "experience").as_deref(),
+            Some("/experience (add|set|query)")
+        );
+        let (nodes, _) = decode_tree(&commands_payload(4));
+        let named = |name: &str| nodes.iter().position(|n| n.3.as_deref() == Some(name));
+        assert_eq!(nodes[named("xp").unwrap()].2, named("experience"));
+        assert!(!command_visible(1, "experience") && !command_visible(1, "xp"));
+
+        let mut out = Vec::new();
+        suggest_completions("/xp add Alice 5 ", &[], &mut out).unwrap();
+        assert_eq!(out, ["points", "levels"]);
+        out.clear();
+        suggest_completions("/experience query ", &["Alice"], &mut out).unwrap();
+        assert_eq!(out, ["Alice"]);
     }
 
     #[test]
@@ -1554,6 +1607,8 @@ mod tests {
                 "weather",
                 "kill",
                 "difficulty",
+                "experience",
+                "xp",
                 "op",
                 "deop",
                 "ban",

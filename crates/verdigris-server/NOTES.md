@@ -772,3 +772,20 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - Le reste d'un repas (bol, fiole) prend la main vide, sinon l'inventaire, sinon il
   tombe au sol. Les effets des aliments ne sont pas appliqués, et un composant
   `food` ou `consumable` modifié par `/give` est ignoré.
+
+## Expérience
+
+### Barre et commandes (`experience.rs`)
+
+- L'expérience d'un joueur vit dans son `Slot` du registre, pas dans sa session : `/experience` lit et
+  change n'importe quel joueur sans aller-retour. `registry.with_experience(uuid, |xp| ...)` est le seul
+  accès. Elle se perd à la déconnexion, avec le `Slot`.
+- Progression en `f32`, dans l'ordre d'opérations de vanilla : les valeurs attendues des tests ont été
+  relevées sur le jar 26.3, bit pour bit. Le total est un compteur de points qui déborde comme en Java,
+  puis est ramené à 0 : ce n'est pas la somme des niveaux, et `set` n'y touche pas.
+- `experience::tick` envoie `set_experience` une fois par tick au plus, en dernier : quand le total a
+  changé, ou après tout changement de niveau. Le premier tick envoie toujours la barre.
+- Son de niveau : seulement quand des niveaux sont donnés (les points passent par là), sur un multiple
+  de 5, plus de 100 ticks après le précédent. Les 100 premiers ticks après l'arrivée sont donc muets.
+- `set <n> points` est refusé à chaque joueur dont le niveau demande `n` points ou moins ; le retour ne
+  compte que les joueurs servis.

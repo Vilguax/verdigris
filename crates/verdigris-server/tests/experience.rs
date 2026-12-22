@@ -1,0 +1,302 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::{Duration, Instant, sleep, timeout};
+
+use verdigris_protocol::{
+    BlockPos, FlatGenerator, World, decode_compressed_frame, decode_frame, default_state_of_name,
+    encode_compressed_frame, encode_frame, read_var_int, write_f64, write_string, write_u16,
+    write_var_int,
+};
+use verdigris_server::{
+    ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
+};
+
+const THRESHOLD: usize = 256;
+
+const LOGIN: i32 = 0x32;
+const SET_EXPERIENCE: i32 = 0x69;
+const SOUND: i32 = 0x77;
+const SYSTEM_CHAT: i32 = 0x7C;
+const TAB_LIST: i32 = 0x7D;
+
+const ON_GROUND: u8 = 0x01;
+const LEVEL_UP: [u8; 3] = [0xaa, 0x0a, 7];
+const TICK: Duration = Duration::from_millis(50);
+const PATIENCE: Duration = Duration::from_secs(30);
+
+static WORLDS: AtomicU64 = AtomicU64::new(0);
+
+struct TestWorld {
+    addr: SocketAddr,
+    base: std::path::PathBuf,
+}
+
+impl Drop for TestWorld {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+async fn world_with(blocks: &[(BlockPos, &str)]) -> TestWorld {
+    let sequence = WORLDS.fetch_add(1, Ordering::Relaxed);
+    let base = std::env::temp_dir().join(format!(
+        "verdigris-experience-{}-{sequence}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let store = Arc::new(ChunkStore::new(&base));
+    let world = World::new(Box::new(FlatGenerator::new().unwrap()));
+    for (pos, block) in blocks {
+        let state = default_state_of_name(&format!("minecraft:{block}")).unwrap();
+        world.set_state(pos.x, pos.y, pos.z, state as u16);
+    }
+    flush_dirty(&world, &store);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let ops = vec!["Alice".to_owned()];
+    let players = PlayerRegistry::with_permissions("Verdigris", 20, ops, 0);
+    tokio::spawn(run_with_registry(
+        listener,
+        KeepAliveConfig::default(),
+        store,
+        Arc::new(players),
+        std::future::pending::<()>(),
+    ));
+    TestWorld { addr, base }
+}
+
+fn packet(id: i32, write: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let mut body = Vec::new();
+    write_var_int(id, &mut body);
+    write(&mut body);
+    body
+}
+
+struct Client {
+    stream: TcpStream,
+    buf: Vec<u8>,
+    entity_id: i32,
+}
+
+impl Client {
+    async fn join(world: &TestWorld, name: &str) -> Client {
+        let mut client = Client {
+            stream: TcpStream::connect(world.addr).await.unwrap(),
+            buf: Vec::new(),
+            entity_id: 0,
+        };
+        let handshake = packet(0x00, |body| {
+            write_var_int(777, body);
+            write_string("127.0.0.1", body);
+            write_u16(25565, body);
+            write_var_int(2, body);
+        });
+        let login = packet(0x00, |body| {
+            write_string(name, body);
+            body.extend_from_slice(&[0u8; 16]);
+        });
+        for body in [handshake, login] {
+            client.stream.write_all(&encode_frame(&body)).await.unwrap();
+        }
+        client.skip_uncompressed_frame().await;
+        client.until(0x02).await;
+        client.send(0x03, |_| {}).await;
+        client.until(0x0F).await;
+        client
+            .send(0x07, |body| {
+                write_var_int(1, body);
+                for text in ["minecraft", "core", "26.3"] {
+                    write_string(text, body);
+                }
+            })
+            .await;
+        client.until(0x03).await;
+        client.send(0x03, |_| {}).await;
+        let login = client.until(LOGIN).await;
+        client.entity_id = i32::from_be_bytes([login[0], login[1], login[2], login[3]]);
+        client.until(TAB_LIST).await;
+        client
+    }
+
+    async fn fill(&mut self) {
+        let mut chunk = [0u8; 4096];
+        let read = timeout(PATIENCE, self.stream.read(&mut chunk))
+            .await
+            .expect("serveur muet")
+            .unwrap();
+        assert!(read > 0, "connexion fermee par le serveur");
+        self.buf.extend_from_slice(&chunk[..read]);
+    }
+
+    async fn skip_uncompressed_frame(&mut self) {
+        loop {
+            let used = decode_frame(&self.buf).unwrap().map(|(_, used)| used);
+            if let Some(used) = used {
+                self.buf.drain(..used);
+                return;
+            }
+            self.fill().await;
+        }
+    }
+
+    async fn next(&mut self) -> (i32, Vec<u8>) {
+        loop {
+            if let Some((body, used)) = decode_compressed_frame(&self.buf, THRESHOLD).unwrap() {
+                self.buf.drain(..used);
+                let (id, header) = read_var_int(&body).unwrap().unwrap();
+                return (id, body[header..].to_vec());
+            }
+            self.fill().await;
+        }
+    }
+
+    async fn until(&mut self, wanted: i32) -> Vec<u8> {
+        let search = async {
+            loop {
+                let (id, body) = self.next().await;
+                if id == wanted {
+                    return body;
+                }
+            }
+        };
+        timeout(PATIENCE, search)
+            .await
+            .unwrap_or_else(|_| panic!("paquet {wanted:#04x} jamais recu"))
+    }
+
+    async fn send(&mut self, id: i32, write: impl FnOnce(&mut Vec<u8>)) {
+        let frame = encode_compressed_frame(&packet(id, write), THRESHOLD);
+        self.stream.write_all(&frame).await.unwrap();
+    }
+
+    async fn command(&mut self, command: &str) -> Vec<u8> {
+        self.send(0x07, |body| write_string(command, body)).await;
+        loop {
+            let chat = self.until(SYSTEM_CHAT).await;
+            if !contains(&chat, b"multiplayer.player.joined") {
+                return chat;
+            }
+        }
+    }
+
+    async fn walk_to(&mut self, x: f64, z: f64) {
+        self.send(0x1E, |body| {
+            write_f64(x, body);
+            write_f64(-60.0, body);
+            write_f64(z, body);
+            body.push(ON_GROUND);
+        })
+        .await;
+    }
+
+    async fn bar(&mut self) -> (u32, i32, i32) {
+        read_bar(&self.until(SET_EXPERIENCE).await)
+    }
+
+    async fn sound_before_bar(&mut self) -> Option<Vec<u8>> {
+        let mut heard = None;
+        loop {
+            let (id, body) = self.next().await;
+            match id {
+                SOUND if body.starts_with(&LEVEL_UP) => heard = Some(body),
+                SET_EXPERIENCE => return heard,
+                _ => {}
+            }
+        }
+    }
+
+    async fn reach_level_fifteen(&mut self) -> Option<Vec<u8>> {
+        self.command("xp set @s 14 levels").await;
+        self.until(SET_EXPERIENCE).await;
+        self.command("xp add @s 1 levels").await;
+        self.sound_before_bar().await
+    }
+}
+
+fn read_bar(body: &[u8]) -> (u32, i32, i32) {
+    let progress = u32::from_be_bytes(body[..4].try_into().unwrap());
+    let (level, used) = read_var_int(&body[4..]).unwrap().unwrap();
+    let (total, read) = read_var_int(&body[4 + used..]).unwrap().unwrap();
+    assert_eq!(body.len(), 4 + used + read);
+    (progress, level, total)
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|part| part == needle)
+}
+
+#[track_caller]
+fn says(chat: &[u8], key: &str) {
+    assert!(contains(chat, key.as_bytes()), "{key} absent de {chat:?}");
+}
+
+#[tokio::test]
+async fn an_operator_gives_sets_and_reads_experience() {
+    let world = world_with(&[]).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    assert_eq!(alice.bar().await, (0, 0, 0));
+    assert_eq!(bob.bar().await, (0, 0, 0));
+
+    let chat = alice.command("xp add @s 7").await;
+    says(&chat, "commands.experience.add.points.success.single");
+    assert_eq!(alice.bar().await, (0, 1, 7));
+    alice.command("experience add @s 100 points").await;
+    assert_eq!(alice.bar().await, (0x3f43_0c31, 7, 107));
+
+    let chat = alice.command("xp set Bob 20 levels").await;
+    says(&chat, "commands.experience.set.levels.success.single");
+    assert_eq!(bob.bar().await, (0, 20, 0));
+    let chat = alice.command("xp query Bob levels").await;
+    says(&chat, "commands.experience.query.levels");
+    assert!(contains(&chat, &20i32.to_be_bytes()), "{chat:?}");
+
+    let chat = alice.command("xp set @a 50").await;
+    says(&chat, "commands.experience.set.points.success.single");
+    says(&chat, "Bob");
+    assert_eq!(bob.bar().await.1, 20);
+    let chat = alice.command("xp set @a 62").await;
+    says(&chat, "commands.experience.set.points.invalid");
+    let chat = alice.command("xp add @a 1 levels").await;
+    says(&chat, "commands.experience.add.levels.success.multiple");
+    assert_eq!((alice.bar().await.1, bob.bar().await.1), (8, 21));
+
+    says(
+        &alice.command("xp query @a levels").await,
+        "argument.player.toomany",
+    );
+    says(
+        &alice.command("xp add Carol 1").await,
+        "argument.entity.notfound.player",
+    );
+    says(&bob.command("xp add @s 1").await, "command.unknown.command");
+}
+
+#[tokio::test]
+async fn every_fifth_level_is_heard_around_then_silent_for_five_seconds() {
+    let world = world_with(&[]).await;
+    let joined = Instant::now();
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    alice.until(SET_EXPERIENCE).await;
+    bob.walk_to(5.5, 0.5).await;
+
+    let deadline = joined + PATIENCE;
+    let heard = loop {
+        if let Some(sound) = alice.reach_level_fifteen().await {
+            break sound;
+        }
+        assert!(Instant::now() < deadline, "aucun son de niveau");
+        sleep(TICK * 10).await;
+    };
+    assert!(joined.elapsed() > TICK * 90, "{:?}", joined.elapsed());
+    assert_eq!(heard[15..19], 0.375f32.to_be_bytes());
+    assert_eq!(heard[19..23], 1.0f32.to_be_bytes());
+    assert_eq!(bob.until(SOUND).await, heard);
+    assert_eq!(alice.reach_level_fifteen().await, None);
+}

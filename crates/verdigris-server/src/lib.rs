@@ -12,6 +12,7 @@ mod difficulty;
 mod digging;
 mod eating;
 mod english;
+mod experience;
 mod fall;
 mod furnaces;
 mod generator;
@@ -2139,6 +2140,7 @@ async fn run_play(
                 }
                 if digging::tick(stream, framing, *state, session).await
                     || survival::tick(stream, framing, session).await
+                    || experience::tick(stream, framing, session).await
                 {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
@@ -2737,6 +2739,7 @@ async fn execute_command(
             administer(session, name, command).await;
             false
         }
+        "experience" | "xp" => experience::handle_command(stream, framing, session, command).await,
         _ => {
             warn!(command = name, "commande sans exécuteur enregistré");
             false

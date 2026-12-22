@@ -15,6 +15,7 @@ use verdigris_protocol::{
 use crate::access::AccessLists;
 use crate::admin::CoreLink;
 use crate::difficulty::{Difficulty, DifficultyState};
+use crate::experience::Experience;
 use crate::item_entity::ItemEntities;
 use crate::login_control::Seats;
 use crate::playerdata::PlayerStore;
@@ -240,6 +241,7 @@ struct Slot {
     meta: PlayerMeta,
     mainhand: ItemStack,
     offhand: ItemStack,
+    experience: Experience,
     last_swing_start_tick: Option<u64>,
     digging: Option<BlockPos>,
     permission_level: u8,
@@ -673,6 +675,15 @@ impl PlayerRegistry {
         observer_senders(&slots, &slot.observers)
     }
 
+    pub fn with_experience<R>(
+        &self,
+        uuid: u128,
+        act: impl FnOnce(&mut Experience) -> R,
+    ) -> Option<R> {
+        let mut slots = self.slots.lock().unwrap();
+        slots.get_mut(&uuid).map(|slot| act(&mut slot.experience))
+    }
+
     pub fn players_within(
         &self,
         center: (f64, f64, f64),
@@ -811,6 +822,7 @@ impl PlayerRegistry {
                 meta: PlayerMeta::new(),
                 mainhand: ItemStack::Empty,
                 offhand: ItemStack::Empty,
+                experience: Experience::default(),
                 last_swing_start_tick: None,
                 digging: None,
                 permission_level: 0,

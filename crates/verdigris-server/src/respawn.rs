@@ -6,7 +6,6 @@ use tracing::{debug, error, info};
 use verdigris_protocol::survival::{
     CLIENT_COMMAND_PERFORM_RESPAWN, DATA_INDEX_HEALTH, OVERWORLD, RESPAWN_KEEP_NOTHING, SpawnInfo,
     change_difficulty_payload, packet_ids, respawn_payload, set_default_spawn_position_payload,
-    set_experience_payload,
 };
 use verdigris_protocol::{
     EntityDataValue, GAME_EVENT_WAIT_FOR_CHUNKS, GameMode, PlayError, commands_payload,
@@ -17,8 +16,8 @@ use verdigris_protocol::{
 use crate::survival::send;
 use crate::vitals::MAX_HEALTH;
 use crate::{
-    Framing, PLAY_SPAWN_FALLBACK, Session, State, death, play_cb, spawn_position, survival,
-    sync_equipment, teleport, update_chunks, weather,
+    Framing, PLAY_SPAWN_FALLBACK, Session, State, death, experience, play_cb, spawn_position,
+    survival, sync_equipment, teleport, update_chunks, weather,
 };
 
 pub(crate) async fn handle_client_command(
@@ -93,6 +92,7 @@ fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {
         death::discard_inventory(player);
         player.inventory.selected = 0;
         sync_equipment(session);
+        experience::lose(session);
     }
     session.view.x = spawn[0];
     session.view.y = spawn[1];
@@ -140,7 +140,7 @@ fn opening(
             ids::CHANGE_DIFFICULTY,
             change_difficulty_payload(difficulty.value.id(), difficulty.locked),
         ),
-        (ids::SET_EXPERIENCE, set_experience_payload(0.0, 0, 0)),
+        (ids::SET_EXPERIENCE, experience::bar_payload(session)),
         (
             play_cb::SET_TIME,
             set_time_full(game_time, overworld, the_end),

@@ -3,8 +3,8 @@ use tokio::net::TcpStream;
 use verdigris_protocol::damage::{DamageEffects, damage_type};
 use verdigris_protocol::survival::{
     DeathLocation, ENTITY_EVENT_DROWN_PARTICLES, LIVING_FLAG_USING_ITEM, SOUND_SOURCE_PLAYERS,
-    SoundAt, damage_event_payload, entity_event_payload, packet_ids, set_experience_payload,
-    set_health_payload, sound_payload,
+    SoundAt, damage_event_payload, entity_event_payload, packet_ids, set_health_payload,
+    sound_payload,
 };
 use verdigris_protocol::{
     GameMode, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload, static_registry_id,
@@ -13,6 +13,7 @@ use verdigris_protocol::{
 use crate::condition::Condition;
 use crate::death;
 use crate::eating::{self, Meal};
+use crate::experience;
 use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
 use crate::registry::{OutboundSender, PublicVitals};
 use crate::surroundings::{self, Posture, Stance, Surroundings};
@@ -540,6 +541,7 @@ async fn show_full_blow(
 }
 
 async fn announce(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'_>) -> bool {
+    let bar = experience::bar_payload(session);
     let entries = session.player.survival.public.entries();
     let data = set_entity_data_payload(session.entity_id, &entries);
     send(stream, framing, play_cb::SET_ENTITY_DATA, &data).await
@@ -548,7 +550,7 @@ async fn announce(stream: &mut TcpStream, framing: &Framing, session: &mut Sessi
             stream,
             framing,
             packet_ids::clientbound::SET_EXPERIENCE,
-            &set_experience_payload(0.0, 0, 0),
+            &bar,
         )
         .await
 }
