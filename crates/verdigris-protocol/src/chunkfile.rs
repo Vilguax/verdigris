@@ -4,9 +4,7 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 
-use crate::blockentity::{
-    BlockEntity, block_entity_type, is_container_block_entity_type, is_storable,
-};
+use crate::blockentity::{BlockEntity, PendingLoot, block_entity_type, is_storable};
 use crate::blocks::blocks_data;
 use crate::chunk::{
     BIOMES_PER_SECTION, BLOCKS_PER_SECTION, ChunkColumn, MIN_Y, SECTION_COUNT, Section,
@@ -14,17 +12,21 @@ use crate::chunk::{
 };
 use crate::components::ItemComponents;
 use crate::error::ProtocolError;
-use crate::furnace::{Cooking, Furnace, FurnaceKind};
+use crate::furnace::{Cooking, Furnace};
 use crate::play::ItemStack;
 use crate::primitives::{write_i16, write_i64};
 use crate::ticks::{HIGHEST_PRIORITY, LOWEST_PRIORITY, SavedTick, SavedTicks};
 use crate::varint::write_var_int;
 
 pub const MAGIC: [u8; 4] = *b"VRDG";
-pub const FORMAT_VERSION: u16 = 4;
-pub const TICKLESS_FORMAT_VERSION: u16 = 3;
+pub const FORMAT_VERSION: u16 = 5;
+pub const TICKS_FORMAT_VERSION: u16 = 4;
+pub const COMPONENTS_FORMAT_VERSION: u16 = 3;
 pub const PLAIN_STACKS_FORMAT_VERSION: u16 = 2;
 pub const LEGACY_FORMAT_VERSION: u16 = 1;
+
+const LOOT_MARK: u8 = 1;
+const CREATURE_MARK: u8 = 2;
 
 const MAX_BODY_LEN: usize = 256 * 1024 * 1024;
 const FLUID_COUNT: usize = 5;
@@ -95,6 +97,7 @@ pub fn encode_chunk(column: &ChunkColumn) -> Vec<u8> {
     }
     write_ticks(&column.ticks.blocks, &mut body);
     write_ticks(&column.ticks.fluids, &mut body);
+    write_generated(column, &mut body);
 
     let mut out = Vec::new();
     out.extend_from_slice(&MAGIC);
@@ -152,13 +155,16 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
 
     let mut column = ChunkColumn::from_sections(sections);
     if version >= PLAIN_STACKS_FORMAT_VERSION {
-        let with_components = version >= TICKLESS_FORMAT_VERSION;
+        let with_components = version >= COMPONENTS_FORMAT_VERSION;
         read_block_entities(&mut body_reader, &mut column, with_components)?;
-        if version == FORMAT_VERSION {
+        if version >= TICKS_FORMAT_VERSION {
             column.ticks = SavedTicks {
                 blocks: read_ticks(&mut body_reader, blocks_data().blocks.len())?,
                 fluids: read_ticks(&mut body_reader, FLUID_COUNT)?,
             };
+        }
+        if version >= FORMAT_VERSION {
+            read_generated(&mut body_reader, &mut column)?;
         }
         if body_reader.remaining() != 0 {
             return Err(ChunkFileError::Corrupt(
@@ -193,11 +199,6 @@ fn read_block_entities(
             )));
         }
         let ty = reader.read_var_int()?;
-        if !is_container_block_entity_type(ty) && FurnaceKind::of_block_entity_type(ty).is_none() {
-            return Err(ChunkFileError::Corrupt(format!(
-                "type de block entity inconnu: {ty}"
-            )));
-        }
         let rel = (y - MIN_Y) as usize;
         let state = column.state_at(x as usize, rel, z as usize) as i32;
         if block_entity_type(state) != Some(ty) {
@@ -292,6 +293,67 @@ fn read_ticks(reader: &mut Reader, kinds: usize) -> Result<Vec<SavedTick>, Chunk
         });
     }
     Ok(ticks)
+}
+
+fn write_generated(column: &ChunkColumn, out: &mut Vec<u8>) {
+    let marks: Vec<(u8, u8, i32, &BlockEntity)> = column
+        .block_entities()
+        .filter(|(.., entity)| entity.loot().is_some() || entity.creature().is_some())
+        .collect();
+    write_var_int(marks.len() as i32, out);
+    for (x, z, y, entity) in marks {
+        out.push((x & 15) << 4 | (z & 15));
+        write_i16(y as i16, out);
+        if let Some(loot) = entity.loot() {
+            out.push(LOOT_MARK);
+            write_var_int(loot.table.len() as i32, out);
+            out.extend_from_slice(loot.table.as_bytes());
+            write_i64(loot.seed, out);
+        } else if let Some(creature) = entity.creature() {
+            out.push(CREATURE_MARK);
+            write_var_int(creature, out);
+        }
+    }
+}
+
+fn read_generated(reader: &mut Reader, column: &mut ChunkColumn) -> Result<(), ChunkFileError> {
+    let count = reader.read_var_int()?;
+    if count < 0 {
+        return Err(ChunkFileError::Corrupt(
+            "nombre de contenus générés négatif".to_owned(),
+        ));
+    }
+    for _ in 0..count {
+        let packed = reader.read_u8()?;
+        let (x, z) = (packed >> 4, packed & 15);
+        let y = i32::from(reader.read_i16()?);
+        let refused =
+            |what: &str| ChunkFileError::Corrupt(format!("{what} refusé en ({x},{y},{z})"));
+        let entity = column
+            .block_entities
+            .get_mut(&(x, z, y))
+            .filter(|entity| entity.loot().is_none() && entity.creature().is_none())
+            .ok_or_else(|| refused("contenu généré"))?;
+        match reader.read_u8()? {
+            LOOT_MARK => {
+                let len = usize::try_from(reader.read_var_int()?)
+                    .map_err(|_| refused("nom de table négatif"))?;
+                let table = String::from_utf8(reader.read_bytes(len)?.to_vec())
+                    .map_err(|_| refused("nom de table non utf8"))?;
+                let seed = reader.read_i64()?;
+                if !entity.set_loot(PendingLoot { table, seed }) {
+                    return Err(refused("butin"));
+                }
+            }
+            CREATURE_MARK => {
+                if !entity.set_creature(reader.read_var_int()?) {
+                    return Err(refused("créature"));
+                }
+            }
+            mark => return Err(refused(&format!("contenu généré {mark}"))),
+        }
+    }
+    Ok(())
 }
 
 fn write_furnace(furnace: &Furnace, out: &mut Vec<u8>) {
@@ -634,6 +696,7 @@ mod tests {
     }
 
     use crate::blocks::{block_states_of_name, item_id_of_name};
+    use crate::static_registries::static_registry_id;
     use crate::varint::read_var_int;
 
     fn inflate_body(encoded: &[u8]) -> Vec<u8> {
@@ -670,7 +733,7 @@ mod tests {
         let mut base = ChunkColumn::empty(4);
         base.sections[0].states[block_index(0, 0, 0)] = chest;
         let full = inflate_body(&encode_chunk(&base));
-        full[..full.len() - 3].to_vec()
+        full[..full.len() - 4].to_vec()
     }
 
     fn decode_tail(version: u16, tail: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
@@ -680,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn u7_round_trips_block_entities_and_writes_version_four() {
+    fn u7_round_trips_block_entities_and_writes_version_five() {
         let chest = block_states_of_name("minecraft:chest").unwrap().start as u16;
         let stone = item_id_of_name("minecraft:stone").unwrap();
         let eye = item_id_of_name("minecraft:ender_eye").unwrap();
@@ -694,7 +757,7 @@ mod tests {
 
         let encoded = encode_chunk(&column);
         assert_eq!(encoded[4], 0x00);
-        assert_eq!(encoded[5], 0x04);
+        assert_eq!(encoded[5], 0x05);
         assert_eq!(decode_chunk(&encoded).unwrap(), column);
 
         let body = inflate_body(&encoded);
@@ -703,7 +766,7 @@ mod tests {
         write_var_int(64, &mut expected);
         expected.extend([0, 0, 26]);
         write_var_int(eye, &mut expected);
-        expected.extend([1, 0, 0, 0, 0]);
+        expected.extend([1, 0, 0, 0, 0, 0]);
         assert!(body.ends_with(&expected), "corps = {body:02x?}");
     }
 
@@ -738,7 +801,7 @@ mod tests {
         assert_eq!(decoded.block_entities().count(), 0);
         assert_eq!(decoded.state_at(0, 0, 0), chest);
 
-        for found in [0, 5] {
+        for found in [0, 6] {
             let mut unknown = encode_chunk(&column);
             unknown[5] = found as u8;
             assert_eq!(
@@ -784,10 +847,12 @@ mod tests {
 
     #[test]
     fn a_chunk_without_ticks_is_still_read() {
-        let column = decode_tail(TICKLESS_FORMAT_VERSION, &[0]).unwrap();
+        let column = decode_tail(COMPONENTS_FORMAT_VERSION, &[0]).unwrap();
         assert!(column.ticks.is_empty());
-        assert!(decode_tail(FORMAT_VERSION, &[0, 0, 0]).is_ok());
-        assert!(decode_tail(FORMAT_VERSION, &[0]).is_err());
+        assert!(decode_tail(TICKS_FORMAT_VERSION, &[0, 0, 0]).is_ok());
+        assert!(decode_tail(TICKS_FORMAT_VERSION, &[0]).is_err());
+        assert!(decode_tail(FORMAT_VERSION, &[0, 0, 0, 0]).is_ok());
+        assert!(decode_tail(FORMAT_VERSION, &[0, 0, 0]).is_err());
     }
 
     #[test]
@@ -795,7 +860,7 @@ mod tests {
         let decode = |ticks: &[u8]| {
             let mut tail = vec![0, 0];
             tail.extend_from_slice(ticks);
-            decode_tail(FORMAT_VERSION, &tail)
+            decode_tail(TICKS_FORMAT_VERSION, &tail)
         };
         let read = |ticks: &[u8]| decode(ticks).unwrap().ticks.fluids[0];
         let far = read(&[1, 0x3c, 0, 64, 4, 29, 0x7f]);
@@ -847,7 +912,7 @@ mod tests {
         let decode = |patch: &[u8]| {
             let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x01, 0x00, 0x01, 0x01];
             tail.extend_from_slice(patch);
-            decode_tail(TICKLESS_FORMAT_VERSION, &tail)
+            decode_tail(COMPONENTS_FORMAT_VERSION, &tail)
         };
         assert!(decode(&[1, 0, 3, 1, 12]).is_ok());
         for patch in [
@@ -874,7 +939,7 @@ mod tests {
     #[test]
     fn u9_rejects_every_malformed_block_entity() {
         reject_malformed_block_entities(PLAIN_STACKS_FORMAT_VERSION, &[]);
-        reject_malformed_block_entities(TICKLESS_FORMAT_VERSION, &[0, 0]);
+        reject_malformed_block_entities(COMPONENTS_FORMAT_VERSION, &[0, 0]);
     }
 
     fn reject_malformed_block_entities(version: u16, patch: &[u8]) {
@@ -944,6 +1009,123 @@ mod tests {
         }
     }
 
+    fn generated_column() -> ChunkColumn {
+        let mut column = ChunkColumn::empty(4);
+        for (x, block) in [
+            "chest",
+            "spawner",
+            "suspicious_sand",
+            "suspicious_gravel",
+            "barrel",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let states = block_states_of_name(&format!("minecraft:{block}")).unwrap();
+            column.sections[0].states[block_index(x, 0, 3)] = states.start as u16;
+            let mut entity = BlockEntity::empty(block_entity_type(states.start).unwrap());
+            match block {
+                "spawner" => {
+                    let zombie = static_registry_id("minecraft:entity_type", "minecraft:zombie");
+                    assert!(entity.set_creature(zombie.unwrap()));
+                    assert!(!entity.set_loot(loot("minecraft:chests/simple_dungeon", 1)));
+                }
+                "suspicious_gravel" => {}
+                _ => {
+                    assert!(
+                        entity.set_loot(loot("minecraft:chests/simple_dungeon", -7 - x as i64))
+                    );
+                    assert!(!entity.set_creature(1));
+                }
+            }
+            column.insert_block_entity(x as u8, MIN_Y, 3, entity);
+        }
+        column
+    }
+
+    fn loot(table: &str, seed: i64) -> PendingLoot {
+        PendingLoot {
+            table: table.to_owned(),
+            seed,
+        }
+    }
+
+    #[test]
+    fn pending_loot_and_creatures_round_trip() {
+        let column = generated_column();
+        let decoded = decode_chunk(&encode_chunk(&column)).unwrap();
+        assert_eq!(decoded, column);
+        let chest = decoded.block_entity(0, MIN_Y, 3).unwrap();
+        assert_eq!(
+            chest.loot(),
+            Some(&loot("minecraft:chests/simple_dungeon", -7))
+        );
+        assert_eq!(decoded.block_entity(3, MIN_Y, 3).unwrap().loot(), None);
+    }
+
+    #[test]
+    fn version_three_and_four_chunks_are_still_read() {
+        let column = cooking_column();
+        let mut body = inflate_body(&encode_chunk(&column));
+        assert_eq!(body.pop(), Some(0));
+        let read = decode_chunk(&wrap_body(TICKS_FORMAT_VERSION, &body));
+        assert_eq!(read.unwrap(), column);
+        assert_eq!(body.split_off(body.len() - 2), [0, 0]);
+        let read = decode_chunk(&wrap_body(COMPONENTS_FORMAT_VERSION, &body));
+        assert_eq!(read.unwrap(), column);
+        body.extend([0]);
+        let read = decode_chunk(&wrap_body(COMPONENTS_FORMAT_VERSION, &body));
+        assert!(matches!(read, Err(ChunkFileError::Corrupt(_))));
+    }
+
+    #[test]
+    fn malformed_generated_contents_are_corrupt_or_truncated() {
+        let decode = |marks: &[u8]| {
+            let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x00, 0x00, 0x00];
+            tail.extend_from_slice(marks);
+            decode_tail(FORMAT_VERSION, &tail)
+        };
+        let here = [0x00, 0xff, 0xc0];
+        let mark = |kind: u8, rest: &[u8]| [&here[..], &[kind], rest].concat();
+        let seed = [0, 0, 0, 0, 0, 0, 0, 9];
+        let named = |len: u8, name: &[u8]| mark(LOOT_MARK, &[&[len], name, &seed].concat());
+        let once = |mark: Vec<u8>| [vec![1], mark].concat();
+        let read = decode(&once(named(1, b"a"))).unwrap();
+        let entity = read.block_entity(0, MIN_Y, 0).unwrap();
+        assert_eq!(entity.loot(), Some(&loot("a", 9)));
+        assert!(decode(&[0]).is_ok());
+        for marks in [
+            vec![0xff, 0xff, 0xff, 0xff, 0x0f],
+            once(vec![
+                0x10, 0xff, 0xc0, LOOT_MARK, 1, b'a', 0, 0, 0, 0, 0, 0, 0, 9,
+            ]),
+            once(named(0, b"")),
+            once(named(1, &[0xff])),
+            once(mark(CREATURE_MARK, &[1])),
+            once(mark(3, &[])),
+            [vec![2], named(1, b"a"), named(1, b"a")].concat(),
+            once(mark(LOOT_MARK, &[0xff, 0xff, 0xff, 0xff, 0x0f])),
+            vec![0, 0],
+        ] {
+            assert!(
+                matches!(decode(&marks), Err(ChunkFileError::Corrupt(_))),
+                "{marks:02x?}"
+            );
+        }
+        for marks in [
+            vec![],
+            vec![1],
+            once(named(9, b"a")),
+            once(mark(LOOT_MARK, &[1, b'a', 0])),
+        ] {
+            assert_eq!(
+                decode(&marks),
+                Err(ChunkFileError::Truncated),
+                "{marks:02x?}"
+            );
+        }
+    }
+
     fn cooking_column() -> ChunkColumn {
         let furnace = block_states_of_name("minecraft:furnace").unwrap().start as u16;
         let mut column = ChunkColumn::empty(4);
@@ -983,13 +1165,13 @@ mod tests {
         let mut bare = cooking_column();
         bare.remove_block_entity(0, MIN_Y, 0);
         let mut prefix = inflate_body(&encode_chunk(&bare));
-        assert_eq!(prefix.split_off(prefix.len() - 3), [0, 0, 0]);
+        assert_eq!(prefix.split_off(prefix.len() - 4), [0; 4]);
         let decode = |cases: &[u8], state: &[u8]| {
             let mut body = prefix.clone();
             body.extend([0x01, 0x00, 0xff, 0xc0, 0x00]);
             body.extend_from_slice(cases);
             body.extend_from_slice(state);
-            decode_chunk(&wrap_body(TICKLESS_FORMAT_VERSION, &body))
+            decode_chunk(&wrap_body(COMPONENTS_FORMAT_VERSION, &body))
         };
         let used = |id: &str, count: u8| {
             let mut state = vec![0, 0, 0, 0, 1, 1, id.len() as u8];

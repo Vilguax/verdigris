@@ -3,16 +3,34 @@ use std::sync::LazyLock;
 
 use crate::blocks::{block_states_of_name, max_stack_size};
 use crate::furnace::{FURNACE_INPUT, FURNACE_SLOTS, Furnace, FurnaceKind, FurnaceTick};
+use crate::nbtfile::{Compound, Tag};
 use crate::play::ItemStack;
-use crate::static_registries::{BLOCK_ENTITY_TYPE_REGISTRY, static_registry_id};
+use crate::static_registries::{
+    BLOCK_ENTITY_TYPE_REGISTRY, ENTITY_TYPE_REGISTRY, static_registry_id, static_registry_name,
+};
 
 pub const CONTAINER_SLOTS: usize = 27;
 pub const MAX_STACK_COUNT: i32 = 99;
+pub const MAX_LOOT_TABLE_LEN: usize = 255;
 
 const CONTAINER_BLOCKS: [&str; 3] = [
     "minecraft:chest",
     "minecraft:trapped_chest",
     "minecraft:barrel",
+];
+const SPAWNER: (&str, &str) = ("minecraft:spawner", "minecraft:mob_spawner");
+const BRUSHABLE: [(&str, &str); 2] = [
+    ("minecraft:suspicious_sand", "minecraft:brushable_block"),
+    ("minecraft:suspicious_gravel", "minecraft:brushable_block"),
+];
+const SPAWNER_FIELDS: [(&str, i16); 7] = [
+    ("Delay", 20),
+    ("MinSpawnDelay", 200),
+    ("MaxSpawnDelay", 800),
+    ("SpawnCount", 4),
+    ("MaxNearbyEntities", 6),
+    ("RequiredPlayerRange", 16),
+    ("SpawnRange", 4),
 ];
 
 fn storable_stack(stack: ItemStack) -> Option<ItemStack> {
@@ -29,10 +47,22 @@ pub fn is_storable(item: i32, count: i32) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingLoot {
+    pub table: String,
+    pub seed: i64,
+}
+
+pub trait LootSource: Send + Sync {
+    fn fill(&self, loot: &PendingLoot, biome: u16, slots: &mut [ItemStack]);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockEntity {
     kind: i32,
     slots: [ItemStack; CONTAINER_SLOTS],
     furnace: Option<Furnace>,
+    loot: Option<PendingLoot>,
+    creature: Option<i32>,
 }
 
 fn same_kind(a: &ItemStack, b: &ItemStack) -> bool {
@@ -59,6 +89,8 @@ impl BlockEntity {
             kind,
             slots: [const { ItemStack::Empty }; CONTAINER_SLOTS],
             furnace: FurnaceKind::of_block_entity_type(kind).map(Furnace::new),
+            loot: None,
+            creature: None,
         }
     }
 
@@ -69,9 +101,69 @@ impl BlockEntity {
     pub fn slot_count(&self) -> usize {
         if self.furnace.is_some() {
             FURNACE_SLOTS
-        } else {
+        } else if is_container_block_entity_type(self.kind) {
             CONTAINER_SLOTS
+        } else {
+            0
         }
+    }
+
+    pub fn loot(&self) -> Option<&PendingLoot> {
+        self.loot.as_ref()
+    }
+
+    pub fn set_loot(&mut self, loot: PendingLoot) -> bool {
+        let holds = is_container_block_entity_type(self.kind) || self.kind == OTHER_TYPES.brushable;
+        let named = (1..=MAX_LOOT_TABLE_LEN).contains(&loot.table.len());
+        if holds && named {
+            self.loot = Some(loot);
+        }
+        holds && named
+    }
+
+    pub(crate) fn unpack(&mut self, source: &dyn LootSource, biome: u16) -> bool {
+        if !is_container_block_entity_type(self.kind) {
+            return false;
+        }
+        let Some(loot) = self.loot.take() else {
+            return false;
+        };
+        source.fill(&loot, biome, &mut self.slots);
+        true
+    }
+
+    pub fn creature(&self) -> Option<i32> {
+        self.creature
+    }
+
+    pub fn set_creature(&mut self, creature: i32) -> bool {
+        let known = self.kind == OTHER_TYPES.spawner
+            && static_registry_name(ENTITY_TYPE_REGISTRY, creature).is_some();
+        if known {
+            self.creature = Some(creature);
+        }
+        known
+    }
+
+    pub fn update_tag(&self) -> Option<Tag> {
+        if self.kind != OTHER_TYPES.spawner {
+            return None;
+        }
+        let mut entity = Compound::new();
+        if let Some(name) = self
+            .creature
+            .and_then(|creature| static_registry_name(ENTITY_TYPE_REGISTRY, creature))
+        {
+            entity.set("id", Tag::text(name));
+        }
+        let mut spawn = Compound::new();
+        spawn.set("entity", Tag::Compound(entity));
+        let mut tag = Compound::new();
+        for (name, value) in SPAWNER_FIELDS {
+            tag.set(name, Tag::Short(value));
+        }
+        tag.set("SpawnData", Tag::Compound(spawn));
+        Some(Tag::Compound(tag))
     }
 
     pub fn furnace(&self) -> Option<&Furnace> {
@@ -122,20 +214,36 @@ impl BlockEntity {
     }
 }
 
+fn states_and_type(block: &str, ty: &str) -> (Range<i32>, i32) {
+    let states = block_states_of_name(block)
+        .unwrap_or_else(|| panic!("bloc à entité {block} absent de blocks.json"));
+    let ty = static_registry_id(BLOCK_ENTITY_TYPE_REGISTRY, ty).unwrap_or_else(|| {
+        panic!("type de block entity {ty} absent du registre {BLOCK_ENTITY_TYPE_REGISTRY}")
+    });
+    (states, ty)
+}
+
 static CONTAINER_TABLE: LazyLock<Vec<(Range<i32>, i32)>> = LazyLock::new(|| {
     CONTAINER_BLOCKS
         .iter()
-        .map(|name| {
-            let states = block_states_of_name(name)
-                .unwrap_or_else(|| panic!("bloc conteneur {name} absent de blocks.json"));
-            let ty = static_registry_id(BLOCK_ENTITY_TYPE_REGISTRY, name).unwrap_or_else(|| {
-                panic!(
-                    "type de block entity {name} absent du registre {BLOCK_ENTITY_TYPE_REGISTRY}"
-                )
-            });
-            (states, ty)
-        })
+        .map(|name| states_and_type(name, name))
         .collect()
+});
+
+struct OtherTypes {
+    states: Vec<(Range<i32>, i32)>,
+    spawner: i32,
+    brushable: i32,
+}
+
+static OTHER_TYPES: LazyLock<OtherTypes> = LazyLock::new(|| {
+    let spawner = states_and_type(SPAWNER.0, SPAWNER.1);
+    let brushable = BRUSHABLE.map(|(block, ty)| states_and_type(block, ty));
+    OtherTypes {
+        spawner: spawner.1,
+        brushable: brushable[0].1,
+        states: brushable.into_iter().chain([spawner]).collect(),
+    }
 });
 
 pub fn container_block_entity_type(state: i32) -> Option<i32> {
@@ -148,7 +256,13 @@ pub fn container_block_entity_type(state: i32) -> Option<i32> {
 static TYPE_OF_STATE: LazyLock<Vec<Option<i32>>> = LazyLock::new(|| {
     let furnaces = FurnaceKind::ALL.map(|kind| (kind.states(), kind.block_entity_type()));
     let mut types = Vec::new();
-    for (states, ty) in CONTAINER_TABLE.iter().cloned().chain(furnaces) {
+    let others = OTHER_TYPES.states.iter().cloned();
+    for (states, ty) in CONTAINER_TABLE
+        .iter()
+        .cloned()
+        .chain(furnaces)
+        .chain(others)
+    {
         let states = states.start as usize..states.end as usize;
         types.resize(types.len().max(states.end), None);
         types[states].fill(Some(ty));

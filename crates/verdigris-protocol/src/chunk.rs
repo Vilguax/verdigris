@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 use crate::blockentity::BlockEntity;
 use crate::blocks::{is_air, is_fluid, state_to_block};
 use crate::light::{compute_chunk_light, write_light};
+use crate::nbtfile::encode_network_nbt;
 use crate::network::network_data;
 use crate::play::ItemStack;
 use crate::primitives::{write_i16, write_i32, write_i64, write_u16};
@@ -18,6 +19,8 @@ pub const COLUMNS_PER_CHUNK: usize = 256;
 pub const MIN_Y: i32 = -64;
 pub const WORLD_HEIGHT: usize = SECTION_COUNT * 16;
 pub const HEIGHTMAP_BITS: u8 = 9;
+
+const NO_TAG: u8 = 0;
 
 const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
 const BLOCK_TAG_REGISTRY: &str = "minecraft:block";
@@ -414,6 +417,14 @@ pub fn write_heightmaps(column: &ChunkColumn, out: &mut Vec<u8>) {
     );
 }
 
+fn write_update_tag(entity: &BlockEntity, out: &mut Vec<u8>) {
+    let mut encoded = Vec::new();
+    match entity.update_tag() {
+        Some(tag) if encode_network_nbt(&tag, 0, &mut encoded).is_ok() => out.extend(encoded),
+        _ => out.push(NO_TAG),
+    }
+}
+
 pub fn write_chunk_payload(x: i32, z: i32, column: &ChunkColumn, out: &mut Vec<u8>) {
     write_i32(x, out);
     write_i32(z, out);
@@ -431,7 +442,7 @@ pub fn write_chunk_payload(x: i32, z: i32, column: &ChunkColumn, out: &mut Vec<u
         out.push((x & 15) << 4 | (z & 15));
         write_i16(y as i16, out);
         write_var_int(entity.kind(), out);
-        out.push(0x00);
+        write_update_tag(entity, out);
     }
 
     let light = compute_chunk_light(column);
@@ -442,6 +453,8 @@ pub fn write_chunk_payload(x: i32, z: i32, column: &ChunkColumn, out: &mut Vec<u
 mod tests {
     use super::*;
     use crate::blocks::{EXPECTED_STATE_COUNT, default_state_of_name};
+    use crate::nbtfile::decode_network_nbt;
+    use crate::static_registries::static_registry_id;
     use crate::varint::read_var_int;
 
     const WATER_STATE: u16 = 89;
@@ -783,6 +796,44 @@ mod tests {
             let mut buffer = Vec::new();
             write_chunk_payload(0, -1, &column, &mut buffer);
             assert_eq!(block_entity_list(&buffer), vec![(0x2D, -60, ty)]);
+        }
+    }
+
+    #[test]
+    fn a_spawner_carries_its_creature_like_vanilla() {
+        const MEASURED: &str = "0a0200114d61784e6561726279456e746974696573000602001352657175697265\
+            64506c6179657252616e6765001002000a537061776e436f756e7400040a0009537061776e4461746\
+            10a0006656e74697479080002696400106d696e6563726166743a737069646572000002000d4d6178\
+            537061776e44656c6179032002000a537061776e52616e6765000402000544656c6179001402000d4\
+            d696e537061776e44656c617900c800";
+        let bytes: Vec<u8> = (0..MEASURED.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&MEASURED[at..at + 2], 16).unwrap())
+            .collect();
+        let sorted = |bytes: &[u8]| {
+            let tag = decode_network_nbt(&mut &bytes[..]).unwrap();
+            let fields = tag.as_compound().unwrap().iter();
+            fields
+                .map(|(name, tag)| (name.to_text().unwrap(), format!("{tag:?}")))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let mut spawner = BlockEntity::empty(9);
+        let mut written = Vec::new();
+        write_update_tag(&spawner, &mut written);
+        let empty = sorted(&written);
+        assert_ne!(empty, sorted(&bytes));
+        assert_eq!(empty.len(), 8);
+        let spider = static_registry_id("minecraft:entity_type", "minecraft:spider").unwrap();
+        assert!(spawner.set_creature(spider));
+        written.clear();
+        write_update_tag(&spawner, &mut written);
+        assert_eq!(sorted(&written), sorted(&bytes));
+        assert!(!spawner.set_creature(100_000));
+
+        for kind in [0, 1, 2, 26, 40] {
+            written.clear();
+            write_update_tag(&BlockEntity::empty(kind), &mut written);
+            assert_eq!(written, [NO_TAG]);
         }
     }
 

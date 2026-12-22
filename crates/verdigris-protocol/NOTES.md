@@ -177,7 +177,13 @@
 
 ## Fichier de chunk (block entities, D6/D9/D10)
 
-- Le format disque est en version 4 : la version 3 plus deux listes de ticks planifiés à la fin du corps,
+- Le format disque est en version 5 : la version 4, plus une liste finale des contenus générés et pas
+  encore distribués. `VarInt` du nombre, puis par entrée l'octet de position, le `y` en `i16` et une
+  marque : 1 pour un butin (table en longueur et octets, graine `i64`), 2 pour la créature d'un
+  générateur (`VarInt` du registre `entity_type`). La block entity doit figurer dans la liste
+  précédente ; marque inconnue, doublon, table vide ou de plus de 255 octets, créature inconnue ou
+  butin sur un four donnent `Corrupt`.
+- Version 4 : la version 3 plus deux listes de ticks planifiés à la fin du corps,
   blocs puis fluides : `VarInt` du nombre, puis par tick l'octet `x << 4 | z`, le `y` en `i16`, le bloc
   ou le fluide en `VarInt`, le délai restant en `VarInt`, la priorité sur un octet. L'ordre de la liste
   est l'ordre de planification et départage deux ticks de même date.
@@ -195,7 +201,7 @@
   en `VarInt`, un `VarInt` du nombre de cases non vides, puis chaque case non vide
   en ordre croissant sous la forme case `u8`, objet `VarInt`, quantité `VarInt`.
   Les cases vides sont omises. L'ordre des entrées suit la clé locale x, z, puis y.
-- `decode_chunk` lit toujours les versions 1 à 3, sans ticks. Une version 1 rend une colonne
+- `decode_chunk` lit toujours les versions 1 à 5, sans ticks avant la 4. Une version 1 rend une colonne
   sans aucune block entity, même si un état conteneur est présent : c'est le monde
   qui recrée la block entity en mémoire au chargement (D6). Toute autre version
   rend `WrongFormatVersion { found }`.
@@ -207,8 +213,22 @@
   `Corrupt` ; un corps coupé donne `Truncated` ou `Corrupt`. Un état conteneur
   sans entrée n'est pas une erreur, la réparation au chargement s'en charge.
 - Pas de migration sur disque : un fichier v1 propre est lu tel quel et n'est
-  jamais réécrit par la seule lecture. Il ne passe en v4 que lorsqu'une écriture
+  jamais réécrit par la seule lecture. Il ne passe en v5 que lorsqu'une écriture
   d'état, de contenu ou de tick resalit le chunk, puis via `flush_dirty`.
+
+## Butin en attente et générateurs (`blockentity.rs`, `world.rs`)
+
+- `BlockEntity::loot` garde la table et la graine d'un conteneur ou d'un sable suspect, `creature` celle
+  d'un générateur. Aucun des deux ne part au client pour un conteneur : vanilla envoie un NBT vide.
+- Le premier accès au contenu (`open_container`, `with_container`, `set_block_entity_slot`, retrait par
+  `set_state`) remplit les cases par le `LootSource` donné à `World::with_loot` et efface la table, le tout
+  sous le verrou de la colonne : ouvrir et casser en même temps ne double ni ne perd rien.
+  `World::block_entity` lit sans déclencher.
+- Un sable suspect garde sa table même cassé sans brosse : il ne passe jamais par `LootSource`.
+- Le biome donné au tirage est celui du quart de bloc, sans le flou de vanilla. Seule la table
+  `abandoned_mineshaft` lit le biome, l'écart ne se voit donc qu'à une frontière de biomes.
+- `update_tag` écrit le NBT du générateur dans le paquet de chunk avec les valeurs par défaut de vanilla ;
+  `Delay` vaut toujours 20, faute de cycle d'apparition.
 
 ## Titre de l'écran (`open_screen_payload`)
 

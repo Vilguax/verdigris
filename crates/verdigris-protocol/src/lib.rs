@@ -75,8 +75,8 @@ pub enum State {
 
 pub use block_experience::block_experience;
 pub use blockentity::{
-    BlockEntity, CONTAINER_SLOTS, block_entity_type, container_block_entity_type,
-    is_container_block_entity_type,
+    BlockEntity, CONTAINER_SLOTS, LootSource, PendingLoot, block_entity_type,
+    container_block_entity_type, is_container_block_entity_type,
 };
 pub use blocks::{
     Block, BlocksData, EquipSlot, ItemProps, ItemState, Property, block_has_property,

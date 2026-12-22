@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
-use crate::blockentity::{BlockEntity, CONTAINER_SLOTS, block_entity_type};
+use crate::blockentity::{BlockEntity, CONTAINER_SLOTS, LootSource, block_entity_type};
 use crate::blocks::{block_of_state, default_state_of_name, with_property};
-use crate::chunk::{ChunkColumn, MIN_Y, WORLD_HEIGHT, block_index};
+use crate::chunk::{ChunkColumn, MIN_Y, WORLD_HEIGHT, biome_index, block_index};
 use crate::furnace::RecipesUsed;
 use crate::play::{BlockPos, ItemStack, PlayError, plains_biome_id};
 use crate::ticks::WorldTicks;
@@ -135,6 +135,7 @@ pub struct World {
     generator: Box<dyn ChunkGenerator>,
     loader: Option<Box<dyn ChunkLoader>>,
     limit: Option<GenerationLimit>,
+    loot: Option<&'static dyn LootSource>,
     inner: Mutex<WorldInner>,
     spilled: Mutex<Vec<(BlockPos, RecipesUsed)>>,
     edits: Mutex<Vec<BlockEdit>>,
@@ -147,6 +148,7 @@ impl World {
             generator,
             loader: None,
             limit: None,
+            loot: None,
             inner: Mutex::new(WorldInner {
                 cache: HashMap::new(),
                 dirty: HashSet::new(),
@@ -163,6 +165,7 @@ impl World {
             generator,
             loader: Some(loader),
             limit: None,
+            loot: None,
             inner: Mutex::new(WorldInner {
                 cache: HashMap::new(),
                 dirty: HashSet::new(),
@@ -177,6 +180,23 @@ impl World {
     pub fn with_generation_limit(mut self, permits: usize) -> Self {
         self.limit = Some(GenerationLimit::new(permits));
         self
+    }
+
+    pub fn with_loot(mut self, source: &'static dyn LootSource) -> Self {
+        self.loot = Some(source);
+        self
+    }
+
+    fn unpack(&self, entity: &mut BlockEntity, biome: u16) -> bool {
+        self.loot.is_some_and(|source| entity.unpack(source, biome))
+    }
+
+    fn unpack_at(&self, column: &mut ChunkColumn, x: u8, y: i32, z: u8) -> bool {
+        let biome = biome_at(column, x, y, z);
+        column
+            .block_entities
+            .get_mut(&(x, z, y))
+            .is_some_and(|entity| self.unpack(entity, biome))
     }
 
     pub fn flat() -> Result<Self, PlayError> {
@@ -300,7 +320,8 @@ impl World {
                 (old, Vec::new())
             } else {
                 let mut removed = Vec::new();
-                if let Some(entity) = column.remove_block_entity(lx, y, lz) {
+                if let Some(mut entity) = column.remove_block_entity(lx, y, lz) {
+                    self.unpack(&mut entity, biome_at(&column, lx, y, lz));
                     removed.extend(entity.non_empty_slots().map(|(_, stack)| stack));
                     cooked.extend(
                         entity
@@ -360,6 +381,24 @@ impl World {
             .cloned()
     }
 
+    pub fn open_container(&self, pos: BlockPos) -> Option<BlockEntity> {
+        if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&pos.y) {
+            return None;
+        }
+        let (chunk_x, chunk_z) = (pos.x.div_euclid(16), pos.z.div_euclid(16));
+        let (lx, lz) = (pos.x.rem_euclid(16) as u8, pos.z.rem_euclid(16) as u8);
+        let column = self.chunk(chunk_x, chunk_z);
+        let (entity, unpacked) = {
+            let mut column = column.lock().unwrap();
+            let unpacked = self.unpack_at(&mut column, lx, pos.y, lz);
+            (column.block_entity(lx, pos.y, lz).cloned(), unpacked)
+        };
+        if unpacked {
+            self.mark_dirty(chunk_x, chunk_z);
+        }
+        entity
+    }
+
     pub fn take_recipes_used(&self, pos: BlockPos) -> RecipesUsed {
         let (chunk_x, chunk_z) = (pos.x.div_euclid(16), pos.z.div_euclid(16));
         let local = (
@@ -396,17 +435,14 @@ impl World {
         let chunk_x = x.div_euclid(16);
         let chunk_z = z.div_euclid(16);
         let column = self.chunk(chunk_x, chunk_z);
-        let ok = {
+        let (lx, lz) = (x.rem_euclid(16) as u8, z.rem_euclid(16) as u8);
+        let (ok, unpacked) = {
             let mut column = column.lock().unwrap();
-            column.set_block_entity_slot(
-                x.rem_euclid(16) as u8,
-                y,
-                z.rem_euclid(16) as u8,
-                slot,
-                stack,
-            )
+            let unpacked = self.unpack_at(&mut column, lx, y, lz);
+            let ok = column.set_block_entity_slot(lx, y, lz, slot, stack);
+            (ok, unpacked)
         };
-        if ok {
+        if ok || unpacked {
             self.mark_dirty(chunk_x, chunk_z);
         }
         ok
@@ -428,10 +464,10 @@ impl World {
         let column = self.chunk(chunk_x, chunk_z);
         let (result, changed) = {
             let mut column = column.lock().unwrap();
+            let mut changed = self.unpack_at(&mut column, lx, y, lz);
             let before = column.block_entity(lx, y, lz)?.slots();
             let mut slots = before.clone();
             let result = edit(&mut slots);
-            let mut changed = false;
             for (index, (old, new)) in before.iter().zip(&slots).enumerate() {
                 if old != new {
                     changed |= column.set_block_entity_slot(lx, y, lz, index, new.clone());
@@ -555,6 +591,12 @@ impl World {
     }
 }
 
+fn biome_at(column: &ChunkColumn, x: u8, y: i32, z: u8) -> u16 {
+    let rel = (y - WORLD_MIN_Y) as usize;
+    let cell = biome_index(x as usize / 4, rel % 16 / 4, z as usize / 4);
+    column.sections[rel / 16].biomes[cell]
+}
+
 fn reconcile_block_entities(column: &mut ChunkColumn) {
     let ChunkColumn {
         sections,
@@ -583,6 +625,7 @@ fn reconcile_block_entities(column: &mut ChunkColumn) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blockentity::PendingLoot;
     use crate::chunk::MIN_Y;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -623,6 +666,139 @@ mod tests {
         let plains = plains_biome_id().unwrap() as u16;
         for section in &column.sections {
             assert!(section.biomes.iter().all(|&biome| biome == plains));
+        }
+    }
+
+    struct TenOfTheSeed;
+
+    impl LootSource for TenOfTheSeed {
+        fn fill(&self, loot: &PendingLoot, biome: u16, slots: &mut [ItemStack]) {
+            assert_eq!(biome, plains_biome_id().unwrap() as u16);
+            for slot in &mut slots[..10] {
+                *slot = ItemStack::new(loot.seed as i32, 1);
+            }
+        }
+    }
+
+    fn world_with_loot(pos: BlockPos) -> World {
+        let world = World::flat().unwrap().with_loot(&TenOfTheSeed);
+        world.set_state(pos.x, pos.y, pos.z, block_state("minecraft:chest").unwrap());
+        let shared = world.chunk(pos.x.div_euclid(16), pos.z.div_euclid(16));
+        let at = (
+            pos.x.rem_euclid(16) as u8,
+            pos.z.rem_euclid(16) as u8,
+            pos.y,
+        );
+        let pending = PendingLoot {
+            table: "minecraft:chests/simple_dungeon".to_owned(),
+            seed: 7,
+        };
+        let mut column = shared.lock().unwrap();
+        assert!(
+            column
+                .block_entities
+                .get_mut(&at)
+                .unwrap()
+                .set_loot(pending)
+        );
+        drop(column);
+        world.take_dirty();
+        world
+    }
+
+    const CHEST: BlockPos = BlockPos {
+        x: -3,
+        y: -60,
+        z: 18,
+    };
+
+    #[test]
+    fn the_first_opening_fills_the_chest_once() {
+        let world = world_with_loot(CHEST);
+        assert!(world.block_entity(CHEST).unwrap().loot().is_some());
+        assert_eq!(world.dirty_len(), 0);
+        let opened = world.open_container(CHEST).unwrap();
+        assert_eq!(opened.loot(), None);
+        assert_eq!(opened.non_empty_slots().count(), 10);
+        assert_eq!(world.take_dirty().len(), 1);
+        world.with_container(CHEST.x, CHEST.y, CHEST.z, |slots| {
+            slots[0] = ItemStack::Empty;
+        });
+        world.take_dirty();
+        let again = world.open_container(CHEST).unwrap();
+        assert_eq!(again.non_empty_slots().count(), 9);
+        assert_eq!(world.dirty_len(), 0);
+    }
+
+    #[test]
+    fn any_first_access_fills_the_chest() {
+        let world = world_with_loot(CHEST);
+        assert_eq!(world.set_state(CHEST.x, CHEST.y, CHEST.z, 0).len(), 10);
+        assert!(world.open_container(CHEST).is_none());
+
+        let world = world_with_loot(CHEST);
+        let seen = world.with_container(CHEST.x, CHEST.y, CHEST.z, |slots| slots[9].clone());
+        assert_eq!(seen, Some(ItemStack::new(7, 1)));
+        assert_eq!(world.dirty_len(), 1);
+
+        let world = world_with_loot(CHEST);
+        assert!(world.set_block_entity_slot(CHEST.x, CHEST.y, CHEST.z, 26, ItemStack::new(1, 5)));
+        let entity = world.block_entity(CHEST).unwrap();
+        assert_eq!(entity.non_empty_slots().count(), 11);
+        assert_eq!(entity.loot(), None);
+    }
+
+    #[test]
+    fn suspicious_blocks_keep_their_loot_to_themselves() {
+        let world = World::flat().unwrap().with_loot(&TenOfTheSeed);
+        let sand = block_state("minecraft:suspicious_sand").unwrap();
+        world.set_state(1, -60, 1, sand);
+        let shared = world.chunk(0, 0);
+        let entity = PendingLoot {
+            table: "minecraft:archaeology/desert_well".to_owned(),
+            seed: 7,
+        };
+        let mut column = shared.lock().unwrap();
+        assert!(
+            column
+                .block_entities
+                .get_mut(&(1, 1, -60))
+                .unwrap()
+                .set_loot(entity)
+        );
+        drop(column);
+        assert!(world.set_state(1, -60, 1, 0).is_empty());
+    }
+
+    #[test]
+    fn opening_and_breaking_at_once_never_duplicates_nor_loses_loot() {
+        for _ in 0..200 {
+            let world = world_with_loot(CHEST);
+            let start = std::sync::Barrier::new(3);
+            let total = std::thread::scope(|scope| {
+                let taken = scope.spawn(|| {
+                    start.wait();
+                    world.open_container(CHEST);
+                    let grab = |slots: &mut [ItemStack; CONTAINER_SLOTS]| {
+                        let mut taken = 0;
+                        for slot in &mut slots[..4] {
+                            taken += usize::from(*slot != ItemStack::Empty);
+                            *slot = ItemStack::Empty;
+                        }
+                        taken
+                    };
+                    world
+                        .with_container(CHEST.x, CHEST.y, CHEST.z, grab)
+                        .unwrap_or(0)
+                });
+                let broken = scope.spawn(|| {
+                    start.wait();
+                    world.set_state(CHEST.x, CHEST.y, CHEST.z, 0).len()
+                });
+                start.wait();
+                taken.join().unwrap() + broken.join().unwrap()
+            });
+            assert_eq!(total, 10);
         }
     }
 
