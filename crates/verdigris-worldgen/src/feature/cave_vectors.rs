@@ -40,6 +40,19 @@ const ORDINARY: &[&str] = &[
     "dirt",
 ];
 
+const DEEP: &[&str] = &[
+    "deepslate",
+    "air",
+    "sculk",
+    "water",
+    "stone",
+    "bedrock",
+    "sculk_sensor",
+    "sculk_catalyst",
+    "gravel",
+    "cobblestone",
+];
+
 struct Box48 {
     blocks: Vec<u16>,
     before: Vec<u16>,
@@ -232,6 +245,8 @@ const S: &[(&str, i32)] = &[("sulfur", 20), ("air", 30), ("sulfur", 100)];
 const E: &[(&str, i32)] = &[("stone", 20), ("air", 23), ("stone", 100)];
 const LOW_E: &[(&str, i32)] = &[("stone", 20), ("air", 21), ("stone", 100)];
 const F: &[(&str, i32)] = &[("stone", 80)];
+const M: &[(&str, i32)] = &[("gravel", 40), ("water", 62)];
+const K: &[(&str, i32)] = &[("deepslate", 20), ("air", 24), ("deepslate", 100)];
 
 fn world(name: &str) -> World {
     match name {
@@ -269,6 +284,22 @@ fn world(name: &str) -> World {
         "T1" => plain(&[("stone", 62), ("dirt", 63)], 64),
         "L0" => plain(&[("sulfur", 24), ("air", 30), ("stone", 60)], 24),
         "W0" => plain(&[("sand", 63)], 64),
+        "M0" => plain(M, 30),
+        "B0" => World {
+            extra: &[((1, 50, 0), "packed_ice")],
+            ..plain(M, 50)
+        },
+        "N0" => plain(&[("stone", 60), ("dirt", 63), ("snow_block", 64)], 65),
+        "K0" => plain(K, 21),
+        "K1" => World {
+            obstacles: Some(Obstacles {
+                density: 150,
+                from: 10,
+                to: 40,
+                palette: DEEP,
+            }),
+            ..plain(K, 21)
+        },
         _ => panic!("unknown world {name}"),
     }
 }
@@ -477,5 +508,44 @@ fn wells_and_sulfur_match_the_reference_game() {
         ("sulfur_spring", "T1", 50, 23_485, "1c507d41dd8bc25a"),
         ("rooted_sulfur_spring", "T0", 50, 46_583, "c6519ca307b6d34c"),
         ("sulfur_pool", "L0", 48, 14_253, "2a041a7b2692a3c3"),
+    ]);
+}
+
+#[test]
+fn sculk_matches_the_reference_game() {
+    check(&[
+        (
+            "sculk_patch_deep_dark",
+            "K0",
+            30,
+            14_092,
+            "e4264722c9ef6ea1",
+        ),
+        (
+            "sculk_patch_deep_dark",
+            "K1",
+            19,
+            13_072,
+            "23dade6f2b45a7b4",
+        ),
+        (
+            "sculk_patch_ancient_city",
+            "K0",
+            36,
+            14_112,
+            "6da28ecb0ce2d5d3",
+        ),
+    ]);
+}
+
+#[test]
+fn ice_matches_the_reference_game() {
+    let oval = run("iceberg_packed", "M0", 0, 1);
+    assert_eq!(counts(&oval), "packed_ice 1056, snow_block 425");
+    check(&[
+        ("iceberg_packed", "M0", 50, 38_879, "aafd4db6a5eceb03"),
+        ("iceberg_blue", "M0", 50, 38_879, "a1d82e01789b9d67"),
+        ("blue_ice", "B0", 50, 2_814, "8d4bacbbae73e4a2"),
+        ("ice_spike", "N0", 50, 7_229, "ca0277cea3e30716"),
     ]);
 }

@@ -12,13 +12,7 @@ fn decoration_compiles_every_modifier_predicate_and_feature() {
     Decoration::embedded().expect("every modifier, predicate and feature type compiles");
 }
 
-const LEFT_TO_WRITE: &[&str] = &[
-    "minecraft:blue_ice",
-    "minecraft:ice_spike",
-    "minecraft:iceberg_blue",
-    "minecraft:iceberg_packed",
-    "minecraft:sculk_patch_deep_dark",
-];
+const LEFT_TO_WRITE: &[&str] = &[];
 
 #[test]
 fn unfinished_overworld_features_are_listed() {

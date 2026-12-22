@@ -957,8 +957,8 @@ végétation dans un autre ordre et décalent toutes les suivantes du chunk (9 c
 Autour des arbres (spec 10 §12 à §17) : `mushrooms.rs`, `climbers.rs` (bambou et `vines`),
 `root_system.rs`, `corals.rs`. Un `root_system` dont la feature interne n'est pas écrite reste
 `Unimplemented` en entier, sinon ses racines seraient posées à chaque niveau. Un bambou arrêté
-par un plafond remplace le bloc du plafond. `Decoration::incomplete` liste les placed features inachevées de l'Overworld,
-figées dans `tests/completeness.rs` : toutes celles qui restent relèvent des grottes et glaces.
+par un plafond remplace le bloc du plafond. `Decoration::incomplete` liste les placed features
+inachevées de l'Overworld ; `tests/completeness.rs` exige que cette liste soit vide.
 
 Preuves : `feature/vectors.rs` rejoue 50 graines par ligne de `tests-data/vecteurs-arbres.txt`
 et compare l'empreinte de tous les blocs et du tirage suivant. `tools/ShapeProbe.java`
@@ -1002,6 +1002,14 @@ qui ne compterait que si deux gabarits touchaient la même stalactite.
 `Region::note_entity` garde la table et la graine de butin d'un coffre ou d'un sable suspect et
 la créature d'un générateur, lues par `TerrainFeatureWorld::generated_entities`. `BlockEntity`
 et le format de chunk n'ont pas de champ pour elles : elles se perdent à l'émission.
+
+### Sculk et glaces (`feature/sculk.rs`, `ice.rs`, `exact_trig.rs`)
+`sculk_patch_ancient_city` n'est posée par aucun biome : les cités la prendront par
+`CompiledFeature::named`. Les icebergs appellent `sin` et `cos` en double précision, dont le
+dernier bit change d'une bibliothèque C à l'autre. `exact_trig::sin_cos` les calcule en
+double-double et rend la valeur arrondie au plus proche, sans FMA ni appel système, valable
+jusqu'à |x| < 1,6e6. Contrôle : 12 angles connus et l'empreinte SHA-256 de 20 000 angles
+calculés en décimal à part.
 
 ### Vecteurs (`feature/cave_vectors.rs`)
 Chaque feature tourne sur les 50 graines de la spec 11 §19.14, dans les mêmes mondes en couches,
