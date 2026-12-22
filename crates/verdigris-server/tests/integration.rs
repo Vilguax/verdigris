@@ -3708,7 +3708,7 @@ async fn chat_spam_disconnects_after_broadcasting_last_message() {
             .write_all(&compressed_chat_frame(&format!("m{i}"), 0, 0))
             .await
             .unwrap();
-        sleep(Duration::from_millis(60)).await;
+        sleep(Duration::from_millis(20)).await;
     }
 
     let mut alice_chats = 0;
