@@ -272,6 +272,15 @@
   ont une valeur nutritive mais pas de composant `consumable` : ils ne se mangent
   pas. La saturation est déjà la quantité ajoutée, gardée en `f32` sans arrondi.
   Les effets des aliments sont portés tels quels et ne sont pas encore appliqués.
+- `combat_tables.rs` lit `combat.json`, écrit par `datagen.py` : les composants de
+  combat de 233 objets (attributs, arme, portée, estoc, charge, blocage,
+  équipement, rareté). Un composant présent mais vide est gardé, car sa présence
+  compte : `"weapon": {}` suffit à user une épée. `combat_traits` applique les
+  composants de la pile par-dessus ceux de l'objet.
+- Le filtre `type` de `blocks_attacks.damage_reductions` n'est pas lu : aucun
+  objet du jeu ne s'en sert.
+- `mth::atan2` est l'arc tangente tabulé du jeu. L'angle de `hurt_animation` s'en
+  sert et multiplie par 57,2957763671875, pas par 180 / π.
 - `player_combat_kill` : les champs du composant NBT ne sortent pas dans le même
   ordre que chez vanilla. Le test compare la taille (248 octets) et le contenu,
   pas l'ordre des clés, que le client ignore.

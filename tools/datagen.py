@@ -434,6 +434,10 @@ def crafting_doc(generated, static, server_jar):
 STATIC_REGISTRIES = ["attribute", "data_component_predicate_type", "data_component_type", "mob_effect", "potion",
                      "villager_type", "menu", "block_entity_type", "entity_type", "sound_event"]
 TOOL_DEFAULTS = {"default_mining_speed": 1.0, "damage_per_block": 1, "can_destroy_blocks_in_creative": True}
+COMBAT_COMPONENTS = ["attribute_modifiers", "weapon", "attack_range", "piercing_weapon", "kinetic_weapon",
+                     "minimum_attack_charge", "damage_type", "attack_animation", "blocks_attacks", "equippable",
+                     "damage_resistant", "rarity"]
+COMBAT_DEFAULTS = {"attribute_modifiers": [], "attack_animation": {}, "rarity": "common"}
 LOOT_FOLDERS = ["blocks", "chests"]
 LOOT_ENTRY_KEYS = {"entries", "children"}
 LOOT_CONDITION_KEYS = {"condition", "term", "terms"}
@@ -464,6 +468,10 @@ def write_mining(generated, static, server_jar, folder):
     print(f"{folder / 'items.json'}: {len(items['items'])} objets, "
           f"{sum('tool' in v for v in items['items'].values())} outils, "
           f"{sum('max_damage' in v for v in items['items'].values())} objets qui s'usent")
+    combat = {**source, "items": combat_doc(generated, static)}
+    (folder / "combat.json").write_text(json.dumps(combat, separators=(",", ":"), ensure_ascii=False) + NEWLINE,
+                                        encoding="utf-8")
+    print(f"{folder / 'combat.json'}: {len(combat['items'])} objets avec un role au combat")
     loot = {**source, **loot_doc(generated, static)}
     (folder / "loot_tables.json").write_text(json.dumps(loot, separators=(",", ":"), ensure_ascii=False) + NEWLINE,
                                              encoding="utf-8")
@@ -545,6 +553,18 @@ def items_doc(generated, static):
         if slot is not None:
             entry["equip_slot"] = slot
         out[name] = entry
+    return out
+
+
+def combat_doc(generated, static):
+    components = Path(generated) / "reports" / "minecraft" / "components" / "item"
+    out = {}
+    for name in sorted(static["minecraft:item"]["entries"]):
+        body = json.loads((components / f"{name.split(':', 1)[1]}.json").read_text(encoding="utf-8"))["components"]
+        entry = {key: body[f"minecraft:{key}"] for key in COMBAT_COMPONENTS
+                 if f"minecraft:{key}" in body and body[f"minecraft:{key}"] != COMBAT_DEFAULTS.get(key)}
+        if entry:
+            out[name] = entry
     return out
 
 

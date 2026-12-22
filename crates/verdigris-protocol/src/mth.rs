@@ -100,6 +100,10 @@ impl Angle {
 }
 
 const SIN_SCALE: f32 = 10430.378;
+const WIDE_SIN_SCALE: f64 = 10430.378350470453;
+const DEGREES_PER_RADIAN: f64 = 57.2957763671875;
+const INVERSE_ROOT_SEED: u64 = 6910469410427058090;
+const ATAN_BIAS_BITS: u64 = 4805340802404319232;
 
 fn sin_table() -> &'static [f32; 65536] {
     static SIN: OnceLock<Box<[f32; 65536]>> = OnceLock::new();
@@ -121,6 +125,63 @@ pub fn sin(x: f32) -> f32 {
 
 pub fn cos(x: f32) -> f32 {
     sin_table()[((x * SIN_SCALE + 16384.0) as i32 & 65535) as usize]
+}
+
+pub fn sin_wide(x: f64) -> f32 {
+    sin_table()[((x * WIDE_SIN_SCALE) as i64 & 65535) as usize]
+}
+
+pub fn cos_wide(x: f64) -> f32 {
+    sin_table()[((x * WIDE_SIN_SCALE + 16384.0) as i64 & 65535) as usize]
+}
+
+fn fast_inverse_root(value: f64) -> f64 {
+    let half = 0.5 * value;
+    let guess = f64::from_bits(INVERSE_ROOT_SEED.wrapping_sub(value.to_bits() >> 1));
+    guess * (1.5 - half * guess * guess)
+}
+
+fn atan_table() -> &'static [(f64, f64); 257] {
+    static ATAN: OnceLock<Box<[(f64, f64); 257]>> = OnceLock::new();
+    ATAN.get_or_init(|| {
+        Box::new(std::array::from_fn(|index| {
+            let angle = (index as f64 / 256.0).asin();
+            (angle, angle.cos())
+        }))
+    })
+}
+
+pub fn atan2(y: f64, x: f64) -> f64 {
+    let squared = x * x + y * y;
+    if squared.is_nan() {
+        return f64::NAN;
+    }
+    let (low, left) = (y < 0.0, x < 0.0);
+    let (mut y, mut x) = (y.abs(), x.abs());
+    let steep = y > x;
+    if steep {
+        std::mem::swap(&mut x, &mut y);
+    }
+    let scale = fast_inverse_root(squared);
+    x *= scale;
+    y *= scale;
+    let bias = f64::from_bits(ATAN_BIAS_BITS);
+    let rounded = bias + y;
+    let index = (rounded.to_bits() as u32 as usize).min(256);
+    let (angle, cosine) = atan_table()[index];
+    let rest = y * cosine - x * (rounded - bias);
+    let mut angle = angle + (6.0 + rest * rest) * rest * 0.16666666666666666;
+    if steep {
+        angle = std::f64::consts::FRAC_PI_2 - angle;
+    }
+    if left {
+        angle = std::f64::consts::PI - angle;
+    }
+    if low { -angle } else { angle }
+}
+
+pub fn atan2_degrees(y: f64, x: f64) -> f64 {
+    atan2(y, x) * DEGREES_PER_RADIAN
 }
 
 pub fn horizontal_direction(yaw: f32) -> Direction {
@@ -193,6 +254,20 @@ pub fn nearest_looking_direction(yaw: f32, pitch: f32) -> Direction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arc_tangente_tabule() {
+        let yaw = |x: f64, z: f64| wrap_degrees(atan2_degrees(z, x) - 90.0) as f32;
+        assert_eq!(yaw(0.0, 1.0), -4.941_56e-6);
+        assert_eq!(yaw(-1.0, 0.0), 89.999_99);
+        for step in 0..3600 {
+            let angle = f64::from(step) * 0.1f64.to_radians() - std::f64::consts::PI;
+            let (y, x) = (angle.sin() * 3.7, angle.cos() * 3.7);
+            assert!((atan2(y, x) - y.atan2(x)).abs() < 1.0e-6, "{angle}");
+        }
+        assert!(atan2(f64::NAN, 1.0).is_nan());
+        assert!(atan2(0.0, 0.0).is_finite());
+    }
 
     #[test]
     fn angle_from_cardinal_degrees() {

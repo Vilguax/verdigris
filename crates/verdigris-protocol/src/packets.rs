@@ -1,3 +1,4 @@
+use crate::combat;
 use crate::container::{self, decode_container_click, decode_container_close};
 use crate::crypt::{EncryptionResponse, decode_encryption_response};
 use crate::error::ProtocolError;
@@ -77,6 +78,8 @@ pub enum Serverbound {
     PlayPickItemFromBlock(PickItemFromBlock),
     PlayClientInformation(ClientInformation),
     PlayPunch,
+    PlayAttack { entity_id: i32 },
+    PlayClientTickEnd,
     PlayChat(Box<Chat>),
     PlayChatCommand(String),
     PlayChatCommandSigned(ChatCommandSigned),
@@ -248,6 +251,12 @@ fn decode_play(id: i32, body: &[u8]) -> Result<Serverbound, ProtocolError> {
     } else if id == play_ids::serverbound::PUNCH {
         decode_punch(body)?;
         Ok(Serverbound::PlayPunch)
+    } else if id == combat::packet_ids::serverbound::ATTACK {
+        let entity_id = combat::decode_attack(body)?;
+        Ok(Serverbound::PlayAttack { entity_id })
+    } else if id == survival::packet_ids::serverbound::CLIENT_TICK_END {
+        survival::decode_client_tick_end(body)?;
+        Ok(Serverbound::PlayClientTickEnd)
     } else if id == play_ids::serverbound::CHAT {
         Ok(Serverbound::PlayChat(Box::new(decode_chat(body)?)))
     } else if id == play_ids::serverbound::CHAT_COMMAND {

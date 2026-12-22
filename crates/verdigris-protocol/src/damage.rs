@@ -13,19 +13,27 @@ pub const HOT_FLOOR: i32 = 20;
 pub const IN_FIRE: i32 = 21;
 pub const IN_WALL: i32 = 22;
 pub const LAVA: i32 = 24;
+pub const MACE_SMASH: i32 = 26;
 pub const MAGIC: i32 = 27;
 pub const ON_FIRE: i32 = 31;
 pub const OUT_OF_WORLD: i32 = 32;
+pub const PLAYER_ATTACK: i32 = 34;
 pub const STALAGMITE: i32 = 39;
 pub const STARVE: i32 = 40;
+pub const THORNS: i32 = 44;
 
+pub const TAG_BYPASSES_ARMOR: &str = "minecraft:bypasses_armor";
 pub const TAG_BYPASSES_COOLDOWN: &str = "minecraft:bypasses_cooldown";
 pub const TAG_BYPASSES_EFFECTS: &str = "minecraft:bypasses_effects";
+pub const TAG_BYPASSES_ENCHANTMENTS: &str = "minecraft:bypasses_enchantments";
 pub const TAG_BYPASSES_INVULNERABILITY: &str = "minecraft:bypasses_invulnerability";
 pub const TAG_BYPASSES_RESISTANCE: &str = "minecraft:bypasses_resistance";
+pub const TAG_DAMAGES_HELMET: &str = "minecraft:damages_helmet";
 pub const TAG_IS_DROWNING: &str = "minecraft:is_drowning";
+pub const TAG_IS_EXPLOSION: &str = "minecraft:is_explosion";
 pub const TAG_IS_FALL: &str = "minecraft:is_fall";
 pub const TAG_IS_FIRE: &str = "minecraft:is_fire";
+pub const TAG_IS_PROJECTILE: &str = "minecraft:is_projectile";
 pub const TAG_NO_IMPACT: &str = "minecraft:no_impact";
 pub const TAG_NO_KNOCKBACK: &str = "minecraft:no_knockback";
 
@@ -217,10 +225,13 @@ mod tests {
             ("minecraft:in_fire", IN_FIRE),
             ("minecraft:in_wall", IN_WALL),
             ("minecraft:lava", LAVA),
+            ("minecraft:mace_smash", MACE_SMASH),
             ("minecraft:magic", MAGIC),
             ("minecraft:on_fire", ON_FIRE),
             ("minecraft:out_of_world", OUT_OF_WORLD),
+            ("minecraft:player_attack", PLAYER_ATTACK),
             ("minecraft:starve", STARVE),
+            ("minecraft:thorns", THORNS),
         ] {
             assert_eq!(damage_type_id(name), Some(id), "{name}");
             assert_eq!(damage_type(id).unwrap().name, name);

@@ -6,6 +6,8 @@ pub mod chunk;
 pub mod chunkfile;
 pub mod clientbound;
 pub mod collision;
+pub mod combat;
+pub mod combat_tables;
 pub mod commands;
 pub mod component_json;
 pub mod component_nbt;
@@ -213,9 +215,9 @@ pub use primitives::{
 pub use profile::{MAX_PROFILE_PROPERTIES, ProfileProperty, write_profile_properties};
 pub use recipes::{Ingredient, Recipe, RecipeBook, RecipeKind, RecipeResult, recipe_book};
 pub use static_registries::{
-    BLOCK_ENTITY_TYPE_REGISTRY, ENTITY_TYPE_REGISTRY, MENU_REGISTRY, SOUND_EVENT_REGISTRY,
-    static_registries_game_version, static_registries_sha1, static_registry_id,
-    static_registry_len, static_registry_name,
+    ATTRIBUTE_REGISTRY, BLOCK_ENTITY_TYPE_REGISTRY, ENTITY_TYPE_REGISTRY, MENU_REGISTRY,
+    SOUND_EVENT_REGISTRY, static_registries_game_version, static_registries_sha1,
+    static_registry_id, static_registry_len, static_registry_name,
 };
 pub use status::{
     StatusInfo, encode_pong, encode_status_response, pong_payload, status_json,

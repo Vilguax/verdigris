@@ -1168,6 +1168,8 @@ async fn dispatch(
         | Serverbound::PlayPickItemFromBlock(_)
         | Serverbound::PlayClientInformation(_)
         | Serverbound::PlayPunch
+        | Serverbound::PlayAttack { .. }
+        | Serverbound::PlayClientTickEnd
         | Serverbound::PlayChat(_)
         | Serverbound::PlayChatCommand(_)
         | Serverbound::PlayChatCommandSigned(_)
@@ -4256,6 +4258,7 @@ async fn handle_play_packet(
             broadcast_swing(session);
             false
         }
+        Serverbound::PlayAttack { .. } | Serverbound::PlayClientTickEnd => false,
         Serverbound::ContainerClick(click) if session.player.menu.open.is_some() => {
             let response = container_menu::click(&mut session.player, session.world, &click);
             throw_losses(&session.registry, &session.player, &response.losses);
