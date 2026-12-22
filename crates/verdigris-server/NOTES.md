@@ -624,7 +624,7 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - `block_destruction` part à chaque changement d'étape vers les autres joueurs à moins de 32 blocs, puis −1
   à la fin. L'étape 10 (temps écoulé, STOP attendu) efface les fissures chez le client. `Slot.digging`
   garde la casse en cours pour que `PlayGuard` l'efface à la déconnexion.
-- `Digging::abandon` termine la casse : appelé au changement de mode, à appeler aussi à la mort.
+- `Digging::abandon` termine la casse : appelé au changement de mode et à la mort.
 - `PlayerState::mine` est le seul endroit qui retire un bloc miné en survie. Le butin y est lu avant la
   suppression, tant que le bloc et son jumeau sont là. L'expérience et l'usure s'y branchent.
   Le compte des blocs minés (`take_mined`) nourrit l'épuisement au tick de survie suivant.

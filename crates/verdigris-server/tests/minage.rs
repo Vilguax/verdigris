@@ -490,6 +490,18 @@ async fn leaving_or_changing_mode_erases_the_cracks() {
 }
 
 #[tokio::test]
+async fn dying_ends_the_dig_and_erases_the_cracks() {
+    let (_world, mut alice, mut bob) =
+        alice_and_bob("stone", "survival", Some("wooden_pickaxe")).await;
+    alice.updates_before_ack(START).await;
+    alice.act(STOP).await;
+    alice.command("kill").await;
+    let stages = bob.cracks_until_erased(alice.entity_id).await;
+    assert_eq!(stages[0], 0);
+    assert!(bob.block_packets_during(ticks(25)).await.is_empty());
+}
+
+#[tokio::test]
 async fn cracks_are_seen_within_thirty_two_blocks() {
     let (_world, mut alice, mut bob) = alice_and_bob("stone", "survival", None).await;
     bob.stand_at(0.5, 33.0).await;
