@@ -638,13 +638,17 @@ fn step<R: Region>(
             xz_size,
             y_size,
         } => {
-            let sx = xz_size.sample(rng).max(0);
-            let sy = y_size.sample(rng).max(0);
-            for dx in -sx..=sx {
-                for dy in -sy..=sy {
-                    for dz in -sx..=sx {
-                        let edge = dx.abs() == sx || dy.abs() == sy || dz.abs() == sx;
-                        if (edge && *include_edges) || (!edge && *include_interior) {
+            let sy = y_size.sample(rng);
+            let sx = xz_size.sample(rng);
+            let sz = xz_size.sample(rng);
+            for dx in 0..=sx {
+                for dy in 0..=sy {
+                    for dz in 0..=sz {
+                        let faces = [(dx, sx), (dy, sy), (dz, sz)]
+                            .into_iter()
+                            .filter(|(at, end)| *at == 0 || at == end)
+                            .count();
+                        if (faces < 2 || *include_edges) && (faces > 0 || *include_interior) {
                             let np = (
                                 pos.0.wrapping_add(dx),
                                 pos.1.wrapping_add(dy),

@@ -951,6 +951,13 @@ tirages des décorateurs et, quand deux arbres se touchent, des distances.
   décorateur `pale_moss` les exécute. Le tapis tire dans l'aléa de la région
   (`DecorationContext::region_rng`), refait à chaque chunk décoré.
 
+Autour des arbres (spec 10 §12 à §17) : `mushrooms.rs`, `climbers.rs` (bambou et `vines`),
+`root_system.rs`, `corals.rs`. Un `root_system` dont la feature interne n'est pas écrite reste
+`Unimplemented` en entier, sinon ses racines seraient posées à chaque niveau : c'est le cas de
+`rooted_sulfur_spring` tant que `template` manque. Un bambou arrêté par un plafond remplace le
+bloc du plafond. `Decoration::incomplete` liste les placed features inachevées de l'Overworld,
+figées dans `tests/completeness.rs` : toutes celles qui restent relèvent des grottes et glaces.
+
 Preuves : `feature/vectors.rs` rejoue 50 graines par ligne de `tests-data/vecteurs-arbres.txt`
 et compare l'empreinte de tous les blocs et du tirage suivant. `tools/ShapeProbe.java`
 interroge le jar pour les 35 723 voisins possibles de 900 situations ; `tree/shape.rs` y
