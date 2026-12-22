@@ -51,6 +51,7 @@ pub const CLIENT_COMMAND_PERFORM_RESPAWN: i32 = 0;
 
 pub const RESPAWN_KEEP_NOTHING: i8 = 0;
 
+pub const SOUND_SOURCE_BLOCKS: i32 = 4;
 pub const SOUND_SOURCE_NEUTRAL: i32 = 6;
 pub const SOUND_SOURCE_PLAYERS: i32 = 7;
 

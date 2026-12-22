@@ -7,6 +7,7 @@ use verdigris_protocol::{
     with_property,
 };
 
+use crate::buckets::Splash;
 use crate::container_menu;
 use crate::digging::Digging;
 use crate::interaction::resolve_interaction;
@@ -365,6 +366,7 @@ pub struct UseItemResponse {
     pub updates: Vec<(BlockPos, i32)>,
     pub slots: Vec<SlotUpdate>,
     pub changed: Vec<BlockPos>,
+    pub splash: Option<Splash>,
     pub ack: i32,
 }
 
@@ -379,6 +381,7 @@ fn ack_only(ack: i32) -> UseItemResult {
         updates: Vec::new(),
         slots: Vec::new(),
         changed: Vec::new(),
+        splash: None,
         ack,
     })
 }
@@ -886,6 +889,9 @@ impl PlayerState {
             updates: vec![(hit.pos, written)],
             slots: self.slot_updates(changed),
             changed: touched,
+            splash: Some(Splash::Filled {
+                lava: filled == bids.lava,
+            }),
             ack,
         })
     }
@@ -914,6 +920,7 @@ impl PlayerState {
         };
 
         let target = if is_water
+            && !self.sneaking
             && is_waterloggable(hit_state)
             && property_of(hit_state, "waterlogged") == Some("false")
         {
@@ -950,6 +957,10 @@ impl PlayerState {
             updates: vec![(pos, written)],
             slots: self.slot_updates(changed),
             changed: touched,
+            splash: Some(Splash::Emptied {
+                lava: !is_water,
+                at: pos,
+            }),
             ack,
         })
     }
@@ -2292,6 +2303,18 @@ mod tests {
             Some("false"),
             "le bloc visé reste non waterlogged"
         );
+    }
+
+    #[test]
+    fn sneaking_pours_beside_a_block_that_could_hold_water() {
+        let world = World::flat().unwrap();
+        world.set_state(0, -60, 0, stairs("false"));
+        let mut player = holding(GameMode::Creative, water_bucket(), 1);
+        player.sneaking = true;
+        let response = use_respond(player.handle_use_item(&world, ui(1, 0.0, DOWN)));
+        let at = BlockPos { x: 0, y: -59, z: 0 };
+        assert_eq!(response.updates, [(at, water_src())]);
+        assert_eq!(response.splash, Some(Splash::Emptied { lava: false, at }));
     }
 
     #[test]

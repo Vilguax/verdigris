@@ -1,5 +1,6 @@
 mod access;
 mod admin;
+mod buckets;
 mod compression;
 mod condition;
 mod console;
@@ -4107,6 +4108,7 @@ async fn handle_play_packet(
                 return true;
             }
             let result = session.player.handle_use_item(session.world, use_item);
+            buckets::announce(session, &result);
             emit_use_item(stream, framing, state, &mut session.player, result).await
         }
         Serverbound::PlaySetCarriedItem(set) => {

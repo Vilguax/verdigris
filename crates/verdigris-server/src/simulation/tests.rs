@@ -486,3 +486,17 @@ fn an_author_hears_of_a_block_only_when_something_else_changed_it() {
     assert_eq!(authors(scene.step().changes), [None]);
     assert_eq!(scene.state(SOURCE), state("obsidian"));
 }
+
+#[test]
+fn still_water_and_lava_sleep_until_something_touches_them() {
+    let mut scene = Scene::new();
+    for x in 0..8 {
+        for z in 0..8 {
+            scene.build(at(x, 64, z), source(if x < 4 { WATER } else { LAVA }));
+        }
+    }
+    assert!(scene.history(100).is_empty());
+    assert_eq!(scene.planned(), 0);
+    scene.place(at(7, 64, 7), AIR_STATE);
+    assert!(!scene.history(100).is_empty());
+}

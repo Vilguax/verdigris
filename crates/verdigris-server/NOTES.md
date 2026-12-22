@@ -330,6 +330,11 @@ protocole. Le générateur `flat` reste inchangé.
   sont chargés et qu'un joueur est à 9 chunks au plus ; ticks aléatoires à 8 chunks, 3 par section.
   Les comptes par section (`ticking.rs`) évitent de tirer dans une section sans bloc concerné.
 - Une source posée par la génération ne coule qu'à la première mise à jour voisine, comme vanilla.
+- Seaux : accroupi, l'eau va à côté d'un bloc qui pourrait la contenir. `buckets.rs` joue le son aux
+  autres joueurs à 16 blocs, le client de l'auteur le joue lui-même. Un bloc gorgé cassé laisse son eau.
+- Coût en release, 361 chunks chargés, un joueur : 0,1 à 0,2 ms par tick au repos (relief généré
+  compris, sans aucun tick planifié), 0,4 ms en moyenne et 4 ms au pire quand un lac de 64 × 64 × 4
+  s'ouvre sur 64 blocs avec neuf sources de lave.
 - Eau, lave, blocs gorgés et colonnes de bulles : 144 arènes tirées au hasard, 24 instants chacune,
   identiques au serveur officiel (`tests-data/fluids.json`, `tools/oracle_fluids.py`).
 - Manquent : les supports (torche, plante, rail sans appui) et les formes de clôture, de mur ou

@@ -12,14 +12,15 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant, timeout_at};
 
 use verdigris_protocol::collision::FluidKind;
-use verdigris_protocol::level_packets::SECTION_BLOCKS_UPDATE_ID;
+use verdigris_protocol::level_packets::{LEVEL_EVENT_ID, SECTION_BLOCKS_UPDATE_ID};
 use verdigris_protocol::physics_tables::FluidState;
 use verdigris_protocol::play::packet_ids::clientbound as play;
 use verdigris_protocol::survival::packet_ids::clientbound as survival;
 use verdigris_protocol::{
-    AIR_STATE, BlockPos, ChunkLoader, GameMode, World, decode_compressed_frame, decode_frame,
-    default_state_of_name, encode_compressed_frame, encode_frame, read_var_int, write_f64,
-    write_string, write_u16, write_var_int,
+    AIR_STATE, BlockPos, ChunkLoader, GameMode, SOUND_EVENT_REGISTRY, World,
+    decode_compressed_frame, decode_frame, default_state_of_name, encode_compressed_frame,
+    encode_frame, read_var_int, static_registry_id, write_f32, write_f64, write_string, write_u16,
+    write_var_int,
 };
 use verdigris_server::{
     ChunkStore, DiskLoader, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
@@ -27,6 +28,12 @@ use verdigris_server::{
 
 const THRESHOLD: usize = 256;
 const TAB_LIST: i32 = 0x7D;
+const SYSTEM_CHAT: i32 = 0x7C;
+const ENTITY_POSITION_SYNC: i32 = 0x23;
+const MOVE_ENTITY_POS: i32 = 0x36;
+const MOVE_ENTITY_POS_ROT: i32 = 0x37;
+const ITEM_ENTITY_TYPE: u8 = 72;
+const FIZZ: i32 = 1501;
 const PATIENCE: Duration = Duration::from_secs(30);
 
 static WORLDS: AtomicU32 = AtomicU32::new(0);
@@ -120,9 +127,17 @@ async fn read_frames(mut stream: OwnedReadHalf, frames: UnboundedSender<Frame>) 
     }
 }
 
+struct Item {
+    pos: [f64; 3],
+    gone: bool,
+}
+
 #[derive(Default)]
 struct Sight {
     blocks: HashMap<Cell, Vec<u16>>,
+    events: Vec<(i32, Cell)>,
+    sounds: Vec<i32>,
+    items: HashMap<i32, Item>,
 }
 
 fn cell_of(packed: u64) -> Cell {
@@ -150,6 +165,7 @@ fn var_long(body: &[u8], at: &mut usize) -> u64 {
 impl Sight {
     fn watch(&mut self, frame: &Frame) {
         let body = &frame.body[..];
+        let entity = || read_var_int(body).unwrap().unwrap();
         match frame.id {
             play::BLOCK_UPDATE => {
                 let (state, _) = read_var_int(&body[8..]).unwrap().unwrap();
@@ -170,6 +186,44 @@ impl Sight {
                     self.change(cell, (entry >> 12) as u16);
                 }
             }
+            LEVEL_EVENT_ID => {
+                let kind = i32::from_be_bytes(body[..4].try_into().unwrap());
+                self.events.push((kind, cell_of(long(&body[4..]))));
+            }
+            survival::SOUND => self.sounds.push(entity().0 - 1),
+            play::ADD_ENTITY => {
+                let (id, header) = entity();
+                if body[header + 16] == ITEM_ENTITY_TYPE {
+                    let pos = position(&body[header + 17..]);
+                    self.items.insert(id, Item { pos, gone: false });
+                }
+            }
+            ENTITY_POSITION_SYNC => {
+                let (id, header) = entity();
+                if let Some(item) = self.items.get_mut(&id) {
+                    item.pos = position(&body[header + 1..]);
+                }
+            }
+            MOVE_ENTITY_POS | MOVE_ENTITY_POS_ROT => {
+                let (id, header) = entity();
+                if let Some(item) = self.items.get_mut(&id) {
+                    for (axis, value) in item.pos.iter_mut().enumerate() {
+                        let at = header + axis * 2;
+                        let step = i16::from_be_bytes(body[at..at + 2].try_into().unwrap());
+                        *value += f64::from(step) / 4096.0;
+                    }
+                }
+            }
+            play::REMOVE_ENTITIES => {
+                let (count, mut at) = entity();
+                for _ in 0..count {
+                    let (id, used) = read_var_int(&body[at..]).unwrap().unwrap();
+                    at += used;
+                    if let Some(item) = self.items.get_mut(&id) {
+                        item.gone = true;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -181,6 +235,10 @@ impl Sight {
     fn last(&self, cell: Cell) -> Option<u16> {
         self.blocks.get(&cell)?.last().copied()
     }
+}
+
+fn position(body: &[u8]) -> [f64; 3] {
+    std::array::from_fn(|axis| f64::from_bits(long(&body[axis * 8..])))
 }
 
 struct Client {
@@ -264,6 +322,20 @@ impl Client {
         while !seen(&self.sight) {
             self.next(awaited).await;
         }
+    }
+
+    async fn give(&mut self, item: &str) {
+        let mut body = Vec::new();
+        write_string(&format!("give @s {item}"), &mut body);
+        self.send(0x07, &body).await;
+        self.wait_for(SYSTEM_CHAT).await;
+    }
+
+    async fn use_item(&mut self, sequence: u8, yaw: f32, pitch: f32) {
+        let mut body = vec![0, sequence];
+        write_f32(yaw, &mut body);
+        write_f32(pitch, &mut body);
+        self.send(0x43, &body).await;
     }
 
     async fn player_action(&mut self, action: u8, (x, y, z): Cell, sequence: u8) {
@@ -359,5 +431,67 @@ async fn une_digue_rompue_laisse_passer_l_eau_sous_les_yeux_de_tous() {
     }
     for sight in [alice.sight, bob.sight] {
         assert_eq!(sight.blocks[&(3, -60, 0)], [AIR_STATE, water(1)]);
+    }
+}
+
+#[tokio::test]
+async fn un_seau_d_eau_change_la_lave_en_obsidienne() {
+    const POURED: Cell = (1, -60, 0);
+    const LAVA: Cell = (2, -61, 0);
+    let water = |distance| liquid(FluidKind::Water, distance, 1);
+    let store = prepared(&[(LAVA, liquid(FluidKind::Lava, 0, 2))]);
+    let realm = Realm::open(&store, GameMode::Creative).await;
+    let mut alice = Client::join(realm.addr, "Alice").await;
+    let mut bob = Client::join(realm.addr, "Bob").await;
+    alice.give("minecraft:water_bucket").await;
+    alice.use_item(1, -90.0, 58.3).await;
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("obsidienne", |sight| sight.last(LAVA).is_some())
+            .await;
+        client
+            .see("grésillement", |sight| {
+                sight.events.contains(&(FIZZ, LAVA))
+            })
+            .await;
+        assert_eq!(client.sight.last(LAVA), Some(state("obsidian")));
+        assert_eq!(client.sight.blocks[&POURED], [water(0)]);
+        assert_eq!(client.sight.last((2, -60, 0)), Some(water(1)));
+    }
+    let poured = static_registry_id(SOUND_EVENT_REGISTRY, "minecraft:item.bucket.empty").unwrap();
+    assert!(bob.sight.sounds.contains(&poured));
+    assert!(!alice.sight.sounds.contains(&poured));
+}
+
+#[tokio::test]
+async fn un_objet_suit_le_courant_puis_disparait_dans_la_lave() {
+    let mut blocks = vec![((0, -60, 9), liquid(FluidKind::Lava, 0, 2))];
+    for z in 1..=10 {
+        blocks.extend([-1, 1].map(|x| ((x, -60, z), state("stone"))));
+    }
+    blocks.push(((0, -60, 10), state("stone")));
+    blocks.extend((1..=8).map(|z| ((0, -60, z), liquid(FluidKind::Water, z - 1, 1))));
+    let realm = Realm::open(&prepared(&blocks), GameMode::Survival).await;
+    let mut alice = Client::join(realm.addr, "Alice").await;
+    let mut bob = Client::join(realm.addr, "Bob").await;
+    alice.give("minecraft:stone").await;
+    alice.player_action(4, (0, 0, 0), 0).await;
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("objet jeté", |sight| !sight.items.is_empty())
+            .await;
+        client
+            .see("objet emporté", |sight| {
+                sight.items.values().any(|item| item.pos[2] > 5.0)
+            })
+            .await;
+        client
+            .see("objet détruit", |sight| {
+                sight.items.values().all(|item| item.gone)
+            })
+            .await;
+        let item = client.sight.items.values().next().unwrap();
+        assert!((5.0..10.0).contains(&item.pos[2]), "{:?}", item.pos);
+        assert!((item.pos[0] - 0.5).abs() < 0.4, "{:?}", item.pos);
     }
 }

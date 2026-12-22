@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use tokio::net::TcpStream;
 use tokio::time::{Duration, Instant};
+use verdigris_protocol::physics_tables::{FluidState, fluid_state};
 use verdigris_protocol::play::block_destruction_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::{
@@ -204,11 +205,12 @@ impl Outcome {
         let state = world.state_at(pos.x, pos.y, pos.z);
         let twin = twin_to_break(world, pos, state);
         for target in [Some(pos), twin].into_iter().flatten() {
+            let left = fluid_state(state_at(world, target));
             let after = write_tracked(
                 world,
                 author,
                 target,
-                AIR_STATE,
+                left.map_or(AIR_STATE, FluidState::block_state),
                 &mut self.changed,
                 &mut self.lost,
             );
@@ -723,6 +725,20 @@ mod tests {
             wait(&mut player, &world, 40),
             Some(vec![(above, 0), (HERE, 0)])
         );
+    }
+
+    #[test]
+    fn a_soaked_block_leaves_its_water_behind() {
+        let world = World::flat().unwrap();
+        let water = state("water");
+        let slab = verdigris_protocol::state_to_block(state("oak_slab")).id;
+        let soaked = state_with(slab, &[("waterlogged", "true")]).unwrap();
+        for block in [soaked, state("seagrass")] {
+            put(&world, HERE, block);
+            let mut player = holding(GameMode::Creative, None);
+            act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
+            assert_eq!(state_at(&world, HERE), water);
+        }
     }
 
     fn dropped(player: &mut PlayerState) -> Vec<(BlockPos, ItemStack)> {
