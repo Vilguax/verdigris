@@ -44,17 +44,33 @@
   L'erreur remonte en `ProtocolError` et ferme la connexion fautive. Aucune allocation ne dépend d'une
   longueur annoncée, l'imbrication est limitée à 512 niveaux et le NBT au quota vanilla de 2 Mio.
 - `component_nbt.rs` traduit une valeur réseau vers sa forme de sauvegarde et retour, par une table
-  de 107 types sur 122. Une valeur en ligne là où vanilla pointe un registre (motif d'armure, instrument), un
-  champ inconnu ou plus de 64 niveaux rendent `None` : l'appelant garde alors l'original.
+  de 107 types sur 122. Une liste de textes simples et composés prend la forme de vanilla, chaque élément
+  simple enveloppé sous une clé vide. Une valeur en ligne là où vanilla pointe un registre (motif
+  d'armure, instrument), un champ inconnu ou plus de 64 niveaux rendent `None` : l'appelant garde alors
+  l'original.
   Un identifiant reçu sans espace de noms reste court, là où vanilla écrit `minecraft:` devant.
   `tests/data/component-nbt-26.3.txt` (`type réseau nbt`) vient de `tools/ComponentNbtProbe.java`.
-- `tests/data/components-26.3.txt` : 5020 cas jugés par le `server.jar` à travers
+- `component_text.rs` et `component_content.rs` vérifient le contenu NBT : textes (contenu, style, clic,
+  survol), verrous, prédicats partiels, recettes, butin, décorations de carte, bâton de débogage. Un
+  contenu que le client officiel refuse de décoder coupe la connexion de tous ceux qui voient l'objet.
+  L'erreur est `InvalidComponentContent`. Une clé écrite deux fois dans deux encodages est refusée :
+  vanilla garde la dernière, nous ne saurions pas laquelle.
+- Un objet montré au survol est vérifié comme un vrai objet : ses composants doivent être dans la forme
+  que vanilla écrit, tenir en 64 Kio, et l'emboîtement de survols s'arrête à 8. La profondeur est une
+  seule somme sur les formes, les textes et les objets montrés (512).
+- Lu sur le disque (`read_stored`), un composant au contenu refusé est écarté seul : le chunk, l'objet et
+  ses autres composants restent. Une valeur mal formée reste une corruption.
+- `tests/data/components-26.3.txt` : 7513 cas jugés par le `server.jar` à travers
   `tools/ComponentProbe.java`, un par ligne (`type verdict longueur hexa`). `y` accepté, `n` refusé, `s`
-  forme NBT valide mais contenu refusé par vanilla, `r` accepté par vanilla et refusé ici (texte qui
-  n'est pas de l'UTF-8 valide). Le verdict et la longueur lue doivent être identiques des deux côtés.
-- Limite : le contenu d'un texte, d'un verrou ou d'un prédicat n'est vérifié que par son étiquette NBT
-  racine (cas `s`). Une identité répétée dans une table d'enchantements est refusée si une seule de ses
-  valeurs est hors bornes, là où vanilla ne garde que la dernière.
+  forme NBT valide mais contenu refusé par vanilla, `r` accepté par vanilla et refusé ici. Le verdict
+  et la longueur lue doivent être identiques des deux côtés.
+- Refusés ici, acceptés par vanilla (cas `r`) : texte qui n'est pas de l'UTF-8 valide, sélecteur à
+  crochets, chemin NBT à filtre ou entre guillemets, dialogue écrit sur place, nombre à virgule ou hors
+  bornes là où vanilla attend un entier, prédicat de composant non vide hors dégâts, enchantements,
+  données libres et type de villageois, objet montré avec un des 15 types sans forme de
+  sauvegarde ici (`can_break`, `can_place_on`).
+- Une identité répétée dans une table d'enchantements est refusée si une seule de ses valeurs est hors
+  bornes, là où vanilla ne garde que la dernière.
 - L'égalité compare les octets : deux tables d'enchantements dans un ordre différent sont différentes.
 - Plus de 16 couches de bannière et la génération 3 d'un livre sont acceptées, comme par vanilla.
 
@@ -72,8 +88,8 @@
 ## Registres statiques (`static_registries.json`)
 
 - `minecraft:data_component_type` (122), `minecraft:data_component_predicate_type` (15),
-  `minecraft:attribute` (40), `minecraft:mob_effect` (40), `minecraft:potion` (46) et
-  `minecraft:villager_type` (7) bornent les identifiants lus dans les composants.
+  `minecraft:map_decoration_type` (40), `minecraft:attribute` (40), `minecraft:mob_effect` (40),
+  `minecraft:potion` (46) et `minecraft:villager_type` (7) bornent les identifiants lus dans les composants.
 - Ces registres et `minecraft:menu` (25), `minecraft:block_entity_type` (49),
   `minecraft:entity_type` (161) et `minecraft:sound_event` (1991) sont extraits du
   rapport `registries.json` par `tools/datagen.py` (`server_jar_sha1`

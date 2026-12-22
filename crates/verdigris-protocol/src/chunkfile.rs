@@ -10,7 +10,7 @@ use crate::chunk::{
     BIOMES_PER_SECTION, BLOCKS_PER_SECTION, ChunkColumn, MIN_Y, SECTION_COUNT, Section,
     WORLD_HEIGHT, bits_for, pack_longs, unpack_longs,
 };
-use crate::components::ItemComponents;
+use crate::components::{ItemComponents, Stored};
 use crate::error::ProtocolError;
 use crate::furnace::{Cooking, Furnace};
 use crate::play::ItemStack;
@@ -240,7 +240,7 @@ fn read_block_entities(
                 )));
             }
             let components = if with_components {
-                reader.read_components()?
+                reader.read_components()?.components
             } else {
                 ItemComponents::EMPTY
             };
@@ -385,7 +385,13 @@ fn read_carried(reader: &mut Reader, column: &mut ChunkColumn) -> Result<(), Chu
         let packed = reader.read_u8()?;
         let (x, z) = (packed >> 4, packed & 15);
         let y = i32::from(reader.read_i16()?);
-        let carried = reader.read_components()?;
+        let Stored {
+            components: carried,
+            dropped,
+        } = reader.read_components()?;
+        if carried.is_empty() && dropped > 0 {
+            continue;
+        }
         let restored = column
             .block_entities
             .get_mut(&(x, z, y))
@@ -599,15 +605,14 @@ impl<'a> Reader<'a> {
         Ok(slice)
     }
 
-    fn read_components(&mut self) -> Result<ItemComponents, ChunkFileError> {
+    fn read_components(&mut self) -> Result<Stored, ChunkFileError> {
         let mut cursor = &self.data[self.pos..];
-        let components =
-            ItemComponents::read_delimited(&mut cursor).map_err(|error| match error {
-                ProtocolError::UnexpectedEof => ChunkFileError::Truncated,
-                other => ChunkFileError::Corrupt(format!("composants invalides: {other}")),
-            })?;
+        let stored = ItemComponents::read_stored(&mut cursor).map_err(|error| match error {
+            ProtocolError::UnexpectedEof => ChunkFileError::Truncated,
+            other => ChunkFileError::Corrupt(format!("composants invalides: {other}")),
+        })?;
         self.pos = self.data.len() - cursor.len();
-        Ok(components)
+        Ok(stored)
     }
 
     fn read_u8(&mut self) -> Result<u8, ChunkFileError> {
@@ -654,6 +659,7 @@ mod tests {
     use super::*;
     use crate::blockentity::CONTAINER_SLOTS;
     use crate::chunk::block_index;
+    use crate::nbtfile::{Compound, Tag, encode_network_nbt};
 
     fn sample_column() -> ChunkColumn {
         let mut column = ChunkColumn::empty(4);
@@ -983,6 +989,23 @@ mod tests {
     }
 
     #[test]
+    fn a_text_that_clients_refuse_never_costs_the_chunk() {
+        let value = b"\x0a\x03\x00\x04text\x00\x00\x00\x05\x00";
+        let refused = [&[1, 0, 6, value.len() as u8][..], value].concat();
+        let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x01, 0x00, 0x01, 0x01];
+        tail.extend_from_slice(&refused);
+        let read = decode_tail(COMPONENTS_FORMAT_VERSION, &tail).unwrap();
+        let entity = read.block_entity(0, MIN_Y, 0).unwrap();
+        assert_eq!(entity.slot(0), ItemStack::new(1, 1));
+        let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x00, 0x00, 0x00, 0x00];
+        tail.extend_from_slice(&[1, 0x00, 0xff, 0xc0]);
+        tail.extend_from_slice(&refused);
+        let read = decode_tail(FORMAT_VERSION, &tail).unwrap();
+        let entity = read.block_entity(0, MIN_Y, 0).unwrap();
+        assert!(entity.carried().is_empty());
+    }
+
+    #[test]
     fn u9_rejects_every_malformed_block_entity() {
         reject_malformed_block_entities(PLAIN_STACKS_FORMAT_VERSION, &[]);
         reject_malformed_block_entities(COMPONENTS_FORMAT_VERSION, &[0, 0]);
@@ -1242,6 +1265,10 @@ mod tests {
             let ty = component(name);
             mark(here, &ItemComponents::EMPTY.with(ty, value).unwrap())
         };
+        let mut loot = Compound::new();
+        loot.set("loot_table", Tag::text("minecraft:chests/igloo_chest"));
+        let mut encoded = Vec::new();
+        encode_network_nbt(&Tag::Compound(loot), 1, &mut encoded).unwrap();
         for dressed in [
             vec![0xff, 0xff, 0xff, 0xff, 0x0f],
             once(mark([0x10, 0xff, 0xc0], &named("Nom"))),
@@ -1251,7 +1278,7 @@ mod tests {
                 &named("Nom").excluding(component("lore")).unwrap(),
             )),
             once(with("container", vec![0])),
-            once(with("container_loot", vec![10, 0])),
+            once(with("container_loot", encoded)),
             once(with("block_state", vec![0])),
             [vec![2], mark(here, &named("a")), mark(here, &named("a"))].concat(),
             once([&here[..], &[1, 0, 122, 0]].concat()),

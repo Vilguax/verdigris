@@ -1884,6 +1884,16 @@ mod tests {
             decode(&[1, 0, 1, 1, 100]),
             Err(ProtocolError::InvalidComponentValue)
         );
+        for refused in [
+            &b"\x01\x00\x06\x1a\x0a\x08\x00\x04text\x00\x01a\x08\x00\x05color\x00\x04roux\x00"[..],
+            b"\x01\x00\x51\x10\x0a\x08\x00\x05items\x00\x04rien\x00",
+        ] {
+            assert_eq!(decode(refused), Err(ProtocolError::InvalidComponentContent));
+        }
+        assert_eq!(
+            decode(b"\x01\x00\x0a\x05\x04..:a"),
+            Err(ProtocolError::InvalidComponentValue)
+        );
         assert_eq!(
             decode(&[0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0]),
             Err(ProtocolError::UnexpectedEof)

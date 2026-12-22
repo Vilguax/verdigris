@@ -2,25 +2,32 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use crate::blocks::{blocks_data, item_count};
+use crate::component_content::{
+    identifier, is_component_predicate, is_container_loot, is_debug_stick_state, is_item_predicate,
+    is_map_decorations, is_recipe_list,
+};
+use crate::component_text::is_text;
 use crate::error::ProtocolError;
-use crate::nbt_scan::{TAG_COMPOUND, TAG_LIST, TAG_STRING, skip_network_nbt};
+use crate::nbt_scan::{TAG_COMPOUND, skip_network_nbt};
+use crate::nbtfile::{Tag, decode_network_nbt};
 use crate::network::network_data;
 use crate::play::{take_bool, take_f32, take_f64, take_i64, take_string, take_var_int};
 use crate::primitives::read_i32;
 use crate::static_registries::{
     ATTRIBUTE_REGISTRY, BLOCK_ENTITY_TYPE_REGISTRY, COMPONENT_PREDICATE_TYPE_REGISTRY,
     COMPONENT_TYPE_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY, POTION_REGISTRY,
-    SOUND_EVENT_REGISTRY, VILLAGER_TYPE_REGISTRY, static_registry_len,
+    SOUND_EVENT_REGISTRY, VILLAGER_TYPE_REGISTRY, static_registry_len, static_registry_name,
 };
 
 const MAX_COMPONENT_DEPTH: usize = 512;
+const STORED_COMPONENT_DEPTH: usize = 64;
 const MAX_NESTED_COUNT: i32 = 99;
 
 const MAX_TEXT: usize = 32767;
-const ITEM: &str = "minecraft:item";
-const BLOCK: &str = "minecraft:block";
+pub(crate) const ITEM: &str = "minecraft:item";
+pub(crate) const BLOCK: &str = "minecraft:block";
 const DAMAGE_TYPE: &str = "minecraft:damage_type";
-const ENCHANTMENT: &str = "minecraft:enchantment";
+pub(crate) const ENCHANTMENT: &str = "minecraft:enchantment";
 const BANNER_PATTERN: &str = "minecraft:banner_pattern";
 const TRIM_MATERIAL: &str = "minecraft:trim_material";
 
@@ -40,9 +47,8 @@ enum Shape {
     PlayerName,
     Identifier,
     Compound,
-    NbtList,
-    Nbt,
-    TextNbt,
+    Content(fn(&Tag, usize) -> bool),
+    PartialPredicate,
     Optional(&'static Shape),
     Either(&'static Shape, &'static Shape),
     List(&'static Shape, i32, i32),
@@ -67,6 +73,7 @@ const POSITIVE_FLOAT: Shape = FloatRange(f32::from_bits(1), f32::MAX);
 const RATIO: Shape = FloatRange(0.0, 1.0);
 const REACH: Shape = FloatRange(0.0, 64.0);
 const STRING: Shape = Text(MAX_TEXT);
+const TEXT_NBT: Shape = Content(is_text);
 
 const SOUND: Shape = Holder(SOUND_EVENT_REGISTRY, &Seq(&[Identifier, Optional(&Float)]));
 const ENCHANTMENTS: Shape = List(&Seq(&[Id(ENCHANTMENT), Range(1, 255)]), 0, ANY);
@@ -100,32 +107,25 @@ const STATE_MATCHER: Shape = Seq(&[
     STRING,
     Either(&STRING, &Seq(&[Optional(&STRING), Optional(&STRING)])),
 ]);
-const PARTIAL_PREDICATE: Shape = Seq(&[
-    Either(
-        &Id(COMPONENT_PREDICATE_TYPE_REGISTRY),
-        &Id(COMPONENT_TYPE_REGISTRY),
-    ),
-    Nbt,
-]);
 const BLOCK_PREDICATES: Shape = List(
     &Seq(&[
         Optional(&HolderSet(BLOCK)),
         Optional(&List(&STATE_MATCHER, 0, ANY)),
         Optional(&Compound),
         List(&TypedComponent, 0, ANY),
-        List(&PARTIAL_PREDICATE, 0, 64),
+        List(&PartialPredicate, 0, 64),
     ]),
     1,
     ANY,
 );
 const KINETIC_CONDITION: Shape = Optional(&Seq(&[COUNT, Float, Float]));
-const TRIM_MATERIAL_HOLDER: Shape = Holder(TRIM_MATERIAL, &Seq(&[Identifier, TextNbt]));
+const TRIM_MATERIAL_HOLDER: Shape = Holder(TRIM_MATERIAL, &Seq(&[Identifier, TEXT_NBT]));
 const EXPLOSION: Shape = Seq(&[VarInt, List(&Int, 0, ANY), List(&Int, 0, ANY), Bool, Bool]);
 const PROFILE_PROPERTIES: Shape = LenientList(&Seq(&[Text(64), STRING, Optional(&Text(1024))]), 16);
 const PROFILE_ID: Shape = Seq(&[Long, Long]);
 const INT_PROVIDER: Shape = Either(&Int, &Identifier);
 const FLOAT_PROVIDER: Shape = Either(&Float, &Identifier);
-const SIGN_LINES: Shape = Seq(&[TextNbt, TextNbt, TextNbt, TextNbt]);
+const SIGN_LINES: Shape = Seq(&[TEXT_NBT, TEXT_NBT, TEXT_NBT, TEXT_NBT]);
 const SIGN_TEXT: Shape = Seq(&[SIGN_LINES, Optional(&SIGN_LINES), VarInt, Bool]);
 const ANIMATION: Shape = Seq(&[VarInt, COUNT]);
 
@@ -136,12 +136,12 @@ static COMPONENTS: [(&str, Shape); 122] = [
     ("damage", COUNT),
     ("unbreakable", Unit),
     ("use_effects", Seq(&[Bool, Bool, RATIO])),
-    ("custom_name", TextNbt),
+    ("custom_name", TEXT_NBT),
     ("minimum_attack_charge", RATIO),
     ("damage_type", Id(DAMAGE_TYPE)),
-    ("item_name", TextNbt),
+    ("item_name", TEXT_NBT),
     ("item_model", Identifier),
-    ("lore", List(&TextNbt, 0, 256)),
+    ("lore", List(&TEXT_NBT, 0, 256)),
     ("rarity", VarInt),
     ("enchantments", ENCHANTMENTS),
     ("can_place_on", BLOCK_PREDICATES),
@@ -155,7 +155,7 @@ static COMPONENTS: [(&str, Shape); 122] = [
                 Double,
                 VarInt,
                 VarInt,
-                LenientDispatch(&[Unit, Unit, TextNbt]),
+                LenientDispatch(&[Unit, Unit, TEXT_NBT]),
             ]),
             0,
             ANY,
@@ -278,7 +278,7 @@ static COMPONENTS: [(&str, Shape); 122] = [
     ("dye", VarInt),
     ("dyed_color", Int),
     ("map_id", VarInt),
-    ("map_decorations", Compound),
+    ("map_decorations", Content(is_map_decorations)),
     ("map_post_processing", VarInt),
     ("charged_projectiles", List(&Stack, 0, ANY)),
     ("bundle_contents", List(&Stack, 0, ANY)),
@@ -311,7 +311,7 @@ static COMPONENTS: [(&str, Shape); 122] = [
             Optional(&Text(32)),
             STRING,
             Range(0, 3),
-            List(&Seq(&[TextNbt, Optional(&TextNbt)]), 0, ANY),
+            List(&Seq(&[TEXT_NBT, Optional(&TEXT_NBT)]), 0, ANY),
             Bool,
         ]),
     ),
@@ -319,10 +319,13 @@ static COMPONENTS: [(&str, Shape); 122] = [
         "trim",
         Seq(&[
             TRIM_MATERIAL_HOLDER,
-            Holder("minecraft:trim_pattern", &Seq(&[Identifier, TextNbt, Bool])),
+            Holder(
+                "minecraft:trim_pattern",
+                &Seq(&[Identifier, TEXT_NBT, Bool]),
+            ),
         ]),
     ),
-    ("debug_stick_state", Compound),
+    ("debug_stick_state", Content(is_debug_stick_state)),
     ("entity_data", Seq(&[VarInt, Compound])),
     ("bucket_entity_data", Compound),
     (
@@ -333,14 +336,14 @@ static COMPONENTS: [(&str, Shape); 122] = [
         "instrument",
         Holder(
             "minecraft:instrument",
-            &Seq(&[SOUND, UNSIGNED_FLOAT, POSITIVE_FLOAT, COUNT, TextNbt]),
+            &Seq(&[SOUND, UNSIGNED_FLOAT, POSITIVE_FLOAT, COUNT, TEXT_NBT]),
         ),
     ),
     ("provides_trim_material", TRIM_MATERIAL_HOLDER),
     ("ominous_bottle_amplifier", Range(0, 4)),
     ("jukebox_playable", Reference("minecraft:jukebox_song")),
     ("provides_banner_patterns", HolderSet(BANNER_PATTERN)),
-    ("recipes", NbtList),
+    ("recipes", Content(is_recipe_list)),
     (
         "lodestone_tracker",
         Seq(&[Optional(&Seq(&[Identifier, Long])), Bool]),
@@ -393,8 +396,8 @@ static COMPONENTS: [(&str, Shape); 122] = [
         List(&Seq(&[VarInt, Compound, VarInt, VarInt]), 0, ANY),
     ),
     ("sulfur_cube_content", Stack),
-    ("lock", Compound),
-    ("container_loot", Compound),
+    ("lock", Content(is_item_predicate)),
+    ("container_loot", Content(is_container_loot)),
     ("break_sound", SOUND),
     ("compostable", INT_PROVIDER),
     ("cooking_fuel", Seq(&[INT_PROVIDER, FLOAT_PROVIDER])),
@@ -507,6 +510,31 @@ fn check_typed(ty: i32, cursor: &mut &[u8], depth: usize) -> Result<(), Protocol
     check(shape, cursor, depth)
 }
 
+pub(crate) fn check_stored(
+    ty: i32,
+    tag: &Tag,
+    depth: usize,
+    convert: impl FnOnce(&Tag) -> Option<Vec<u8>>,
+) -> bool {
+    let depth = depth + STORED_COMPONENT_DEPTH;
+    let shape = usize::try_from(ty)
+        .ok()
+        .and_then(|index| COMPONENTS.get(index));
+    match shape {
+        Some(_) if depth > MAX_COMPONENT_DEPTH => false,
+        Some((_, Content(is_valid))) => is_valid(tag, depth),
+        Some((_, shape)) => convert(tag).is_some_and(|value| {
+            let mut rest = value.as_slice();
+            check(shape, &mut rest, depth).is_ok() && rest.is_empty()
+        }),
+        None => false,
+    }
+}
+
+pub(crate) fn is_tag(registry: &str, name: &str) -> bool {
+    TAG_NAMES.contains(&(registry, name))
+}
+
 fn within(value: i32, min: i32, max: i32) -> Result<i32, ProtocolError> {
     if (min..=max).contains(&value) {
         Ok(value)
@@ -532,25 +560,31 @@ fn take_text(cursor: &mut &[u8], max: usize) -> Result<String, ProtocolError> {
 
 fn take_identifier(cursor: &mut &[u8]) -> Result<String, ProtocolError> {
     let text = take_string(cursor, MAX_TEXT)?;
-    let (namespace, path) = match text.split_once(':') {
-        Some(("", path)) => ("minecraft", path),
-        Some(parts) => parts,
-        None => ("minecraft", text.as_str()),
-    };
-    let common = |c: char| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.');
-    if namespace.chars().all(common) && path.chars().all(|c| common(c) || c == '/') {
-        Ok(format!("{namespace}:{path}"))
-    } else {
-        Err(ProtocolError::InvalidComponentValue)
-    }
+    identifier(&text).ok_or(ProtocolError::InvalidComponentValue)
 }
 
-fn check_nbt(cursor: &mut &[u8], allowed: &[u8]) -> Result<(), ProtocolError> {
-    let tag = skip_network_nbt(cursor)?;
-    if allowed.is_empty() || allowed.contains(&tag) {
-        Ok(())
+fn accepted(valid: bool) -> Result<(), ProtocolError> {
+    valid
+        .then_some(())
+        .ok_or(ProtocolError::InvalidComponentContent)
+}
+
+fn take_nbt(cursor: &mut &[u8]) -> Result<Tag, ProtocolError> {
+    let mut whole = *cursor;
+    skip_network_nbt(cursor)?;
+    decode_network_nbt(&mut whole).map_err(|_| ProtocolError::InvalidNbt)
+}
+
+fn check_partial_predicate(cursor: &mut &[u8]) -> Result<(), ProtocolError> {
+    let by_type = take_bool(cursor)?;
+    let ty = take_var_int(cursor)?;
+    if by_type {
+        let name = static_registry_name(COMPONENT_PREDICATE_TYPE_REGISTRY, ty)
+            .ok_or(ProtocolError::InvalidComponentValue)?;
+        accepted(is_component_predicate(name, &take_nbt(cursor)?))
     } else {
-        Err(ProtocolError::InvalidComponentValue)
+        within(ty, 0, registry_size(COMPONENT_TYPE_REGISTRY)? - 1)?;
+        accepted(skip_network_nbt(cursor)? == TAG_COMPOUND)
     }
 }
 
@@ -643,10 +677,9 @@ fn check(shape: &Shape, cursor: &mut &[u8], depth: usize) -> Result<(), Protocol
         Identifier => {
             take_identifier(cursor)?;
         }
-        Compound => check_nbt(cursor, &[TAG_COMPOUND])?,
-        NbtList => check_nbt(cursor, &[TAG_LIST])?,
-        Nbt => check_nbt(cursor, &[])?,
-        TextNbt => check_nbt(cursor, &[TAG_STRING, TAG_LIST, TAG_COMPOUND])?,
+        Compound => accepted(skip_network_nbt(cursor)? == TAG_COMPOUND)?,
+        Content(is_valid) => accepted(is_valid(&take_nbt(cursor)?, depth))?,
+        PartialPredicate => check_partial_predicate(cursor)?,
         Optional(inner) => {
             if take_bool(cursor)? {
                 check(inner, cursor, depth)?;
@@ -683,7 +716,7 @@ fn check(shape: &Shape, cursor: &mut &[u8], depth: usize) -> Result<(), Protocol
             let raw = within(take_var_int(cursor)?, 0, ANY)?;
             if raw == 0 {
                 let tag = take_identifier(cursor)?;
-                if !TAG_NAMES.contains(&(*registry, tag.as_str())) {
+                if !is_tag(registry, &tag) {
                     return Err(ProtocolError::InvalidComponentValue);
                 }
             } else {
@@ -746,7 +779,8 @@ mod tests {
             let agrees = match verdict {
                 "y" => outcome.is_ok() && consumed == expected,
                 "n" | "r" => outcome.is_err(),
-                _ => true,
+                "s" => outcome.is_err(),
+                other => panic!("verdict inconnu : {other}"),
             };
             if !agrees {
                 out.push(format!("{line} -> {outcome:?} apres {consumed} octets"));

@@ -622,7 +622,7 @@ fn entry_name(registry: &str, id: i32) -> Option<&'static str> {
     }
 }
 
-fn entry_id(registry: &str, name: &str) -> Option<i32> {
+pub(crate) fn entry_id(registry: &str, name: &str) -> Option<i32> {
     match registry {
         ITEM => item_id_of_name(name),
         BLOCK => block_id_of_name(name),
@@ -631,8 +631,8 @@ fn entry_id(registry: &str, name: &str) -> Option<i32> {
     }
 }
 
-fn list(items: Vec<Tag>) -> Option<Tag> {
-    TagList::new(items).ok().map(Tag::List)
+fn list(items: Vec<Tag>) -> Tag {
+    Tag::List(TagList::wrapping(items))
 }
 
 fn count(cursor: &mut &[u8]) -> Option<usize> {
@@ -673,13 +673,13 @@ fn read(form: &Form, cursor: &mut &[u8], depth: usize) -> Option<Tag> {
                 (0..len)
                     .map(|_| read(inner, cursor, depth))
                     .collect::<Option<_>>()?,
-            )?
+            )
         }
         Four(inner) => list(
             (0..4)
                 .map(|_| read(inner, cursor, depth))
                 .collect::<Option<_>>()?,
-        )?,
+        ),
         Levels(registry) => {
             let mut levels = Compound::new();
             for _ in 0..count(cursor)? {
@@ -770,7 +770,7 @@ fn read_holder_set(registry: &str, cursor: &mut &[u8]) -> Option<Tag> {
     if names.len() == 1 {
         names.pop()
     } else {
-        list(names)
+        Some(list(names))
     }
 }
 
@@ -855,13 +855,13 @@ fn write(form: &Form, tag: &Tag, out: &mut Vec<u8>, depth: usize) -> Option<()> 
             let items = tag.as_list()?;
             write_var_int(i32::try_from(items.len()).ok()?, out);
             for item in items {
-                write(inner, item, out, depth)?;
+                write(inner, item.unwrapped(), out, depth)?;
             }
         }
         Four(inner) => {
             let items = tag.as_list().filter(|items| items.len() == 4)?;
             for item in items {
-                write(inner, item, out, depth)?;
+                write(inner, item.unwrapped(), out, depth)?;
             }
         }
         Levels(registry) => {

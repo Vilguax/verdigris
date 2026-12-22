@@ -645,10 +645,13 @@ async fn a_creative_write_in_the_grid_updates_the_result() {
 async fn malformed_components_close_only_the_guilty_connection() {
     let server = Server::start("malformes").await;
     let mut witness = Client::join(server.addr, "Temoin").await;
-    let patches: [&[u8]; 3] = [
+    let patches: [&[u8]; 6] = [
         &[1, 0, 122, 0],
         &[1, 0, 1, 1, 100],
         &[1, 0, 52, 5, 0xFF, 0xFF, 0xFF, 0xFF, 0x07],
+        b"\x01\x00\x06\x1a\x0a\x08\x00\x04text\x00\x01a\x08\x00\x05color\x00\x04roux\x00",
+        b"\x01\x00\x51\x10\x0a\x08\x00\x05items\x00\x04rien\x00",
+        b"\x01\x00\x0a\x05\x04..:a",
     ];
     for (index, patch) in patches.iter().enumerate() {
         let mut client = Client::join(server.addr, &format!("Client{index}")).await;

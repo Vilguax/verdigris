@@ -69,6 +69,20 @@ pub fn component_ids() -> &'static ComponentIds {
     &IDS
 }
 
+pub struct Stored {
+    pub components: ItemComponents,
+    pub dropped: usize,
+}
+
+fn take_delimited<'a>(cursor: &mut &'a [u8]) -> Result<&'a [u8], ProtocolError> {
+    let len = take_count(cursor)?;
+    let (value, rest) = cursor
+        .split_at_checked(len)
+        .ok_or(ProtocolError::UnexpectedEof)?;
+    *cursor = rest;
+    Ok(value)
+}
+
 fn checked_value(ty: i32, value: &[u8]) -> Result<(), ProtocolError> {
     let mut rest = value;
     check_component(ty, &mut rest)?;
@@ -320,33 +334,48 @@ impl ItemComponents {
         Self::read_with(cursor, |ty, cursor| {
             let start = *cursor;
             check_component(ty, cursor)?;
-            Ok(&start[..start.len() - cursor.len()])
+            Ok(Some(&start[..start.len() - cursor.len()]))
         })
     }
 
     pub fn read_delimited(cursor: &mut &[u8]) -> Result<Self, ProtocolError> {
         Self::read_with(cursor, |ty, cursor| {
-            let len = take_count(cursor)?;
-            let (value, rest) = cursor
-                .split_at_checked(len)
-                .ok_or(ProtocolError::UnexpectedEof)?;
-            *cursor = rest;
+            let value = take_delimited(cursor)?;
             checked_value(ty, value)?;
-            Ok(value)
+            Ok(Some(value))
+        })
+    }
+
+    pub fn read_stored(cursor: &mut &[u8]) -> Result<Stored, ProtocolError> {
+        let mut dropped = 0;
+        let components = Self::read_with(cursor, |ty, cursor| {
+            let value = take_delimited(cursor)?;
+            match checked_value(ty, value) {
+                Err(ProtocolError::InvalidComponentContent) => {
+                    dropped += 1;
+                    Ok(None)
+                }
+                checked => checked.map(|()| Some(value)),
+            }
+        })?;
+        Ok(Stored {
+            components,
+            dropped,
         })
     }
 
     fn read_with<'a>(
         cursor: &mut &'a [u8],
-        take_value: impl Fn(i32, &mut &'a [u8]) -> Result<&'a [u8], ProtocolError>,
+        mut take_value: impl FnMut(i32, &mut &'a [u8]) -> Result<Option<&'a [u8]>, ProtocolError>,
     ) -> Result<Self, ProtocolError> {
         let added = take_count(cursor)?;
         let removed = take_count(cursor)?;
         let mut patch = Patch::default();
         for _ in 0..added {
             let ty = take_var_int(cursor)?;
-            let value = take_value(ty, cursor)?;
-            patch.insert(ty, value.into());
+            if let Some(value) = take_value(ty, cursor)? {
+                patch.insert(ty, value.into());
+            }
         }
         for _ in 0..removed {
             let ty = take_var_int(cursor)?;
@@ -485,6 +514,37 @@ mod tests {
             ItemComponents::read_delimited(&mut &[0, 0][..]).unwrap(),
             ItemComponents::EMPTY
         );
+    }
+
+    #[test]
+    fn a_stored_text_that_clients_refuse_is_dropped_alone() {
+        let named = |color: &[u8]| {
+            let mut name = b"\x0a\x08\x00\x04text\x00\x01a\x08\x00\x05color\x00".to_vec();
+            name.push(color.len() as u8);
+            name.extend_from_slice(color);
+            name.push(0);
+            let mut bytes = vec![2, 1, 6, name.len() as u8];
+            bytes.extend_from_slice(&name);
+            bytes.extend([3, 1, 5, 10]);
+            bytes
+        };
+        let read = |bytes: &[u8]| ItemComponents::read_stored(&mut &bytes[..]);
+        let kept = read(&named(b"red")).unwrap();
+        assert_eq!(kept.dropped, 0);
+        assert_eq!(
+            kept.components,
+            ItemComponents::read_delimited(&mut named(b"red").as_slice()).unwrap()
+        );
+        let cleaned = read(&named(b"roux")).unwrap();
+        assert_eq!(cleaned.dropped, 1);
+        assert_eq!(cleaned.components.damage(), 5);
+        assert_eq!(cleaned.components.added().count(), 1);
+        assert_eq!(cleaned.components.removed(), [10]);
+        assert_eq!(
+            ItemComponents::read_delimited(&mut named(b"roux").as_slice()),
+            Err(ProtocolError::InvalidComponentContent)
+        );
+        assert!(read(&[1, 0, 1, 1, 100]).is_err());
     }
 
     #[test]

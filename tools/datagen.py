@@ -432,7 +432,7 @@ def crafting_doc(generated, static, server_jar):
 
 
 STATIC_REGISTRIES = ["attribute", "data_component_predicate_type", "data_component_type", "mob_effect", "potion",
-                     "villager_type", "menu", "block_entity_type", "entity_type", "sound_event"]
+                     "villager_type", "map_decoration_type", "menu", "block_entity_type", "entity_type", "sound_event"]
 TOOL_DEFAULTS = {"default_mining_speed": 1.0, "damage_per_block": 1, "can_destroy_blocks_in_creative": True}
 COMBAT_COMPONENTS = ["attribute_modifiers", "weapon", "attack_range", "piercing_weapon", "kinetic_weapon",
                      "minimum_attack_charge", "damage_type", "attack_animation", "blocks_attacks", "equippable",

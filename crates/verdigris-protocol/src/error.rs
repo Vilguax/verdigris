@@ -24,6 +24,7 @@ pub enum ProtocolError {
     NestingTooDeep,
     UnknownComponentType(i32),
     InvalidComponentValue,
+    InvalidComponentContent,
     InvalidItemId(i32),
     InvalidRecipeBookType(i32),
     UnknownPacketId { state: State, id: i32 },
@@ -62,6 +63,7 @@ impl core::fmt::Display for ProtocolError {
             ProtocolError::NestingTooDeep => write!(f, "nesting too deep"),
             ProtocolError::UnknownComponentType(id) => write!(f, "unknown component type {id}"),
             ProtocolError::InvalidComponentValue => write!(f, "invalid component value"),
+            ProtocolError::InvalidComponentContent => write!(f, "invalid component content"),
             ProtocolError::InvalidItemId(id) => write!(f, "invalid item id {id}"),
             ProtocolError::InvalidRecipeBookType(ty) => write!(f, "invalid recipe book type {ty}"),
             ProtocolError::UnknownPacketId { state, id } => {

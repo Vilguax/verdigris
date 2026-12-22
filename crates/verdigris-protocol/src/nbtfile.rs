@@ -22,6 +22,7 @@ const LIST: u8 = 9;
 const COMPOUND: u8 = 10;
 const INT_ARRAY: u8 = 11;
 const LONG_ARRAY: u8 = 12;
+const WRAPPED: &str = "";
 
 #[derive(Debug)]
 pub enum NbtError {
@@ -58,7 +59,7 @@ impl fmt::Display for NbtError {
 
 impl std::error::Error for NbtError {}
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct NbtText(Vec<u8>);
 
 impl NbtText {
@@ -192,6 +193,13 @@ impl Tag {
         }
     }
 
+    pub fn unwrapped(&self) -> &Tag {
+        self.as_compound()
+            .filter(|wrapper| wrapper.len() == 1)
+            .and_then(|wrapper| wrapper.get(WRAPPED))
+            .unwrap_or(self)
+    }
+
     pub fn as_compound(&self) -> Option<&Compound> {
         match self {
             Tag::Compound(compound) => Some(compound),
@@ -213,6 +221,30 @@ impl TagList {
             return Err(NbtError::MixedList);
         }
         Ok(TagList { kind, items })
+    }
+
+    pub fn wrapping(items: Vec<Tag>) -> TagList {
+        let kind = items.first().map_or(END, Tag::id);
+        let mixed = items.iter().any(|item| item.id() != kind);
+        if !mixed && kind != COMPOUND {
+            return TagList { kind, items };
+        }
+        let wrap = |item: Tag| match &item {
+            Tag::Compound(compound) if compound.len() != 1 || compound.get(WRAPPED).is_none() => {
+                item
+            }
+            _ => Tag::Compound(Compound {
+                entries: vec![(NbtText::from(WRAPPED), item)],
+            }),
+        };
+        TagList {
+            kind: COMPOUND,
+            items: items.into_iter().map(wrap).collect(),
+        }
+    }
+
+    pub fn map(&self, change: impl FnMut(&Tag) -> Tag) -> TagList {
+        TagList::wrapping(self.items.iter().map(Tag::unwrapped).map(change).collect())
     }
 
     pub fn doubles(values: &[f64]) -> TagList {

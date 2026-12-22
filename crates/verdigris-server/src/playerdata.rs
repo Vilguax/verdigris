@@ -297,7 +297,7 @@ fn read_exact(exact: &Compound) -> Option<ItemComponents> {
         return None;
     };
     let mut cursor = bytes.as_slice();
-    let components = ItemComponents::read_delimited(&mut cursor).ok()?;
+    let components = ItemComponents::read_stored(&mut cursor).ok()?.components;
     (version == DATA_VERSION && cursor.is_empty()).then_some(components)
 }
 

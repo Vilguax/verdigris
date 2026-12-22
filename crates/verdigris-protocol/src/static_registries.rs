@@ -8,6 +8,7 @@ pub const COMPONENT_TYPE_REGISTRY: &str = "minecraft:data_component_type";
 pub const MOB_EFFECT_REGISTRY: &str = "minecraft:mob_effect";
 pub const POTION_REGISTRY: &str = "minecraft:potion";
 pub const VILLAGER_TYPE_REGISTRY: &str = "minecraft:villager_type";
+pub const MAP_DECORATION_TYPE_REGISTRY: &str = "minecraft:map_decoration_type";
 pub const MENU_REGISTRY: &str = "minecraft:menu";
 pub const BLOCK_ENTITY_TYPE_REGISTRY: &str = "minecraft:block_entity_type";
 pub const SOUND_EVENT_REGISTRY: &str = "minecraft:sound_event";
@@ -130,6 +131,7 @@ mod tests {
         assert_eq!(static_registry_len(MOB_EFFECT_REGISTRY), Some(40));
         assert_eq!(static_registry_len(POTION_REGISTRY), Some(46));
         assert_eq!(static_registry_len(VILLAGER_TYPE_REGISTRY), Some(7));
+        assert_eq!(static_registry_len(MAP_DECORATION_TYPE_REGISTRY), Some(40));
         assert_eq!(static_registry_len("minecraft:absent"), None);
     }
 
