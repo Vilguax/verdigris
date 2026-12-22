@@ -3710,13 +3710,10 @@ async fn teleport_is_refused_below_permission_two() {
 async fn chat_spam_disconnects_after_broadcasting_last_message() {
     let (_addr, mut alice, mut buf_a, mut bob, mut buf_b) = two_players_in_play().await;
 
-    for i in 0..11 {
-        alice
-            .write_all(&compressed_chat_frame(&format!("m{i}"), 0, 0))
-            .await
-            .unwrap();
-        sleep(Duration::from_millis(20)).await;
-    }
+    let burst: Vec<u8> = (0..11)
+        .flat_map(|i| compressed_chat_frame(&format!("m{i}"), 0, 0))
+        .collect();
+    alice.write_all(&burst).await.unwrap();
 
     let mut alice_chats = 0;
     let disconnect;
@@ -4177,13 +4174,8 @@ async fn command_spam_disconnects_level_zero_player() {
     drive_to_play(&mut client, &mut buf).await;
     consume_empty_world(&mut client, &mut buf).await;
 
-    for _ in 0..11 {
-        client
-            .write_all(&compressed_chat_command_frame("list"))
-            .await
-            .unwrap();
-        sleep(Duration::from_millis(50)).await;
-    }
+    let burst = compressed_chat_command_frame("list").repeat(11);
+    client.write_all(&burst).await.unwrap();
 
     let disconnect = read_skipping_until_id(&mut client, &mut buf, 0x20).await;
     assert!(

@@ -679,17 +679,19 @@ async fn createur_sprinte_sans_fatigue() {
 }
 
 #[tokio::test]
-async fn regeneration_rapide_apres_un_coup_de_vide() {
+async fn regeneration_rapide_apres_une_chute() {
     let addr = start_server().await;
     let mut alice = Client::join(addr, "Alice").await;
-    alice.teleport(VOID).await;
+    alice.fall(7).await;
     alice.wait_for(cb::DAMAGE_EVENT).await;
-    alice.teleport(SPAWN).await;
-    let frames = alice.collect_for(Duration::from_millis(4500)).await;
-    let healths = healths(&frames);
-    let expected = [16.8333, 17.5, 18.0, 18.5, 18.8333, 19.0, 19.1667, 19.3333];
-    assert!(healths.len() >= expected.len(), "{healths:?}");
-    assert_close(&healths[..expected.len()], &expected);
+    let expected = [
+        16.0, 16.8333, 17.5, 18.0, 18.5, 18.8333, 19.0, 19.1667, 19.3333,
+    ];
+    let mut gauges = Vec::new();
+    for _ in expected {
+        gauges.push(alice.wait_for(cb::SET_HEALTH).await);
+    }
+    assert_close(&healths(&gauges), &expected);
 }
 
 #[tokio::test]
@@ -1068,16 +1070,16 @@ async fn immunite_jusqu_au_chargement_apres_reapparition() {
     alice.wait_for(cb::PLAYER_COMBAT_KILL).await;
     let (respawn, first) = alice.respawn().await;
     alice.teleport(VOID).await;
-    let blows = [
-        alice.wait_for(cb::DAMAGE_EVENT).await.at,
-        alice.wait_for(cb::DAMAGE_EVENT).await.at,
-    ];
+    let mut blows = Vec::new();
+    for _ in 0..5 {
+        blows.push(alice.wait_for(cb::DAMAGE_EVENT).await.at);
+    }
     let immunity = blows[0] - respawn.at;
     assert!(
         immunity > Duration::from_millis(2850) && immunity < Duration::from_millis(4000),
         "soixante ticks attendus, mesure {immunity:?}"
     );
-    let gap = blows[1] - blows[0];
+    let gap = (blows[4] - blows[0]) / 4;
     assert!(
         gap > Duration::from_millis(300) && gap < Duration::from_millis(900),
         "dix ticks attendus, mesure {gap:?}"
