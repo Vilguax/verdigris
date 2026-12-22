@@ -1015,6 +1015,14 @@ calculés en décimal à part.
 Chaque feature tourne sur les 50 graines de la spec 11 §19.14, dans les mêmes mondes en couches,
 et l'empreinte SHA-256 couvre le résultat, le tirage suivant et chaque état de bloc changé.
 
+### Corpus `oracle-features-grottes`
+Rejeu exact de 18 placed features ensemble : 7 zones, 168 chunks, 27 057 cases, 0 écart. Mise
+au point sur 51 zones choisies pour couvrir chaque type (1 224 chunks, 352 360 cases) : 0 écart.
+Quatre de ces chunks, dans deux marais, diffèrent déjà sans aucune feature, comme le (-47, 267)
+de la végétation : (359, -176), (-178, 239), (-178, 240) et (-182, 241).
+La valeur gaussienne gardée par le générateur passe d'une placed feature à la suivante : la
+vider à chaque graine fait diverger 5 chunks sur 168.
+
 ## Cache de grilles de biomes (perf/cache-biomes)
 
 Le poste d'optimisation annoncé plus haut (« cache des grilles voisines côté serveur »)
