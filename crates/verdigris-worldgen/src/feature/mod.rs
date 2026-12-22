@@ -51,6 +51,7 @@ mod vectors;
 pub mod zoom;
 
 pub use bridge::{ProtoChunk, TerrainFeatureWorld, TerrainRegion};
+pub use climate::{Climate, Precipitation};
 pub use engine::{Decoration, DecorationContext};
 pub use error::FeatureError;
 pub use features::{DiskConfig, OreConfig, OreScratch, RuleTest, StateProvider, ore_metrics};

@@ -20,6 +20,13 @@ struct BiomeClimate {
     precipitation: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precipitation {
+    None,
+    Rain,
+    Snow,
+}
+
 pub struct Climate {
     frozen: FrozenNoise,
     altitude: Simplex,
@@ -70,7 +77,21 @@ impl Climate {
         })
     }
 
-    fn cold(&self, biome: u16, pos: Pos) -> bool {
+    pub fn precipitation(&self, biome: u16, pos: Pos) -> Precipitation {
+        let falls = self
+            .biomes
+            .get(usize::from(biome))
+            .is_some_and(|b| b.precipitation);
+        if !falls {
+            Precipitation::None
+        } else if self.cold(biome, pos) {
+            Precipitation::Snow
+        } else {
+            Precipitation::Rain
+        }
+    }
+
+    pub fn cold(&self, biome: u16, pos: Pos) -> bool {
         self.biomes
             .get(usize::from(biome))
             .is_some_and(|b| cold_enough_to_snow(&self.frozen, &self.altitude, b.temperature, pos))

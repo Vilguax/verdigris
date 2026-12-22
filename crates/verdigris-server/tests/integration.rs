@@ -29,7 +29,8 @@ use views::official_view;
 fn creative_registry(level: u8) -> Arc<PlayerRegistry> {
     Arc::new(
         PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), level)
-            .with_gamemode(GameMode::Creative),
+            .with_gamemode(GameMode::Creative)
+            .with_random_tick_speed(0),
     )
 }
 

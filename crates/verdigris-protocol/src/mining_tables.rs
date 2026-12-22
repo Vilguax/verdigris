@@ -28,7 +28,7 @@ type RawState = (
     u64,
     u8,
     u8,
-    IgnoredAny,
+    u8,
     u8,
     f32,
     f32,
@@ -47,6 +47,7 @@ pub(crate) struct MiningState {
     pub(crate) faces: u64,
     pub(crate) fluid: u8,
     pub(crate) fluid_amount: u8,
+    pub(crate) light_emission: u8,
     pub(crate) light_dampening: u8,
     pub(crate) explosion_resistance: f32,
 }
@@ -79,7 +80,7 @@ fn data() -> &'static [MiningState] {
         raw.states
             .iter()
             .map(
-                |&(flags, faces, fluid, amount, _, dampening, hardness, resistance, _, _, _, _)| {
+                |&(flags, faces, fluid, amount, emission, dampening, hardness, resistance, ..)| {
                     MiningState {
                         destroy_speed: hardness,
                         requires_correct_tool: flags & (1 << tool_bit) != 0,
@@ -88,6 +89,7 @@ fn data() -> &'static [MiningState] {
                         faces,
                         fluid,
                         fluid_amount: amount,
+                        light_emission: emission,
                         light_dampening: dampening,
                         explosion_resistance: resistance,
                     }

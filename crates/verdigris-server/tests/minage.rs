@@ -72,7 +72,8 @@ async fn world_with(block: &str) -> TestWorld {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
-        .with_gamemode(GameMode::Creative);
+        .with_gamemode(GameMode::Creative)
+        .with_random_tick_speed(0);
     tokio::spawn(run_with_registry(
         listener,
         KeepAliveConfig::default(),

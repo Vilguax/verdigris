@@ -318,6 +318,7 @@
 - `fire_odds` lit `flammability.json` (chances d'allumage et de combustion) ; un état gorgé d'eau vaut 0.
 - `physics_tables.rs` lit `physics.json` : fluide d'un état, faces porteuses, bloc remplaçable, tick
   aléatoire, résistance aux explosions, et `wall_blocks`, qui dit si deux formes ferment un passage.
+  Pour la lumière : `light_emission`, `light_dampening`, `shades_face` (face pleine d'un bloc non opaque).
 
 ## Chiffrement (`crypt.rs`)
 

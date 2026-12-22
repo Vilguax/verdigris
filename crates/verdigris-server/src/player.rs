@@ -25,6 +25,7 @@ use crate::portal;
 use crate::raycast::{cast_ray, look_direction};
 use crate::recipe_book::PlayerBook;
 use crate::survival::Survival;
+use crate::tending::{Deed, rooted};
 
 pub const GAMEMODE_ENV: &str = "VERDIGRIS_GAMEMODE";
 pub const OPS_ENV: &str = "VERDIGRIS_OPS";
@@ -465,6 +466,7 @@ pub struct PlayerState {
     pub book: PlayerBook,
     pub(crate) fighter: Fighter,
     pub(crate) sparks: Vec<Spark>,
+    pub(crate) deed: Option<Deed>,
     pub(crate) save: Option<PlayerSave>,
     pub(crate) seat: Option<Seat>,
 }
@@ -495,6 +497,7 @@ impl PlayerState {
             book: PlayerBook::default(),
             fighter: Fighter::new(),
             sparks: Vec::new(),
+            deed: None,
             save: None,
             seat: None,
         }
@@ -727,6 +730,9 @@ impl PlayerState {
         {
             return result;
         }
+        if let Some(result) = self.tend(world, &packet) {
+            return result;
+        }
 
         let placement = if packet.hand == 0
             && matches!(self.mode, GameMode::Creative | GameMode::Survival)
@@ -741,7 +747,7 @@ impl PlayerState {
                 yaw: self.yaw,
                 pitch: self.pitch,
             };
-            resolve_placement(world, ctx, slot.item)
+            rooted(world, resolve_placement(world, ctx, slot.item))
         } else {
             Placement::Nothing
         };
@@ -854,7 +860,7 @@ impl PlayerState {
         [self.pos.0, self.pos.1 + height, self.pos.2]
     }
 
-    fn slot_updates(&self, changed: Vec<usize>) -> Vec<SlotUpdate> {
+    pub(crate) fn slot_updates(&self, changed: Vec<usize>) -> Vec<SlotUpdate> {
         changed
             .into_iter()
             .map(|index| SlotUpdate {
@@ -1035,6 +1041,7 @@ impl PlayerState {
             book: PlayerBook::default(),
             fighter: Fighter::new(),
             sparks: Vec::new(),
+            deed: None,
             save: None,
             seat: None,
         }

@@ -2,16 +2,17 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{MutexGuard, OnceLock};
 
 use tracing::warn;
-use verdigris_protocol::chunk::blocks_rain;
+use verdigris_protocol::chunk::{SECTION_COUNT, blocks_rain};
 use verdigris_protocol::collision::{Aabb, FluidKind};
 use verdigris_protocol::mth::Direction;
 use verdigris_protocol::physics_tables::{FluidState, dampens_light, fluid_state};
 use verdigris_protocol::ticks::{MAX_TICKS_PER_ROUND, Tick, TickQueue, WorldTicks};
 use verdigris_protocol::{
     AIR_STATE, BlockEdit, BlockPos, ItemStack, SharedChunk, WORLD_MAX_Y, WORLD_MIN_Y, World,
-    biome_index, default_state_of_name, is_air,
+    block_of_state, default_state_of_name, is_air,
 };
 use verdigris_worldgen::feature::zoom::biome_cell;
+use verdigris_worldgen::feature::{Climate, Precipitation};
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 use verdigris_worldgen::zoom_seed;
@@ -19,6 +20,10 @@ use verdigris_worldgen::zoom_seed;
 use super::bodies::Arrival;
 use super::conditions::Conditions;
 use super::explosion::Shock;
+use super::light::Column;
+#[cfg(test)]
+use super::light::Given;
+use super::sky::Sky;
 use super::ticking::TickingSections;
 use super::{fire, reactions};
 use crate::loot::{blast_drops, block_loot};
@@ -122,6 +127,11 @@ pub(crate) struct Level<'a> {
     sections: &'a mut TickingSections,
     unveiled: HashMap<(i32, i32), i32>,
     pub(crate) conditions: &'a Conditions,
+    pub(super) columns: HashMap<(i32, i32), Column>,
+    zoom_seed: Option<i64>,
+    pub(crate) sky: Sky,
+    #[cfg(test)]
+    pub(crate) given_light: Option<Given>,
     pub(crate) rng: &'a mut Lcg,
     pub(crate) loot: &'a mut Xoroshiro,
     pub(crate) changes: SectionChanges,
@@ -145,6 +155,11 @@ impl<'a> Level<'a> {
             sections,
             unveiled: HashMap::new(),
             conditions,
+            columns: HashMap::new(),
+            zoom_seed: None,
+            sky: Sky::default(),
+            #[cfg(test)]
+            given_light: None,
             rng,
             loot,
             changes: SectionChanges::new(),
@@ -190,16 +205,6 @@ impl<'a> Level<'a> {
         })
     }
 
-    pub(crate) fn biome(&mut self, pos: BlockPos) -> u16 {
-        let seed = zoom_seed(self.world.seed());
-        let (x, y, z) = biome_cell(seed, pos.x, pos.y, pos.z);
-        let level = (y - WORLD_MIN_Y / 4) as usize;
-        self.chunk((x >> 2, z >> 2)).map_or(0, |chunk| {
-            let cell = biome_index((x & 3) as usize, level % 4, (z & 3) as usize);
-            chunk.lock().unwrap().sections[level / 4].biomes[cell]
-        })
-    }
-
     pub(crate) fn is_under_open_sky(&mut self, pos: BlockPos) -> bool {
         let lit_since = self.unveiled.get(&(pos.x, pos.z));
         if !inside(pos) || lit_since.is_some_and(|&top| top >= pos.y) {
@@ -212,6 +217,65 @@ impl<'a> Level<'a> {
             let column = chunk.lock().unwrap();
             let covers = |state| blocks_rain(state) || dampens_light(i32::from(state));
             (bottom..=top).all(|y| !covers(column.state_at(x, y, z)))
+        })
+    }
+
+    pub(super) fn descend(
+        &mut self,
+        x: i32,
+        z: i32,
+        mut visit: impl FnMut(i32, u16) -> bool,
+    ) -> bool {
+        let at = (x.div_euclid(16), z.div_euclid(16));
+        let top = self.sections.top(at);
+        let Some(chunk) = self.chunk(at) else {
+            return false;
+        };
+        let column = chunk.lock().unwrap();
+        let (x, z) = (x.rem_euclid(16) as usize, z.rem_euclid(16) as usize);
+        for y in (WORLD_MIN_Y..top).rev() {
+            if !visit(y, column.state_at(x, (y - WORLD_MIN_Y) as usize, z)) {
+                break;
+            }
+        }
+        true
+    }
+
+    pub(super) fn may_glow(&self, pos: BlockPos, reach: i32) -> bool {
+        let sections = |middle: i32| (middle - reach) >> 4..=(middle + reach) >> 4;
+        let rows = 0..SECTION_COUNT as i32;
+        sections(pos.y)
+            .map(|section| section - (WORLD_MIN_Y >> 4))
+            .filter(|section| rows.contains(section))
+            .any(|section| {
+                sections(pos.x).any(|x| {
+                    sections(pos.z).any(|z| self.sections.may_glow((x, z), section as usize))
+                })
+            })
+    }
+
+    pub(crate) fn biome(&mut self, pos: BlockPos) -> u16 {
+        let world = self.world;
+        let seed = *self
+            .zoom_seed
+            .get_or_insert_with(|| zoom_seed(world.seed()));
+        let (x, y, z) = biome_cell(seed, pos.x, pos.y, pos.z);
+        self.stored_biome(x, y, z)
+            .or_else(|| self.stored_biome(pos.x >> 2, y, pos.z >> 2))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn stored_biome(&mut self, x: i32, y: i32, z: i32) -> Option<u16> {
+        let level = usize::try_from(y - (WORLD_MIN_Y >> 2)).ok()?;
+        let column = self.chunk((x >> 2, z >> 2))?.lock().unwrap();
+        let section = column.sections.get(level / 4)?;
+        Some(section.biome_at((x & 3) as usize, level % 4, (z & 3) as usize))
+    }
+
+    pub(crate) fn precipitation(&mut self, pos: BlockPos) -> Precipitation {
+        let biome = self.biome(pos);
+        Climate::embedded().map_or(Precipitation::None, |climate| {
+            climate.precipitation(biome, (pos.x, pos.y, pos.z))
         })
     }
 
@@ -248,6 +312,10 @@ impl<'a> Level<'a> {
         if self.is_loaded(pos) && self.ticks().schedule_block(pos, block, delay, priority) {
             self.world.mark_dirty(x, z);
         }
+    }
+
+    pub(crate) fn schedule_now(&mut self, pos: BlockPos, state: u16) {
+        self.schedule_block(pos, block_of_state(i32::from(state)) as u16, 1, 0);
     }
 
     pub(crate) fn schedule_fluid(&mut self, pos: BlockPos, fluid: FluidState, delay: i64) {
@@ -325,6 +393,7 @@ impl<'a> Level<'a> {
             let top = self.unveiled.entry((pos.x, pos.z)).or_insert(pos.y);
             *top = pos.y.max(*top);
         }
+        self.columns.remove(&(pos.x, pos.z));
         if flags & UNSEEN == 0 {
             reactions::placed(self, pos, before, after);
         }

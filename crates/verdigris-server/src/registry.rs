@@ -29,9 +29,11 @@ use crate::orb_physics::Magnet;
 use crate::player::{EYE_HEIGHT, SNEAKING_EYE_HEIGHT};
 use crate::playerdata::PlayerStore;
 use crate::presence::distance_squared;
+use crate::simulation::RANDOM_TICK_SPEED;
 use crate::simulation::tnt::Primer;
 use crate::smash::Wave;
 use crate::surroundings::{Posture, Stance};
+use crate::tending::Chores;
 use crate::time::move_to_marker;
 use crate::vitals::{DamageSource, MAX_AIR, MAX_HEALTH};
 use crate::weather::Weather;
@@ -490,6 +492,7 @@ pub struct PlayerRegistry {
     pub(crate) orbs: ExperienceOrbs,
     pub(crate) login: LoginPolicy,
     pub(crate) primers: Mutex<Vec<Primer>>,
+    pub(crate) chores: Chores,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -506,6 +509,7 @@ pub struct PlayerRegistry {
     difficulty: Mutex<DifficultyState>,
     pvp: AtomicBool,
     distances: Distances,
+    random_tick_speed: usize,
 }
 
 impl PlayerRegistry {
@@ -542,6 +546,7 @@ impl PlayerRegistry {
             orbs: ExperienceOrbs::new(),
             login: LoginPolicy::default(),
             primers: Mutex::default(),
+            chores: Chores::default(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,
@@ -558,6 +563,7 @@ impl PlayerRegistry {
             difficulty: Mutex::new(DifficultyState::default()),
             pvp: AtomicBool::new(true),
             distances: Distances::default(),
+            random_tick_speed: RANDOM_TICK_SPEED,
         }
     }
 
@@ -578,6 +584,15 @@ impl PlayerRegistry {
 
     pub(crate) fn distances(&self) -> Distances {
         self.distances
+    }
+
+    pub fn with_random_tick_speed(mut self, speed: usize) -> Self {
+        self.random_tick_speed = speed;
+        self
+    }
+
+    pub(crate) fn random_tick_speed(&self) -> usize {
+        self.random_tick_speed
     }
 
     pub fn with_level_dir(mut self, world: &Path, locked: bool) -> Self {

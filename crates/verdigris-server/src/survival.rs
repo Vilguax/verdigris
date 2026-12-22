@@ -30,6 +30,7 @@ use crate::guard::{Clang, Gear, Report, Shield, Threat};
 use crate::registry::{OutboundSender, PublicVitals};
 use crate::surroundings::{self, Posture, Stance, Surroundings};
 use crate::teleport::next_rand;
+use crate::tending;
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::{
     Attacker, BLOCK_COST, Blow, DamageSource, Env, Event, Gauges, Immersion, Movement, Rules,
@@ -259,7 +260,10 @@ fn fallen(
         }
     }
     let distance = fall.moved(dy, movement.on_ground)?;
-    let ground = surroundings::ground(stance, &states);
+    let (cell, ground) = surroundings::ground_cell(stance, &states);
+    if stance.tramples() && !session.player.survival.vitals.is_dead() {
+        tending::landed(&session.registry, cell, ground, distance);
+    }
     Some((distance, Landing::on(ground)))
 }
 

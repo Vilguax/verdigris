@@ -87,8 +87,9 @@ struct Realm {
 
 impl Realm {
     async fn open(store: &Arc<ChunkStore>, mode: GameMode) -> Realm {
-        let players =
-            PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4).with_gamemode(mode);
+        let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
+            .with_gamemode(mode)
+            .with_random_tick_speed(0);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let store = Arc::clone(store);

@@ -410,12 +410,15 @@ protocole. Le générateur `flat` reste inchangé.
 - Les réactions sont dépilées dans l'ordre officiel : voisins ouest, est, bas, haut, nord, sud ;
   formes ouest, est, nord, sud, bas, haut ; ce qui naît d'une réaction passe avant la suivante.
   Profondeur de forme 512, un million de réactions en chaîne au plus.
-- Une session n'appelle jamais `Level` : elle passe par `write_tracked`, et les réactions
+- Une session n'écrit jamais par `Level` : elle passe par `write_tracked`, et les réactions
   tournent au tick suivant. `World::set_state` écrit sans réaction (outils, tests).
+  `simulation::probe` prête un `Level` jetable pour une question en lecture (une plante tient-elle ici ?).
 - Verrous : journal, puis registre ou cache ou colonne, puis ticks. Le journal reste tenu pendant tout
   le calcul : une session qui pose attend la fin du tick.
 - Un chunk absent n'est jamais généré. Un chunk ne reçoit ses ticks planifiés que si ses huit voisins
-  sont chargés et qu'un joueur est à portée (voir « Distance de vue ») ; ticks aléatoires, 3 par section.
+  sont chargés et qu'un joueur est à portée (voir « Distance de vue ») ; ticks aléatoires, 3 par section
+  (`PlayerRegistry::with_random_tick_speed(0)` les coupe : un test TCP qui compte des changements de
+  blocs en a besoin, l'herbe sous un coffre finit en terre).
   Les comptes par section (`ticking.rs`) évitent de tirer dans une section sans bloc concerné.
 - Une source posée par la génération ne coule qu'à la première mise à jour voisine, comme vanilla.
 - Seaux : accroupi, l'eau va à côté d'un bloc qui pourrait la contenir. `buckets.rs` joue le son aux
@@ -459,8 +462,33 @@ protocole. Le générateur `flat` reste inchangé.
   en moyenne) pour un tas de 1000, qui fait donc perdre quelques ticks.
 - Manquent : la sauvegarde des corps en l'air et de la TNT allumée (perdus à l'arrêt), l'épaisseur des
   pointes après une casse, la téléportation de l'œuf de dragon.
-- Manquent aussi : les supports (torche, plante, rail sans appui) et les formes de clôture, de mur ou
+- Manquent aussi : les supports (torche, rail sans appui) et les formes de clôture, de mur ou
   d'escalier après un changement voisin ; les précipitations.
+
+### Lumière et ciel (`light.rs`, `sky.rs`)
+
+- Aucune lumière n'est stockée : `level.lit(pos, lecture, seuil)` remonte de la case vers les sources
+  par anneaux de coût et s'arrête dès que le seuil est atteint ou hors de portée. `Raw` compte le ciel
+  plein, `Local` lui retire l'assombrissement du moment, `Block` ignore le ciel. Une colonne lue sert
+  jusqu'au prochain changement de bloc du tick.
+- `TickingSections` compte aussi par section les blocs qui éclairent et les blocs non vides : de nuit,
+  sans source à portée, la réponse est immédiate ; une colonne se lit depuis sa dernière section pleine.
+  Coût des ticks aléatoires sur le monde plat, un joueur, release : 0,3 ms de jour, 0,4 ms de nuit.
+- `Sky::at(heure, météo)` donne l'assombrissement (0 à 11), la pluie et l'ouverture des fleurs.
+  `rains_on(pos)`, `precipitation(pos)` et `biome(pos)` (zoom flou compris) sont publics dans `Level`.
+- Écart : le calcul est immédiat, vanilla rend la lumière d'un bloc posé un tick plus tard.
+
+### Pousse (`growth/`, `tending.rs`)
+
+- `growth/mod.rs` range chaque état dans une famille (`Grower`) au démarrage ; `reactions.rs` n'a qu'un
+  appel par fonction. Ajouter une plante = une variante et son module. `kinds.rs` compile les ensembles
+  d'états écrits en étiquettes et noms de blocs.
+- `tending.rs` est le côté session : houe, pelle, refus d'une graine qui ne tiendrait pas. Le son et
+  l'usure partent après l'écriture du bloc. Ce qui tire au hasard dans le monde (piétinement) passe par
+  la file `registry.chores`, vidée par la boucle après le journal des joueurs.
+- `tests-data/growth.json` garde 454 relevés du serveur officiel : blocs autour, lumière, tirages forcés,
+  blocs obtenus. `growth/vectors.rs` rejoue les familles écrites et compare la lumière de bloc des 454
+  cas, celle du ciel des 110 cas relevés à lumière fraîche. `tools/growth_vectors.py` refait le fichier.
 
 ## Fenêtre d'inventaire et moteur de clic
 

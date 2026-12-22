@@ -555,6 +555,7 @@ fn still_water_and_lava_sleep_until_something_touches_them() {
     let mut scene = Scene::new();
     for x in 0..8 {
         for z in 0..8 {
+            scene.build(at(x, 63, z), state("stone"));
             scene.build(at(x, 64, z), source(if x < 4 { WATER } else { LAVA }));
         }
     }

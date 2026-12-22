@@ -14,6 +14,9 @@ const REPLACEABLE: u32 = 1 << 3;
 const SOLID_RENDER: u32 = 1 << 4;
 const IGNITED_BY_LAVA: u32 = 1 << 9;
 const RANDOMLY_TICKING: u32 = 1 << 10;
+const SHAPED_SHADOW: u32 = 1 << 13;
+const OCCLUDING_FACES: u32 = 30;
+const FULL_COLLISION_FACES: u32 = 18;
 
 const STRONGEST: u8 = 8;
 
@@ -125,6 +128,25 @@ pub fn ticks_randomly(state: i32) -> bool {
 
 pub fn is_face_sturdy(state: i32, face: Direction) -> bool {
     entry(state).is_some_and(|entry| entry.faces & (1 << face as u32) != 0)
+}
+
+pub fn is_top_full(state: i32) -> bool {
+    entry(state)
+        .is_some_and(|entry| entry.faces >> (FULL_COLLISION_FACES + Direction::Up as u32) & 1 != 0)
+}
+
+pub fn light_emission(state: i32) -> u8 {
+    entry(state).map_or(0, |entry| entry.light_emission)
+}
+
+pub fn light_dampening(state: i32) -> u8 {
+    entry(state).map_or(0, |entry| entry.light_dampening)
+}
+
+pub fn shades_face(state: i32, face: Direction) -> bool {
+    entry(state).is_some_and(|entry| {
+        entry.flags & SHAPED_SHADOW != 0 && entry.faces >> (OCCLUDING_FACES + face as u32) & 1 != 0
+    })
 }
 
 pub fn explosion_resistance(state: i32) -> f32 {

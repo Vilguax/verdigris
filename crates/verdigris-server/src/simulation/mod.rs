@@ -11,8 +11,11 @@ pub(crate) mod fire;
 #[cfg(test)]
 mod fire_tests;
 mod fluids;
+pub(crate) mod growth;
 mod level;
+mod light;
 mod reactions;
+pub(crate) mod sky;
 #[cfg(test)]
 mod tests;
 mod ticking;
@@ -39,16 +42,18 @@ use self::bodies::Bodies;
 use self::conditions::Conditions;
 use self::explosion::Target;
 use self::level::{Effect, Level, Place, SectionChanges};
+use self::sky::Sky;
 use self::ticking::{TickingSections, Walk};
 use crate::chunk_view::DEFAULT_SIMULATION_DISTANCE;
 use crate::registry::{Outbound, PlayerRegistry};
 use crate::sounds::{self, SOUND_RANGE};
 use crate::teleport::seed_rng;
+use crate::tending::Chore;
 use crate::vitals::DamageSource;
 use crate::{frame_arc, push_frame};
 
 pub(crate) const PLANNED_MARGIN: i32 = 1;
-const RANDOM_TICK_SPEED: usize = 3;
+pub(crate) const RANDOM_TICK_SPEED: usize = 3;
 const SURVEYS_PER_TICK: usize = 32;
 const EVENT_RANGE: f64 = 64.0;
 const NOBODY: u128 = 0;
@@ -68,6 +73,21 @@ pub(crate) struct Simulation {
     bodies: Bodies,
     random_tick_speed: usize,
     distance: i32,
+    sky: Sky,
+    chores: Vec<Chore>,
+}
+
+pub(crate) fn probe<T>(world: &World, look: impl FnOnce(&mut Level<'_>) -> T) -> T {
+    let (mut rng, mut loot) = (Lcg::from_seed(0), Xoroshiro::from_seed(0));
+    let mut sections = TickingSections::default();
+    let conditions = Conditions::default();
+    look(&mut Level::new(
+        world,
+        &conditions,
+        &mut sections,
+        &mut rng,
+        &mut loot,
+    ))
 }
 
 impl Simulation {
@@ -89,6 +109,8 @@ impl Simulation {
             bodies: Bodies::default(),
             random_tick_speed: RANDOM_TICK_SPEED,
             distance: DEFAULT_SIMULATION_DISTANCE,
+            sky: Sky::default(),
+            chores: Vec::new(),
         }
     }
 
@@ -103,7 +125,10 @@ impl Simulation {
         if self.bodies.about_to_blow() {
             conditions.targets = Target::all(registry);
         }
-        let now = registry.time_snapshot().0;
+        let (now, clock, _) = registry.time_snapshot();
+        self.sky = Sky::at(clock - 1, registry.weather());
+        self.chores = registry.chores.take();
+        self.random_tick_speed = registry.random_tick_speed();
         let outcome = self.advance(world, now, &players, &conditions);
         broadcast_changes(registry, world, &outcome.changes);
         self.bodies.show(registry);
@@ -130,6 +155,10 @@ impl Simulation {
         world.ticks().now = now - 1;
         for edit in edits.drain(..) {
             level.follow_edit(&edit);
+        }
+        level.sky = self.sky;
+        for chore in self.chores.drain(..) {
+            growth::perform(&mut level, chore);
         }
         world.ticks().now = now;
         for primer in &conditions.primers {

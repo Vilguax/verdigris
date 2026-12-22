@@ -9,6 +9,7 @@ use crate::player::{
 use crate::raycast::cast_ray;
 use crate::vitals::Immersion;
 
+const SMALL_VOLUME: f32 = 0.512;
 const FAR: f64 = 3.0e7;
 const GROUND_DEPTH: f64 = 0.2;
 const SUPPORT_DEPTH: f64 = 1.0e-6;
@@ -53,6 +54,11 @@ pub struct Stance {
 impl Stance {
     pub fn is_reachable(&self) -> bool {
         is_reachable(self.feet)
+    }
+
+    pub(crate) fn tramples(&self) -> bool {
+        let width = 2.0 * HALF_WIDTH as f32;
+        width * width * self.posture.height() as f32 > SMALL_VOLUME
     }
 
     pub fn bounds(&self) -> Aabb {
@@ -248,16 +254,21 @@ pub fn crossed(from: [f64; 3], to: [f64; 3], state: &impl Fn([i32; 3]) -> i32) -
 }
 
 pub fn ground(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> i32 {
+    ground_cell(stance, state).1
+}
+
+pub fn ground_cell(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> ([i32; 3], i32) {
     let feet = stance.feet;
-    let below = state([feet[0], feet[1] - GROUND_DEPTH, feet[2]].map(cell));
-    if is_air(below) {
+    let below = [feet[0], feet[1] - GROUND_DEPTH, feet[2]].map(cell);
+    let found = state(below);
+    if is_air(found) {
         supporting(stance, state)
     } else {
-        below
+        (below, found)
     }
 }
 
-fn supporting(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> i32 {
+fn supporting(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> ([i32; 3], i32) {
     let feet = stance.feet;
     let mut sole = stance.bounds();
     sole.min[1] = feet[1] - SUPPORT_DEPTH;
@@ -265,7 +276,7 @@ fn supporting(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> i32 {
     let mut reach = sole;
     reach.min[1] -= 1.0;
     let mut nearest = f64::MAX;
-    let mut support = 0;
+    let mut support = (feet.map(cell), 0);
     for at in touched(&reach) {
         let found = state(at);
         let corner = at.map(f64::from);
@@ -275,7 +286,7 @@ fn supporting(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> i32 {
         let distance = (corner[0] + 0.5 - feet[0]).powi(2) + (corner[2] + 0.5 - feet[2]).powi(2);
         if holds && distance < nearest {
             nearest = distance;
-            support = found;
+            support = (at, found);
         }
     }
     support

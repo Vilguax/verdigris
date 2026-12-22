@@ -78,6 +78,7 @@ mod strike;
 mod surroundings;
 mod survival;
 mod teleport;
+mod tending;
 mod tick_clock;
 mod time;
 mod tool_wear;
@@ -4113,7 +4114,8 @@ async fn handle_play_packet(
             if ignition::publish(stream, framing, state, session).await {
                 return true;
             }
-            let closed = emit_interaction(stream, framing, state, result).await;
+            let closed = emit_interaction(stream, framing, state, result).await
+                || tending::publish(stream, framing, state, session).await;
             if !closed && hand == 0 && placed {
                 broadcast_swing(session);
             }

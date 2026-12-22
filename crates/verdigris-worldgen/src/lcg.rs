@@ -1,7 +1,7 @@
 use crate::arith::{F32_FACTOR, F64_FACTOR, LCG_ADDEND, LCG_MASK, LCG_MULTIPLIER};
 use crate::hash::{hash_position, java_string_hash};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lcg {
     state: u64,
 }

@@ -1,28 +1,61 @@
 use std::collections::HashMap;
 
 use verdigris_protocol::chunk::{SECTION_COUNT, Section};
-use verdigris_protocol::physics_tables::ticks_randomly;
-use verdigris_protocol::{BlockPos, ChunkColumn, MIN_Y};
+use verdigris_protocol::physics_tables::{light_emission, ticks_randomly};
+use verdigris_protocol::{AIR_STATE, BlockPos, ChunkColumn, MIN_Y};
 
 const WALK_STEP: i32 = 1_013_904_223;
 
-type Counts = [u16; SECTION_COUNT];
+#[derive(Debug, Clone, Copy, Default)]
+struct Tally {
+    ticking: u16,
+    glowing: u16,
+    filled: u16,
+}
+
+impl Tally {
+    fn of(state: u16, times: u16) -> Tally {
+        let counted = |counts: bool| if counts { times } else { 0 };
+        Tally {
+            ticking: counted(ticks_randomly(i32::from(state))),
+            glowing: counted(light_emission(i32::from(state)) > 0),
+            filled: counted(state != AIR_STATE),
+        }
+    }
+
+    fn with(self, more: Tally) -> Tally {
+        Tally {
+            ticking: self.ticking + more.ticking,
+            glowing: self.glowing + more.glowing,
+            filled: self.filled + more.filled,
+        }
+    }
+
+    fn without(self, less: Tally) -> Tally {
+        Tally {
+            ticking: self.ticking.saturating_sub(less.ticking),
+            glowing: self.glowing.saturating_sub(less.glowing),
+            filled: self.filled.saturating_sub(less.filled),
+        }
+    }
+}
+
+type Counts = [Tally; SECTION_COUNT];
 
 #[derive(Default)]
 pub(crate) struct TickingSections {
     chunks: HashMap<(i32, i32), Counts>,
 }
 
-fn count(section: &Section) -> u16 {
+fn count(section: &Section) -> Tally {
     let states = &section.states[..];
     if states[1..] == states[..states.len() - 1] {
-        let uniform = ticks_randomly(i32::from(states[0]));
-        return if uniform { states.len() as u16 } else { 0 };
+        return Tally::of(states[0], states.len() as u16);
     }
-    let runs = states.chunk_by(|a, b| a == b);
-    runs.filter(|run| ticks_randomly(i32::from(run[0])))
-        .map(|run| run.len() as u16)
-        .sum()
+    states
+        .chunk_by(|a, b| a == b)
+        .map(|run| Tally::of(run[0], run.len() as u16))
+        .fold(Tally::default(), Tally::with)
 }
 
 impl TickingSections {
@@ -31,7 +64,7 @@ impl TickingSections {
     }
 
     pub(crate) fn survey(&mut self, chunk: (i32, i32), column: &ChunkColumn) {
-        let mut counts = [0; SECTION_COUNT];
+        let mut counts = [Tally::default(); SECTION_COUNT];
         for (known, section) in counts.iter_mut().zip(&column.sections) {
             *known = count(section);
         }
@@ -39,25 +72,32 @@ impl TickingSections {
     }
 
     pub(crate) fn count(&self, chunk: (i32, i32), section: usize) -> u16 {
-        self.chunks.get(&chunk).map_or(0, |counts| counts[section])
+        self.chunks
+            .get(&chunk)
+            .map_or(0, |counts| counts[section].ticking)
+    }
+
+    pub(crate) fn may_glow(&self, chunk: (i32, i32), section: usize) -> bool {
+        self.chunks
+            .get(&chunk)
+            .is_none_or(|counts| counts[section].glowing > 0)
+    }
+
+    pub(crate) fn top(&self, chunk: (i32, i32)) -> i32 {
+        let filled = self.chunks.get(&chunk).map_or(SECTION_COUNT, |counts| {
+            let last = counts.iter().rposition(|tally| tally.filled > 0);
+            last.map_or(0, |section| section + 1)
+        });
+        MIN_Y + filled as i32 * 16
     }
 
     pub(crate) fn replace(&mut self, pos: BlockPos, before: u16, after: u16) {
-        let (gone, come) = (
-            ticks_randomly(i32::from(before)),
-            ticks_randomly(i32::from(after)),
-        );
-        if gone == come {
-            return;
-        }
         let chunk = (pos.x.div_euclid(16), pos.z.div_euclid(16));
         if let Some(counts) = self.chunks.get_mut(&chunk) {
             let known = &mut counts[((pos.y - MIN_Y) / 16) as usize];
-            *known = if come {
-                *known + 1
-            } else {
-                known.saturating_sub(1)
-            };
+            *known = known
+                .without(Tally::of(before, 1))
+                .with(Tally::of(after, 1));
         }
     }
 }
@@ -129,5 +169,11 @@ mod tests {
         assert_eq!(sections.count((-1, 0), 1), 4);
         assert_eq!(sections.count((-1, 0), 0), 0);
         assert_eq!(sections.count((3, 3), 1), 0);
+        assert_eq!(sections.top((-1, 0)), -32);
+        assert!(!sections.may_glow((-1, 0), 1));
+        sections.replace(pos, stone, lava);
+        assert!(sections.may_glow((-1, 0), 1));
+        assert!(sections.may_glow((3, 3), 1));
+        assert_eq!(sections.top((3, 3)), 320);
     }
 }
