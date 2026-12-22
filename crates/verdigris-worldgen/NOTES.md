@@ -944,7 +944,10 @@ Un lac d'eau gèle aussi sa surface ; dans l'Overworld seul `sulfur_pool` en pos
 l'ordre des tirages de la spec : tronc (`trunk.rs`), feuillage (`foliage.rs`), racines
 (`roots.rs`), décorateurs, distance des feuilles (`leaves.rs`), réactions au contour
 (`shape.rs`). `positions.rs` reproduit l'ordre de parcours d'un `HashSet` Java : il décide des
-tirages des décorateurs et, quand deux arbres se touchent, des distances.
+tirages des décorateurs et, quand deux arbres se touchent, des distances. Au neuvième élément
+d'une case, une table Java d'au moins 64 cases range la case en arbre rouge et noir et en déplace
+la racine en tête : `crowded_bin.rs` le refait. Sans lui, certaines nappes de mousse tirent leur
+végétation dans un autre ordre et décalent toutes les suivantes du chunk (9 chunks sur 1 128).
 * La terre posée sous le tronc compte comme un rondin : les feuilles voisines sont à 1.
 * `can_grow_through` ne vaut que pour le tronc, pas pour les feuilles.
 * `patch.rs` (`vegetation_patch`) et `carpet.rs` (tapis de mousse pâle) sont ici parce que le
@@ -963,6 +966,18 @@ et compare l'empreinte de tous les blocs et du tirage suivant. `tools/ShapeProbe
 interroge le jar pour les 35 723 voisins possibles de 900 situations ; `tree/shape.rs` y
 répond de même. Deux règles de la spec y étaient fausses : la face `up` d'une liane regarde la
 face haute du bloc du dessus, et une propagule suspendue réagit à toutes les directions.
+
+Corpus `oracle-features-arbres` (rejeu exact, 110 placed features des étapes 9 et 10 ensemble) :
+10 zones, 240 chunks, 138 200 cases, 0 écart. Elles couvrent mangrove, bambou, jungle, jardin
+pâle, chênes noirs, taïga ancienne, peupliers, cerisiers, champignons géants, coraux, acacias et
+azalées. Mise au point sur 47 zones, sans les commiter :
+les mêmes features donnent 1 126 chunks identiques sur 1 128 (403 863 cases), et un monde avec les
+154 placed features écrites, minerais compris, 1 127 sur 1 128 (5 919 930 cases).
+Les deux chunks qui diffèrent ne viennent pas des arbres :
+* (-47, 267), l'écart de matériaux de surface déjà cité.
+* (-159, 207), neuf champignons bruns : un `initialize_light` s'est terminé pendant la
+  décoration de (-159, 206), que le masque de l'oracle suppose entièrement avant ou après.
+  Avec la lumière à 0 pour cette décoration, le chunk est identique.
 
 ## Cache de grilles de biomes (perf/cache-biomes)
 

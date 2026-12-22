@@ -3,6 +3,7 @@ mod carpet;
 mod climate;
 mod climbers;
 mod corals;
+mod crowded_bin;
 mod directions;
 pub mod engine;
 pub mod error;
