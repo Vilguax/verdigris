@@ -1,3 +1,4 @@
+pub mod block_experience;
 pub mod blockentity;
 pub mod blocks;
 pub mod bucket_tables;
@@ -69,6 +70,7 @@ pub enum State {
     Play,
 }
 
+pub use block_experience::block_experience;
 pub use blockentity::{
     BlockEntity, CONTAINER_SLOTS, block_entity_type, container_block_entity_type,
     is_container_block_entity_type,

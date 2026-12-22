@@ -103,6 +103,16 @@
   comparée à `Block.getLootTable` du jar sur les 1286 blocs, sans écart.
 - `block_destruction` porte l'identifiant 5 dans `packets.json`.
 
+## Expérience des blocs (`block_experience.json`)
+
+- Absente des rapports et des data packs vanilla. Relevée sur le jar 26.3 : 3000 casses de chaque
+  bloc avec une pioche en netherite (60 quand aucune n'a rien donné), en comptant les points des orbes
+  créées. Tout bloc hors de la table n'en donne aucun, `trial_spawner` compris.
+- Les sept blocs infestés n'ont pas pu être mesurés : leur casse fait naître une créature, ce que la
+  sonde ne sait pas simuler. Ils sont supposés sans expérience.
+- Chaque bloc porte une liste de tirages uniformes, bornes comprises, à additionner. Seul `spawner` en a
+  plusieurs : 15, puis deux tirages de 0 à 14.
+
 ## Recettes (`crafting.json`, `recipes.rs`)
 
 - `recipe_book()` rend la base chargée une seule fois. Le serveur l'appelle au démarrage : une donnée

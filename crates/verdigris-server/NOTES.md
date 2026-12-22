@@ -809,3 +809,8 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   `orb-physics-cases.json`, reproduits à 1e-12 près. La sonde rejoue d'abord les cas de
   `item-physics.json` et les compare au relevé du serveur officiel.
 - Écart : les orbes ne sont pas sauvegardées, comme les objets au sol.
+
+### Expérience des blocs (`digging.rs`)
+
+- Tirée après le butin, avec le même droit au butin (bon outil, survie), et lâchée au centre du bloc. Les
+  bornes viennent de `block_experience.json` (crate protocole).

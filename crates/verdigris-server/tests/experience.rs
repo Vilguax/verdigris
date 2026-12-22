@@ -9,14 +9,17 @@ use tokio::time::{Duration, Instant, sleep, timeout};
 
 use verdigris_protocol::{
     BlockPos, FlatGenerator, World, decode_compressed_frame, decode_frame, default_state_of_name,
-    encode_compressed_frame, encode_frame, read_var_int, write_f64, write_string, write_u16,
-    write_var_int,
+    encode_compressed_frame, encode_frame, read_var_int, write_f64, write_i64, write_string,
+    write_u16, write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
 };
 
 const THRESHOLD: usize = 256;
+
+const START: i32 = 0;
+const STOP: i32 = 3;
 
 const ADD_ENTITY: i32 = 0x01;
 const LOGIN: i32 = 0x32;
@@ -224,6 +227,50 @@ impl Client {
         }
     }
 
+    async fn dig(&mut self, pos: BlockPos, time: Duration) {
+        for (sequence, action) in [START, STOP].into_iter().enumerate() {
+            self.send(0x29, |body| {
+                write_var_int(action, body);
+                write_i64(pos.to_long(), body);
+                body.push(1);
+                write_var_int(sequence as i32 + 1, body);
+            })
+            .await;
+            sleep(time).await;
+        }
+    }
+
+    async fn gather(&mut self, source: [f64; 3]) -> i32 {
+        let mut orbs = HashMap::new();
+        let mut gained = 0;
+        loop {
+            let (id, body) = self.next().await;
+            match id {
+                ADD_ENTITY => {
+                    let (orb, used) = read_var_int(&body).unwrap().unwrap();
+                    if body[used + 16] != EXPERIENCE_ORB as u8 {
+                        continue;
+                    }
+                    let origin = &body[used + 17..used + 41];
+                    assert_eq!(origin, source.map(f64::to_be_bytes).concat());
+                    let data = numbers(&self.until(SET_ENTITY_DATA).await);
+                    orbs.insert(orb, data[3]);
+                }
+                TAKE_ITEM_ENTITY => {
+                    gained += orbs.get(&numbers(&body)[0]).copied().unwrap_or(0);
+                }
+                REMOVE_ENTITIES => {
+                    orbs.remove(&numbers(&body)[1]);
+                }
+                SET_EXPERIENCE if gained > 0 && orbs.is_empty() => {
+                    assert_eq!(read_bar(&body).2, gained);
+                    return gained;
+                }
+                _ => {}
+            }
+        }
+    }
+
     async fn sound_before_bar(&mut self) -> Option<Vec<u8>> {
         let mut heard = None;
         loop {
@@ -375,4 +422,17 @@ async fn orbs_fly_to_the_player_and_fill_the_bar_one_by_one() {
         &alice.command("xp query Bob points").await,
         "commands.experience.query.points",
     );
+}
+
+#[tokio::test]
+async fn a_mined_ore_pays_its_miner_from_the_block_center() {
+    let ore = BlockPos { x: 2, y: -60, z: 0 };
+    let world = world_with(&[(ore, "diamond_ore")]).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.command("gamemode survival").await;
+    alice.command("give Alice minecraft:iron_pickaxe 1").await;
+    alice.dig(ore, TICK * 20).await;
+    let gained = timeout(PATIENCE, alice.gather([2.5, -59.5, 0.5])).await;
+    let gained = gained.expect("aucune orbe ramassee");
+    assert!((3..=7).contains(&gained), "{gained}");
 }

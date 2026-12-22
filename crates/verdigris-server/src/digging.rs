@@ -6,13 +6,13 @@ use verdigris_protocol::play::block_destruction_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::{
     ABORT_DESTROY_BLOCK, AIR_STATE, BlockPos, GameMode, ItemStack, PlayerAction,
-    START_DESTROY_BLOCK, STOP_DESTROY_BLOCK, State, World, block_update_payload, destroy_speed,
-    is_air, tool_of, water_amount,
+    START_DESTROY_BLOCK, STOP_DESTROY_BLOCK, State, World, block_experience, block_update_payload,
+    destroy_speed, is_air, tool_of, water_amount,
 };
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
 use crate::loot::{block_drops, block_loot};
-use crate::mining::{Stance, destroy_progress};
+use crate::mining::{Stance, destroy_progress, has_correct_tool};
 use crate::placement::twin_to_break;
 use crate::player::{ActionResult, CREATIVE_REACH, PlayerState, SURVIVAL_REACH, write_tracked};
 use crate::registry::PlayerRegistry;
@@ -54,6 +54,7 @@ pub struct Digging {
     stages: Vec<CrackStage>,
     drops: Vec<(BlockPos, ItemStack)>,
     mined: u32,
+    points: Vec<(BlockPos, i32)>,
     rng: Xoroshiro,
 }
 
@@ -67,6 +68,7 @@ impl Default for Digging {
             stages: Vec::new(),
             drops: Vec::new(),
             mined: 0,
+            points: Vec::new(),
             rng: Xoroshiro::from_seed(seed_rng() as i64),
         }
     }
@@ -169,6 +171,12 @@ impl Digging {
         let above = |dy| state_at(world, pos.offset(0, dy, 0));
         for stack in block_drops(loot, state, tool, &above, &mut self.rng) {
             self.drops.push((pos, stack));
+        }
+        if has_correct_tool(state, tool) {
+            let rng = &mut self.rng;
+            let draw = |&(least, most)| least + rng.next_int_bounded(most - least + 1);
+            let points = block_experience(state).iter().map(draw).sum();
+            self.points.push((pos, points));
         }
         let Some(twin) = twin_to_break(world, pos, state as u16) else {
             return;
@@ -360,6 +368,10 @@ pub(crate) fn publish(player: &mut PlayerState, registry: &PlayerRegistry, uuid:
     for (pos, stack) in player.digging.drops.drain(..) {
         registry.items.drop_from_block(pos, stack);
     }
+    for (pos, points) in player.digging.points.drain(..) {
+        let center = [pos.x, pos.y, pos.z].map(|cell| f64::from(cell) + 0.5);
+        registry.drop_experience(center, points);
+    }
 }
 
 pub(crate) async fn tick(
@@ -397,6 +409,8 @@ pub(crate) async fn tick(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::player::{Inventory, ItemSlot};
     use verdigris_protocol::{
@@ -718,13 +732,23 @@ mod tests {
         ItemStack::new(item_id_of_name(&format!("minecraft:{name}")).unwrap(), 1)
     }
 
-    fn mined(mode: GameMode, block: &str, tool: Option<&str>) -> Vec<(BlockPos, ItemStack)> {
+    fn miner(mode: GameMode, block: &str, tool: Option<&str>) -> PlayerState {
         let world = World::flat().unwrap();
         put(&world, HERE, state(block));
         let mut player = holding(mode, tool);
         act(&mut player, &world, 0, START_DESTROY_BLOCK, HERE);
         act(&mut player, &world, 1_000_000, STOP_DESTROY_BLOCK, HERE);
-        dropped(&mut player)
+        player
+    }
+
+    fn mined(mode: GameMode, block: &str, tool: Option<&str>) -> Vec<(BlockPos, ItemStack)> {
+        dropped(&mut miner(mode, block, tool))
+    }
+
+    fn earned(mode: GameMode, block: &str, tool: Option<&str>) -> i32 {
+        let points = miner(mode, block, tool).digging.points;
+        assert!(points.iter().all(|(pos, _)| *pos == HERE));
+        points.iter().map(|(_, points)| points).sum()
     }
 
     #[test]
@@ -752,6 +776,29 @@ mod tests {
         for mode in [GameMode::Creative, GameMode::Adventure, GameMode::Spectator] {
             assert_eq!(mined(mode, "stone", Some("iron_pickaxe")), []);
         }
+    }
+
+    #[test]
+    fn ores_give_experience_to_the_right_tool_in_survival() {
+        let pickaxe = Some("iron_pickaxe");
+        let drawn = |block| -> BTreeSet<i32> {
+            let draws = 0..200;
+            draws
+                .map(|_| earned(GameMode::Survival, block, pickaxe))
+                .collect()
+        };
+        assert_eq!(drawn("coal_ore"), BTreeSet::from([0, 1, 2]));
+        assert_eq!(drawn("deepslate_diamond_ore"), (3..=7).collect());
+        assert_eq!(drawn("iron_ore"), BTreeSet::from([0]));
+        let spawner = drawn("spawner");
+        assert!(spawner.len() > 15 && spawner.iter().all(|points| (15..=43).contains(points)));
+        assert_eq!(earned(GameMode::Survival, "sculk_catalyst", None), 5);
+        assert_eq!(
+            earned(GameMode::Survival, "diamond_ore", Some("stone_pickaxe")),
+            0
+        );
+        assert_eq!(earned(GameMode::Survival, "lapis_ore", None), 0);
+        assert_eq!(earned(GameMode::Creative, "diamond_ore", pickaxe), 0);
     }
 
     #[test]
