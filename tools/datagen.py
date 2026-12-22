@@ -125,6 +125,7 @@ def main(generated, server_jar, out):
           f"{sum(len(r.get('displays', [])) for r in recipes)} displays, {len(crafting['fuels'])} combustibles, "
           f"{len(crafting['craft_remainders'])} restes, {len(crafting['property_sets'])} ensembles de proprietes "
           f"{ {k: len(v) for k, v in crafting['property_sets'].items()} }, {len(crafting['unlocks'])} deblocages")
+    write_mining(generated, static, server_jar, Path(out).parent)
 
 
 WORLDGEN_SETTINGS = ["overworld"]
@@ -358,6 +359,161 @@ def crafting_doc(generated, static, server_jar):
             "recipes": recipes, "fuels": fuels, "craft_remainders": remainders,
             "property_sets": {k: sorted(v) for k, v in sorted(property_sets.items())},
             "unlocks": unlocks}
+
+
+STATIC_REGISTRIES = ["attribute", "data_component_predicate_type", "data_component_type", "mob_effect", "potion",
+                     "villager_type", "menu", "block_entity_type", "entity_type", "sound_event"]
+TOOL_DEFAULTS = {"default_mining_speed": 1.0, "damage_per_block": 1, "can_destroy_blocks_in_creative": True}
+LOOT_FOLDERS = ["blocks", "chests"]
+LOOT_ENTRY_KEYS = {"entries", "children"}
+LOOT_CONDITION_KEYS = {"condition", "term", "terms"}
+LOOT_FUNCTION_KEYS = {"modifier", "on_pass", "on_fail"}
+LOOT_NUMBER_KEYS = {"rolls", "bonus_rolls", "count", "n", "p", "min", "max", "chance", "amplifier", "damage", "levels",
+                    "duration"}
+LOOT_PREDICATE_KEYS = {"match_tool": "item_predicates", "location_check": "location_predicates",
+                       "entity_properties": "entity_predicates"}
+
+
+def write_mining(generated, static, server_jar, folder):
+    source = {"game_version": GAME_VERSION,
+              "server_jar_sha1": hashlib.sha1(Path(server_jar).read_bytes()).hexdigest()}
+    registries = {f"minecraft:{r}": {k: v["protocol_id"] for k, v in static[f"minecraft:{r}"]["entries"].items()}
+                  for r in STATIC_REGISTRIES}
+    (folder / "static_registries.json").write_text(
+        json.dumps({**source, "registries": registries}, indent=2, ensure_ascii=False) + NEWLINE, encoding="utf-8")
+    print(f"{folder / 'static_registries.json'}: { {k: len(v) for k, v in registries.items()} }")
+    items = {**source, "items": items_doc(generated, static)}
+    (folder / "items.json").write_text(json.dumps(items, separators=(",", ":"), ensure_ascii=False) + NEWLINE,
+                                       encoding="utf-8")
+    print(f"{folder / 'items.json'}: {len(items['items'])} objets, "
+          f"{sum('tool' in v for v in items['items'].values())} outils, "
+          f"{sum('max_damage' in v for v in items['items'].values())} objets qui s'usent")
+    loot = {**source, **loot_doc(generated, static)}
+    (folder / "loot_tables.json").write_text(json.dumps(loot, separators=(",", ":"), ensure_ascii=False) + NEWLINE,
+                                             encoding="utf-8")
+    print(f"{folder / 'loot_tables.json'}: {len(loot['tables'])} tables, {len(loot['predicates'])} predicats nommes, "
+          f"{len(loot['wall_blocks'])} blocs muraux, inventaire {json.dumps(loot['inventory'])}")
+
+
+def items_doc(generated, static):
+    components = Path(generated) / "reports" / "minecraft" / "components" / "item"
+    ids = {k: v["protocol_id"] for k, v in static["minecraft:item"]["entries"].items()}
+    out = {}
+    for name in sorted(ids, key=ids.get):
+        body = json.loads((components / f"{name.split(':', 1)[1]}.json").read_text(encoding="utf-8"))["components"]
+        entry = {}
+        for key in ("max_damage", "damage"):
+            if f"minecraft:{key}" in body:
+                entry[key] = body[f"minecraft:{key}"]
+        tool = body.get("minecraft:tool")
+        if tool is not None:
+            unknown = set(tool) - {"rules", *TOOL_DEFAULTS}
+            if unknown:
+                raise SystemExit(f"outil {name}: champs inconnus {sorted(unknown)}")
+            entry["tool"] = {"rules": tool["rules"], **{k: tool.get(k, v) for k, v in TOOL_DEFAULTS.items()}}
+        slot = body.get("minecraft:equippable", {}).get("slot")
+        if slot is not None:
+            entry["equip_slot"] = slot
+        out[name] = entry
+    return out
+
+
+def loot_doc(generated, static):
+    data = Path(generated) / "data" / "minecraft"
+    root = data / "loot_table"
+    tables, inventory, predicates = {}, {}, {}
+
+    def load(name):
+        return json.loads((root / f"{name}.json").read_text(encoding="utf-8"))
+
+    def count(folder, family, kind):
+        families = inventory.setdefault(folder, {})
+        kinds = families.setdefault(family, {})
+        kinds[kind] = kinds.get(kind, 0) + 1
+
+    def keyed(folder, family, predicate, prefix=""):
+        for key, value in predicate.items():
+            if key == "predicates":
+                keyed(folder, family, value, "predicates/")
+            else:
+                count(folder, family, prefix + key)
+
+    def number(folder, value):
+        if isinstance(value, (int, float)):
+            count(folder, "numbers", "constant")
+        elif "type" in value:
+            count(folder, "numbers", value["type"])
+        else:
+            count(folder, "numbers", "range")
+
+    def named_predicate(folder, value):
+        count(folder, "named_predicates", value)
+        if value not in predicates:
+            body = json.loads((data / "predicate" / (value.split(":", 1)[1] + ".json")).read_text(encoding="utf-8"))
+            predicates[value] = body
+            walk(folder, {"condition": body})
+
+    def visit(folder, key, value):
+        if isinstance(value, list):
+            for v in value:
+                visit(folder, key, v)
+        elif key in LOOT_CONDITION_KEYS and isinstance(value, str):
+            named_predicate(folder, value)
+        elif key in LOOT_NUMBER_KEYS and isinstance(value, (int, float)) and not isinstance(value, bool):
+            number(folder, value)
+        elif isinstance(value, dict):
+            kind = value.get("type")
+            if key in LOOT_ENTRY_KEYS:
+                count(folder, "entries", kind)
+                if kind == "minecraft:loot_table":
+                    table(folder, value["value"].split(":", 1)[1])
+            elif key in LOOT_CONDITION_KEYS:
+                count(folder, "conditions", kind)
+                family = LOOT_PREDICATE_KEYS.get(kind.split(":", 1)[1])
+                if family is not None:
+                    keyed(folder, family, value["predicate"])
+                    return
+            elif key in LOOT_FUNCTION_KEYS:
+                count(folder, "functions", kind)
+                if kind == "minecraft:apply_bonus":
+                    count(folder, "bonus_formulas", value["formula"])
+            elif key in LOOT_NUMBER_KEYS:
+                number(folder, value)
+            elif key == "limit":
+                count(folder, "numbers", "range")
+                return
+            elif key != "pools":
+                return
+            walk(folder, value)
+
+    def walk(folder, node):
+        for key, value in node.items():
+            visit(folder, key, value)
+
+    def table(folder, name):
+        if name in tables:
+            return
+        tables[name] = load(name)
+        count(folder, "tables", tables[name]["type"])
+        walk(folder, tables[name])
+
+    for folder in LOOT_FOLDERS:
+        for p in sorted((root / folder).rglob("*.json")):
+            table(folder, p.relative_to(root).with_suffix("").as_posix())
+
+    wall_blocks = {}
+    for block in sorted(static["minecraft:block"]["entries"]):
+        name = block.split(":", 1)[1]
+        if f"blocks/{name}" in tables or "wall_" not in name:
+            continue
+        standing = "blocks/" + name.replace("wall_", "")
+        if standing not in tables:
+            raise SystemExit(f"bloc mural {block}: table absente {standing}")
+        wall_blocks[block] = standing
+    return {"tables": dict(sorted(tables.items())), "predicates": dict(sorted(predicates.items())),
+            "wall_blocks": wall_blocks,
+            "inventory": {folder: {family: dict(sorted(kinds.items())) for family, kinds in sorted(families.items())}
+                          for folder, families in inventory.items()}}
 
 
 def features_doc(worldgen, server_jar):

@@ -166,6 +166,8 @@ mod tests {
         assert_eq!(id(BLOCK_ENTITY_TYPE_REGISTRY, "minecraft:chest"), Some(1));
         assert_eq!(id(ENTITY_TYPE_REGISTRY, "minecraft:allay"), Some(2));
         assert_eq!(id(ENTITY_TYPE_REGISTRY, "minecraft:player"), Some(159));
+        assert_eq!(id(COMPONENT_TYPE_REGISTRY, "minecraft:max_damage"), Some(2));
+        assert_eq!(id(COMPONENT_TYPE_REGISTRY, "minecraft:damage"), Some(3));
         assert_eq!(
             id(SOUND_EVENT_REGISTRY, "minecraft:entity.player.levelup"),
             Some(1321)

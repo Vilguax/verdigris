@@ -15,8 +15,10 @@ pub mod error;
 pub mod framing;
 pub mod gamemode;
 pub mod interaction_tables;
+pub mod item_tables;
 pub mod light;
 pub mod login;
+pub mod loot_tables;
 pub mod mth;
 pub mod nbt_scan;
 pub mod network;
@@ -118,6 +120,10 @@ pub use framing::{
 };
 pub use gamemode::GameMode;
 pub use interaction_tables::{InteractionKind, ender_eye_item, interaction_kind};
+pub use item_tables::{
+    BLOCK_REGISTRY, ITEM_REGISTRY, Tool, ToolRule, item_tables_game_version, item_tables_sha1,
+    tag_ids, tool_of,
+};
 pub use light::{
     ChunkLight, EMPTY_BLOCK_MASK, compute_chunk_light, full_light_section, write_bitset,
     write_light, write_light_section,
@@ -125,6 +131,7 @@ pub use light::{
 pub use login::{
     InvalidName, login_success_payload, offline_uuid, random_session_id, validate_name,
 };
+pub use loot_tables::{BLOCK_LOOT_FOLDER, CHEST_LOOT_FOLDER, LootData, block_loot_key, loot_data};
 pub use mth::{
     Angle, Direction, cos, horizontal_direction, nearest_looking_direction,
     nearest_looking_directions, sin, wrap_degrees,

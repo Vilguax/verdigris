@@ -68,12 +68,10 @@
 
 - `minecraft:data_component_type` (122), `minecraft:data_component_predicate_type` (15),
   `minecraft:attribute` (40), `minecraft:mob_effect` (40), `minecraft:potion` (46) et
-  `minecraft:villager_type` (7) bornent les identifiants lus dans les composants ; ils viennent du même
-  rapport.
-- Les quatre registres `minecraft:menu` (25), `minecraft:block_entity_type`
-  (49), `minecraft:entity_type` (161) et `minecraft:sound_event` (1991) ont été
-  extraits manuellement de `target/reports/registries.json` le 2026-11-06, pour
-  la version 26.3 du serveur (`server_jar_sha1`
+  `minecraft:villager_type` (7) bornent les identifiants lus dans les composants.
+- Ces registres et `minecraft:menu` (25), `minecraft:block_entity_type` (49),
+  `minecraft:entity_type` (161) et `minecraft:sound_event` (1991) sont extraits du
+  rapport `registries.json` par `tools/datagen.py` (`server_jar_sha1`
   `33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c`). La clé `default` du registre
   `entity_type` est ignorée : seul l'id de protocole de chaque entrée est retenu.
 - Au chargement, chaque registre est transformé en table indexée par id. Si les
@@ -81,6 +79,25 @@
   chargement panique en nommant le registre fautif. Les recherches par nom ou par
   id renvoient `None` pour une entrée, un id ou un registre inconnu, sans jamais
   paniquer à l'appel.
+
+## Outils et butin (`items.json`, `loot_tables.json`)
+
+- `items.json` porte, par objet, `max_damage`, `damage`, `equip_slot` et le
+  composant `tool`, seul lu ici (la durabilité vient de `blocks.json`). Le rapport vanilla omet les valeurs par défaut du composant
+  `tool` ; `datagen.py` les écrit (`default_mining_speed` 1,
+  `damage_per_block` 1, `can_destroy_blocks_in_creative` vrai).
+- `item_tables.rs` résout les blocs des règles d'outil (tags compris) au
+  chargement. Un tag, un bloc ou un objet inconnu provoque une panique nommée.
+- `loot_tables.json` garde le JSON vanilla tel quel : 1201 tables de blocs, 58 de
+  coffres, les prédicats nommés que ces tables citent, et l'inventaire des types
+  rencontrés, séparé entre blocs et coffres.
+- Le format 26.3 diffère de la 1.21 : `condition` (un seul objet ou le nom d'un
+  prédicat) remplace `conditions`, `modifier` remplace `functions`, et
+  `match_block` remplace `block_state_property`.
+- Un bloc mural (`wall_torch`, `oak_wall_sign`) n'a pas de table à son nom : il
+  utilise celle du bloc posé au sol. La règle « retirer `wall_` du nom » a été
+  comparée à `Block.getLootTable` du jar sur les 1286 blocs, sans écart.
+- `block_destruction` porte l'identifiant 5 dans `packets.json`.
 
 ## Fichier de chunk (block entities, D6/D9/D10)
 
