@@ -13,6 +13,7 @@ mod level;
 mod loot;
 mod menu;
 mod mining;
+mod persistence;
 mod placement;
 mod player;
 mod playerdata;
@@ -66,6 +67,7 @@ use tokio::time::{Duration, Instant, MissedTickBehavior, interval, timeout, time
 use tracing::{Instrument, debug, error, info, info_span, warn};
 use tracing_subscriber::EnvFilter;
 
+use verdigris_protocol::component_json::login_refusal_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::{
     Arg, CHAT_TYPE_CHAT_HOLDER, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
@@ -167,6 +169,8 @@ const FLUSH_INTERVAL: Duration = Duration::from_secs(30);
 const LATENCY_BROADCAST_INTERVAL: Duration = Duration::from_secs(30);
 const GEN_METRICS_INTERVAL: Duration = Duration::from_secs(30);
 const READ_CHUNK: usize = 4096;
+const ABILITY_FLYING: u8 = 0x02;
+const DISCONNECT_INVALID_PLAYER_DATA: &str = "multiplayer.disconnect.invalid_player_data";
 const CLOSE_BUDGET: Duration = Duration::from_secs(1);
 const DRAIN_LIMIT: usize = 64 * 1024;
 
@@ -525,6 +529,7 @@ impl Drop for PlayGuard {
 enum Next {
     Continue,
     EnterConfiguration,
+    Refuse(Box<Component>),
     Terminate(String),
 }
 
@@ -632,7 +637,8 @@ where
 
     let players = PlayerRegistry::new(&config.motd, config.max_players)
         .with_gamemode(config.gamemode)
-        .with_op_level(config.op_permission_level);
+        .with_op_level(config.op_permission_level)
+        .with_player_store(PlayerStore::new(&config.world_dir));
     run_core(
         listener,
         keep_alive,
@@ -780,6 +786,7 @@ where
             },
             _ = ticker.tick() => {
                 flush_dirty(&world, &store);
+                tokio::spawn(persistence::request_saves(&players).finish());
             }
             _ = latency_ticker.tick() => {
                 broadcast_latency(&players);
@@ -797,6 +804,7 @@ where
     }
 
     info!("arrêt demandé, flush final");
+    persistence::disconnect_all(&players).await;
     flush_dirty(&world, &store);
     Ok(())
 }
@@ -896,6 +904,10 @@ async fn serve_connection(
                         handoff,
                     )
                     .await;
+                    return;
+                }
+                Next::Refuse(reason) => {
+                    refuse_login(&mut stream, &framing, &reason).await;
                     return;
                 }
                 Next::Terminate(reason) => {
@@ -1070,6 +1082,12 @@ async fn begin_login(
     if validate_name(name).is_err() {
         return Next::Terminate(REASON_LOGIN_INVALID_NAME.to_owned());
     }
+    let uuid = offline_uuid(name);
+    let mut joining = PlayerState::with_mode(name, registry.default_gamemode());
+    if let Err(err) = persistence::open(registry.player_store(), uuid, &mut joining).await {
+        error!(player = name, erreur = %err, "fichier joueur inaccessible, entrée refusée");
+        return refuse(Component::translate(DISCONNECT_INVALID_PLAYER_DATA));
+    }
     let threshold = compression::threshold();
     let set_compression = set_compression_payload(compression::announced());
     if write_packet(stream, framing, state, SET_COMPRESSION_ID, &set_compression)
@@ -1080,17 +1098,20 @@ async fn begin_login(
     }
     *framing = Framing::Compressed(threshold);
     info!(threshold, "compression activée");
-    let uuid = offline_uuid(name);
     let session_id = random_session_id();
     let payload = login_success_payload(uuid, name, session_id);
     match write_packet(stream, framing, state, LOGIN_SUCCESS_ID, &payload).await {
         Ok(()) => {
-            *player = Some(PlayerState::with_mode(name, registry.default_gamemode()));
+            *player = Some(joining);
             *awaiting_ack = true;
             Next::Continue
         }
         Err(_) => Next::Terminate(String::new()),
     }
+}
+
+fn refuse(reason: Component) -> Next {
+    Next::Refuse(Box::new(reason))
 }
 
 fn finish_login(state: &mut State, awaiting_ack: &mut bool, body: &[u8]) -> Next {
@@ -1421,11 +1442,14 @@ async fn enter_play(
         mut player,
         registry,
     } = handoff;
-    let spawn = {
-        let world = Arc::clone(world);
-        tokio::task::spawn_blocking(move || spawn_position(&world))
-            .await
-            .unwrap_or(PLAY_SPAWN_FALLBACK)
+    let spawn = match player.save.as_ref().and_then(|save| save.position) {
+        Some((x, y, z)) => [x, y, z],
+        None => {
+            let world = Arc::clone(world);
+            tokio::task::spawn_blocking(move || spawn_position(&world))
+                .await
+                .unwrap_or(PLAY_SPAWN_FALLBACK)
+        }
     };
     player.pos = (spawn[0], spawn[1], spawn[2]);
     let entity_id = allocate_entity_id();
@@ -1452,7 +1476,8 @@ async fn enter_play(
         return;
     }
 
-    let abilities = player_abilities_payload(player.mode.abilities_flags());
+    let flying = if player.flying { ABILITY_FLYING } else { 0 };
+    let abilities = player_abilities_payload(player.mode.abilities_flags() | flying);
     if write_packet(
         stream,
         framing,
@@ -1493,7 +1518,14 @@ async fn enter_play(
         return;
     }
 
-    let position = player_position_payload(PLAY_TELEPORT_ID, spawn, [0.0; 3], 0.0, 0.0, 0);
+    let position = player_position_payload(
+        PLAY_TELEPORT_ID,
+        spawn,
+        [0.0; 3],
+        player.yaw,
+        player.pitch,
+        0,
+    );
     if write_packet(stream, framing, *state, play_cb::PLAYER_POSITION, &position)
         .await
         .is_err()
@@ -1545,16 +1577,30 @@ async fn enter_play(
     }
 
     let content_state = player.next_container_state_id();
-    let empties = [const { ItemStack::Empty }; 46];
+    let contents = player.window_contents();
     if write_packet(
         stream,
         framing,
         *state,
         play_cb::CONTAINER_SET_CONTENT,
-        &container_set_content_payload(0, content_state, &empties, ItemStack::Empty),
+        &container_set_content_payload(0, content_state, &contents, ItemStack::Empty),
     )
     .await
     .is_err()
+    {
+        return;
+    }
+    let selected = player.inventory.selected as i32;
+    if selected != 0
+        && write_packet(
+            stream,
+            framing,
+            *state,
+            play_cb::SET_HELD_SLOT,
+            &set_held_slot_payload(selected),
+        )
+        .await
+        .is_err()
     {
         return;
     }
@@ -1577,6 +1623,7 @@ async fn enter_play(
     );
     registry.update_sent_chunks(uuid, &view.sent);
     registry.set_appearance(uuid, player.skin, arm_of(player.main_hand_left));
+    registry.set_orientation(uuid, player.yaw, player.pitch, false);
     let _guard = PlayGuard {
         registry: Arc::clone(registry),
         uuid,
@@ -1647,7 +1694,7 @@ async fn enter_play(
 
     registry.activate(uuid);
 
-    let session = Session {
+    let mut session = Session {
         view,
         world,
         player,
@@ -1659,7 +1706,28 @@ async fn enter_play(
         drop_throttler: TickThrottler::with_threshold(CREATIVE_DROP_THRESHOLD),
         rng: teleport::seed_rng(),
     };
-    run_play(stream, framing, state, buf, chunk, keep_alive, rx, session).await;
+    sync_equipment(&session);
+    run_play(
+        stream,
+        framing,
+        state,
+        buf,
+        chunk,
+        keep_alive,
+        rx,
+        &mut session,
+    )
+    .await;
+    save_on_leave(&mut session).await;
+}
+
+async fn save_on_leave(session: &mut Session<'_>) {
+    if !session.registry.owns(session.uuid, session.entity_id) {
+        return;
+    }
+    let losses = close_response(&mut session.player).losses;
+    throw_losses(&session.registry, &session.player, &losses);
+    persistence::persist(&mut session.player).await;
 }
 
 fn spawn_position(world: &World) -> [f64; 3] {
@@ -1849,7 +1917,7 @@ async fn run_play(
     chunk: &mut [u8],
     keep_alive: KeepAliveConfig,
     mut rx: UnboundedReceiver<Outbound>,
-    mut session: Session<'_>,
+    session: &mut Session<'_>,
 ) {
     let threshold = match framing {
         Framing::Compressed(threshold) => *threshold,
@@ -1880,7 +1948,7 @@ async fn run_play(
             threshold,
             buf,
             &mut ka,
-            &mut session,
+            session,
             &mut chat,
             &mut rx,
             &keep_alive,
@@ -1919,7 +1987,7 @@ async fn run_play(
                     threshold,
                     buf,
                     &mut ka,
-                    &mut session,
+                    session,
                     &mut chat,
                     &mut rx,
                     &keep_alive,
@@ -1929,19 +1997,31 @@ async fn run_play(
                 {
                     return;
                 }
-                if sync_menu(stream, framing, *state, &mut session).await
-                    || pick_up_items(stream, framing, *state, &mut session).await
+                if sync_menu(stream, framing, *state, session).await
+                    || pick_up_items(stream, framing, *state, session).await
                 {
                     return;
                 }
-                if digging::tick(stream, framing, *state, &mut session).await {
+                if digging::tick(stream, framing, *state, session).await {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
                 }
-                if flush_suggestion(stream, framing, *state, &session, &mut suggest).await {
+                if flush_suggestion(stream, framing, *state, session, &mut suggest).await {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
                 }
+            }
+            PlayStep::Outbound(Some(Outbound::Control(ControlMsg::Disconnect { reason }))) => {
+                close_play(
+                    stream,
+                    framing,
+                    threshold,
+                    &mut chat.next_chat_index,
+                    &mut rx,
+                    &reason,
+                )
+                .await;
+                return;
             }
             PlayStep::Outbound(Some(outbound)) => {
                 if apply_outbound(
@@ -1949,7 +2029,7 @@ async fn run_play(
                     framing,
                     *state,
                     threshold,
-                    &mut session,
+                    session,
                     &mut chat.next_chat_index,
                     outbound,
                 )
@@ -2158,6 +2238,11 @@ async fn apply_outbound(
             let updates = give_or_drop(session, item, count, max_stack);
             emit_slot_updates(stream, framing, state, &mut session.player, updates).await
         }
+        Outbound::Control(ControlMsg::Save { done }) => {
+            let _ = done.send(persistence::persist(&mut session.player).await);
+            false
+        }
+        Outbound::Control(ControlMsg::Disconnect { .. }) => true,
     }
 }
 
@@ -2254,12 +2339,6 @@ async fn apply_set_gamemode(
     false
 }
 
-fn translate_disconnect_payload(key: &str) -> Vec<u8> {
-    let mut payload = Vec::new();
-    write_nbt(&mut payload, &Component::translate(key));
-    payload
-}
-
 async fn shutdown_play(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -2268,7 +2347,19 @@ async fn shutdown_play(
     rx: &mut UnboundedReceiver<Outbound>,
     reason_key: &str,
 ) {
-    info!(reason = reason_key, "déconnexion en jeu");
+    let reason = Component::translate(reason_key);
+    close_play(stream, framing, threshold, next_chat_index, rx, &reason).await;
+}
+
+async fn close_play(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    threshold: usize,
+    next_chat_index: &mut i32,
+    rx: &mut UnboundedReceiver<Outbound>,
+    reason: &Component,
+) {
+    info!(reason = ?reason.content, "déconnexion en jeu");
     while let Ok(outbound) = rx.try_recv() {
         if write_outbound(stream, threshold, next_chat_index, outbound)
             .await
@@ -2277,7 +2368,8 @@ async fn shutdown_play(
             return;
         }
     }
-    let payload = translate_disconnect_payload(reason_key);
+    let mut payload = Vec::new();
+    write_nbt(&mut payload, reason);
     let deadline = Instant::now() + CLOSE_BUDGET;
     let sent = timeout_at(deadline, async {
         write_packet(
@@ -4296,7 +4388,21 @@ async fn disconnect(stream: &mut TcpStream, framing: &Framing, state: State, rea
         )),
         State::Handshaking | State::Status => None,
     };
+    close_with(stream, framing, state, packet).await;
+}
 
+async fn refuse_login(stream: &mut TcpStream, framing: &Framing, reason: &Component) {
+    info!(reason = ?reason.content, "entrée refusée");
+    let packet = Some((0x00, login_refusal_payload(reason)));
+    close_with(stream, framing, State::Login, packet).await;
+}
+
+async fn close_with(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    state: State,
+    packet: Option<(i32, Vec<u8>)>,
+) {
     let deadline = Instant::now() + CLOSE_BUDGET;
     let graceful = match packet {
         Some((id, payload)) => {

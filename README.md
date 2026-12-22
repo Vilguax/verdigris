@@ -88,7 +88,15 @@ Les chunks modifiés (blocs posés ou cassés) sont sauvegardés sur disque dans
 - Chaque écriture remplace le fichier cible de façon atomique (fichier temporaire puis renommage) et ne laisse aucun fichier temporaire après succès.
 - Format maison : en-tête clair (magique `VRDG`, version de format, version de jeu) puis corps zlib de sections palettisées auto-descriptives. Un fichier illisible (mauvaise version, en-tête ou corps corrompu) est renommé en `<x>.<z>.bin.rejete` et le chunk est régénéré.
 
-Hors périmètre : le format région vanilla `.mca`, les joueurs, les inventaires et les entités ne sont pas persistés.
+Hors périmètre : le format région vanilla `.mca`, les entités, l'heure et la météo ne sont pas persistés.
+
+## Persistance des joueurs
+
+Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (NBT gzip) : position, regard, mode de jeu, vol, inventaire, armure, seconde main et case sélectionnée. Un fichier écrit par un serveur vanilla 26.3 est lu tel quel, et inversement. Les champs que Verdigris ne gère pas encore (santé, faim, expérience, coffre de l'Ender, composants d'objets restés sur leur case) sont conservés.
+
+- Écriture à la déconnexion quelle qu'en soit la cause, toutes les 30 secondes et à l'arrêt propre. La version précédente devient `<uuid>.dat_old`.
+- Un fichier illisible est renommé en `<uuid>.dat.rejete` et `<uuid>.dat_old` prend le relais. Si le disque refuse l'accès, le joueur est refusé plutôt que d'écraser son fichier.
+- L'UUID est celui du mode hors ligne : passer un jour en `online-mode=true` donnera d'autres fichiers, comme en vanilla.
 
 ## Structure
 

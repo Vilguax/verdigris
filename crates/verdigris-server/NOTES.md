@@ -32,6 +32,12 @@
   erreur, l'appelant doit refuser le joueur au lieu d'écraser le fichier.
 - Écarts : `Pos` absent donne le point d'apparition (vanilla : 0, 0, 0) ; `OnGround` est
   déduit du vol, le serveur ne suit pas le sol dans `PlayerState`.
+- Cycle (`persistence.rs`) : `open` au login avant la compression, `persist` après
+  `run_play` quelle que soit la sortie (le curseur et la grille reviennent d'abord dans
+  l'inventaire, le surplus tombe au sol), `ControlMsg::Save` toutes les 30 s. `PlayerState::save` vaut `None` sans
+  `PlayerRegistry::with_player_store` : les serveurs des tests n'écrivent rien.
+- La case du registre n'est libérée qu'après l'écriture. À l'arrêt, `disconnect_all` envoie
+  `server_shutdown` puis attend un registre vide (5 s au plus) avant d'écrire les chunks.
 
 ## Commande /give
 

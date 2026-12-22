@@ -2,13 +2,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
 use verdigris_protocol::{
-    BlockPos, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack, ListedPlayer,
-    Pose, TrackedState, chunk_coord, frame_entity_pass, set_entity_data_payload,
+    BlockPos, Component, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack,
+    ListedPlayer, Pose, TrackedState, chunk_coord, frame_entity_pass, set_entity_data_payload,
 };
 
 use crate::item_entity::ItemEntities;
+use crate::playerdata::PlayerStore;
 use crate::time::move_to_marker;
 use crate::weather::Weather;
 
@@ -54,6 +56,12 @@ pub enum ControlMsg {
     Give {
         item: i32,
         count: i32,
+    },
+    Save {
+        done: UnboundedSender<bool>,
+    },
+    Disconnect {
+        reason: Box<Component>,
     },
 }
 
@@ -321,6 +329,8 @@ pub struct PlayerRegistry {
     default_permission: u8,
     op_level: u8,
     default_gamemode: GameMode,
+    player_store: Option<Arc<PlayerStore>>,
+    departed: Notify,
     tick_counter: AtomicU64,
     clock: Mutex<ClockState>,
 }
@@ -361,6 +371,8 @@ impl PlayerRegistry {
             default_permission,
             op_level: crate::player::OP_PERMISSION_LEVEL,
             default_gamemode: crate::player::read_gamemode(),
+            player_store: None,
+            departed: Notify::new(),
             tick_counter: AtomicU64::new(0),
             clock: Mutex::new(ClockState::new()),
         }
@@ -374,6 +386,35 @@ impl PlayerRegistry {
     pub fn with_op_level(mut self, level: u8) -> Self {
         self.op_level = level;
         self
+    }
+
+    pub fn with_player_store(mut self, store: PlayerStore) -> Self {
+        self.player_store = Some(Arc::new(store));
+        self
+    }
+
+    pub fn player_store(&self) -> Option<Arc<PlayerStore>> {
+        self.player_store.clone()
+    }
+
+    pub fn owns(&self, uuid: u128, entity_id: i32) -> bool {
+        self.slots
+            .lock()
+            .unwrap()
+            .get(&uuid)
+            .is_some_and(|slot| slot.entity_id == entity_id)
+    }
+
+    pub async fn wait_empty(&self) {
+        let mut departed = std::pin::pin!(self.departed.notified());
+        loop {
+            departed.as_mut().enable();
+            if self.count() == 0 {
+                return;
+            }
+            departed.as_mut().await;
+            departed.set(self.departed.notified());
+        }
     }
 
     pub fn default_gamemode(&self) -> GameMode {
@@ -575,6 +616,7 @@ impl PlayerRegistry {
             slot.observers.remove(&entity_id);
         }
         let remaining = slots.values().map(|slot| slot.sender.clone()).collect();
+        self.departed.notify_waiters();
         Departure {
             entity_id,
             digging,

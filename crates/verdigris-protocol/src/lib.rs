@@ -6,6 +6,7 @@ pub mod chunkfile;
 pub mod clientbound;
 pub mod collision;
 pub mod commands;
+pub mod component_json;
 pub mod component_shape;
 pub mod components;
 pub mod config;
