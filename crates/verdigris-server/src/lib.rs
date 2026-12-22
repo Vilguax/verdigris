@@ -1847,18 +1847,21 @@ async fn enter_play(
         drop_throttler: TickThrottler::with_threshold(CREATIVE_DROP_THRESHOLD),
         rng: teleport::seed_rng(),
     };
+    let closed = death::settle_unfinished(stream, framing, &mut session).await;
     sync_equipment(&session);
-    run_play(
-        stream,
-        framing,
-        state,
-        buf,
-        chunk,
-        keep_alive,
-        rx,
-        &mut session,
-    )
-    .await;
+    if !closed {
+        run_play(
+            stream,
+            framing,
+            state,
+            buf,
+            chunk,
+            keep_alive,
+            rx,
+            &mut session,
+        )
+        .await;
+    }
     save_on_leave(&mut session).await;
 }
 
@@ -3224,6 +3227,29 @@ enum CloseFrame {
     },
 }
 
+impl CloseFrame {
+    fn encode(&self) -> (i32, Vec<u8>) {
+        match self {
+            CloseFrame::PlayerInventory { index, stack } => (
+                play_cb::SET_PLAYER_INVENTORY,
+                set_player_inventory_payload(*index, stack.clone()),
+            ),
+            CloseFrame::Slot {
+                state_id,
+                slot,
+                stack,
+            } => (
+                play_cb::CONTAINER_SET_SLOT,
+                container_set_slot_payload(0, *state_id, *slot, stack.clone()),
+            ),
+            CloseFrame::Cursor { stack } => (
+                play_cb::SET_CURSOR_ITEM,
+                set_cursor_item_payload(stack.clone()),
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cause {
     Click(ClickType),
@@ -3595,24 +3621,7 @@ async fn emit_close_frames(
     frames: &[CloseFrame],
 ) -> bool {
     for frame in frames {
-        let (id, payload) = match frame {
-            CloseFrame::PlayerInventory { index, stack } => (
-                play_cb::SET_PLAYER_INVENTORY,
-                set_player_inventory_payload(*index, stack.clone()),
-            ),
-            CloseFrame::Slot {
-                state_id,
-                slot,
-                stack,
-            } => (
-                play_cb::CONTAINER_SET_SLOT,
-                container_set_slot_payload(0, *state_id, *slot, stack.clone()),
-            ),
-            CloseFrame::Cursor { stack } => (
-                play_cb::SET_CURSOR_ITEM,
-                set_cursor_item_payload(stack.clone()),
-            ),
-        };
+        let (id, payload) = frame.encode();
         if write_packet(stream, framing, state, id, &payload)
             .await
             .is_err()

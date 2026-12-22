@@ -10,13 +10,16 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant, sleep, timeout};
 
+use verdigris_protocol::damage::GENERIC_KILL;
+use verdigris_protocol::nbtfile::Tag;
 use verdigris_protocol::{
     BlockPos, FlatGenerator, GameMode, ItemStack, World, decode_compressed_frame, decode_frame,
-    default_state_of_name, encode_compressed_frame, encode_frame, item_id_of_name, read_var_int,
-    write_f32, write_f64, write_i64, write_string, write_u16, write_var_int,
+    default_state_of_name, encode_compressed_frame, encode_frame, item_id_of_name, offline_uuid,
+    read_var_int, write_f32, write_f64, write_i64, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
-    ChunkStore, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty, run_with_registry,
+    ChunkStore, DamageSource, KeepAliveConfig, PlayerRegistry, PlayerStore, SavedPlayer,
+    flush_dirty, read_player, run_with_registry,
 };
 
 const THRESHOLD: usize = 256;
@@ -26,6 +29,7 @@ const STOP: i32 = 3;
 
 const ADD_ENTITY: i32 = 0x01;
 const CONTAINER_SET_CONTENT: i32 = 0x12;
+const CONTAINER_SET_SLOT: i32 = 0x14;
 const LOGIN: i32 = 0x32;
 const REMOVE_ENTITIES: i32 = 0x4E;
 const RESPAWN: i32 = 0x54;
@@ -36,6 +40,7 @@ const SYSTEM_CHAT: i32 = 0x7C;
 const TAB_LIST: i32 = 0x7D;
 const TAKE_ITEM_ENTITY: i32 = 0x7F;
 const EXPERIENCE_ORB: i32 = 50;
+const GROUND_ITEM: u8 = 72;
 
 const ON_GROUND: u8 = 0x01;
 const LEVEL_UP: [u8; 3] = [0xaa, 0x0a, 7];
@@ -76,6 +81,19 @@ impl TestWorld {
             base,
             running: Some((stop, running)),
         }
+    }
+
+    async fn emptied(&self, count: usize) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.players.count() > count {
+            assert!(Instant::now() < deadline, "personne ne part");
+            sleep(TICK).await;
+        }
+    }
+
+    fn saved(&self, name: &str) -> SavedPlayer {
+        let loaded = PlayerStore::new(&self.base).load(offline_uuid(name));
+        read_player(&loaded.unwrap().root).unwrap()
     }
 
     async fn restart(&mut self) {
@@ -235,6 +253,28 @@ impl Client {
             let chat = self.until(SYSTEM_CHAT).await;
             if !contains(&chat, b"multiplayer.player.joined") {
                 return chat;
+            }
+        }
+    }
+
+    async fn fallen(&mut self) -> Vec<(i32, i32)> {
+        sleep(TICK * 4).await;
+        self.send(0x07, |body| write_string("xp query @s levels", body))
+            .await;
+        let mut fallen = Vec::new();
+        loop {
+            let (id, body) = self.next().await;
+            if id == SYSTEM_CHAT && contains(&body, b"commands.experience.query") {
+                return fallen;
+            }
+            if id != ADD_ENTITY {
+                continue;
+            }
+            let (_, used) = read_var_int(&body).unwrap().unwrap();
+            if body[used + 16] == GROUND_ITEM {
+                let data = self.until(SET_ENTITY_DATA).await;
+                let stack = numbers(&data[used + 2..]);
+                fallen.push((stack[1], stack[0]));
             }
         }
     }
@@ -541,11 +581,7 @@ async fn experience_survives_a_quit_and_a_restart() {
     alice.command("xp add @s 1 levels").await;
     while alice.bar().await.1 != 8 {}
     drop(alice);
-    let deadline = Instant::now() + PATIENCE;
-    while world.players.count() > 0 {
-        assert!(Instant::now() < deadline, "Alice jamais partie");
-        sleep(TICK).await;
-    }
+    world.emptied(0).await;
     let mut alice = Client::join(&world, "Alice").await;
     assert_eq!(alice.bar().await, (0x3f43_0c31, 8, 107));
 }
@@ -575,6 +611,84 @@ async fn a_dead_spectator_keeps_its_levels() {
     alice.command("gamemode spectator").await;
     alice.kill().await;
     assert_eq!(alice.respawn().await, (0, 40, 0));
+}
+
+fn item(name: &str) -> i32 {
+    item_id_of_name(&format!("minecraft:{name}")).unwrap()
+}
+
+fn carried(player: &SavedPlayer) -> Vec<(i32, i32)> {
+    let slots = player.inventory.iter().flatten();
+    slots.map(|slot| (slot.item, slot.count)).collect()
+}
+
+#[tokio::test]
+async fn a_player_who_quits_while_dying_leaves_each_item_in_one_place() {
+    let world = world_with(&[]).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.command("gamemode spectator").await;
+    let blow = DamageSource::environment(GENERIC_KILL);
+    let items = ["stone", "dirt", "bread", "coal", "stick", "apple"];
+    for (index, name) in items.into_iter().enumerate() {
+        let victim = format!("Bob{index}");
+        let mut bob = Client::join(&world, &victim).await;
+        bob.send(0x2C, |_| {}).await;
+        alice.command(&format!("give {victim} {name} 5")).await;
+        bob.until(CONTAINER_SET_SLOT).await;
+        let uuid = offline_uuid(&victim);
+        if index % 2 == 0 {
+            assert!(world.players.hurt(uuid, blow, f32::MAX));
+            drop(bob);
+        } else {
+            drop(bob);
+            world.players.hurt(uuid, blow, f32::MAX);
+        }
+        world.emptied(1).await;
+        let saved = world.saved(&victim);
+        let (fallen, kept) = (alice.fallen().await, carried(&saved));
+        let whole = vec![(item(name), 5)];
+        let expected = if saved.condition.health > 0.0 {
+            (Vec::new(), whole)
+        } else {
+            (whole, Vec::new())
+        };
+        assert_eq!((fallen, kept), expected, "{victim}");
+    }
+}
+
+#[tokio::test]
+async fn a_dead_player_saved_with_items_drops_them_once() {
+    let mut world = world_with(&[]).await;
+    let mut bob = Client::join(&world, "Bob").await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.command("give Bob stone 5").await;
+    alice.command("give Bob iron_helmet 1").await;
+    for _ in 0..2 {
+        bob.until(CONTAINER_SET_SLOT).await;
+    }
+    drop((alice, bob));
+    world.emptied(0).await;
+    let store = PlayerStore::new(&world.base);
+    let mut root = store.load(offline_uuid("Bob")).unwrap().root;
+    root.set("Health", Tag::Float(0.0));
+    store.save(offline_uuid("Bob"), &root).unwrap();
+    assert_eq!(carried(&world.saved("Bob")).len(), 2);
+
+    world.restart().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.command("gamemode spectator").await;
+    let whole = [(item("stone"), 5), (item("iron_helmet"), 1)];
+    for expected in [&whole[..], &[]] {
+        let bob = Client::join(&world, "Bob").await;
+        assert_eq!(alice.fallen().await, expected);
+        drop(bob);
+        world.emptied(1).await;
+        let saved = world.saved("Bob");
+        assert_eq!((carried(&saved), saved.condition.health), (Vec::new(), 0.0));
+    }
+    let mut bob = Client::join(&world, "Bob").await;
+    bob.respawn().await;
+    assert_eq!(alice.fallen().await, []);
 }
 
 #[tokio::test]

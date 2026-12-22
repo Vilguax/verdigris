@@ -727,6 +727,12 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   case, effondrement, santé à 0, puis fumée et retrait des deux côtés 20 ticks plus tard.
   `PlayerRegistry::withdraw` coupe la vue dans les deux sens sans libérer l'identifiant.
   Un spectateur tué garde son inventaire.
+- `death::settle` applique les effets de la mort sur le monde (lieu, butin, orbes, inventaire
+  vidé) d'un seul tenant, juste après le coup mortel et avant tout envoi ; `die` ne fait que
+  montrer ses paquets. Une connexion coupée à cet instant ne perd et ne double donc rien.
+- `death::settle_unfinished`, à l'entrée en jeu : un mort dont le fichier contient encore des
+  objets les lâche où il est. Pas d'orbes dans ce cas, le fichier d'un mort garde toujours ses
+  niveaux et ne dit pas si elles sont déjà tombées.
 - `ItemEntities::burst` éparpille les piles du mort : 0,3 sous les yeux, vitesse
   horizontale uniforme de 0 à 0,5 dans une direction au hasard, 0,2 vers le haut, 40
   ticks avant ramassage. Mesuré sur 518 objets du serveur officiel.
@@ -822,7 +828,7 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 
 ### Mort
 
-- `experience::spill`, appelé par `death::die`, lâche 7 points par niveau, 100 au plus, aux pieds du
+- `experience::spill`, appelé par `death::settle`, lâche 7 points par niveau, 100 au plus, aux pieds du
   mort. La barre reste affichée jusqu'à la réapparition, où `lose` la remet à zéro.
 - Un spectateur tué ne lâche rien et garde ses niveaux. Relevé sur le jar 26.3, comme les points.
 

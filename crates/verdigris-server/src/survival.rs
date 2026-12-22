@@ -11,7 +11,7 @@ use verdigris_protocol::{
 };
 
 use crate::condition::Condition;
-use crate::death;
+use crate::death::{self, Losses};
 use crate::eating::{self, Meal};
 use crate::experience;
 use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
@@ -441,10 +441,16 @@ pub(crate) async fn tick(
         .survival
         .vitals
         .tick(&env, rules, &mut events);
+    let fatal = |event: &Event| matches!(event, Event::Struck { blow, .. } if blow.died);
+    let losses = if events.iter().any(fatal) {
+        death::settle(session)
+    } else {
+        Losses::new()
+    };
     for event in events {
         let closed = match event {
             Event::Struck { source, blow } => {
-                show_blow(stream, framing, session, &source, blow).await
+                show_blow(stream, framing, session, &source, blow, &losses).await
             }
             Event::Sizzle => {
                 let pitch = 2.0 + random_unit(&mut session.rng) * 0.4;
@@ -498,10 +504,15 @@ pub(crate) async fn hurt(
     amount: f32,
 ) -> bool {
     let rules = rules(session);
-    match session.player.survival.vitals.hurt(source, amount, rules) {
-        Some(blow) => show_blow(stream, framing, session, source, blow).await,
-        None => false,
-    }
+    let Some(blow) = session.player.survival.vitals.hurt(source, amount, rules) else {
+        return false;
+    };
+    let losses = if blow.died {
+        death::settle(session)
+    } else {
+        Losses::new()
+    };
+    show_blow(stream, framing, session, source, blow, &losses).await
 }
 
 async fn show_blow(
@@ -510,11 +521,12 @@ async fn show_blow(
     session: &mut Session<'_>,
     source: &DamageSource,
     blow: Blow,
+    losses: &Losses,
 ) -> bool {
     if blow.full && show_full_blow(stream, framing, session, source, blow.died).await {
         return true;
     }
-    blow.died && death::die(stream, framing, session, source).await
+    blow.died && death::die(stream, framing, session, source, losses).await
 }
 
 async fn show_full_blow(

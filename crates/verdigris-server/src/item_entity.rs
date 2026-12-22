@@ -265,6 +265,16 @@ impl ItemEntities {
         );
     }
 
+    #[cfg(test)]
+    pub fn stacks(&self) -> Vec<ItemStack> {
+        let store = self.lock();
+        store
+            .items
+            .values()
+            .map(|item| item.stack.clone())
+            .collect()
+    }
+
     pub fn burst(&self, eye: [f64; 3], stacks: Vec<ItemStack>) {
         let mut store = self.lock();
         for stack in stacks {

@@ -205,6 +205,12 @@ impl ExperienceOrbs {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg(test)]
+    pub fn points(&self) -> i32 {
+        let store = self.lock();
+        store.orbs.values().map(|orb| orb.value * orb.count).sum()
+    }
+
     pub fn award(&self, pos: [f64; 3], points: i32) {
         let mut store = self.lock();
         for value in split(points) {
