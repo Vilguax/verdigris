@@ -10,6 +10,7 @@ pub mod component_shape;
 pub mod components;
 pub mod config;
 pub mod container;
+pub mod crafting;
 pub mod entitydata;
 pub mod error;
 pub mod framing;
@@ -111,6 +112,7 @@ pub use container::{
     decode_container_close, decode_hashed_stack, open_screen_payload, set_cursor_item_payload,
     set_player_inventory_payload,
 };
+pub use crafting::{Crafted, CraftingInput, craft, craft_remainders};
 pub use entitydata::{
     EntityDataValue, HumanoidArm, Pose, append_entity_data_entries, item_entity_data_payload,
     set_entity_data_payload, write_set_entity_data,

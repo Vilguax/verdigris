@@ -109,8 +109,19 @@
   correspondance se sert des objets, le réseau du nom.
 - `RecipeResult` porte ses composants. Seules les 17 soupes suspectes en ont. `datagen.py` refuse tout
   autre composant de résultat, pour qu'une nouvelle version ne le perde pas en silence.
-- Les 31 recettes spéciales ont leurs champs, pas encore de moteur. Les déblocages sont chargés sans
-  être évalués.
+- Les déblocages sont chargés sans être évalués.
+
+## Moteur de fabrication (`crafting.rs`)
+
+- Logique pure : `CraftingInput::new(côté, grille)` réduit la grille à la boîte de ses cases pleines,
+  `craft` rend la recette et la pile, `craft_remainders` les restes case par case.
+- Une famille de recettes répond à trois questions dans `RecipeKind` : `takes` (combien de cases
+  pleines), `assemble` (le résultat, ou `None` si la grille ne correspond pas) et `remainders`. Les 31
+  recettes spéciales y entrent en ajoutant leur bras : la recherche suit déjà l'ordre alphabétique des
+  identifiants, toutes familles confondues. En attendant, elles ne donnent rien.
+- Un ingrédient ne regarde que l'objet, jamais la quantité ni les composants.
+- Si aucune recette ne correspond plus au calcul des restes, chaque case rend une copie de son contenu,
+  comme vanilla. L'appelant ne doit donc demander les restes que d'une grille qui donne un résultat.
 
 ## Fichier de chunk (block entities, D6/D9/D10)
 
