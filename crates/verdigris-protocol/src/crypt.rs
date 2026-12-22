@@ -343,16 +343,18 @@ mod tests {
     }
 
     #[test]
-    fn malformed_blocks_never_open_the_session() {
+    fn malformed_blocks_never_open_a_session_with_a_known_secret() {
         let key = ServerKey::generate().unwrap();
         let challenge = random_challenge().unwrap();
         let sealed_challenge = sealed(&key, &challenge);
+        let known = [[0; 16], [1; 16], [0xff; 16]];
         for block in [vec![], vec![1; 127], vec![0; 128], vec![0xff; 128]] {
             let response = EncryptionResponse {
                 secret: block.clone(),
                 challenge: sealed_challenge.clone(),
             };
-            assert!(key.open(&response, &challenge).is_none());
+            let opened = key.open(&response, &challenge);
+            assert!(opened.is_none_or(|secret| !known.contains(&secret.0)));
             let response = EncryptionResponse {
                 secret: sealed(&key, &[1; 16]),
                 challenge: block,

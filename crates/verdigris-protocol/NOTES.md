@@ -326,6 +326,8 @@
 - Un remplissage PKCS#1 v1.5 invalide ne remonte pas en erreur : `rsa` 0.10 rend un message de
   substitution (rejet implicite). `ServerKey::open` ouvre toujours les deux champs, exige un secret de
   16 octets et compare le défi en temps constant ; tout échec donne le même `None`.
+  Avec le bon défi, la substitution fait 16 octets pour une clé sur cent : la session s'ouvre alors
+  sur un secret que personne ne connaît. Un test ne doit donc pas exiger `None` dans ce cas.
 - `StreamCiphers` : un flux AES/CFB8 par sens, vecteur initial égal au secret, jamais réinitialisé.
 - `SharedSecret` n'a pas de `Debug`, celui de `EncryptionResponse` est masqué.
 - `ProfileProperty` (`profile.rs`) : bornes de vanilla, 16 propriétés, nom 64, valeur 32767,
