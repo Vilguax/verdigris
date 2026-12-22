@@ -14,15 +14,9 @@ fn decoration_compiles_every_modifier_predicate_and_feature() {
 
 const LEFT_TO_WRITE: &[&str] = &[
     "minecraft:blue_ice",
-    "minecraft:desert_well",
-    "minecraft:fossil_lower",
-    "minecraft:fossil_upper",
     "minecraft:ice_spike",
     "minecraft:iceberg_blue",
     "minecraft:iceberg_packed",
-    "minecraft:monster_room",
-    "minecraft:monster_room_deep",
-    "minecraft:rooted_sulfur_spring",
     "minecraft:sculk_patch_deep_dark",
 ];
 

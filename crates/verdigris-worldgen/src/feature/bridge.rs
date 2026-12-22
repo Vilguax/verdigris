@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::biome::SearchState;
@@ -8,7 +8,7 @@ use crate::feature::error::FeatureError;
 use crate::feature::heightmaps::LiveHeightmaps;
 use crate::feature::palette::{block_id_of_state, default_state_id};
 use crate::feature::region::{
-    AIR, BIOME_RADIUS, FULL_BRIGHTNESS, Heightmap, READ_RADIUS, Region, VOID_AIR,
+    AIR, BIOME_RADIUS, FULL_BRIGHTNESS, GeneratedEntity, Heightmap, READ_RADIUS, Region, VOID_AIR,
     WORLD_MAX_Y_EXCLUSIVE, WORLD_MIN_Y, WRITE_RADIUS, chunk_distance,
 };
 
@@ -19,6 +19,7 @@ pub struct ProtoChunk {
     world_surface_wg: Vec<i32>,
     live: LiveHeightmaps,
     biome: Arc<[u16]>,
+    entities: BTreeMap<(i32, i32, i32), GeneratedEntity>,
 }
 
 fn index_to_state_table(generator: &WorldGenerator) -> Vec<u16> {
@@ -64,6 +65,7 @@ impl ProtoChunk {
             world_surface_wg: live.values(Heightmap::WorldSurface).to_vec(),
             live,
             biome,
+            entities: BTreeMap::new(),
         }
     }
 
@@ -82,6 +84,7 @@ impl ProtoChunk {
             world_surface_wg: vec![min_y; 256],
             live: LiveHeightmaps::empty(min_y),
             biome,
+            entities: BTreeMap::new(),
         }
     }
 }
@@ -177,6 +180,17 @@ impl TerrainFeatureWorld {
 
     pub fn column_biomes(&self, cx: i32, cz: i32) -> Option<&[u16]> {
         self.chunks.get(&(cx, cz)).map(|ch| &*ch.biome)
+    }
+
+    pub fn generated_entities(
+        &self,
+        cx: i32,
+        cz: i32,
+    ) -> impl Iterator<Item = ((i32, i32, i32), &GeneratedEntity)> {
+        self.chunks
+            .get(&(cx, cz))
+            .into_iter()
+            .flat_map(|ch| ch.entities.iter().map(|(at, entity)| (*at, entity)))
     }
 
     pub fn block_id_at(&self, cx: i32, cz: i32, lx: usize, y: i32, lz: usize) -> u16 {
@@ -350,6 +364,12 @@ impl Region for TerrainRegion<'_> {
         }
         Ok(true)
     }
+
+    fn note_entity(&mut self, at: (i32, i32, i32), entity: GeneratedEntity) {
+        if let Some(ch) = self.world.chunks.get_mut(&(at.0 >> 4, at.2 >> 4)) {
+            ch.entities.insert(at, entity);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -446,6 +466,21 @@ mod tests {
         assert!(world.remove_chunk(0, 0));
         assert_eq!(world.chunk_count(), 0);
         assert!(!world.remove_chunk(0, 0));
+    }
+
+    #[test]
+    fn noted_entities_stay_with_their_chunk() {
+        let mut world = world();
+        insert_empty(&mut world, 0, 0);
+        insert_empty(&mut world, -1, 0);
+        let spawner = GeneratedEntity::Spawner("minecraft:zombie");
+        let mut region = world.region(0, 0);
+        region.note_entity((-1, 20, 5), spawner.clone());
+        region.note_entity((40, 20, 5), spawner.clone());
+        let noted: Vec<_> = world.generated_entities(-1, 0).collect();
+        assert_eq!(noted, [((-1, 20, 5), &spawner)]);
+        assert_eq!(world.generated_entities(0, 0).count(), 0);
+        assert_eq!(world.generated_entities(2, 0).count(), 0);
     }
 
     #[test]

@@ -17,7 +17,7 @@ pub(crate) mod growth;
 pub(crate) mod kinds;
 mod leaves;
 mod roots;
-mod shape;
+pub(crate) mod shape;
 mod trunk;
 
 pub(crate) use fallen::FallenTree;

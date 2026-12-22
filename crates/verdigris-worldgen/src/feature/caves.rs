@@ -7,7 +7,9 @@ use crate::feature::geode::Geode;
 use crate::feature::placement::Pos;
 use crate::feature::region::Region;
 use crate::feature::rng::FeatureRng;
+use crate::feature::rooms::MonsterRoom;
 use crate::feature::speleothem::{Speleothem, SpeleothemCluster};
+use crate::feature::stamp::{Fossil, TemplateFeature};
 
 #[derive(Clone, Debug)]
 pub enum CaveFeature {
@@ -15,6 +17,9 @@ pub enum CaveFeature {
     LargeDripstone(Box<LargeDripstone>),
     Speleothem(Box<Speleothem>),
     SpeleothemCluster(Box<SpeleothemCluster>),
+    MonsterRoom(Box<MonsterRoom>),
+    Fossil(Box<Fossil>),
+    Template(Box<TemplateFeature>),
 }
 
 impl CaveFeature {
@@ -30,6 +35,9 @@ impl CaveFeature {
             "speleothem_cluster" => {
                 Self::SpeleothemCluster(Box::new(SpeleothemCluster::compile(config)?))
             }
+            "monster_room" => Self::MonsterRoom(Box::new(MonsterRoom::compile()?)),
+            "fossil" => Self::Fossil(Box::new(Fossil::compile(config)?)),
+            "template" => Self::Template(Box::new(TemplateFeature::compile(config)?)),
             _ => return Ok(None),
         }))
     }
@@ -46,6 +54,9 @@ impl CaveFeature {
             Self::LargeDripstone(cfg) => cfg.run(region, rng, pos),
             Self::Speleothem(cfg) => cfg.run(region, rng, pos),
             Self::SpeleothemCluster(cfg) => cfg.run(region, rng, pos),
+            Self::MonsterRoom(cfg) => cfg.run(region, rng, pos),
+            Self::Fossil(cfg) => cfg.run(region, rng, pos),
+            Self::Template(cfg) => cfg.run(region, rng, pos),
         }
     }
 }

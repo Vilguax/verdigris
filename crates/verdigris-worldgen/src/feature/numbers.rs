@@ -412,7 +412,7 @@ impl FloatProvider {
     }
 }
 
-fn weighted_pick<T>(rng: &mut FeatureRng, entries: &[(i32, T)]) -> usize {
+pub(crate) fn weighted_pick<T>(rng: &mut FeatureRng, entries: &[(i32, T)]) -> usize {
     let total: i32 = entries.iter().map(|(w, _)| *w).sum();
     if total <= 0 {
         return 0;

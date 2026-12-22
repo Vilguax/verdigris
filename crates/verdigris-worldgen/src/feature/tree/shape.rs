@@ -214,6 +214,15 @@ fn after_change<R: Region>(
     })
 }
 
+pub(crate) fn next_state<R: Region>(
+    region: &R,
+    state: u32,
+    pos: Pos,
+    from: Direction,
+) -> Result<u32, FeatureError> {
+    after_change(region, Reactions::get()?, state, pos, from)
+}
+
 fn react<R: Region>(
     region: &mut R,
     reactions: &Reactions,

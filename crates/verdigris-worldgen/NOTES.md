@@ -956,9 +956,8 @@ végétation dans un autre ordre et décalent toutes les suivantes du chunk (9 c
 
 Autour des arbres (spec 10 §12 à §17) : `mushrooms.rs`, `climbers.rs` (bambou et `vines`),
 `root_system.rs`, `corals.rs`. Un `root_system` dont la feature interne n'est pas écrite reste
-`Unimplemented` en entier, sinon ses racines seraient posées à chaque niveau : c'est le cas de
-`rooted_sulfur_spring` tant que `template` manque. Un bambou arrêté par un plafond remplace le
-bloc du plafond. `Decoration::incomplete` liste les placed features inachevées de l'Overworld,
+`Unimplemented` en entier, sinon ses racines seraient posées à chaque niveau. Un bambou arrêté
+par un plafond remplace le bloc du plafond. `Decoration::incomplete` liste les placed features inachevées de l'Overworld,
 figées dans `tests/completeness.rs` : toutes celles qui restent relèvent des grottes et glaces.
 
 Preuves : `feature/vectors.rs` rejoue 50 graines par ligne de `tests-data/vecteurs-arbres.txt`
@@ -992,6 +991,17 @@ chargement. `physics.json` porte déjà tout ce que demande la spec 11 §18, sau
 `CompiledFeature::Cave`. Le bruit de géode vient d'une LCG neuve initialisée par la graine du
 monde : `RunCtx` porte donc `level_seed` en plus de la graine de zoom. `CompiledFeature::named`
 exécute une feature par son nom sans placement, ce que feront aussi les structures.
+
+### Salles, fossiles, puits et sources (`feature/rooms.rs`, `stamp.rs`, `reactions.rs`)
+`stamp.rs` pose un gabarit : processeurs sur tous les blocs, poses, engorgement, réactions.
+`reactions.rs` porte les réactions de forme au contour puis à l'intérieur. Il ne définit que
+pointes, soufre, lichen, veines de sculk et améthyste ; tout autre bloc suit la règle de
+`tree/shape.rs`, qui laisse immobiles coraux, bambous et grandes feuilles. Une réaction qui
+programme un tick n'est retenue que le temps d'un gabarit : vanilla la garde dans le chunk, ce
+qui ne compterait que si deux gabarits touchaient la même stalactite.
+`Region::note_entity` garde la table et la graine de butin d'un coffre ou d'un sable suspect et
+la créature d'un générateur, lues par `TerrainFeatureWorld::generated_entities`. `BlockEntity`
+et le format de chunk n'ont pas de champ pour elles : elles se perdent à l'émission.
 
 ### Vecteurs (`feature/cave_vectors.rs`)
 Chaque feature tourne sur les 50 graines de la spec 11 §19.14, dans les mêmes mondes en couches,

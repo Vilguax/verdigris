@@ -22,6 +22,12 @@ pub enum Heightmap {
     MotionBlockingNoLeaves,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GeneratedEntity {
+    Loot { table: String, seed: i64 },
+    Spawner(&'static str),
+}
+
 pub fn chunk_distance(center: (i32, i32), x: i32, z: i32) -> i32 {
     let cx = x >> 4;
     let cz = z >> 4;
@@ -50,6 +56,8 @@ pub trait Region {
     fn place_block(&mut self, x: i32, y: i32, z: i32, state: u16) -> Result<bool, FeatureError> {
         self.write_block(x, y, z, state)
     }
+
+    fn note_entity(&mut self, _at: (i32, i32, i32), _entity: GeneratedEntity) {}
 }
 
 #[derive(Default)]

@@ -94,6 +94,7 @@ const ANYWHERE: &[&str] = &[
     "pumpkin",
     "sculk_catalyst",
     "sculk_shrieker",
+    "sulfur",
     "tube_coral_block",
     "tuff",
 ];

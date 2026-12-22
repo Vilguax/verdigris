@@ -11,7 +11,8 @@ use crate::feature::ground::{ground, state_named};
 use crate::feature::palette::{block_defs, physics_of_state};
 use crate::feature::placement::Pos;
 use crate::feature::region::{
-    Heightmap, Region, VOID_AIR, WORLD_MAX_Y_EXCLUSIVE, WORLD_MIN_Y, WRITE_RADIUS, chunk_distance,
+    GeneratedEntity, Heightmap, Region, VOID_AIR, WORLD_MAX_Y_EXCLUSIVE, WORLD_MIN_Y, WRITE_RADIUS,
+    chunk_distance,
 };
 use crate::feature::registry::{FEATURES_JSON, FeatureRegistry};
 use crate::feature::rng::FeatureRng;
@@ -45,6 +46,7 @@ struct Box48 {
     surface: Vec<i32>,
     floor: Vec<i32>,
     biome: u16,
+    entities: Vec<(Pos, GeneratedEntity)>,
 }
 
 fn cell((x, y, z): Pos) -> Option<usize> {
@@ -72,6 +74,7 @@ impl Box48 {
             before: Vec::new(),
             surface: Vec::new(),
             floor: Vec::new(),
+            entities: Vec::new(),
             biome: crate::biome::biome_names().id_of(PLAINS).unwrap(),
             blocks,
         }
@@ -175,6 +178,10 @@ impl Region for Box48 {
         self.blocks[i] = state;
         Ok(true)
     }
+
+    fn note_entity(&mut self, at: Pos, entity: GeneratedEntity) {
+        self.entities.push((at, entity));
+    }
 }
 
 struct Obstacles {
@@ -224,6 +231,7 @@ const D: &[(&str, i32)] = &[("stone", 20), ("air", 30), ("stone", 100)];
 const S: &[(&str, i32)] = &[("sulfur", 20), ("air", 30), ("sulfur", 100)];
 const E: &[(&str, i32)] = &[("stone", 20), ("air", 23), ("stone", 100)];
 const LOW_E: &[(&str, i32)] = &[("stone", 20), ("air", 21), ("stone", 100)];
+const F: &[(&str, i32)] = &[("stone", 80)];
 
 fn world(name: &str) -> World {
     match name {
@@ -237,6 +245,30 @@ fn world(name: &str) -> World {
         "S1" => littered(S, 25, (20, 0, 70)),
         "E0" => plain(E, 21),
         "E1" => plain(LOW_E, 21),
+        "R0" => World {
+            extra: &[
+                ((3, 24, 0), "air"),
+                ((3, 25, 0), "air"),
+                ((4, 24, 0), "air"),
+                ((4, 25, 0), "air"),
+            ],
+            ..plain(&[("stone", 70)], 24)
+        },
+        "F0" => plain(F, 60),
+        "F1" => littered(F, 60, (200, 20, 80)),
+        "T0" => plain(
+            &[
+                ("stone", 15),
+                ("air", 25),
+                ("stone", 58),
+                ("dirt", 62),
+                ("grass_block", 63),
+            ],
+            25,
+        ),
+        "T1" => plain(&[("stone", 62), ("dirt", 63)], 64),
+        "L0" => plain(&[("sulfur", 24), ("air", 30), ("stone", 60)], 24),
+        "W0" => plain(&[("sand", 63)], 64),
         _ => panic!("unknown world {name}"),
     }
 }
@@ -271,6 +303,7 @@ struct Run {
     result: bool,
     after: i32,
     changes: BTreeMap<Pos, u32>,
+    entities: Vec<(Pos, GeneratedEntity)>,
 }
 
 fn run(feature: &str, on: &str, level_seed: i64, seed: i64) -> Run {
@@ -291,6 +324,7 @@ fn run(feature: &str, on: &str, level_seed: i64, seed: i64) -> Run {
         result,
         after: rng.next_int_bounded(AFTER),
         changes: region.changes(),
+        entities: region.entities,
     }
 }
 
@@ -389,5 +423,59 @@ fn speleothems_match_the_reference_game() {
         ("sulfur_spike_cluster", "S1", 50, 3_237, "f4a2d7a45a748990"),
         ("pointed_dripstone", "E0", 50, 318, "00f4b0810ee959fd"),
         ("pointed_dripstone", "E1", 50, 301, "c91a3cef4be93c17"),
+    ]);
+}
+
+#[test]
+fn monster_rooms_match_the_reference_game() {
+    let loot = |seed: i64| GeneratedEntity::Loot {
+        table: "minecraft:chests/simple_dungeon".to_string(),
+        seed,
+    };
+    let origin = (0, 24, 0);
+    let third = run("monster_room", "R0", 0, 3);
+    assert_eq!(
+        third.entities,
+        [
+            ((2, 24, -2), loot(335_931_599_240_374_571)),
+            ((-1, 24, -2), loot(-1_188_166_040_713_153_105)),
+            (origin, GeneratedEntity::Spawner("minecraft:zombie")),
+        ]
+    );
+    for (seed, mob) in [(6, "minecraft:spider"), (8, "minecraft:skeleton")] {
+        let room = run("monster_room", "R0", 0, seed);
+        let last = room.entities.last().unwrap();
+        assert_eq!(*last, (origin, GeneratedEntity::Spawner(mob)));
+    }
+    check(&[("monster_room", "R0", 50, 15_950, "295760dbc1ac8b09")]);
+}
+
+#[test]
+fn fossils_match_the_reference_game() {
+    check(&[
+        ("fossil_coal", "F0", 50, 3_517, "870fb4d5714bb92d"),
+        ("fossil_diamonds", "F1", 50, 3_464, "c3712763c9a91212"),
+    ]);
+}
+
+#[test]
+fn wells_and_sulfur_match_the_reference_game() {
+    let well = run("desert_well", "W0", 0, 1);
+    let loot = |seed: i64| GeneratedEntity::Loot {
+        table: "minecraft:archaeology/desert_well".to_string(),
+        seed,
+    };
+    assert_eq!(
+        well.entities,
+        [
+            ((0, 63, -1), loot(5_732_584_310_390_330_618)),
+            ((-1, 62, 0), loot(4_805_033_040_537_116_674)),
+        ]
+    );
+    check(&[
+        ("desert_well", "W0", 50, 5_400, "e745b4e2e0a27cf0"),
+        ("sulfur_spring", "T1", 50, 23_485, "1c507d41dd8bc25a"),
+        ("rooted_sulfur_spring", "T0", 50, 46_583, "c6519ca307b6d34c"),
+        ("sulfur_pool", "L0", 48, 14_253, "2a041a7b2692a3c3"),
     ]);
 }

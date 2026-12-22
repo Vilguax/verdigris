@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::feature::error::FeatureError;
+use crate::feature::lichen::read;
 use crate::feature::palette::{default_state_id, fluid_ids, physics_of_state};
 use crate::feature::placement::Pos;
 use crate::feature::region::Region;
@@ -17,7 +18,10 @@ pub(crate) struct Ground {
     pub(crate) hollow: StateSet,
     pub(crate) wet: StateSet,
     pub(crate) source: StateSet,
+    pub(crate) lava_source: StateSet,
+    pub(crate) solid: StateSet,
     pub(crate) base_stone: StateSet,
+    pub(crate) protected: StateSet,
 }
 
 impl Ground {
@@ -39,8 +43,23 @@ impl Ground {
             lava,
             wet: StateSet::of(|s| waters.contains(&physics_of_state(s).fluid)),
             source: still("water")?,
+            lava_source: still("lava")?,
+            solid: StateSet::of(|s| physics_of_state(s).is_legacy_solid()),
             base_stone: StateSet::blocks(&["#base_stone_overworld"])?,
+            protected: StateSet::blocks(&["#features_cannot_replace"])?,
         })
+    }
+
+    pub(crate) fn replace<R: Region>(
+        &self,
+        region: &mut R,
+        at: Pos,
+        state: u32,
+    ) -> Result<(), FeatureError> {
+        if !self.protected.contains(read(region, at)?) {
+            put(region, at, state)?;
+        }
+        Ok(())
     }
 }
 
