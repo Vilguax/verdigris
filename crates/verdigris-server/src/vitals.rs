@@ -4,6 +4,7 @@ use verdigris_protocol::damage::{
 };
 use verdigris_protocol::{GameMode, WORLD_MIN_Y};
 
+use crate::condition::Condition;
 use crate::difficulty::Difficulty;
 
 pub const MAX_HEALTH: f32 = 20.0;
@@ -202,6 +203,39 @@ impl Vitals {
             loading: LOADING_TICKS,
             dead_ticks: 0,
             sent: None,
+        }
+    }
+
+    pub fn resume(saved: &Condition) -> Self {
+        let dead_ticks = if saved.health > 0.0 {
+            0
+        } else {
+            saved.death_time.min(VANISH_TICKS - 1)
+        };
+        Vitals {
+            health: saved.health,
+            food: saved.food,
+            saturation: saved.saturation,
+            exhaustion: saved.exhaustion,
+            food_timer: saved.food_timer,
+            air: saved.air,
+            fire: saved.fire,
+            dead_ticks,
+            ..Vitals::new()
+        }
+    }
+
+    pub fn condition(&self) -> Condition {
+        Condition {
+            health: self.health,
+            food: self.food,
+            saturation: self.saturation,
+            exhaustion: self.exhaustion,
+            food_timer: self.food_timer,
+            air: self.air,
+            fire: self.fire,
+            death_time: self.dead_ticks,
+            ..Condition::default()
         }
     }
 

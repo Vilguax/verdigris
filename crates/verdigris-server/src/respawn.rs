@@ -27,7 +27,7 @@ pub(crate) async fn handle_client_command(
     session: &mut Session<'_>,
     action: i32,
 ) -> bool {
-    if action != CLIENT_COMMAND_PERFORM_RESPAWN || !session.survival.vitals.is_dead() {
+    if action != CLIENT_COMMAND_PERFORM_RESPAWN || !session.player.survival.vitals.is_dead() {
         debug!(action, "commande client ignorée");
         return false;
     }
@@ -82,7 +82,7 @@ async fn respawn(stream: &mut TcpStream, framing: &Framing, session: &mut Sessio
 }
 
 fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {
-    session.survival.renew();
+    session.player.survival.renew();
     let player = &mut session.player;
     player.pos = (spawn[0], spawn[1], spawn[2]);
     player.yaw = 0.0;
@@ -114,7 +114,7 @@ fn opening(
     let entity_id = session.entity_id;
     let permission = session.player.permission_level;
     let mut info = SpawnInfo::overworld(session.player.mode.game_type())?;
-    info.last_death = session.survival.last_death.clone();
+    info.last_death = session.player.survival.last_death.clone();
     let anchor = death::block_of(session.player.pos);
     let difficulty = session.registry.difficulty();
     let (game_time, overworld, the_end) = session.registry.time_snapshot();

@@ -164,18 +164,18 @@ pub(crate) async fn start(
     session: &mut Session<'_>,
     packet: &UseItem,
 ) -> bool {
-    if packet.sequence < 0 || session.survival.meal.is_some() {
+    if packet.sequence < 0 || session.player.survival.meal.is_some() {
         return false;
     }
-    let hunger = session.survival.vitals.food();
+    let hunger = session.player.survival.vitals.food();
     let Some(meal) =
         Hand::from_id(packet.hand).and_then(|hand| Meal::begin(&session.player, hunger, hand))
     else {
         return false;
     };
     debug!(player = %session.player.name, objet = meal.held.item, "repas commencé");
-    session.survival.using_item = meal.hand.flags();
-    session.survival.meal = Some(meal);
+    session.player.survival.using_item = meal.hand.flags();
+    session.player.survival.meal = Some(meal);
     survival::publish_data(stream, framing, session).await
 }
 
@@ -184,7 +184,7 @@ pub(crate) async fn stop(
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
-    session.survival.drop_meal();
+    session.player.survival.drop_meal();
     survival::publish_data(stream, framing, session).await
 }
 
@@ -194,6 +194,7 @@ pub(crate) async fn change_slot(
     session: &mut Session<'_>,
 ) -> bool {
     let with_main = session
+        .player
         .survival
         .meal
         .as_ref()
@@ -206,7 +207,7 @@ pub(crate) async fn advance(
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
-    let Some(mut meal) = session.survival.meal.take() else {
+    let Some(mut meal) = session.player.survival.meal.take() else {
         return false;
     };
     if !meal.is_held(&session.player) || session.player.mode == GameMode::Spectator {
@@ -217,7 +218,7 @@ pub(crate) async fn advance(
     }
     meal.left -= 1;
     if meal.left > 0 {
-        session.survival.meal = Some(meal);
+        session.player.survival.meal = Some(meal);
         return false;
     }
     chew(session, &meal);
@@ -246,7 +247,11 @@ async fn finish(
         }
     }
     let food = meal.food;
-    session.survival.vitals.eat(food.nutrition, food.saturation);
+    session
+        .player
+        .survival
+        .vitals
+        .eat(food.nutrition, food.saturation);
     let (updates, rest) = meal.consume(&mut session.player);
     if rest != ItemStack::Empty {
         let player = &session.player;

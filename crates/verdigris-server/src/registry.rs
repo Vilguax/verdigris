@@ -123,6 +123,14 @@ impl PublicVitals {
             using_item: 0,
         }
     }
+
+    pub(crate) fn entries(self) -> Vec<(u8, EntityDataValue)> {
+        let mut entries = PlayerMeta::new().replace_vitals(self);
+        if self.health == MAX_HEALTH {
+            entries.push((META_HEALTH, EntityDataValue::Float(self.health)));
+        }
+        entries
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

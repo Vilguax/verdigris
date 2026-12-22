@@ -194,7 +194,22 @@ pub fn login_play_payload(
     max_players: i32,
 ) -> Result<Vec<u8>, PlayError> {
     let spawn_info = SpawnInfo::overworld(game_type)?;
+    Ok(login_payload(
+        player_id,
+        chunk_radius,
+        simulation_distance,
+        max_players,
+        &spawn_info,
+    ))
+}
 
+pub fn login_payload(
+    player_id: i32,
+    chunk_radius: i32,
+    simulation_distance: i32,
+    max_players: i32,
+    spawn_info: &SpawnInfo,
+) -> Vec<u8> {
     let mut payload = Vec::new();
     write_i32(player_id, &mut payload);
     write_bool(false, &mut payload);
@@ -214,7 +229,7 @@ pub fn login_play_payload(
     write_bool(false, &mut payload);
     write_bool(false, &mut payload);
 
-    Ok(payload)
+    payload
 }
 
 pub fn player_position_payload(

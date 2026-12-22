@@ -17,6 +17,7 @@ use crate::persistence::PlayerSave;
 use crate::placement::{PlaceContext, Placement, SmallPositions, offset, resolve_placement};
 use crate::portal;
 use crate::raycast::{cast_ray, look_direction};
+use crate::survival::Survival;
 
 pub const GAMEMODE_ENV: &str = "VERDIGRIS_GAMEMODE";
 pub const OPS_ENV: &str = "VERDIGRIS_OPS";
@@ -428,6 +429,7 @@ pub struct PlayerState {
     pub menu: MenuSlots,
     pub container_state_id: i32,
     pub digging: Digging,
+    pub(crate) survival: Survival,
     pub(crate) save: Option<PlayerSave>,
     pub(crate) seat: Option<Seat>,
 }
@@ -451,6 +453,7 @@ impl PlayerState {
             menu: MenuSlots::default(),
             container_state_id: 0,
             digging: Digging::default(),
+            survival: Survival::new(),
             save: None,
             seat: None,
         }
@@ -925,6 +928,7 @@ impl PlayerState {
             menu: MenuSlots::default(),
             container_state_id: 0,
             digging: Digging::default(),
+            survival: Survival::new(),
             save: None,
             seat: None,
         }

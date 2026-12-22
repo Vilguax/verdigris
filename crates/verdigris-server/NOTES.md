@@ -650,8 +650,15 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - Ordre dans un tick : `damage_event`, puis `set_health`, puis `set_entity_data`.
 - Un coup reçu pendant la recharge mais plus fort n'envoie ni animation ni son ; il
   peut tout de même tuer.
-- Les jauges ne sont pas sauvegardées : 20 PV, 20 de faim et 5 de saturation à
-  chaque connexion.
+- L'état vit dans `PlayerState::survival`. `condition.rs` est son seul passage vers le
+  fichier joueur : vie, faim, saturation, épuisement, air, feu, distance de chute, temps
+  depuis la mort et lieu de la dernière mort. Types relevés dans un fichier du serveur
+  officiel (`Air`, `Fire` et `DeathTime` en Short, `fall_distance` en Double). Une valeur
+  hors bornes est ramenée dedans, un champ illisible reprend sa valeur saine.
+- Un joueur qui se déconnecte mort revient mort, comme sur le serveur officiel : santé à 0,
+  pas de second `player_combat_kill`, disparition dès que les 20 ticks sont passés, puis
+  réapparition à la demande. `PlayerRegistry::publish_vitals` est appelé avant `activate`,
+  sinon le mort ramasserait son butin au premier tick.
 - Immunité tant que le client n'a pas envoyé `player_loaded`, 60 ticks au plus.
   Écart : à la connexion les paquets du joueur restent acceptés pendant ce délai.
 - Faim : `Vitals::digest` suit l'ordre vanilla (épuisement au-delà de 4, puis une

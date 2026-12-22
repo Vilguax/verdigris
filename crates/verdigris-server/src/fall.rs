@@ -134,6 +134,13 @@ pub struct Fall {
 }
 
 impl Fall {
+    pub fn resume(distance: f64) -> Self {
+        Fall {
+            distance,
+            ..Fall::default()
+        }
+    }
+
     pub fn distance(&self) -> f64 {
         self.distance
     }

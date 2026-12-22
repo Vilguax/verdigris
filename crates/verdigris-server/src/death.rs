@@ -104,7 +104,7 @@ pub(crate) async fn die(
     source: &DamageSource,
 ) -> bool {
     let entity_id = session.entity_id;
-    let key = death_key(source, session.survival.fall.accident());
+    let key = death_key(source, session.player.survival.fall.accident());
     let message = death_message(key, &session.player.name, session.uuid);
     info!(player = %session.player.name, degats = source.kind, "mort du joueur");
     let screen = player_combat_kill_payload(entity_id, &message);
@@ -118,9 +118,9 @@ pub(crate) async fn die(
     {
         return true;
     }
-    session.survival.drop_meal();
+    session.player.survival.drop_meal();
     session.player.digging.abandon();
-    session.survival.last_death = Some(DeathLocation {
+    session.player.survival.last_death = Some(DeathLocation {
         dimension: OVERWORLD.to_owned(),
         pos: block_of(session.player.pos),
     });

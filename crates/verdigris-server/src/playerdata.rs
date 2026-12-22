@@ -14,8 +14,10 @@ use verdigris_protocol::{
     GameMode, ItemComponents, component_type_id, item_id_of_name, item_name_of_id,
 };
 
+use crate::condition::Condition;
 use crate::player::{HOTBAR_SLOTS, INVENTORY_SLOTS, ItemSlot, PlayerState};
 use crate::storage::{copy_aside, set_aside, stage_file};
+use crate::survival::Survival;
 
 pub const DATA_VERSION: i32 = 5023;
 pub const PLAYERS_SUBDIR: &str = "players";
@@ -61,6 +63,7 @@ pub struct SavedPlayer {
     pub inventory: [Option<ItemSlot>; INVENTORY_SLOTS],
     pub armor: [Option<ItemSlot>; 4],
     pub offhand: Option<ItemSlot>,
+    pub condition: Condition,
     pub altered: usize,
 }
 
@@ -155,7 +158,7 @@ impl PlayerStore {
         );
         Ok(LoadedPlayer {
             state,
-            root: new_player_root(),
+            root: Compound::new(),
             saved: None,
         })
     }
@@ -195,16 +198,6 @@ fn read_bounded(path: &Path) -> io::Result<Option<Vec<u8>>> {
     file.take(MAX_NBT_FILE_LEN as u64 + 1)
         .read_to_end(&mut bytes)?;
     Ok(Some(bytes))
-}
-
-fn new_player_root() -> Compound {
-    let mut root = Compound::new();
-    root.set("Health", Tag::Float(20.0));
-    root.set("foodLevel", Tag::Int(20));
-    root.set("foodSaturationLevel", Tag::Float(5.0));
-    root.set("foodExhaustionLevel", Tag::Float(0.0));
-    root.set("foodTickTimer", Tag::Int(0));
-    root
 }
 
 fn read_number(root: &Compound, name: &'static str) -> Result<Option<i32>, PlayerDataError> {
@@ -420,6 +413,9 @@ pub fn read_player(root: &Compound) -> Result<SavedPlayer, PlayerDataError> {
         }
     }
 
+    let (condition, unreadable) = Condition::read(root);
+    altered += unreadable;
+
     Ok(SavedPlayer {
         position,
         yaw: yaw as f32 % 360.0,
@@ -430,6 +426,7 @@ pub fn read_player(root: &Compound) -> Result<SavedPlayer, PlayerDataError> {
         inventory,
         armor,
         offhand,
+        condition,
         altered,
     })
 }
@@ -459,6 +456,7 @@ pub fn restore_player(saved: &SavedPlayer, player: &mut PlayerState) {
     player.inventory.selected = saved.selected;
     player.menu.armor = saved.armor.clone();
     player.menu.offhand = saved.offhand.clone();
+    player.survival = Survival::resume(&saved.condition);
 }
 
 pub fn write_player(root: &mut Compound, uuid: u128, player: &PlayerState) {
@@ -482,6 +480,7 @@ pub fn write_player(root: &mut Compound, uuid: u128, player: &PlayerState) {
     write_abilities(root, player);
     write_inventory(root, player);
     write_equipment(root, player);
+    player.survival.condition().write(root);
 }
 
 fn write_abilities(root: &mut Compound, player: &PlayerState) {

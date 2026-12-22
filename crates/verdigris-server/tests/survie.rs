@@ -6,16 +6,20 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant, sleep, timeout};
 
+use verdigris_protocol::nbtfile::{Compound, Tag, TagList};
 use verdigris_protocol::survival::packet_ids::clientbound as cb;
 use verdigris_protocol::{
     GameMode, World, decode_compressed_frame, decode_frame, default_state_of_name,
-    encode_compressed_frame, encode_frame, item_id_of_name, read_var_int, write_f32, write_f64,
-    write_string, write_u16, write_var_int,
+    encode_compressed_frame, encode_frame, item_id_of_name, offline_uuid, read_var_int, write_f32,
+    write_f64, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
-    ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
+    ChunkStore, FileState, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty,
+    run_with_registry,
 };
 
 const THRESHOLD: usize = 256;
@@ -82,19 +86,54 @@ fn fresh_store() -> Arc<ChunkStore> {
 }
 
 async fn serve(players: PlayerRegistry, store: Arc<ChunkStore>) -> SocketAddr {
+    serve_until(players, store, std::future::pending()).await.0
+}
+
+async fn serve_until(
+    players: PlayerRegistry,
+    store: Arc<ChunkStore>,
+    stopped: impl Future<Output = ()> + Send + 'static,
+) -> (SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = run_with_registry(
-            listener,
-            KeepAliveConfig::default(),
-            store,
-            Arc::new(players),
-            std::future::pending::<()>(),
-        )
-        .await;
+    let task = tokio::spawn(async move {
+        let config = KeepAliveConfig::default();
+        let _ = run_with_registry(listener, config, store, Arc::new(players), stopped).await;
     });
-    addr
+    (addr, task)
+}
+
+struct Realm {
+    addr: SocketAddr,
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+impl Realm {
+    async fn open(store: &Arc<ChunkStore>) -> Realm {
+        let (stop, stopped) = oneshot::channel();
+        let players = players().with_player_store(PlayerStore::new(store.base()));
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        let (addr, task) = serve_until(players, Arc::clone(store), stopped).await;
+        Realm { addr, stop, task }
+    }
+
+    async fn close(self) {
+        self.stop.send(()).unwrap();
+        timeout(Duration::from_secs(20), self.task)
+            .await
+            .expect("arrêt dans le délai")
+            .unwrap();
+    }
+}
+
+fn saved_root(store: &ChunkStore, name: &str) -> Compound {
+    let loaded = PlayerStore::new(store.base()).load(offline_uuid(name));
+    let loaded = loaded.unwrap();
+    assert_eq!(loaded.state, FileState::Found);
+    loaded.root
 }
 
 fn hex(text: &str) -> Vec<u8> {
@@ -878,6 +917,130 @@ async fn reapparition_remet_le_joueur_en_jeu() {
     let seen = bob.collect_for(Duration::from_millis(300)).await;
     let seen = without_other_entities(&seen, alice.entity_id);
     assert!(!order(&seen).is_empty(), "les deplacements reprennent");
+}
+
+#[tokio::test]
+async fn jauges_retrouvees_apres_un_redemarrage() {
+    let store = fresh_store();
+    let mut hungry = Compound::new();
+    hungry.set("DataVersion", Tag::Int(5023));
+    hungry.set("foodLevel", Tag::Int(7));
+    hungry.set("foodSaturationLevel", Tag::Float(0.0));
+    hungry.set("foodExhaustionLevel", Tag::Float(1.5));
+    PlayerStore::new(store.base())
+        .save(offline_uuid("Alice"), &hungry)
+        .unwrap();
+
+    let realm = Realm::open(&store).await;
+    let mut alice = Client::connect(realm.addr, "Alice").await;
+    let gauges = alice.wait_for(cb::SET_HEALTH).await;
+    assert_eq!(gauges.body, hex("41a00000 07 00000000"));
+    alice.send(0x2C, &[]).await;
+    alice.fall(10).await;
+    let gauges = alice.wait_for(cb::SET_HEALTH).await;
+    assert_eq!(gauges.body, hex("41500000 07 00000000"));
+    alice.teleport([0.5, -50.0, 0.5]).await;
+    for y in [-51.0, -52.0, -53.0, -54.0] {
+        alice.move_to([0.5, y, 0.5], false).await;
+    }
+    alice.command("difficulty").await;
+    while !mentions(
+        &alice.wait_for(SYSTEM_CHAT).await.body,
+        "commands.difficulty.query",
+    ) {}
+    realm.close().await;
+
+    let root = saved_root(&store, "Alice");
+    for (name, tag) in [
+        ("Health", Tag::Float(13.0)),
+        ("foodLevel", Tag::Int(7)),
+        ("foodSaturationLevel", Tag::Float(0.0)),
+        ("foodExhaustionLevel", Tag::Float(1.5)),
+        ("Air", Tag::Short(300)),
+        ("Fire", Tag::Short(-20)),
+        ("fall_distance", Tag::Double(4.0)),
+        ("DeathTime", Tag::Short(0)),
+    ] {
+        assert_eq!(root.get(name), Some(&tag), "{name}");
+    }
+
+    let realm = Realm::open(&store).await;
+    let mut alice = Client::connect(realm.addr, "Alice").await;
+    let position = &of(&alice.joining, PLAYER_POSITION)[0];
+    assert_eq!(position[1..], position_tail([0.5, -54.0, 0.5]));
+    let data = alice.wait_for(SET_ENTITY_DATA).await;
+    assert_eq!(data.body, alice.own("09 03 41500000 ff"));
+    let gauges = alice.wait_for(cb::SET_HEALTH).await;
+    assert_eq!(gauges.body, hex("41500000 07 00000000"));
+    alice.send(0x2C, &[]).await;
+    for step in 1..=6 {
+        let y = -54.0 - f64::from(step);
+        alice.move_to([0.5, y, 0.5], step == 6).await;
+    }
+    let gauges = alice.wait_for(cb::SET_HEALTH).await;
+    assert_eq!(
+        gauges.body,
+        hex("40c00000 07 00000000"),
+        "quatre blocs avant l'arrêt et six après"
+    );
+    realm.close().await;
+}
+
+#[tokio::test]
+async fn mort_deconnecte_revient_mort_et_peut_reapparaitre() {
+    let store = fresh_store();
+    let realm = Realm::open(&store).await;
+    let mut alice = Client::join(realm.addr, "Alice").await;
+    alice.move_to(AWAY, true).await;
+    alice.command("give Alice stone 5").await;
+    alice.wait_for(SYSTEM_CHAT).await;
+    alice.command("kill").await;
+    alice.wait_for(cb::PLAYER_COMBAT_KILL).await;
+    let gauges = alice.wait_for(cb::SET_HEALTH).await;
+    assert_eq!(gauges.body, hex("00000000 14 40a00000"));
+    drop(alice);
+    realm.close().await;
+
+    let root = saved_root(&store, "Alice");
+    assert_eq!(root.get("Health"), Some(&Tag::Float(0.0)));
+    let nothing = Tag::List(TagList::compounds(Vec::new()));
+    assert_eq!(root.get("Inventory"), Some(&nothing));
+    let place = root.get("LastDeathLocation").unwrap();
+    let place = place.as_compound().unwrap();
+    assert_eq!(place.get("pos"), Some(&Tag::IntArray(vec![10, -60, 0])));
+
+    let realm = Realm::open(&store).await;
+    let mut bob = Client::join(realm.addr, "Bob").await;
+    bob.collect_for(Duration::from_millis(300)).await;
+    let mut alice = Client::connect(realm.addr, "Alice").await;
+    let overworld = "13 6d696e6563726166743a6f766572776f726c64";
+    let grave = hex(&format!("01 {overworld} 0000028000000fc4"));
+    let holds_grave = |body: &[u8]| body.windows(grave.len()).any(|part| part == grave);
+    assert!(holds_grave(&alice.joining[0].body), "lieu de mort au login");
+    let frames = alice.collect_for(Duration::from_millis(1600)).await;
+    assert!(of(&frames, cb::PLAYER_COMBAT_KILL).is_empty());
+    assert_eq!(shown_healths(&frames, alice.entity_id), [0.0]);
+    assert_eq!(of(&frames, cb::SET_HEALTH), [hex("00000000 14 40a00000")]);
+    let mut smoke = alice.entity_id.to_be_bytes().to_vec();
+    smoke.push(0x3C);
+    assert_eq!(of(&frames, cb::ENTITY_EVENT), [smoke]);
+
+    bob.collect_for(Duration::ZERO).await;
+    alice.send(0x2C, &[]).await;
+    alice.move_to([12.5, -60.0, 0.5], true).await;
+    let seen = bob.collect_for(Duration::from_millis(400)).await;
+    assert_eq!(order(&seen), [0; 0], "un mort ne bouge pas");
+
+    let (respawn, _) = alice.respawn().await;
+    assert!(holds_grave(&respawn.body), "lieu de mort au respawn");
+    let gauges = alice.wait_for(cb::SET_HEALTH).await;
+    assert_eq!(gauges.body, hex("41a00000 14 40a00000"));
+    bob.wait_for(ADD_ENTITY).await;
+    realm.close().await;
+    let root = saved_root(&store, "Alice");
+    assert_eq!(root.get("Health"), Some(&Tag::Float(20.0)));
+    assert_eq!(root.get("DeathTime"), Some(&Tag::Short(0)));
+    assert!(root.get("LastDeathLocation").is_some());
 }
 
 #[tokio::test]

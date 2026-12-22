@@ -1,6 +1,7 @@
 mod access;
 mod admin;
 mod compression;
+mod condition;
 mod console;
 mod container_menu;
 mod craft_menu;
@@ -91,7 +92,7 @@ use tracing_subscriber::EnvFilter;
 use verdigris_protocol::component_json::login_refusal_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::survival::packet_ids::clientbound as survival_ids;
-use verdigris_protocol::survival::{RELEASE_USE_ITEM, change_difficulty_payload};
+use verdigris_protocol::survival::{RELEASE_USE_ITEM, SpawnInfo, change_difficulty_payload};
 use verdigris_protocol::{
     Arg, CHAT_TYPE_CHAT_HOLDER, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
     CHAT_TYPE_SAY_HOLDER, Chat, Component, EncodeError, FlatGenerator, GAME_EVENT_WAIT_FOR_CHUNKS,
@@ -106,16 +107,15 @@ use verdigris_protocol::{
     container_set_slot_payload, decode_client_information, decode_compressed_frame, decode_frame,
     decode_known_packs, decode_serverbound, entity_event_permission_payload,
     forget_level_chunk_payload, game_event_payload, keep_alive_payload, known_packs_payload,
-    login_disconnect_payload, login_play_payload, login_success_payload, max_stack_size,
-    network_data, normalize_chat, offline_uuid, packet_ids, parse_gamemode,
-    player_abilities_payload, player_chat_tail, player_info_remove_payload,
-    player_info_update_gamemode_payload, player_info_update_init_payload,
-    player_info_update_latency_payload, player_position_payload, pong_payload, random_session_id,
-    read_var_int, registry_data_payload, remove_entities_payload, server_known_pack,
-    set_chunk_cache_center_payload, set_compression_payload, set_equipment_payload,
-    set_held_slot_payload, set_time_full, set_time_payload, status_json, status_response_payload,
-    suggest_completions, swing_animation_payload, system_chat_payload, tab_list_payload,
-    take_item_entity_payload, unknown_command_components, update_tags_payload,
+    login_disconnect_payload, login_payload, login_success_payload, max_stack_size, network_data,
+    normalize_chat, offline_uuid, packet_ids, parse_gamemode, player_abilities_payload,
+    player_chat_tail, player_info_remove_payload, player_info_update_gamemode_payload,
+    player_info_update_init_payload, player_info_update_latency_payload, player_position_payload,
+    pong_payload, random_session_id, read_var_int, registry_data_payload, remove_entities_payload,
+    server_known_pack, set_chunk_cache_center_payload, set_compression_payload,
+    set_equipment_payload, set_held_slot_payload, set_time_full, set_time_payload, status_json,
+    status_response_payload, suggest_completions, swing_animation_payload, system_chat_payload,
+    tab_list_payload, take_item_entity_payload, unknown_command_components, update_tags_payload,
     validate_chat_content, validate_name, write_chunk_payload, write_command_suggestions,
     write_nbt, write_var_int,
 };
@@ -1495,7 +1495,6 @@ struct Session<'a> {
     awaiting_teleport: Option<(i32, (f64, f64, f64))>,
     drop_throttler: TickThrottler,
     rng: u64,
-    survival: survival::Survival,
 }
 
 async fn enter_play(
@@ -1525,14 +1524,17 @@ async fn enter_play(
     let entity_id = allocate_entity_id();
     info!(player = %player.name, entity_id, mode = %player.mode, "entrée en jeu du joueur");
 
-    let login = match login_play_payload(
-        entity_id,
-        PLAY_CHUNK_RADIUS,
-        PLAY_SIMULATION_DISTANCE,
-        player.mode.game_type(),
-        registry.max_players(),
-    ) {
-        Ok(payload) => payload,
+    let login = match SpawnInfo::overworld(player.mode.game_type()) {
+        Ok(mut info) => {
+            info.last_death = player.survival.last_death.clone();
+            login_payload(
+                entity_id,
+                PLAY_CHUNK_RADIUS,
+                PLAY_SIMULATION_DISTANCE,
+                registry.max_players(),
+                &info,
+            )
+        }
         Err(err) => {
             let reason = format!("{REASON_PROTOCOL_ERROR_PREFIX}{err}");
             disconnect(stream, framing, *state, &reason).await;
@@ -1801,6 +1803,7 @@ async fn enter_play(
     }
 
     registry.set_permission(uuid, permission_level);
+    registry.publish_vitals(uuid, player.survival.introduce());
 
     registry.activate(uuid);
 
@@ -1815,7 +1818,6 @@ async fn enter_play(
         awaiting_teleport: None,
         drop_throttler: TickThrottler::with_threshold(CREATIVE_DROP_THRESHOLD),
         rng: teleport::seed_rng(),
-        survival: survival::Survival::new(),
     };
     sync_equipment(&session);
     run_play(
@@ -3446,7 +3448,7 @@ async fn pick_up_items(
     state: State,
     session: &mut Session<'_>,
 ) -> bool {
-    if session.player.mode == GameMode::Spectator || session.survival.vitals.is_dead() {
+    if session.player.mode == GameMode::Spectator || session.player.survival.vitals.is_dead() {
         return false;
     }
     let registry = Arc::clone(&session.registry);
@@ -3884,7 +3886,7 @@ async fn handle_play_packet(
             false
         }
         Serverbound::PlayerLoaded => {
-            session.survival.vitals.finish_loading();
+            session.player.survival.vitals.finish_loading();
             info!("joueur chargé");
             false
         }
@@ -4095,7 +4097,7 @@ async fn handle_play_packet(
         Serverbound::PlayPlayerCommand(command) => {
             match command.action {
                 1 | 2 => {
-                    session.survival.sprinting = command.action == 1;
+                    session.player.survival.sprinting = command.action == 1;
                     session
                         .registry
                         .apply_sprint(session.uuid, command.action == 1);

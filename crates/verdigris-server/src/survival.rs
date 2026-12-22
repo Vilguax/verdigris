@@ -2,15 +2,15 @@ use tokio::net::TcpStream;
 
 use verdigris_protocol::damage::{DamageEffects, damage_type};
 use verdigris_protocol::survival::{
-    DATA_INDEX_HEALTH, DeathLocation, ENTITY_EVENT_DROWN_PARTICLES, LIVING_FLAG_USING_ITEM,
-    SOUND_SOURCE_PLAYERS, SoundAt, damage_event_payload, entity_event_payload, packet_ids,
-    set_experience_payload, set_health_payload, sound_payload,
+    DeathLocation, ENTITY_EVENT_DROWN_PARTICLES, LIVING_FLAG_USING_ITEM, SOUND_SOURCE_PLAYERS,
+    SoundAt, damage_event_payload, entity_event_payload, packet_ids, set_experience_payload,
+    set_health_payload, sound_payload,
 };
 use verdigris_protocol::{
-    EntityDataValue, GameMode, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload,
-    static_registry_id,
+    GameMode, SOUND_EVENT_REGISTRY, Serverbound, set_entity_data_payload, static_registry_id,
 };
 
+use crate::condition::Condition;
 use crate::death;
 use crate::eating::{self, Meal};
 use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
@@ -57,6 +57,37 @@ impl Survival {
         }
     }
 
+    pub(crate) fn resume(saved: &Condition) -> Self {
+        Survival {
+            vitals: Vitals::resume(saved),
+            fall: Fall::resume(saved.fall_distance),
+            last_death: saved.last_death.clone(),
+            ..Survival::new()
+        }
+    }
+
+    pub(crate) fn condition(&self) -> Condition {
+        Condition {
+            fall_distance: self.fall.distance(),
+            last_death: self.last_death.clone(),
+            ..self.vitals.condition()
+        }
+    }
+
+    fn shown(&self) -> PublicVitals {
+        PublicVitals {
+            health: self.vitals.health(),
+            air: self.vitals.air(),
+            burning: self.vitals.is_burning(),
+            using_item: self.using_item,
+        }
+    }
+
+    pub(crate) fn introduce(&mut self) -> PublicVitals {
+        self.public = self.shown();
+        self.public
+    }
+
     pub(crate) fn renew(&mut self) {
         self.vitals = Vitals::new();
         self.fall = Fall::default();
@@ -80,7 +111,7 @@ impl Survival {
 }
 
 pub(crate) fn ignores(session: &Session<'_>, packet: &Serverbound) -> bool {
-    session.survival.is_waiting()
+    session.player.survival.is_waiting()
         && matches!(
             packet,
             Serverbound::PlayMovePlayerPos(_)
@@ -138,12 +169,12 @@ pub(crate) async fn moved(
     session: &mut Session<'_>,
     step: &Step,
 ) -> bool {
-    let Some(mut movement) = step.to_view(&session.view, session.survival.sprinting) else {
+    let Some(mut movement) = step.to_view(&session.view, session.player.survival.sprinting) else {
         return false;
     };
     let stance = stance(session);
     if !(surroundings::is_reachable(step.from) && stance.is_reachable()) {
-        session.survival.fall.stop();
+        session.player.survival.fall.stop();
         return false;
     }
     if movement.delta != [0.0; 3] {
@@ -151,7 +182,7 @@ pub(crate) async fn moved(
         movement.water = surroundings::immersion(&stance, &states);
     }
     let rules = rules(session);
-    session.survival.vitals.moved(&movement, rules);
+    session.player.survival.vitals.moved(&movement, rules);
     match fallen(session, &stance, step.from, &movement) {
         Some((distance, ground)) => land(stream, framing, session, distance, ground).await,
         None => false,
@@ -162,7 +193,7 @@ fn stance(session: &Session<'_>) -> Stance {
     let (x, y, z) = session.player.pos;
     Stance {
         feet: [x, y, z],
-        posture: session.survival.posture,
+        posture: session.player.survival.posture,
     }
 }
 
@@ -172,7 +203,7 @@ fn fallen(
     from: [f64; 3],
     movement: &Movement,
 ) -> Option<(f64, Landing)> {
-    let fall = &mut session.survival.fall;
+    let fall = &mut session.player.survival.fall;
     let dy = movement.delta[1];
     if dy >= 0.0 && fall.distance() == 0.0 {
         if movement.on_ground {
@@ -203,7 +234,7 @@ async fn land(
     distance: f64,
     ground: Landing,
 ) -> bool {
-    session.survival.fall.land(distance);
+    session.player.survival.fall.land(distance);
     let amount = ground.damage(distance);
     let felt = amount > 0.0 && !rules(session).invulnerable();
     if !felt {
@@ -217,7 +248,7 @@ async fn land(
 fn tire_from_mining(session: &mut Session<'_>) {
     let rules = rules(session);
     for _ in 0..session.player.digging.take_mined() {
-        session.survival.vitals.exhaust(BLOCK_COST, rules);
+        session.player.survival.vitals.exhaust(BLOCK_COST, rules);
     }
 }
 
@@ -364,8 +395,8 @@ pub(crate) async fn tick(
     session: &mut Session<'_>,
 ) -> bool {
     tire_from_mining(session);
-    if !session.survival.announced {
-        session.survival.announced = true;
+    if !session.player.survival.announced {
+        session.player.survival.announced = true;
         if announce(stream, framing, session).await {
             return true;
         }
@@ -378,14 +409,18 @@ pub(crate) async fn tick(
     let careless = on_ground_flag(session.view.flags) && !sneaking && stance.is_reachable();
     let (around, hot_floor) = {
         let states = surroundings::loaded_states(session.world);
-        session.survival.posture = stance.settle(sneaking, &states);
+        session.player.survival.posture = stance.settle(sneaking, &states);
         let below = careless.then(|| surroundings::ground(&stance, &states));
         (
             surroundings::survey(&stance, &states),
             below.is_some_and(surroundings::is_hot_floor),
         )
     };
-    settle(&mut session.survival.fall, &around, session.player.flying);
+    settle(
+        &mut session.player.survival.fall,
+        &around,
+        session.player.flying,
+    );
     let env = Env {
         y: stance.feet[1],
         submerged: around.water == Immersion::Submerged,
@@ -399,7 +434,11 @@ pub(crate) async fn tick(
     };
     let rules = rules(session);
     let mut events = Vec::new();
-    session.survival.vitals.tick(&env, rules, &mut events);
+    session
+        .player
+        .survival
+        .vitals
+        .tick(&env, rules, &mut events);
     for event in events {
         let closed = match event {
             Event::Struck { source, blow } => {
@@ -457,7 +496,7 @@ pub(crate) async fn hurt(
     amount: f32,
 ) -> bool {
     let rules = rules(session);
-    match session.survival.vitals.hurt(source, amount, rules) {
+    match session.player.survival.vitals.hurt(source, amount, rules) {
         Some(blow) => show_blow(stream, framing, session, source, blow).await,
         None => false,
     }
@@ -500,11 +539,8 @@ async fn show_full_blow(
 }
 
 async fn announce(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'_>) -> bool {
-    let health = session.survival.vitals.health();
-    let data = set_entity_data_payload(
-        session.entity_id,
-        &[(DATA_INDEX_HEALTH, EntityDataValue::Float(health))],
-    );
+    let entries = session.player.survival.public.entries();
+    let data = set_entity_data_payload(session.entity_id, &entries);
     send(stream, framing, play_cb::SET_ENTITY_DATA, &data).await
         || send_gauges(stream, framing, session).await
         || send(
@@ -521,7 +557,7 @@ pub(crate) async fn send_gauges(
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
-    let Some(gauges) = session.survival.vitals.take_gauges() else {
+    let Some(gauges) = session.player.survival.vitals.take_gauges() else {
         return false;
     };
     let Gauges {
@@ -547,16 +583,11 @@ pub(crate) async fn publish_data(
     framing: &Framing,
     session: &mut Session<'_>,
 ) -> bool {
-    let public = PublicVitals {
-        health: session.survival.vitals.health(),
-        air: session.survival.vitals.air(),
-        burning: session.survival.vitals.is_burning(),
-        using_item: session.survival.using_item,
-    };
-    if session.survival.public == public {
+    let public = session.player.survival.shown();
+    if session.player.survival.public == public {
         return false;
     }
-    session.survival.public = public;
+    session.player.survival.public = public;
     let Some((payload, observers)) = session.registry.publish_vitals(session.uuid, public) else {
         return false;
     };
@@ -578,6 +609,61 @@ mod tests {
         assert!(survival.is_waiting());
         survival.vitals.finish_loading();
         assert!(!survival.is_waiting());
+    }
+
+    #[test]
+    fn etat_repris_puis_rendu_a_l_identique() {
+        let saved = Condition {
+            health: 9.5,
+            food: 7,
+            saturation: 0.0,
+            exhaustion: 1.3,
+            food_timer: 4,
+            air: 120,
+            fire: 60,
+            fall_distance: 3.5,
+            death_time: 0,
+            last_death: Some(DeathLocation {
+                dimension: "minecraft:overworld".to_owned(),
+                pos: verdigris_protocol::BlockPos { x: 1, y: 2, z: 3 },
+            }),
+        };
+        let mut survival = Survival::resume(&saved);
+        assert_eq!(survival.condition(), saved);
+        let shown = survival.introduce();
+        assert_eq!((shown.health, shown.air, shown.burning), (9.5, 120, true));
+        let indices: Vec<u8> = shown.entries().iter().map(|entry| entry.0).collect();
+        assert_eq!(indices, [0, 1, 9]);
+        assert_eq!(PublicVitals::healthy().entries().len(), 1);
+    }
+
+    #[test]
+    fn mort_reprise_disparait_au_premier_tick() {
+        let rules = Rules {
+            mode: GameMode::Survival,
+            difficulty: Default::default(),
+        };
+        for (death_time, ticks) in [(5, 15), (22, 1), (32_000, 1)] {
+            let mut survival = Survival::resume(&Condition {
+                health: 0.0,
+                death_time,
+                ..Condition::default()
+            });
+            assert!(survival.is_waiting());
+            assert_eq!(survival.introduce().health, 0.0);
+            let mut events = Vec::new();
+            for _ in 1..ticks {
+                survival.vitals.tick(&Env::default(), rules, &mut events);
+            }
+            assert_eq!(events, []);
+            survival.vitals.tick(&Env::default(), rules, &mut events);
+            assert_eq!(events, [Event::Vanished], "{death_time}");
+        }
+        let alive = Condition {
+            death_time: 22,
+            ..Condition::default()
+        };
+        assert_eq!(Survival::resume(&alive).condition().death_time, 0);
     }
 
     #[test]
