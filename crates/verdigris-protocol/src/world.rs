@@ -734,6 +734,10 @@ mod tests {
         fn generate(&self, _chunk_x: i32, _chunk_z: i32) -> ChunkColumn {
             let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
             self.peak.fetch_max(now, Ordering::SeqCst);
+            let start = std::time::Instant::now();
+            while self.peak.load(Ordering::SeqCst) < 2 && start.elapsed().as_secs() < 30 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             std::thread::sleep(std::time::Duration::from_millis(30));
             self.active.fetch_sub(1, Ordering::SeqCst);
             ChunkColumn::empty(0)
