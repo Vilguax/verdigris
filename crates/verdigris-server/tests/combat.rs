@@ -750,8 +750,12 @@ async fn coup_partiel_puis_coup_refuse() {
         "un seul coup entier"
     );
     let left = lowest(&hurt).unwrap();
+    let after = |ticks: u8| {
+        let charge = (f32::from(ticks) + 0.5) / 12.5;
+        20.0 - 7.0 * (0.2 + 0.8 * charge * charge)
+    };
     assert!(
-        left < 19.0 && left > 18.0,
+        (0..10).any(|ticks| (after(ticks) - left).abs() < 1.0e-3),
         "seule la différence compte : {left}"
     );
 }
@@ -1087,6 +1091,8 @@ impl Ring {
         self.alice.move_to([x, y, from]).await;
         self.alice.send(CLIENT_TICK_END, &[]).await;
         self.settle().await;
+        self.alice.act(RELEASE).await;
+        self.alice.raise(0, 0.0).await;
         self.alice.move_to([x, y, to]).await;
         let mut own = self.alice.up_to("evenement 2").await;
         self.alice.send(CLIENT_TICK_END, &[]).await;
@@ -1211,15 +1217,15 @@ async fn charge_selon_la_vitesse() {
         "evenement 2",
     ];
     assert_eq!(blows(&own)[..4], struck);
-    assert_eq!(blows(&seen)[..4], struck);
-    assert_eq!(blows(&hurt)[..3], [struck[0], struck[2], struck[3]]);
+    let cry = "son item.spear.use";
+    assert_eq!(blows(&seen)[..5], [&[cry], &struck[..]].concat());
+    let felt = [cry, struck[0], struck[2], struck[3]];
+    assert_eq!(blows(&hurt)[..4], felt);
     let first = of(&hurt, life::SET_HEALTH)[0];
     let left = f32::from_be_bytes(first.body[..4].try_into().unwrap());
     assert_eq!(left, 20.0 - (1.0 + 5.0));
     assert!(!of(&own, cb::CONTAINER_SET_SLOT).is_empty(), "lance usée");
 
-    ring.alice.act(RELEASE).await;
-    ring.alice.raise(0, 0.0).await;
     ring.bob.move_to([0.5, FLOOR, 3.3]).await;
     let [own, _, seen] = ring.ram(-0.8, -0.5).await;
     assert_eq!(blows(&own)[0], struck[3]);
