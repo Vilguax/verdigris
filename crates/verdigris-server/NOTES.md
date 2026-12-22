@@ -17,6 +17,22 @@
 - Le seuil de compression est global au processus (`compression.rs`) parce que les
   trames diffusées sont construites une fois pour tous les joueurs.
 
+## Fichier joueur (`players/data/<uuid>.dat`)
+
+- Format vanilla 26.3 direct (NBT gzip, `nbtfile.rs` côté protocole, `playerdata.rs` ici).
+  `read_player` et `write_player` ne touchent que les champs gérés ; la racine lue est
+  gardée entière et réécrite, donc un champ d'une autre fonctionnalité n'est jamais perdu.
+  Une fonctionnalité nouvelle ajoute ses champs dans ces deux fonctions.
+- `write_stack` est le seul passage d'une pile vers le NBT. Tant que `ItemSlot` ne porte
+  pas de composants, ceux du fichier restent sur la case si elle garde le même objet et
+  une pile qui n'a pas grossi ; un objet déplacé les perd.
+- Fichier illisible : renommé `.rejete` (puis `.rejete.1`, ...) et `.dat_old` essayé.
+  Lecture partielle (objet inconnu, autre `DataVersion`, autre dimension) : l'original est
+  copié à côté avant la première réécriture. Erreur d'accès au disque : `load` rend une
+  erreur, l'appelant doit refuser le joueur au lieu d'écraser le fichier.
+- Écarts : `Pos` absent donne le point d'apparition (vanilla : 0, 0, 0) ; `OnGround` est
+  déduit du vol, le serveur ne suit pas le sol dans `PlayerState`.
+
 ## Commande /give
 
 - Le surplus d'un don qui ne tient pas dans les 36 cases tombe au sol devant le joueur.

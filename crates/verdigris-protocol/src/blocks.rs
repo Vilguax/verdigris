@@ -69,6 +69,7 @@ pub struct Blocks {
     max_damage: Vec<i32>,
     equip: Vec<Option<EquipSlot>>,
     placing_items: HashSet<i32>,
+    item_names: HashMap<i32, String>,
 }
 
 static BLOCKS: OnceLock<Blocks> = OnceLock::new();
@@ -116,6 +117,11 @@ fn blocks() -> &'static Blocks {
         let max_damage = build_max_damage(&data);
         let equip = build_equip_slots(&data);
         let placing_items = data.items.iter().map(|entry| entry.item).collect();
+        let item_names = data
+            .item_ids
+            .iter()
+            .map(|(name, &id)| (id, name.clone()))
+            .collect();
 
         Blocks {
             data,
@@ -127,6 +133,7 @@ fn blocks() -> &'static Blocks {
             max_damage,
             equip,
             placing_items,
+            item_names,
         }
     })
 }
@@ -307,6 +314,10 @@ pub fn item_id_of_name(name: &str) -> Option<i32> {
     blocks().data.item_ids.get(name).copied()
 }
 
+pub fn item_name_of_id(item_id: i32) -> Option<&'static str> {
+    blocks().item_names.get(&item_id).map(String::as_str)
+}
+
 pub fn max_stack_size(item_id: i32) -> u8 {
     let table = &blocks().max_stack;
     if item_id < 0 {
@@ -413,6 +424,11 @@ mod tests {
     fn item_ids_resolve_from_name() {
         assert_eq!(item_id_of_name("minecraft:ender_eye"), Some(1278));
         assert_eq!(item_id_of_name("minecraft:not_an_item"), None);
+        assert_eq!(item_name_of_id(1278), Some("minecraft:ender_eye"));
+        assert_eq!(item_name_of_id(-1), None);
+        for (name, &id) in &blocks_data().item_ids {
+            assert_eq!(item_name_of_id(id), Some(name.as_str()));
+        }
     }
 
     #[test]

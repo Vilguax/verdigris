@@ -15,6 +15,7 @@ mod menu;
 mod mining;
 mod placement;
 mod player;
+mod playerdata;
 mod portal;
 mod properties;
 mod raycast;
@@ -42,6 +43,10 @@ pub use loot::{BlockLoot, LootError, block_drops, block_loot};
 pub use menu::{ClickOutcome, CloseOutcome};
 pub use mining::{Stance, destroy_progress, has_correct_tool, mining_speed};
 pub use player::{GAMEMODE_ENV, PlayerState, read_gamemode, resolve_gamemode};
+pub use playerdata::{
+    FileState, LoadedPlayer, PlayerDataError, PlayerStore, SavedPlayer, dashed_uuid, read_player,
+    restore_player, write_player,
+};
 pub use registry::PlayerRegistry;
 use registry::{
     ControlMsg, EntitySpawn, GamemodeDecision, ObserverActions, Outbound, OutboundSender,

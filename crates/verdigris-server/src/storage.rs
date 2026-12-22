@@ -13,6 +13,8 @@ pub const DEFAULT_WORLD_DIR: &str = "world";
 pub const CHUNKS_SUBDIR: &str = "chunks";
 pub const REJECTED_SUFFIX: &str = ".rejete";
 
+const MAX_REJECTED_COPIES: u32 = 1000;
+
 static TMP_NONCE: AtomicU64 = AtomicU64::new(0);
 
 pub fn world_dir() -> PathBuf {
@@ -88,15 +90,55 @@ impl ChunkStore {
 }
 
 pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let staged = stage_file(path, bytes)?;
+    fs::rename(&staged, path).inspect_err(|_| {
+        let _ = fs::remove_file(&staged);
+    })
+}
+
+pub(crate) fn stage_file(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let nonce = TMP_NONCE.fetch_add(1, Ordering::Relaxed);
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".tmp.{}-{nonce}", std::process::id()));
-    let tmp = PathBuf::from(name);
-    let written = write_all_synced(&tmp, bytes).and_then(|()| fs::rename(&tmp, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
+    let staged = PathBuf::from(name);
+    match write_all_synced(&staged, bytes) {
+        Ok(()) => Ok(staged),
+        Err(err) => {
+            let _ = fs::remove_file(&staged);
+            Err(err)
+        }
     }
-    written
+}
+
+pub(crate) fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let target = free_rejected_path(path)?;
+    fs::rename(path, &target)?;
+    Ok(target)
+}
+
+pub(crate) fn copy_aside(path: &Path) -> io::Result<PathBuf> {
+    let target = free_rejected_path(path)?;
+    fs::copy(path, &target)?;
+    Ok(target)
+}
+
+fn free_rejected_path(path: &Path) -> io::Result<PathBuf> {
+    let first = rejected_path(path);
+    if !first.try_exists()? {
+        return Ok(first);
+    }
+    for index in 1..MAX_REJECTED_COPIES {
+        let mut name = first.as_os_str().to_owned();
+        name.push(format!(".{index}"));
+        let candidate = PathBuf::from(name);
+        if !candidate.try_exists()? {
+            return Ok(candidate);
+        }
+    }
+    Err(io::Error::other(format!(
+        "trop de copies rejetées de {}",
+        path.display()
+    )))
 }
 
 fn write_all_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
