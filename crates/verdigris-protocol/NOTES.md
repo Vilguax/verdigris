@@ -131,6 +131,7 @@
   porte pas (quatre briques nues, usure nulle). La réparation ignore `unbreakable` et ne garde que les
   malédictions. `map_extending` est écrite et testée, mais ne correspond jamais : le serveur n'a pas de
   données de carte à lui donner (dernier argument de `extend_map`).
+- Copies (`copy_crafting.rs`) : la bannière à motifs et le livre écrit restent dans leur case.
 - Un résultat qui dépasse sa taille de pile, qui est à la fois empilable et usable, ou dont le contenu
   déborde devient une pile vide, comme en vanilla. Exceptions relevées sur le jar : la réparation n'est pas
   contrôlée, et une transmutation d'un seul objet ne correspond alors pas du tout.

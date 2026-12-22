@@ -46,16 +46,16 @@ static COLORS: [DyeColor; 16] = [
     color("black", 0x1D1D21, 0x1E1B1B),
 ];
 
-type ColoredItems = [i32; COLORS.len()];
+pub(crate) type ColoredItems = [i32; COLORS.len()];
 
-fn colored_items(suffix: &str) -> ColoredItems {
+pub(crate) fn colored_items(suffix: &str) -> ColoredItems {
     std::array::from_fn(|index| {
         let name = format!("minecraft:{}_{suffix}", COLORS[index].name);
         item_id_of_name(&name).unwrap_or_else(|| panic!("objet {name} absent"))
     })
 }
 
-fn color_of(items: &ColoredItems, item: i32) -> Option<usize> {
+pub(crate) fn color_of(items: &ColoredItems, item: i32) -> Option<usize> {
     items.iter().position(|&other| other == item)
 }
 

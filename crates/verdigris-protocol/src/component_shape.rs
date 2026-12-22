@@ -577,6 +577,19 @@ fn check_stack(cursor: &mut &[u8], depth: usize) -> Result<(), ProtocolError> {
     check_items(&Id(COMPONENT_TYPE_REGISTRY), removed, cursor, depth)
 }
 
+pub(crate) fn book_generation(content: &[u8]) -> Option<(i32, std::ops::Range<usize>)> {
+    let mut cursor = content;
+    check(
+        &Seq(&[Text(32), Optional(&Text(32)), STRING]),
+        &mut cursor,
+        0,
+    )
+    .ok()?;
+    let start = content.len() - cursor.len();
+    let generation = take_var_int(&mut cursor).ok()?;
+    Some((generation, start..content.len() - cursor.len()))
+}
+
 fn check(shape: &Shape, cursor: &mut &[u8], depth: usize) -> Result<(), ProtocolError> {
     if depth > MAX_COMPONENT_DEPTH {
         return Err(ProtocolError::NestingTooDeep);

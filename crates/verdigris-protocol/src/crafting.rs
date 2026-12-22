@@ -1,6 +1,9 @@
 use std::sync::OnceLock;
 
 use crate::components::ItemComponents;
+use crate::copy_crafting::{
+    clone_book, decorate_shield, duplicate_banner, has_layers, kept_source,
+};
 use crate::cross_crafting::{decorated_pot, extend_map, imbue, repair};
 use crate::dye_crafting::{StarParts, dye_item, fade_star, firework_rocket, firework_star};
 use crate::play::ItemStack;
@@ -198,10 +201,13 @@ impl RecipeKind {
             Self::Dye { .. }
             | Self::FireworkStar { .. }
             | Self::FireworkStarFade { .. }
-            | Self::FireworkRocket { .. } => filled >= 2,
+            | Self::FireworkRocket { .. }
+            | Self::BookCloning { .. } => filled >= 2,
             Self::Imbue { .. } | Self::MapExtending { .. } => filled == MAX_CELLS,
             Self::DecoratedPot { .. } => filled == 4,
-            Self::RepairItem => filled == 2,
+            Self::RepairItem | Self::BannerDuplicate { .. } | Self::ShieldDecoration { .. } => {
+                filled == 2
+            }
             _ => false,
         }
     }
@@ -267,11 +273,39 @@ impl RecipeKind {
                 result,
             } => decorated_pot(input, [back, left, right, front], result),
             Self::MapExtending { map, material } => extend_map(input, map, material, |_| None),
+            Self::BannerDuplicate { banner, result } => duplicate_banner(input, banner, result),
+            Self::ShieldDecoration {
+                banner,
+                target,
+                result,
+            } => decorate_shield(input, banner, target, result),
+            Self::BookCloning {
+                source,
+                material,
+                min_generation,
+                max_generation,
+                result,
+            } => clone_book(
+                input,
+                source,
+                material,
+                *min_generation..=*max_generation,
+                result,
+            ),
             _ => None,
         }
     }
 
     fn remainders(&self, input: &CraftingInput) -> Vec<ItemStack> {
+        match self {
+            Self::BannerDuplicate { .. } => return kept_source(input, has_layers),
+            Self::BookCloning { source, .. } => {
+                return kept_source(input, |stack| {
+                    item_of(stack).is_some_and(|item| source.accepts(item))
+                });
+            }
+            _ => {}
+        }
         let remainder = |stack| {
             item_of(stack)
                 .and_then(|item| recipe_book().craft_remainder(item))
@@ -398,6 +432,11 @@ mod tests {
             out.len(),
             out[..out.len().min(8)].join("\n")
         );
+        for recipe in recipe_book().recipes() {
+            if recipe.kind.is_special_crafting() && recipe.id != "minecraft:map_extending" {
+                assert!(SPECIAL_CORPUS.contains(&recipe.id), "{} absente", recipe.id);
+            }
+        }
     }
 
     fn grid(side: usize, names: &[&str]) -> Vec<ItemStack> {

@@ -12,6 +12,7 @@ pub mod component_shape;
 pub mod components;
 pub mod config;
 pub mod container;
+mod copy_crafting;
 pub mod crafting;
 mod cross_crafting;
 pub mod damage;

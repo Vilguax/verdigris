@@ -320,6 +320,27 @@ mod tests {
     }
 
     #[test]
+    fn a_duplicated_banner_stays_in_its_cell() {
+        let layers = ItemComponents::EMPTY.with(74, vec![1, 3, 2]).unwrap();
+        let decorated = |count| {
+            pile("white_banner", count).map(|slot| ItemSlot {
+                components: layers.clone(),
+                ..slot
+            })
+        };
+        for source in [1, 2] {
+            let mut player = in_inventory(&[]);
+            player.menu_set(1, decorated(source));
+            player.menu_set(2, pile("white_banner", 2));
+            pick(&mut player, RESULT_SLOT, 0);
+            assert_eq!(player.menu.cursor, decorated(1));
+            let left = [decorated(source), pile("white_banner", 1)];
+            assert_eq!(grid(&player, 2), left);
+            assert_eq!(player.menu_get(RESULT_SLOT), decorated(1));
+        }
+    }
+
+    #[test]
     fn a_remainder_without_room_goes_to_the_inventory_then_to_the_ground() {
         let honey = [("", 0), ("", 0), ("", 0), ("", 0), ("honey_bottle", 2)];
         let mut player = at_table(&honey);
