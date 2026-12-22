@@ -10,6 +10,7 @@ mod decoration;
 mod difficulty;
 mod digging;
 mod english;
+mod fall;
 mod furnaces;
 mod generator;
 mod give;
@@ -35,6 +36,7 @@ mod registry;
 mod respawn;
 mod server_config;
 mod storage;
+mod surroundings;
 mod survival;
 mod teleport;
 mod tick_clock;
@@ -3900,7 +3902,9 @@ async fn handle_play_packet(
                 .registry
                 .set_position(session.uuid, m.x, m.y, m.z, on_ground_flag(m.flags));
             session.view.log_position("déplacement");
-            survival::moved(session, &step);
+            if survival::moved(stream, framing, session, &step).await {
+                return true;
+            }
             follow_player(stream, framing, state, session).await
         }
         Serverbound::PlayMovePlayerPosRot(m) => {
@@ -3921,7 +3925,9 @@ async fn handle_play_packet(
                 .registry
                 .set_position(session.uuid, m.x, m.y, m.z, on_ground_flag(m.flags));
             session.view.log_position("déplacement et rotation");
-            survival::moved(session, &step);
+            if survival::moved(stream, framing, session, &step).await {
+                return true;
+            }
             follow_player(stream, framing, state, session).await
         }
         Serverbound::PlayMovePlayerRot(m) => {
@@ -3929,6 +3935,7 @@ async fn handle_play_packet(
                 debug!("rotation non finie ignorée");
                 return false;
             }
+            let step = survival::Step::from_view(&session.view);
             session.view.apply_rot(&m);
             session.player.yaw = m.yaw;
             session.player.pitch = m.pitch;
@@ -3937,15 +3944,16 @@ async fn handle_play_packet(
                 .registry
                 .set_ground(session.uuid, on_ground_flag(m.flags));
             session.view.log_position("rotation");
-            false
+            survival::moved(stream, framing, session, &step).await
         }
         Serverbound::PlayMovePlayerStatus(m) => {
+            let step = survival::Step::from_view(&session.view);
             session.view.apply_status(&m);
             session
                 .registry
                 .set_ground(session.uuid, on_ground_flag(m.flags));
             session.view.log_position("statut au sol");
-            false
+            survival::moved(stream, framing, session, &step).await
         }
         Serverbound::PlayPlayerAbilities { flying } => {
             if session.player.mode.can_fly() {

@@ -11,7 +11,9 @@ use verdigris_protocol::{
 };
 
 use crate::death;
+use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
 use crate::registry::{OutboundSender, PublicVitals};
+use crate::surroundings::{self, Surroundings};
 use crate::teleport::next_rand;
 use crate::vitals::{BLOCK_COST, Blow, DamageSource, Env, Event, Gauges, Movement, Rules, Vitals};
 use crate::{
@@ -26,6 +28,7 @@ const DEATH_SOUND: &str = "minecraft:entity.player.death";
 
 pub(crate) struct Survival {
     pub(crate) vitals: Vitals,
+    pub(crate) fall: Fall,
     pub(crate) sprinting: bool,
     pub(crate) last_death: Option<DeathLocation>,
     respawned: bool,
@@ -38,6 +41,7 @@ impl Survival {
     pub(crate) fn new() -> Self {
         Survival {
             vitals: Vitals::new(),
+            fall: Fall::default(),
             sprinting: false,
             last_death: None,
             respawned: false,
@@ -49,6 +53,7 @@ impl Survival {
 
     pub(crate) fn renew(&mut self) {
         self.vitals = Vitals::new();
+        self.fall = Fall::default();
         self.sprinting = false;
         self.respawned = true;
         self.announced = true;
@@ -125,11 +130,76 @@ impl Step {
     }
 }
 
-pub(crate) fn moved(session: &mut Session<'_>, step: &Step) {
-    if let Some(movement) = step.to_view(&session.view, session.survival.sprinting) {
-        let rules = rules(session);
-        session.survival.vitals.moved(&movement, rules);
+pub(crate) async fn moved(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    step: &Step,
+) -> bool {
+    let Some(movement) = step.to_view(&session.view, session.survival.sprinting) else {
+        return false;
+    };
+    let rules = rules(session);
+    session.survival.vitals.moved(&movement, rules);
+    match fallen(session, step.from, &movement) {
+        Some((distance, ground)) => land(stream, framing, session, distance, ground).await,
+        None => false,
     }
+}
+
+fn fallen(
+    session: &mut Session<'_>,
+    from: [f64; 3],
+    movement: &Movement,
+) -> Option<(f64, Landing)> {
+    let fall = &mut session.survival.fall;
+    let dy = movement.delta[1];
+    if dy >= 0.0 && fall.distance() == 0.0 {
+        if movement.on_ground {
+            fall.rest();
+        }
+        return None;
+    }
+    let (x, y, z) = session.player.pos;
+    let feet = [x, y, z];
+    if !(surroundings::is_reachable(from) && surroundings::is_reachable(feet)) {
+        fall.stop();
+        return None;
+    }
+    let bounds = session.player.bounds();
+    let states = surroundings::loaded_states(session.world);
+    if surroundings::in_water(&bounds, &states) {
+        fall.stop();
+        return None;
+    }
+    if let Some(soft) = surroundings::crossed(from, feet, &states) {
+        match FallPlace::climbable(soft) {
+            Some(place) => fall.hold(place),
+            None => fall.stop(),
+        }
+    }
+    let distance = fall.moved(dy, movement.on_ground)?;
+    let ground = surroundings::ground(&bounds, feet, &states);
+    Some((distance, Landing::on(ground)))
+}
+
+async fn land(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    distance: f64,
+    ground: Landing,
+) -> bool {
+    session.survival.fall.land(distance);
+    let amount = ground.damage(distance);
+    let felt = amount > 0.0 && !rules(session).invulnerable();
+    if !felt {
+        return false;
+    }
+    let listeners = neighbours(session);
+    play_sound(session, landing_noise(amount), &listeners);
+    let source = DamageSource::environment(ground.kind);
+    hurt(stream, framing, session, &source, amount as f32).await
 }
 
 fn tire_from_mining(session: &mut Session<'_>) {
@@ -162,6 +232,14 @@ fn hurt_noise(effects: DamageEffects, died: bool) -> Noise {
         DEATH_SOUND
     } else {
         effects.hurt_sound()
+    })
+}
+
+fn landing_noise(amount: f64) -> Noise {
+    Noise::of_player(if amount > HARD_LANDING {
+        "minecraft:entity.player.big_fall"
+    } else {
+        "minecraft:entity.player.small_fall"
     })
 }
 
@@ -264,6 +342,8 @@ async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'
             return true;
         }
     }
+    let around = survey(session);
+    settle(&mut session.survival.fall, &around, session.player.flying);
     let env = Env {
         y: session.player.pos.1,
     };
@@ -282,6 +362,21 @@ async fn tick(stream: &mut TcpStream, framing: &Framing, session: &mut Session<'
         }
     }
     publish(stream, framing, session).await
+}
+
+fn survey(session: &Session<'_>) -> Surroundings {
+    let (x, y, z) = session.player.pos;
+    let states = surroundings::loaded_states(session.world);
+    surroundings::survey(&session.player.bounds(), [x, y, z], &states)
+}
+
+fn settle(fall: &mut Fall, around: &Surroundings, flying: bool) {
+    if let Some(place) = around.climbing {
+        fall.hold(place);
+    }
+    if around.in_water || around.slowed || flying {
+        fall.stop();
+    }
 }
 
 pub(crate) async fn hurt(
@@ -425,6 +520,43 @@ mod tests {
         assert!(survival.is_waiting());
         survival.vitals.finish_loading();
         assert!(!survival.is_waiting());
+    }
+
+    #[test]
+    fn bruit_de_chute_selon_les_degats() {
+        assert_eq!(
+            landing_noise(4.0).event,
+            "minecraft:entity.player.small_fall"
+        );
+        assert_eq!(landing_noise(5.0).event, "minecraft:entity.player.big_fall");
+    }
+
+    #[test]
+    fn chute_annulee_par_le_milieu() {
+        let after = |around: Surroundings, flying: bool| {
+            let mut fall = Fall::default();
+            fall.moved(-8.0, false);
+            settle(&mut fall, &around, flying);
+            fall.distance()
+        };
+        let dry = Surroundings::default();
+        assert_eq!(after(dry, false), 8.0);
+        assert_eq!(after(dry, true), 0.0);
+        let water = Surroundings {
+            in_water: true,
+            ..dry
+        };
+        let web = Surroundings {
+            slowed: true,
+            ..dry
+        };
+        let ladder = Surroundings {
+            climbing: Some(FallPlace::Ladder),
+            ..dry
+        };
+        for around in [water, web, ladder] {
+            assert_eq!(after(around, false), 0.0);
+        }
     }
 
     #[test]

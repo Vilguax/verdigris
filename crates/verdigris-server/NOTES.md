@@ -685,3 +685,11 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   `PlayerRegistry::with_difficulty` au lancement, `/difficulty` et le menu du client
   ensuite (permission 2). Le verrou bloque le menu, pas la commande. Rien n'est
   sauvegardé.
+- Milieu du joueur (`surroundings.rs`) : seule lecture du monde de la survie. Un chunk
+  non chargé et une position hors du monde comptent comme de l'air, rien n'est généré.
+- Chute (`fall.rs`) : distance cumulée à chaque paquet de mouvement, remise à zéro par
+  l'eau, le vol, les blocs grimpables et ceux qui ralentissent. Un trajet qui traverse
+  un bloc grimpable, une toile ou un buisson de baies remet aussi à zéro ; il est suivi
+  sur 64 blocs au plus. `/tp` garde la distance, comme le serveur officiel.
+- Mesuré sur le serveur officiel : le bloc de slime ne blesse pas non plus un joueur
+  accroupi, et la pointe `sulfur_spike` se comporte comme un bloc ordinaire.

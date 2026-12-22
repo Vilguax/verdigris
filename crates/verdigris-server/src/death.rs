@@ -1,7 +1,7 @@
 use tokio::net::TcpStream;
 use tracing::{debug, info};
 
-use verdigris_protocol::damage::{GENERIC_KILL, damage_type};
+use verdigris_protocol::damage::{FALL, GENERIC_KILL, damage_type};
 use verdigris_protocol::survival::{
     DeathLocation, ENTITY_EVENT_DEATH, ENTITY_EVENT_POOF, OVERWORLD, entity_event_payload,
     packet_ids, player_combat_kill_payload,
@@ -12,6 +12,7 @@ use verdigris_protocol::{
 };
 
 use crate::craft_menu::RESULT_SLOT;
+use crate::fall::FallPlace;
 use crate::player::PlayerState;
 use crate::registry::PlayerHandle;
 use crate::survival::{self, send, send_and_show, send_to_all};
@@ -84,11 +85,15 @@ pub(crate) fn block_of((x, y, z): (f64, f64, f64)) -> BlockPos {
     }
 }
 
-fn death_message(source: &DamageSource, name: &str, uuid: u128) -> Component {
-    let key = damage_type(source.kind).map_or_else(
-        || "death.attack.generic".to_owned(),
-        |kind| kind.death_message_key(),
-    );
+fn death_key(source: &DamageSource, accident: Option<FallPlace>) -> String {
+    match (accident, damage_type(source.kind)) {
+        (Some(place), _) if source.kind == FALL => place.death_message_key().to_owned(),
+        (_, Some(kind)) => kind.death_message_key(),
+        (_, None) => "death.attack.generic".to_owned(),
+    }
+}
+
+fn death_message(key: String, name: &str, uuid: u128) -> Component {
     Component::translate(key).with(Arg::Comp(Box::new(player_display_name(name, uuid))))
 }
 
@@ -99,7 +104,8 @@ pub(crate) async fn die(
     source: &DamageSource,
 ) -> bool {
     let entity_id = session.entity_id;
-    let message = death_message(source, &session.player.name, session.uuid);
+    let key = death_key(source, session.survival.fall.accident());
+    let message = death_message(key, &session.player.name, session.uuid);
     info!(player = %session.player.name, degats = source.kind, "mort du joueur");
     let screen = player_combat_kill_payload(entity_id, &message);
     let id = packet_ids::clientbound::PLAYER_COMBAT_KILL;
@@ -295,11 +301,25 @@ mod tests {
     #[test]
     fn message_avec_le_nom_cliquable() {
         let source = DamageSource::environment(OUT_OF_WORLD);
-        let message = death_message(&source, "Alice", 7);
+        let message = death_message(death_key(&source, None), "Alice", 7);
         let Content::Translatable { key, args } = message.content else {
             panic!("message traduisible attendu");
         };
         assert_eq!(key, "death.attack.outOfWorld");
         assert_eq!(args, [Arg::Comp(Box::new(player_display_name("Alice", 7)))]);
+    }
+
+    #[test]
+    fn longue_chute_nomme_le_lieu() {
+        let key = |kind, place| death_key(&DamageSource::environment(kind), place);
+        assert_eq!(key(FALL, None), "death.attack.fall");
+        assert_eq!(
+            key(FALL, Some(FallPlace::Ladder)),
+            "death.fell.accident.ladder"
+        );
+        assert_eq!(
+            key(OUT_OF_WORLD, Some(FallPlace::Generic)),
+            "death.attack.outOfWorld"
+        );
     }
 }

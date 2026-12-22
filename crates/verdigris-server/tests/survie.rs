@@ -24,6 +24,7 @@ const PLAYER_ABILITIES: i32 = 0x41;
 const CONTAINER_SET_SLOT: i32 = 0x14;
 const SET_EQUIPMENT: i32 = 0x68;
 const REMOVE_ENTITIES: i32 = 0x4E;
+const MOVE_ENTITY_POS: i32 = 0x36;
 const SET_TIME: i32 = 0x73;
 const COMMANDS: i32 = 0x10;
 const CONTAINER_SET_CONTENT: i32 = 0x12;
@@ -34,7 +35,7 @@ const ITEM_ENTITY_TYPE: u8 = 72;
 const ITEM_FRAMES: [i32; 7] = [
     ADD_ENTITY,
     0x23,
-    0x36,
+    MOVE_ENTITY_POS,
     0x37,
     REMOVE_ENTITIES,
     SET_ENTITY_DATA,
@@ -281,6 +282,15 @@ impl Client {
         self.send(0x0D, &[]).await;
     }
 
+    async fn fall(&mut self, blocks: u32) {
+        let top = SPAWN[1] + f64::from(blocks);
+        self.teleport([0.5, top, 0.5]).await;
+        for step in 1..=blocks {
+            let y = top - f64::from(step);
+            self.move_to([0.5, y, 0.5], step == blocks).await;
+        }
+    }
+
     async fn sprint(&mut self) {
         let mut body = var_int(self.entity_id);
         body.extend_from_slice(&[0x01, 0x00]);
@@ -378,11 +388,16 @@ fn without_other_entities(frames: &[Frame], entity_id: i32) -> Vec<Frame> {
         .collect()
 }
 
+fn is_periodic(frame: &Frame) -> bool {
+    let motionless = frame.id == MOVE_ENTITY_POS && frame.body.ends_with(&[0; 6]);
+    frame.id == SET_TIME || motionless
+}
+
 fn order(frames: &[Frame]) -> Vec<i32> {
     without_ground_items(frames)
         .iter()
+        .filter(|frame| !is_periodic(frame))
         .map(|frame| frame.id)
-        .filter(|&id| id != SET_TIME)
         .collect()
 }
 
@@ -966,4 +981,59 @@ async fn regeneration_en_paisible() {
     assert_eq!(healths.last(), Some(&20.0));
     let last = of(&frames, cb::SET_HEALTH).pop().unwrap();
     assert_eq!(last[4], 20, "la faim ne baisse pas");
+}
+
+#[tokio::test]
+async fn chute_de_dix_blocs_vue_par_un_voisin() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut bob = Client::join(addr, "Bob").await;
+    bob.move_to([5.5, -60.0, 0.5], true).await;
+    alice.collect_for(Duration::from_millis(300)).await;
+
+    alice.fall(2).await;
+    let frames = alice.collect_for(Duration::from_millis(300)).await;
+    assert!(of(&frames, cb::DAMAGE_EVENT).is_empty(), "deux blocs");
+    alice.teleport([0.5, -58.0, 0.5]).await;
+    for (y, on_ground) in [(-56.0, false), (-57.0, false), (-58.0, true)] {
+        alice.move_to([0.5, y, 0.5], on_ground).await;
+    }
+    let frames = alice.collect_for(Duration::from_millis(300)).await;
+    assert!(of(&frames, cb::DAMAGE_EVENT).is_empty(), "montee puis deux");
+
+    bob.collect_for(Duration::ZERO).await;
+    alice.fall(10).await;
+    let blow = alice.wait_for(cb::DAMAGE_EVENT).await;
+    assert_eq!(blow.body, alice.own("0a 00 00 00"));
+    let gauges = alice.wait_for(cb::SET_HEALTH).await;
+    assert_eq!(gauges.body, hex("41500000 14 40a00000"));
+    let seen = bob.collect_for(Duration::from_millis(300)).await;
+    let wanted = [cb::SOUND, cb::DAMAGE_EVENT, SET_ENTITY_DATA];
+    let mut order = order(&seen);
+    order.retain(|id| wanted.contains(id));
+    assert_eq!(
+        order[..4],
+        [cb::SOUND, cb::DAMAGE_EVENT, cb::SOUND, SET_ENTITY_DATA]
+    );
+    assert_eq!(sound_ids(&seen), [1313, 1317]);
+    assert_eq!(
+        shown_healths(&seen, alice.entity_id).first(),
+        Some(&13.0),
+        "vingt moins sept"
+    );
+}
+
+#[tokio::test]
+async fn chute_mortelle_selon_la_hauteur() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    alice.fall(40).await;
+    let screen = alice.wait_for(cb::PLAYER_COMBAT_KILL).await;
+    assert!(mentions(&screen.body, "death.fell.accident.generic"));
+
+    let mut bob = Client::join(addr, "Bob").await;
+    bob.game_mode("creative").await;
+    bob.fall(40).await;
+    let frames = bob.collect_for(Duration::from_millis(300)).await;
+    assert!(of(&frames, cb::DAMAGE_EVENT).is_empty(), "createur");
 }

@@ -16,6 +16,7 @@ pub const LAVA: i32 = 24;
 pub const MAGIC: i32 = 27;
 pub const ON_FIRE: i32 = 31;
 pub const OUT_OF_WORLD: i32 = 32;
+pub const STALAGMITE: i32 = 39;
 pub const STARVE: i32 = 40;
 
 pub const TAG_BYPASSES_COOLDOWN: &str = "minecraft:bypasses_cooldown";

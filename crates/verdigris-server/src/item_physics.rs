@@ -100,7 +100,7 @@ fn slide(axis: usize, bounds: &Aabb, obstacles: &[Aabb], wanted: f64) -> f64 {
     allowed
 }
 
-fn fluid_depth(bounds: &Aabb, kind: FluidKind, state: &impl Fn([i32; 3]) -> i32) -> f64 {
+pub fn fluid_depth(bounds: &Aabb, kind: FluidKind, state: &impl Fn([i32; 3]) -> i32) -> f64 {
     let low = bounds.min.map(|v| v + 0.001);
     let high = bounds.max.map(|v| v - 0.001);
     let mut depth = 0.0f64;

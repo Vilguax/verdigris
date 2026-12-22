@@ -539,7 +539,7 @@ impl PlayerState {
         (rest, updates)
     }
 
-    pub fn reach_box(&self) -> Aabb {
+    pub fn bounds(&self) -> Aabb {
         let (x, y, z) = self.pos;
         let height = if self.sneaking {
             CROUCHING_HEIGHT
@@ -550,7 +550,10 @@ impl PlayerState {
             min: [x - HALF_WIDTH, y, z - HALF_WIDTH],
             max: [x + HALF_WIDTH, y + height, z + HALF_WIDTH],
         }
-        .inflate([1.0, 0.5, 1.0])
+    }
+
+    pub fn reach_box(&self) -> Aabb {
+        self.bounds().inflate([1.0, 0.5, 1.0])
     }
 
     fn within_reach_squared(&self, pos: BlockPos, max_squared: f64) -> bool {
