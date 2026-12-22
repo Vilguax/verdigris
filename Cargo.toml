@@ -11,6 +11,9 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/Vilguax/verdigris"
 
 [workspace.dependencies]
+aes = "0.9"
+rsa = { version = "0.10.0", default-features = false, features = ["pkcs1v15"] }
+sha1 = { version = "0.11", default-features = false }
 verdigris-protocol = { path = "crates/verdigris-protocol" }
 verdigris-worldgen = { path = "crates/verdigris-worldgen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "signal", "sync"] }
@@ -33,4 +36,19 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.verdigris-protocol]
+opt-level = 3
+
+[profile.dev.package.aes]
+opt-level = 3
+
+[profile.dev.package.cipher]
+opt-level = 3
+
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+[profile.dev.package.crypto-primes]
+opt-level = 3
+
+[profile.dev.package.rsa]
 opt-level = 3

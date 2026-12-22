@@ -277,3 +277,15 @@
   dans le journal que la simulation du serveur relit ; `loaded_chunk` ne génère jamais.
 - `physics_tables.rs` lit `physics.json` : fluide d'un état, faces porteuses, bloc remplaçable, tick
   aléatoire, résistance aux explosions, et `wall_blocks`, qui dit si deux formes ferment un passage.
+
+## Chiffrement (`crypt.rs`)
+
+- `ServerKey` : paire RSA de 1024 bits à `e = 65537`, tirée du générateur du système. Le DER public
+  est écrit à la main (préfixe fixe de 29 octets, module, exposant) : la feature `encoding` de `rsa`
+  amènerait cinq crates pour cela.
+- Un remplissage PKCS#1 v1.5 invalide ne remonte pas en erreur : `rsa` 0.10 rend un message de
+  substitution (rejet implicite). `ServerKey::open` ouvre toujours les deux champs, exige un secret de
+  16 octets et compare le défi en temps constant ; tout échec donne le même `None`.
+- `StreamCiphers` : un flux AES/CFB8 par sens, vecteur initial égal au secret, jamais réinitialisé.
+- `SharedSecret` n'a pas de `Debug`, celui de `EncryptionResponse` est masqué.
+- Vecteurs des tests : NIST SP 800-38A F.3.7, et ceux recoupés avec `Cipher` et `BigInteger` de Java.

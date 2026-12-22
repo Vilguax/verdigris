@@ -16,6 +16,7 @@ pub mod container;
 mod copy_crafting;
 pub mod crafting;
 mod cross_crafting;
+pub mod crypt;
 pub mod damage;
 mod dye_crafting;
 pub mod enchantment_tables;
