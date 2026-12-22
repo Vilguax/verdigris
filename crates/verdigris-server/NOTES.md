@@ -412,6 +412,9 @@ plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont ém
   f64 suffit à dériver.
 - Rebond : `(|v| + f × 0,04) × (1 − 0,02 × f) × e`, `f` étant la part du trajet parcourue avant l'impact,
   `e` valant 0,8 sur le slime et 0,6 sur un lit. Pas de rebond sous 0,04 de vitesse.
+- Toutes les boucles à 50 ms passent par `TickClock` : un tick en retard est rattrapé aussitôt, un gel de
+  plus de 2 s est abandonné, comme vanilla. En mode `Delay`, Windows allonge chaque tick à environ 68 ms
+  (14,6 ticks par seconde au lieu de 20) et tout ce qui bouge ralentit face au client.
 - La simulation part de la vitesse déjà quantifiée pour le réseau, celle que le client a reçue.
 - Une entité n'avance et ne vieillit que si un joueur a son chunk. Elle disparaît à 6 000 ticks.
 - Un conteneur cassé éclate chaque pile en paquets de 10 à 30, tous au même point, ramassables tout de
@@ -467,8 +470,8 @@ plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont ém
   l'accusé part.
 - Créatif : cassé au START, sauf avec une épée, un trident ou une masse (bloc renvoyé intact). Aventure et
   spectateur : accusé seul. Dureté négative : STOP renvoie le bloc intact.
-- Le temps vient de l'horloge murale (50 ms par tick), pas de `current_tick` : sous Windows, un `interval`
-  de 50 ms en mode `Delay` tombe à environ 68 ms, et un client normal finirait trop tôt pour le serveur.
+- Le temps vient de l'horloge murale (50 ms par tick), pas de `current_tick` : un serveur en retard de
+  quelques ticks refuserait la casse d'un client normal.
 - `block_destruction` part à chaque changement d'étape vers les autres joueurs à moins de 32 blocs, puis −1
   à la fin. L'étape 10 (temps écoulé, STOP attendu) efface les fissures chez le client. `Slot.digging`
   garde la casse en cours pour que `PlayGuard` l'efface à la déconnexion.

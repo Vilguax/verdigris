@@ -18,6 +18,7 @@ mod raycast;
 mod registry;
 mod storage;
 mod teleport;
+mod tick_clock;
 mod time;
 mod weather;
 
@@ -45,6 +46,7 @@ pub use storage::{
     CHUNKS_SUBDIR, ChunkStore, DEFAULT_WORLD_DIR, DiskLoader, LoadOutcome, REJECTED_SUFFIX,
     WORLD_ENV, world_dir,
 };
+use tick_clock::TickClock;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -153,7 +155,6 @@ fn read_spam_threshold(env_name: &str) -> u32 {
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const CONFIG_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 const FLUSH_INTERVAL: Duration = Duration::from_secs(30);
-const ENTITY_TICK_INTERVAL: Duration = Duration::from_millis(50);
 const LATENCY_BROADCAST_INTERVAL: Duration = Duration::from_secs(30);
 const GEN_METRICS_INTERVAL: Duration = Duration::from_secs(30);
 const PLAY_THRESHOLD: usize = COMPRESSION_THRESHOLD as usize;
@@ -719,8 +720,7 @@ where
     let mut gen_ticker = interval(GEN_METRICS_INTERVAL);
     gen_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     gen_ticker.tick().await;
-    let mut entity_ticker = interval(ENTITY_TICK_INTERVAL);
-    entity_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut entity_ticker = TickClock::start();
     entity_ticker.tick().await;
     tokio::pin!(shutdown);
 
@@ -1744,8 +1744,6 @@ async fn update_chunks(
     false
 }
 
-const THROTTLE_TICK_INTERVAL: Duration = Duration::from_millis(50);
-
 enum PlayStep {
     Timer,
     Throttle,
@@ -1818,8 +1816,7 @@ async fn run_play(
     let mut ka = KeepAliveState::new(Instant::now());
     let mut ticker = interval(keep_alive.check_period);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut throttle_ticker = interval(THROTTLE_TICK_INTERVAL);
-    throttle_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut throttle_ticker = TickClock::start();
     let mut chat = ChatState {
         next_chat_index: 0,
         chat_throttler: TickThrottler::with_threshold(read_spam_threshold(CHAT_SPAM_THRESHOLD_ENV)),
