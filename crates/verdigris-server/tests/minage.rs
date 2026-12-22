@@ -26,6 +26,7 @@ const BLOCK_DESTRUCTION: i32 = 0x05;
 const BLOCK_UPDATE: i32 = 0x08;
 const CONTAINER_SET_SLOT: i32 = 0x14;
 const LOGIN: i32 = 0x32;
+const PLAYER_LOADED: i32 = 0x2C;
 const PLAYER_INFO_UPDATE: i32 = 0x47;
 const SET_ENTITY_DATA: i32 = 0x65;
 const SYSTEM_CHAT: i32 = 0x7C;
@@ -493,6 +494,7 @@ async fn leaving_or_changing_mode_erases_the_cracks() {
 async fn dying_ends_the_dig_and_erases_the_cracks() {
     let (_world, mut alice, mut bob) =
         alice_and_bob("stone", "survival", Some("wooden_pickaxe")).await;
+    alice.send(PLAYER_LOADED, |_| {}).await;
     alice.updates_before_ack(START).await;
     alice.act(STOP).await;
     alice.command("kill").await;
