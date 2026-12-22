@@ -13,23 +13,17 @@ fn decoration_compiles_every_modifier_predicate_and_feature() {
 }
 
 const LEFT_TO_WRITE: &[&str] = &[
-    "minecraft:amethyst_geode",
     "minecraft:blue_ice",
     "minecraft:desert_well",
-    "minecraft:dripstone_cluster",
     "minecraft:fossil_lower",
     "minecraft:fossil_upper",
     "minecraft:ice_spike",
     "minecraft:iceberg_blue",
     "minecraft:iceberg_packed",
-    "minecraft:large_dripstone",
     "minecraft:monster_room",
     "minecraft:monster_room_deep",
-    "minecraft:pointed_dripstone",
     "minecraft:rooted_sulfur_spring",
     "minecraft:sculk_patch_deep_dark",
-    "minecraft:sulfur_spike",
-    "minecraft:sulfur_spike_cluster",
 ];
 
 #[test]

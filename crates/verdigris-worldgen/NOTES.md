@@ -987,6 +987,16 @@ pose de la spec 11 §9.2 (cubes, autres blocs, blocs à entité) en vient par un
 chargement. `physics.json` porte déjà tout ce que demande la spec 11 §18, sauf « forme fixe » :
 `datagen.py` refuse un gabarit qui contient un bloc de forme variable.
 
+### Géodes et pointes (`feature/geode.rs`, `dripstone.rs`, `speleothem.rs`)
+`feature/caves.rs` aiguille tous les types de ce lot derrière une seule variante du moteur,
+`CompiledFeature::Cave`. Le bruit de géode vient d'une LCG neuve initialisée par la graine du
+monde : `RunCtx` porte donc `level_seed` en plus de la graine de zoom. `CompiledFeature::named`
+exécute une feature par son nom sans placement, ce que feront aussi les structures.
+
+### Vecteurs (`feature/cave_vectors.rs`)
+Chaque feature tourne sur les 50 graines de la spec 11 §19.14, dans les mêmes mondes en couches,
+et l'empreinte SHA-256 couvre le résultat, le tirage suivant et chaque état de bloc changé.
+
 ## Cache de grilles de biomes (perf/cache-biomes)
 
 Le poste d'optimisation annoncé plus haut (« cache des grilles voisines côté serveur »)

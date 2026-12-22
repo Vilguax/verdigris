@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::biome::biome_names;
+use crate::feature::caves::CaveFeature;
 use crate::feature::climate::Climate;
-use crate::feature::error::FeatureError;
+use crate::feature::error::{FeatureError, full_key};
 use crate::feature::features::{
     DiskConfig, OreConfig, OreScratch, run_disk, run_ore, run_scattered_ore,
 };
@@ -40,6 +41,7 @@ const BIOME_CELL_Y_MIN: i32 = -16;
 const BIOME_CELL_Y_MAX_EXCLUSIVE: i32 = 80;
 
 pub(crate) struct RunCtx<'a> {
+    pub(crate) level_seed: i64,
     pub(crate) zoom_seed: i64,
     pub(crate) top_feature: Option<&'a BTreeSet<u16>>,
 }
@@ -47,6 +49,7 @@ pub(crate) struct RunCtx<'a> {
 impl<'a> RunCtx<'a> {
     pub(crate) fn nested(&self) -> RunCtx<'a> {
         RunCtx {
+            level_seed: self.level_seed,
             zoom_seed: self.zoom_seed,
             top_feature: None,
         }
@@ -85,11 +88,32 @@ pub enum CompiledFeature {
     UnderwaterMagma(Box<UnderwaterMagma>),
     BlockBlob(Box<BlockBlob>),
     FreezeTopLayer,
+    Cave(CaveFeature),
     Tall(Box<TallFeature>),
     Unimplemented(String),
 }
 
 impl CompiledFeature {
+    pub fn named(registry: &FeatureRegistry, name: &str) -> Result<Self, FeatureError> {
+        compile_named_feature(registry, &full_key(name), 0)
+    }
+
+    pub fn run<R: Region>(
+        &self,
+        region: &mut R,
+        rng: &mut FeatureRng,
+        ctx: &mut DecorationContext,
+        level_seed: i64,
+        pos: Pos,
+    ) -> Result<bool, FeatureError> {
+        let rc = RunCtx {
+            level_seed,
+            zoom_seed: zoom_seed(level_seed),
+            top_feature: None,
+        };
+        place_feature(self, region, &rc, rng, ctx, pos)
+    }
+
     fn is_complete(&self) -> bool {
         match self {
             Self::Unimplemented(_) => false,
@@ -253,6 +277,7 @@ impl Decoration {
                 };
                 rng.set_feature_seed(decoration_seed, i as i32, step as i32);
                 let rc = RunCtx {
+                    level_seed,
                     zoom_seed: seed,
                     top_feature: Some(self.allowed_biomes.get(name).unwrap_or(&empty)),
                 };
@@ -390,10 +415,15 @@ fn compile_configured(
                 config,
             )?))),
             "freeze_top_layer" => Climate::embedded().map(|_| CompiledFeature::FreezeTopLayer),
-            _ => Ok(match TallFeature::compile(ty, config, registry, depth)? {
-                Some(tall) => CompiledFeature::Tall(Box::new(tall)),
-                None => CompiledFeature::Unimplemented(ty.clone()),
-            }),
+            _ => Ok(
+                if let Some(cave) = CaveFeature::compile(ty, config, &registry.providers)? {
+                    CompiledFeature::Cave(cave)
+                } else if let Some(tall) = TallFeature::compile(ty, config, registry, depth)? {
+                    CompiledFeature::Tall(Box::new(tall))
+                } else {
+                    CompiledFeature::Unimplemented(ty.clone())
+                },
+            ),
         },
         ConfiguredFeature::Sequence(v) => {
             Ok(CompiledFeature::Sequence(compile_refs(registry, v, depth)?))
@@ -758,6 +788,7 @@ pub(crate) fn place_feature<R: Region>(
         CompiledFeature::FreezeTopLayer => {
             Climate::embedded()?.freeze_top_layer(region, rc.zoom_seed, pos)
         }
+        CompiledFeature::Cave(cfg) => cfg.run(region, rng, rc.level_seed, pos),
         CompiledFeature::Sequence(children) => {
             for child in children {
                 if !run_placed(child, region, &nested, rng, ctx, pos)? {
@@ -853,6 +884,7 @@ mod tests {
         };
         let fb = BTreeSet::new();
         let rc = RunCtx {
+            level_seed: 0,
             zoom_seed: 0,
             top_feature: Some(&fb),
         };
@@ -880,6 +912,7 @@ mod tests {
         };
         let fb = BTreeSet::new();
         let rc = RunCtx {
+            level_seed: 0,
             zoom_seed: 0,
             top_feature: Some(&fb),
         };
@@ -941,6 +974,7 @@ mod tests {
         };
         let fb = BTreeSet::new();
         let rc = RunCtx {
+            level_seed: 0,
             zoom_seed: 0,
             top_feature: Some(&fb),
         };
@@ -959,6 +993,7 @@ mod tests {
         };
         let fb = BTreeSet::new();
         let rc = RunCtx {
+            level_seed: 0,
             zoom_seed: 0,
             top_feature: Some(&fb),
         };
@@ -981,6 +1016,7 @@ mod tests {
         };
         let fb = BTreeSet::new();
         let rc = RunCtx {
+            level_seed: 0,
             zoom_seed: 0,
             top_feature: Some(&fb),
         };

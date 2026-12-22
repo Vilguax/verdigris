@@ -217,6 +217,7 @@ impl Bench {
 
 fn grow(feature: &CompiledFeature, world: &mut World, seed: i64, origin: Pos) -> (bool, i32) {
     let rc = RunCtx {
+        level_seed: 0,
         zoom_seed: 0,
         top_feature: None,
     };

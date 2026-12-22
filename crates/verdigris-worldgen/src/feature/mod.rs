@@ -1,13 +1,19 @@
 pub mod bridge;
 mod carpet;
+#[cfg(test)]
+mod cave_vectors;
+mod caves;
 mod climate;
 mod climbers;
 mod corals;
 mod crowded_bin;
 mod directions;
+mod dripstone;
 pub mod engine;
 pub mod error;
 pub mod features;
+mod geode;
+mod ground;
 mod heightmaps;
 mod lakes;
 mod lichen;
@@ -26,6 +32,7 @@ pub mod rng;
 mod rocks;
 mod root_system;
 pub mod schedule;
+mod speleothem;
 mod states;
 pub mod survival;
 pub mod tags;
