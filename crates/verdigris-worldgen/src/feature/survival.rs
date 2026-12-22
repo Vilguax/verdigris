@@ -6,6 +6,8 @@ use crate::feature::placement::Pos;
 use crate::feature::region::Region;
 use crate::feature::states::{StateSet, block_name, property};
 
+mod tall;
+
 const HERE: Pos = (0, 0, 0);
 const BELOW: Pos = (0, -1, 0);
 const ABOVE: Pos = (0, 1, 0);
@@ -362,6 +364,7 @@ impl Rules {
             |_| true,
             Rule::at(BELOW, StateSet::blocks(&["#soul_fire_base_blocks"])?),
         );
+        tall::add(&mut out)?;
         Ok(out)
     }
 

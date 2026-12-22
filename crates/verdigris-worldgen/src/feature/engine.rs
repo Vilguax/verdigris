@@ -22,8 +22,10 @@ use crate::feature::registry::{
 };
 use crate::feature::rng::FeatureRng;
 use crate::feature::rocks::{BlockBlob, UnderwaterMagma};
+use crate::feature::tall::TallFeature;
 use crate::feature::zoom::biome_at_block;
 use crate::material::zoom_seed;
+use crate::xoroshiro::Xoroshiro;
 
 const WORLD_CTX: HeightCtx = HeightCtx {
     min_y: -64,
@@ -32,16 +34,18 @@ const WORLD_CTX: HeightCtx = HeightCtx {
 
 const MAX_COMPILE_DEPTH: usize = 64;
 
+const REGION_RANDOM: &str = "minecraft:worldgen_region_random";
+
 const BIOME_CELL_Y_MIN: i32 = -16;
 const BIOME_CELL_Y_MAX_EXCLUSIVE: i32 = 80;
 
-struct RunCtx<'a> {
-    zoom_seed: i64,
-    top_feature: Option<&'a BTreeSet<u16>>,
+pub(crate) struct RunCtx<'a> {
+    pub(crate) zoom_seed: i64,
+    pub(crate) top_feature: Option<&'a BTreeSet<u16>>,
 }
 
 impl<'a> RunCtx<'a> {
-    fn nested(&self) -> RunCtx<'a> {
+    pub(crate) fn nested(&self) -> RunCtx<'a> {
         RunCtx {
             zoom_seed: self.zoom_seed,
             top_feature: None,
@@ -53,6 +57,12 @@ impl<'a> RunCtx<'a> {
 pub struct CompiledPlaced {
     placement: Vec<Placement>,
     feature: CompiledFeature,
+}
+
+impl CompiledPlaced {
+    pub(crate) fn is_complete(&self) -> bool {
+        self.feature.is_complete()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -75,14 +85,44 @@ pub enum CompiledFeature {
     UnderwaterMagma(Box<UnderwaterMagma>),
     BlockBlob(Box<BlockBlob>),
     FreezeTopLayer,
+    Tall(Box<TallFeature>),
     Unimplemented(String),
 }
 
-#[derive(Default)]
+impl CompiledFeature {
+    fn is_complete(&self) -> bool {
+        match self {
+            Self::Unimplemented(_) => false,
+            Self::Sequence(parts) | Self::Overlay(parts) | Self::SimpleRandomSelector(parts) => {
+                parts.iter().all(CompiledPlaced::is_complete)
+            }
+            Self::WeightedRandomSelector(parts) => parts.iter().all(|(_, p)| p.is_complete()),
+            Self::RandomBooleanSelector(a, b) => a.is_complete() && b.is_complete(),
+            Self::RandomSelector(default, parts) => {
+                default.is_complete() && parts.iter().all(|(_, p)| p.is_complete())
+            }
+            Self::Tall(tall) => tall.is_complete(),
+            _ => true,
+        }
+    }
+}
+
 pub struct DecorationContext {
     placed: Vec<Pos>,
     unimplemented: usize,
     ore: OreScratch,
+    region_rng: Xoroshiro,
+}
+
+impl Default for DecorationContext {
+    fn default() -> Self {
+        Self {
+            placed: Vec::new(),
+            unimplemented: 0,
+            ore: OreScratch::default(),
+            region_rng: Xoroshiro::from_seed(0),
+        }
+    }
 }
 
 impl DecorationContext {
@@ -154,6 +194,16 @@ impl Decoration {
         &self.order
     }
 
+    pub fn incomplete(&self) -> Vec<&str> {
+        let unfinished = |name: &&str| self.compiled.get(*name).is_none_or(|p| !p.is_complete());
+        let mut names: Vec<&str> = (self.order.steps().iter().flatten().map(String::as_str))
+            .filter(unfinished)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     pub fn decorate_chunk<R: Region>(
         &self,
         region: &mut R,
@@ -179,6 +229,11 @@ impl Decoration {
         let seed = zoom_seed(level_seed);
         let min_x = cx.wrapping_mul(16);
         let min_z = cz.wrapping_mul(16);
+        ctx.region_rng = Xoroshiro::from_seed(level_seed)
+            .fork_positional()
+            .from_hash_of(REGION_RANDOM)
+            .fork_positional()
+            .at(min_x, 0, min_z);
         let mut rng = FeatureRng::new(0);
         let decoration_seed = rng.set_decoration_seed(level_seed, min_x, min_z);
         let empty: BTreeSet<u16> = BTreeSet::new();
@@ -335,7 +390,10 @@ fn compile_configured(
                 config,
             )?))),
             "freeze_top_layer" => Climate::embedded().map(|_| CompiledFeature::FreezeTopLayer),
-            _ => Ok(CompiledFeature::Unimplemented(ty.clone())),
+            _ => Ok(match TallFeature::compile(ty, config, registry, depth)? {
+                Some(tall) => CompiledFeature::Tall(Box::new(tall)),
+                None => CompiledFeature::Unimplemented(ty.clone()),
+            }),
         },
         ConfiguredFeature::Sequence(v) => {
             Ok(CompiledFeature::Sequence(compile_refs(registry, v, depth)?))
@@ -370,6 +428,23 @@ fn compile_configured(
     }
 }
 
+pub(crate) fn compile_named_feature(
+    registry: &FeatureRegistry,
+    name: &str,
+    depth: usize,
+) -> Result<CompiledFeature, FeatureError> {
+    compile_feature_ref(registry, &FeatureRef::Named(name.to_string()), depth)
+}
+
+pub(crate) fn compile_placed_value(
+    registry: &FeatureRegistry,
+    placed: &Value,
+    depth: usize,
+) -> Result<CompiledPlaced, FeatureError> {
+    let placed = FeatureRegistry::default().parse_placed_ref(placed)?;
+    compile_placed_ref(registry, &placed, depth)
+}
+
 fn compile_refs(
     registry: &FeatureRegistry,
     refs: &[PlacedRef],
@@ -382,7 +457,7 @@ fn compile_refs(
     Ok(out)
 }
 
-fn run_placed<R: Region>(
+pub(crate) fn run_placed<R: Region>(
     pf: &CompiledPlaced,
     region: &mut R,
     rc: &RunCtx,
@@ -647,7 +722,7 @@ fn find_on_ground<R: Region>(
     Ok(None)
 }
 
-fn place_feature<R: Region>(
+pub(crate) fn place_feature<R: Region>(
     feature: &CompiledFeature,
     region: &mut R,
     rc: &RunCtx,
@@ -668,13 +743,14 @@ fn place_feature<R: Region>(
             run_scattered_ore(cfg, region, rng, pos.0, pos.1, pos.2)
         }
         CompiledFeature::Disk(cfg) => run_disk(cfg, region, rng, pos.0, pos.1, pos.2),
-        CompiledFeature::SimpleBlock(cfg) => cfg.run(region, rng, pos),
+        CompiledFeature::SimpleBlock(cfg) => cfg.run(region, rng, &mut ctx.region_rng, pos),
         CompiledFeature::BlockColumn(cfg) => cfg.run(region, rng, pos),
         CompiledFeature::Lake(cfg) => cfg.run(region, rng, rc.zoom_seed, pos),
         CompiledFeature::Spring(cfg) => cfg.run(region, pos),
         CompiledFeature::MultifaceGrowth(cfg) => cfg.run(region, rng, pos),
         CompiledFeature::UnderwaterMagma(cfg) => cfg.run(region, rng, pos),
         CompiledFeature::BlockBlob(cfg) => cfg.run(region, rng, pos),
+        CompiledFeature::Tall(cfg) => cfg.run(region, rc, rng, ctx, pos),
         CompiledFeature::FreezeTopLayer => {
             Climate::embedded()?.freeze_top_layer(region, rc.zoom_seed, pos)
         }

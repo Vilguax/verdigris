@@ -1,5 +1,7 @@
 pub mod bridge;
+mod carpet;
 mod climate;
+mod directions;
 pub mod engine;
 pub mod error;
 pub mod features;
@@ -10,8 +12,10 @@ mod noise_provider;
 pub mod numbers;
 pub mod order;
 pub mod palette;
+mod patch;
 pub mod placement;
 mod plants;
+mod positions;
 pub mod region;
 pub mod registry;
 pub mod rng;
@@ -19,6 +23,10 @@ mod rocks;
 mod states;
 pub mod survival;
 pub mod tags;
+mod tall;
+mod tree;
+#[cfg(test)]
+mod vectors;
 pub mod zoom;
 
 pub use bridge::{ProtoChunk, TerrainFeatureWorld, TerrainRegion};

@@ -1,5 +1,6 @@
 use serde_json::Value;
 
+use crate::feature::carpet;
 use crate::feature::error::{FeatureError, strip_ns};
 use crate::feature::features::{NamedProviders, StateProvider};
 use crate::feature::numbers::IntProvider;
@@ -9,8 +10,9 @@ use crate::feature::region::Region;
 use crate::feature::rng::FeatureRng;
 use crate::feature::states::{block_name, has_property, property, with_property};
 use crate::feature::survival::{has_survival_rule, survives};
+use crate::xoroshiro::Xoroshiro;
 
-const LEFT_ASIDE: &[&str] = &["fire", "pale_moss_carpet"];
+const LEFT_ASIDE: &[&str] = &["fire"];
 
 #[derive(Clone, Debug)]
 pub struct SimpleBlock {
@@ -37,6 +39,7 @@ impl SimpleBlock {
         &self,
         region: &mut R,
         rng: &mut FeatureRng,
+        region_rng: &mut Xoroshiro,
         pos: Pos,
     ) -> Result<bool, FeatureError> {
         let (x, y, z) = pos;
@@ -45,6 +48,10 @@ impl SimpleBlock {
         };
         if !survives(region, state, pos)? {
             return Ok(false);
+        }
+        if carpet::is_carpet(state)? {
+            carpet::place(region, region_rng, pos)?;
+            return Ok(true);
         }
         if !matches!(property(state, "half"), Some("lower" | "upper")) {
             region.place_block(x, y, z, state as u16)?;
@@ -245,14 +252,23 @@ mod tests {
             .unwrap()
             .unwrap();
         let mut rng = FeatureRng::new(0);
+        let mut walls = Xoroshiro::from_seed(0);
         let mut region = TestRegion::new((0, 0));
         region.set_block_preset(0, 9, 0, state("grass_block"));
         region.set_block_preset(0, 11, 0, state("stone"));
-        assert!(!grass.run(&mut region, &mut rng, (0, 10, 0)).unwrap());
+        assert!(
+            !grass
+                .run(&mut region, &mut rng, &mut walls, (0, 10, 0))
+                .unwrap()
+        );
         assert_eq!(region.written(0, 10, 0), None);
 
         region.set_block_preset(0, 11, 0, 0);
-        assert!(grass.run(&mut region, &mut rng, (0, 10, 0)).unwrap());
+        assert!(
+            grass
+                .run(&mut region, &mut rng, &mut walls, (0, 10, 0))
+                .unwrap()
+        );
         let half = |y| property(region.written(0, y, 0).unwrap().into(), "half");
         assert_eq!((half(10), half(11)), (Some("lower"), Some("upper")));
     }

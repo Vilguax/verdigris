@@ -91,6 +91,13 @@ impl FeatureRng {
         }
     }
 
+    pub(crate) fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in (2..=items.len()).rev() {
+            let j = self.next_int_bounded(i as i32) as usize;
+            items.swap(i - 1, j);
+        }
+    }
+
     pub fn consume(&mut self, n: u32) {
         for _ in 0..n {
             self.next_bits(32);

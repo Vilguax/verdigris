@@ -375,7 +375,7 @@ impl FeatureRegistry {
         Ok(out)
     }
 
-    fn parse_placed_ref(&mut self, v: &Value) -> Result<PlacedRef, FeatureError> {
+    pub(crate) fn parse_placed_ref(&mut self, v: &Value) -> Result<PlacedRef, FeatureError> {
         match v {
             Value::String(s) => Ok(PlacedRef::Named(full_key(s))),
             Value::Object(_) => Ok(PlacedRef::Inline(Box::new(self.parse_placed(v)?))),

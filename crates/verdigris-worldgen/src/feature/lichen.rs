@@ -34,7 +34,7 @@ fn step((x, y, z): Pos, direction: usize) -> Pos {
     (x + dx, y + dy, z + dz)
 }
 
-fn holding_states() -> &'static [StateSet; 6] {
+pub(crate) fn holding_states() -> &'static [StateSet; 6] {
     static SETS: OnceLock<[StateSet; 6]> = OnceLock::new();
     SETS.get_or_init(|| {
         std::array::from_fn(|towards| {
@@ -45,13 +45,6 @@ fn holding_states() -> &'static [StateSet; 6] {
             })
         })
     })
-}
-
-fn shuffle(items: &mut [usize], rng: &mut FeatureRng) {
-    for i in (2..=items.len()).rev() {
-        let j = rng.next_int_bounded(i as i32) as usize;
-        items.swap(i - 1, j);
-    }
 }
 
 fn read<R: Region>(region: &R, (x, y, z): Pos) -> Result<u32, FeatureError> {
@@ -123,7 +116,7 @@ impl MultifaceGrowth {
             return Ok(false);
         }
         let mut order = self.directions.clone();
-        shuffle(&mut order, rng);
+        rng.shuffle(&mut order);
         if self.grow(region, rng, pos, here, &order)? {
             return Ok(true);
         }
@@ -134,7 +127,7 @@ impl MultifaceGrowth {
                 .copied()
                 .filter(|&d| d != opposite(direction))
                 .collect();
-            shuffle(&mut others, rng);
+            rng.shuffle(&mut others);
             let next = step(pos, direction);
             for _ in 0..self.search_range {
                 let there = read(region, next)?;
@@ -206,7 +199,7 @@ impl MultifaceGrowth {
         face: usize,
     ) -> Result<(), FeatureError> {
         let mut order = [0, 1, 2, 3, 4, 5];
-        shuffle(&mut order, rng);
+        rng.shuffle(&mut order);
         for side in order {
             if side / 2 == face / 2 || !has_face(state, face) || has_face(state, side) {
                 continue;

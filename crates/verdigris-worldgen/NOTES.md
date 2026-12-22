@@ -919,7 +919,8 @@ C'est un écart de matériaux de surface, à biomes stockés identiques, non cor
 la position. Un bloc sans règle est une erreur de chargement qui porte son nom.
 `tools/SurvivalProbe.java` interroge le jar en boîte noire pour les 35 723 états de chaque
 case voisine ; `tests/survival.rs` compare 235 cas à ces réponses (compte et CRC).
-Reste à écrire : `fire` et `pale_moss_carpet`, laissés `Unimplemented`.
+Reste à écrire : `fire`, laissé `Unimplemented`. Les plantes hautes et suspendues sont dans
+`feature/survival/tall.rs` ; le corpus compte 304 cas.
 
 ### Lumière pendant la décoration
 La lumière n'est pas toujours nulle, ce que supposait §8.7. Dans un chunk dont aucun voisin
@@ -937,6 +938,24 @@ mise au point : lacs 10 539 cases, gel 66 783, et un monde combiné (végétatio
 `sulfur_pool`) 137 770, sans autre écart que le chunk (-47, 267) cité plus haut.
 Un lac d'eau gèle aussi sa surface ; dans l'Overworld seul `sulfur_pool` en pose.
 `sculk_vein` passe par le même code que `glow_lichen` sans corpus dédié.
+
+## Arbres (spec 10 §2 à §11)
+`feature/tall.rs` est le seul point d'entrée du moteur pour la végétation haute. `tree/` suit
+l'ordre des tirages de la spec : tronc (`trunk.rs`), feuillage (`foliage.rs`), racines
+(`roots.rs`), décorateurs, distance des feuilles (`leaves.rs`), réactions au contour
+(`shape.rs`). `positions.rs` reproduit l'ordre de parcours d'un `HashSet` Java : il décide des
+tirages des décorateurs et, quand deux arbres se touchent, des distances.
+* La terre posée sous le tronc compte comme un rondin : les feuilles voisines sont à 1.
+* `can_grow_through` ne vaut que pour le tronc, pas pour les feuilles.
+* `patch.rs` (`vegetation_patch`) et `carpet.rs` (tapis de mousse pâle) sont ici parce que le
+  décorateur `pale_moss` les exécute. Le tapis tire dans l'aléa de la région
+  (`DecorationContext::region_rng`), refait à chaque chunk décoré.
+
+Preuves : `feature/vectors.rs` rejoue 50 graines par ligne de `tests-data/vecteurs-arbres.txt`
+et compare l'empreinte de tous les blocs et du tirage suivant. `tools/ShapeProbe.java`
+interroge le jar pour les 35 723 voisins possibles de 900 situations ; `tree/shape.rs` y
+répond de même. Deux règles de la spec y étaient fausses : la face `up` d'une liane regarde la
+face haute du bloc du dessus, et une propagule suspendue réagit à toutes les directions.
 
 ## Cache de grilles de biomes (perf/cache-biomes)
 

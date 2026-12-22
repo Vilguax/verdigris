@@ -12,6 +12,39 @@ fn decoration_compiles_every_modifier_predicate_and_feature() {
     Decoration::embedded().expect("every modifier, predicate and feature type compiles");
 }
 
+const LEFT_TO_WRITE: &[&str] = &[
+    "minecraft:amethyst_geode",
+    "minecraft:bamboo",
+    "minecraft:bamboo_light",
+    "minecraft:blue_ice",
+    "minecraft:classic_vines_cave_feature",
+    "minecraft:dark_forest_vegetation",
+    "minecraft:desert_well",
+    "minecraft:dripstone_cluster",
+    "minecraft:fossil_lower",
+    "minecraft:fossil_upper",
+    "minecraft:ice_spike",
+    "minecraft:iceberg_blue",
+    "minecraft:iceberg_packed",
+    "minecraft:large_dripstone",
+    "minecraft:monster_room",
+    "minecraft:monster_room_deep",
+    "minecraft:mushroom_island_vegetation",
+    "minecraft:pointed_dripstone",
+    "minecraft:rooted_azalea_tree",
+    "minecraft:rooted_sulfur_spring",
+    "minecraft:sculk_patch_deep_dark",
+    "minecraft:sulfur_spike",
+    "minecraft:sulfur_spike_cluster",
+    "minecraft:vines",
+    "minecraft:warm_ocean_vegetation",
+];
+
+#[test]
+fn unfinished_overworld_features_are_listed() {
+    assert_eq!(Decoration::embedded().unwrap().incomplete(), LEFT_TO_WRITE);
+}
+
 #[test]
 fn seen_types_are_all_known() {
     let reg = FeatureRegistry::embedded().unwrap();
