@@ -25,6 +25,8 @@ pub const DATA_VERSION: i32 = 5023;
 pub const PLAYERS_SUBDIR: &str = "players";
 pub const PLAYER_DATA_SUBDIR: &str = "data";
 
+const VERSION_SHIFT: u32 = 76;
+const OFFLINE_VERSION: u128 = 3;
 const OVERWORLD: &str = "minecraft:overworld";
 const AIR: &str = "minecraft:air";
 const MAX_STORED_COUNT: i32 = 99;
@@ -107,6 +109,21 @@ impl PlayerStore {
         PlayerStore {
             dir: world_dir.join(PLAYERS_SUBDIR).join(PLAYER_DATA_SUBDIR),
         }
+    }
+
+    pub fn offline_players(&self) -> usize {
+        let entries = fs::read_dir(&self.dir).into_iter().flatten().flatten();
+        entries
+            .filter(|entry| {
+                let file = entry.file_name();
+                let Some(name) = file.to_str().and_then(|file| file.strip_suffix(".dat")) else {
+                    return false;
+                };
+                u128::from_str_radix(&name.replace('-', ""), 16).is_ok_and(|uuid| {
+                    dashed_uuid(uuid) == name && (uuid >> VERSION_SHIFT) & 0xf == OFFLINE_VERSION
+                })
+            })
+            .count()
     }
 
     pub fn path(&self, uuid: u128) -> PathBuf {

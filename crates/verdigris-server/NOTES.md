@@ -101,7 +101,8 @@
 
 ### Passer un serveur de hors ligne à en ligne
 
-L'UUID d'un joueur change (dérivé du nom, puis réel), et rien n'est converti :
+L'UUID d'un joueur change (dérivé du nom, version 3, puis réel, version 4), et rien n'est converti.
+Le démarrage avertit si le monde contient des fichiers joueurs de version 3 :
 
 - fichier joueur : chacun repart de zéro. L'ancien fichier reste sur le disque sous l'UUID hors
   ligne ; le renommer avec le nouvel UUID, serveur arrêté, rend l'inventaire ;

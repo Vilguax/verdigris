@@ -16,7 +16,7 @@ use verdigris_protocol::{
 
 use crate::accounts::{Accounts, Doubt};
 use crate::player::PlayerState;
-use crate::playerdata::dashed_uuid;
+use crate::playerdata::{PlayerStore, dashed_uuid};
 use crate::server_config::ServerConfig;
 use crate::transport::ClientStream;
 use crate::{Framing, Next, refuse, write_packet};
@@ -52,6 +52,22 @@ enum LoginMode {
     Online(Arc<ServerKey>, Arc<Accounts>),
 }
 
+impl LoginMode {
+    fn description(&self) -> &'static str {
+        match self {
+            LoginMode::Online(..) => {
+                "mode en ligne actif (online-mode=true): connexions chiffrées, compte de chaque joueur vérifié"
+            }
+            LoginMode::Encrypted(_) => {
+                "mode hors ligne actif (online-mode=false): connexions chiffrées, aucun compte vérifié"
+            }
+            LoginMode::Plain => {
+                "mode hors ligne actif (online-mode=false): connexions en clair, aucun compte vérifié"
+            }
+        }
+    }
+}
+
 pub(crate) struct LoginPolicy {
     mode: LoginMode,
     budget: Duration,
@@ -81,6 +97,7 @@ impl LoginPolicy {
         } else {
             LoginMode::Plain
         };
+        info!("{}", mode.description());
         Ok(LoginPolicy::new(mode, config.login_budget))
     }
 
@@ -104,6 +121,18 @@ impl LoginPolicy {
             LoginMode::Plain => None,
             LoginMode::Encrypted(key) | LoginMode::Online(key, _) => Some(key),
         }
+    }
+}
+
+pub(crate) fn warn_left_behind(store: &PlayerStore) {
+    let joueurs = store.offline_players();
+    if joueurs > 0 {
+        warn!(
+            joueurs,
+            "ce monde contient des joueurs enregistrés hors ligne: en mode en ligne leur UUID change, \
+             leurs inventaires ne les suivront pas, ni les opérateurs, la liste blanche et les bans \
+             posés hors ligne (voir « Mode en ligne et hors ligne » dans le README)"
+        );
     }
 }
 

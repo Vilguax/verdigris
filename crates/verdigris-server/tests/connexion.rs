@@ -1079,6 +1079,93 @@ impl std::io::Write for Journal {
     }
 }
 
+impl Journal {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+fn listen() -> (Journal, tracing::subscriber::DefaultGuard) {
+    let journal = Journal::default();
+    let writer = journal.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    (journal, tracing::subscriber::set_default(subscriber))
+}
+
+#[tokio::test]
+async fn the_journal_names_the_active_mode() {
+    let accounts = Accounts::start(|_| reply(204, "")).await;
+    let clear = HIDDEN.replace("offline=true", "offline=false");
+    for (properties, mode, exposed) in [
+        (
+            accounts.properties(""),
+            "mode en ligne actif (online-mode=true)",
+            false,
+        ),
+        (
+            HIDDEN.to_owned(),
+            "mode hors ligne actif (online-mode=false): connexions chiffrées",
+            true,
+        ),
+        (
+            clear,
+            "mode hors ligne actif (online-mode=false): connexions en clair",
+            true,
+        ),
+    ] {
+        let (journal, _guard) = listen();
+        let server = Server::start("mode", &properties).await;
+        status(server.addr).await;
+        let text = journal.text();
+        let told = |level: &str, message: &str| {
+            text.lines()
+                .any(|line| line.contains(level) && line.contains(message))
+        };
+        assert!(told(" INFO ", mode), "{text}");
+        let warning = "n'importe qui peut entrer sous le pseudo d'un joueur autorisé";
+        assert_eq!(told(" WARN ", warning), exposed, "{text}");
+    }
+}
+
+#[tokio::test]
+async fn players_left_behind_are_announced() {
+    let accounts = Accounts::start(|_| reply(204, "")).await;
+    let online = accounts.properties("");
+    let offline = online.replace("online-mode=true", "online-mode=false");
+    let old = [offline_uuid("Alice"), offline_uuid("Bob")];
+    for (properties, players, announced) in [
+        (&online, &[old[0], old[1], NOTCH][..], true),
+        (&online, &[NOTCH][..], false),
+        (&online, &[][..], false),
+        (&offline, &old[..], false),
+    ] {
+        let root = new_root("anciens");
+        let data = root.join("world/players/data");
+        std::fs::create_dir_all(&data).unwrap();
+        for &uuid in players {
+            std::fs::write(data.join(format!("{}.dat", dashed(uuid))), "").unwrap();
+            std::fs::write(data.join(format!("{}.dat_old", dashed(uuid))), "").unwrap();
+        }
+        let (journal, _guard) = listen();
+        let server = Server::start_in(root, properties, KeepAliveConfig::default(), None).await;
+        status(server.addr).await;
+        let text = journal.text();
+        let warning = text
+            .lines()
+            .find(|line| line.contains("joueurs enregistrés hors ligne"));
+        assert_eq!(warning.is_some(), announced, "{text}");
+        if let Some(line) = warning {
+            assert!(
+                line.contains(" WARN ") && line.contains("joueurs=2"),
+                "{line}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn no_secret_reaches_the_most_verbose_journal() {
     let journal = Journal::default();
@@ -1102,7 +1189,7 @@ async fn no_secret_reaches_the_most_verbose_journal() {
     let (mut refused, other_request, other_secret) = Client::encrypted(server.addr, "Refus").await;
     refused.refusal().await;
 
-    let text = String::from_utf8_lossy(&journal.0.lock().unwrap()).into_owned();
+    let text = journal.text();
     assert!(text.contains("compte vérifié"), "journal en service");
     assert!(text.contains("vérification impossible"));
     assert!(!text.contains("hasJoined"));

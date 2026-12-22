@@ -701,6 +701,10 @@ where
         "monde partagé prêt"
     );
 
+    let player_store = PlayerStore::new(&config.world_dir);
+    if config.online_mode {
+        login::warn_left_behind(&player_store);
+    }
     let rcon = rcon::bind(&config).await;
     let players = PlayerRegistry::new(&config.motd, config.max_players)
         .with_gamemode(config.gamemode)
@@ -708,7 +712,7 @@ where
         .with_level_dir(store.base(), locked)
         .with_op_level(config.op_permission_level)
         .with_access(access)
-        .with_player_store(PlayerStore::new(&config.world_dir))
+        .with_player_store(player_store)
         .with_login(LoginPolicy::from_config(&config)?);
     let players = Arc::new(players);
     let rcon = rcon.map(|rcon| rcon.serve(Arc::clone(&players)));

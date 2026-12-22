@@ -67,8 +67,6 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 | `session-server-url`, `profile-server-url` | services officiels | Serveurs qui vérifient les comptes et donnent l'UUID d'un nom |
 | `enforce-secure-profile` | `true` | Lue et journalisée, sans effet pour l'instant : le chat n'est pas signé |
 
-Avec `online-mode=true`, un joueur dont le compte ne peut pas être vérifié est refusé, y compris quand le serveur de sessions est en panne. `online-mode=false` ne vérifie aucune identité : n'ouvrez pas le serveur sur Internet dans cet état. Qui contrôle `session-server-url` décide de l'identité des joueurs : gardez une adresse `https` de confiance. Passer un serveur de `false` à `true` change l'UUID de chaque joueur, voir `crates/verdigris-server/NOTES.md`.
-
 Les variables d'environnement `VERDIGRIS_GAMEMODE`, `VERDIGRIS_DIFFICULTY`, `VERDIGRIS_WORLD`, `VERDIGRIS_SEED` et `VERDIGRIS_GENERATOR` priment sur `gamemode`, `difficulty`, `level-name`, `level-seed` et `level-type`. `VERDIGRIS_OPS` (pseudos séparés par des virgules) et `VERDIGRIS_DEFAULT_PERMISSION` (niveau des autres joueurs, `0` par défaut) n'ont pas d'équivalent dans le fichier.
 
 Les opérateurs durables sont dans `ops.json`, au format vanilla : un joueur prend le `level` de son entrée (0 à 4), sinon `op-permission-level` s'il est dans `VERDIGRIS_OPS`, sinon le niveau par défaut. Une modification à la main est prise en compte au redémarrage (`/whitelist reload` relit `whitelist.json` sans redémarrer). `usercache.json` retient un mois les pseudos déjà venus et leur UUID.
@@ -82,6 +80,17 @@ Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla 
 ### Administration à distance (RCON)
 
 `enable-rcon=true` avec un `rcon.password` non vide ouvre le protocole RCON habituel sur `rcon.port` et `server-ip` ; sans mot de passe l'accès reste fermé et le journal le signale. Toutes les commandes sont acceptées au niveau 4, avec ou sans `/`, et la réponse est en anglais comme celle de vanilla. `broadcast-rcon-to-ops=false` évite d'annoncer ces commandes aux opérateurs en jeu. Le mot de passe et les commandes passent en clair : gardez `rcon.port` sur la machine ou derrière un tunnel.
+
+### Mode en ligne et hors ligne
+
+Le journal de démarrage dit quel mode est actif.
+
+- **En ligne** (`online-mode=true`, par défaut) : chaque joueur doit avoir un compte Minecraft valide, vérifié à l'entrée. Si la vérification échoue, y compris parce que le serveur de sessions est en panne, l'entrée est refusée.
+- **Hors ligne** (`online-mode=false`) : aucun compte n'est vérifié. N'importe qui peut entrer sous le pseudo d'un joueur autorisé ou d'un opérateur, la liste blanche n'y change rien. Réservez ce mode à un réseau de confiance ; le serveur le rappelle par un avertissement à chaque démarrage.
+
+**Changer de mode change l'identité de tous les joueurs.** Un monde joué hors ligne puis passé en ligne garde ses constructions, mais chaque joueur revient avec un inventaire vide, et les opérateurs, la liste blanche et les bans posés avant ne s'appliquent plus. Le serveur l'annonce au démarrage s'il trouve d'anciens joueurs. Refaites `/op`, `/whitelist add` et `/ban` après le changement. Pour rendre son inventaire à un joueur, arrêtez le serveur et renommez son ancien fichier de `<monde>/players/data` avec son nouvel UUID (écrit dans le journal quand il se connecte), à la place du fichier créé à cette occasion. Pour garder un serveur existant comme avant, écrivez `online-mode=false`.
+
+Qui contrôle `session-server-url` décide de l'identité des joueurs : gardez une adresse `https` de confiance.
 
 ## Génération du monde
 

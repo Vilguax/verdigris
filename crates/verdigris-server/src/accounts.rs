@@ -96,7 +96,6 @@ impl Accounts {
     pub(crate) fn from_config(config: &ServerConfig) -> io::Result<Self> {
         let session = checked_url("session-server-url", &config.session_server_url)?;
         let profile = checked_url("profile-server-url", &config.profile_server_url)?;
-        info!(serveur = %config.session_server_url, "mode en ligne, comptes vérifiés");
         if config.session_server_url != SESSION_SERVER_URL {
             warn!(
                 serveur = %config.session_server_url,
