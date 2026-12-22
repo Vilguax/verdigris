@@ -231,10 +231,16 @@ pub fn container_close_payload(window_id: i32) -> Vec<u8> {
 }
 
 pub fn open_screen_payload(window_id: i32, menu_type: i32, title: &Component) -> Vec<u8> {
+    let mut name = Vec::new();
+    write_nbt(&mut name, title);
+    open_named_screen_payload(window_id, menu_type, &name)
+}
+
+pub fn open_named_screen_payload(window_id: i32, menu_type: i32, name: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
     write_var_int(window_id, &mut payload);
     write_var_int(menu_type, &mut payload);
-    write_nbt(&mut payload, title);
+    payload.extend_from_slice(name);
     payload
 }
 

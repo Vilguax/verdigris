@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use tracing::warn;
+use verdigris_protocol::carriers::state_from_item;
 use verdigris_protocol::{
     AIR_STATE, Aabb, BlockPos, BucketIds, Direction, GameMode, ItemComponents, ItemStack,
     PickItemFromBlock, PlayerAction, ProfileProperty, UseItem, UseItemOn, World,
@@ -397,7 +398,27 @@ pub(crate) fn write_tracked(
     changed: &mut Vec<BlockPos>,
     lost: &mut Vec<(BlockPos, ItemStack)>,
 ) -> i32 {
-    let replaced = world.place_state(pos, state, author);
+    write_dressed(
+        world,
+        author,
+        pos,
+        state,
+        &ItemComponents::EMPTY,
+        changed,
+        lost,
+    )
+}
+
+fn write_dressed(
+    world: &World,
+    author: i32,
+    pos: BlockPos,
+    state: u16,
+    item: &ItemComponents,
+    changed: &mut Vec<BlockPos>,
+    lost: &mut Vec<(BlockPos, ItemStack)>,
+) -> i32 {
+    let replaced = world.place_dressed(pos, state, author, item);
     let after = world.state_at(pos.x, pos.y, pos.z);
     if after != replaced.before {
         changed.push(pos);
@@ -730,11 +751,14 @@ impl PlayerState {
                 state,
                 resync,
             } => {
-                write_tracked(
+                let held = self.inventory.selected_item();
+                let item = held.map_or(ItemComponents::EMPTY, |slot| slot.components.clone());
+                write_dressed(
                     world,
                     self.entity_id,
                     write,
-                    state as u16,
+                    state_from_item(state, &item) as u16,
+                    &item,
                     &mut changed,
                     &mut lost,
                 );

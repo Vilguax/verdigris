@@ -2,6 +2,7 @@ use crate::play::BlockPos;
 use crate::primitives::{write_i32, write_i64};
 use crate::varint::{write_var_int, write_var_long};
 
+pub const BLOCK_ENTITY_DATA_ID: i32 = 0x06;
 pub const LEVEL_EVENT_ID: i32 = 0x2F;
 pub const SECTION_BLOCKS_UPDATE_ID: i32 = 0x56;
 
@@ -11,6 +12,14 @@ pub fn level_event_payload(kind: i32, pos: BlockPos, data: i32) -> Vec<u8> {
     write_i64(pos.to_long(), &mut payload);
     write_i32(data, &mut payload);
     payload.push(0);
+    payload
+}
+
+pub fn block_entity_data_payload(pos: BlockPos, kind: i32, tag: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    write_i64(pos.to_long(), &mut payload);
+    write_var_int(kind, &mut payload);
+    payload.extend_from_slice(tag);
     payload
 }
 

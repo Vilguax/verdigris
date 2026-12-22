@@ -2,6 +2,7 @@ pub mod block_experience;
 pub mod blockentity;
 pub mod blocks;
 pub mod bucket_tables;
+pub mod carriers;
 pub mod chunk;
 pub mod chunkfile;
 pub mod clientbound;
@@ -132,8 +133,8 @@ pub use config::{
 pub use container::{
     ClickType, ContainerClick, HashedStack, MAX_CHANGED_SLOTS, MAX_HASHED_COMPONENTS,
     container_close_payload, container_set_content_payload, container_set_data_payload,
-    decode_container_click, decode_container_close, decode_hashed_stack, open_screen_payload,
-    set_cursor_item_payload, set_player_inventory_payload,
+    decode_container_click, decode_container_close, decode_hashed_stack, open_named_screen_payload,
+    open_screen_payload, set_cursor_item_payload, set_player_inventory_payload,
 };
 pub use crafting::{Crafted, CraftingInput, craft, craft_remainders};
 pub use entitydata::{

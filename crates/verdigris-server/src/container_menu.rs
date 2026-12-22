@@ -5,8 +5,8 @@ use verdigris_protocol::{
     BlockEntity, BlockPos, Component, ContainerClick, FURNACE_OUTPUT, FurnaceKind, GameMode,
     ItemStack, MENU_REGISTRY, RecipesUsed, World, block_of_state, container_block_entity_type,
     container_close_payload, container_set_content_payload, container_set_data_payload,
-    container_set_slot_payload, open_screen_payload, set_cursor_item_payload, state_to_block,
-    static_registry_id, system_chat_payload,
+    container_set_slot_payload, open_named_screen_payload, open_screen_payload,
+    set_cursor_item_payload, state_to_block, static_registry_id, system_chat_payload,
 };
 
 use crate::craft_menu::RESULT_SLOT;
@@ -25,6 +25,7 @@ pub(crate) enum MenuFrame {
         window_id: i32,
         menu_type: i32,
         title: &'static str,
+        name: Option<Vec<u8>>,
     },
     Content {
         window_id: i32,
@@ -64,9 +65,15 @@ impl MenuFrame {
                 window_id,
                 menu_type,
                 title,
+                name,
             } => (
                 play_cb::OPEN_SCREEN,
-                open_screen_payload(*window_id, *menu_type, &Component::translate(*title)),
+                match name {
+                    Some(name) => open_named_screen_payload(*window_id, *menu_type, name),
+                    None => {
+                        open_screen_payload(*window_id, *menu_type, &Component::translate(*title))
+                    }
+                },
             ),
             MenuFrame::Content {
                 window_id,
@@ -252,6 +259,10 @@ pub(crate) fn open(player: &mut PlayerState, world: &World, pos: BlockPos) -> Ve
         window_id,
         menu_type,
         title: menu.title,
+        name: entity
+            .as_ref()
+            .and_then(BlockEntity::custom_name)
+            .map(<[u8]>::to_vec),
     }];
     frames.extend(full_content(player, progress_of(entity.as_ref())));
     frames
@@ -643,6 +654,7 @@ mod tests {
                     window_id: 1,
                     menu_type: static_registry_id(MENU_REGISTRY, menu).unwrap(),
                     title,
+                    name: None,
                 }
             );
             match &frames[1] {
@@ -1077,6 +1089,7 @@ mod tests {
                 window_id: 1,
                 menu_type: 22,
                 title: "container.smoker",
+                name: None,
             }
         );
         open(&mut bob, &world, POS);

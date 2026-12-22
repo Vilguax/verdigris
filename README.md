@@ -149,6 +149,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/ComponentNbtProbe.java` | Sonde qui donne, pour chaque valeur acceptée d'un fichier de même format, sa forme NBT de sauvegarde et les octets relus par le `server.jar` officiel ; `crates/verdigris-protocol/tests/data/component-nbt-26.3.txt` en est un extrait |
 | `tools/RecipeProbe.java` | Sonde qui fait fabriquer par le `server.jar` officiel chaque grille 3 × 3 de `crates/verdigris-protocol/tests/data/special-crafting-26.3.txt` (neuf piles en octets réseau) et réécrit la recette trouvée, le résultat et les restes |
 | `tools/MiningProbe.java` | Sonde qui interroge le `server.jar` officiel sur le minage et écrit `tests-data/oracle-minage` (mêmes bibliothèques que `PhysicsProbe`, un dossier de sortie en argument) |
+| `tools/CarrierProbe.java` | Sonde qui pose puis casse dans le `server.jar` officiel chaque bloc qui garde les composants de son objet et écrit `tests-data/oracle-porteurs/porteurs.tsv` (mêmes bibliothèques que `PhysicsProbe`, un fichier de sortie en argument) |
 | `tools/OrbProbe.java` | Sonde qui fait avancer des orbes d'expérience du `server.jar` officiel, tick par tick, dans les situations de `orb-physics-cases.json` et écrit `orb-physics.json` |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
 | `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
@@ -164,6 +165,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tests-data/oracle-features-fer`, `oracle-features-minerais` | Décoration vanilla : 84 chunks chacun, monde complet où seules quelques placed features sont actives (fer et argile ; 24 minerais et 3 disques) |
 | `tests-data/oracle-coffres` | Butin vanilla : `coffres.json` donne, par table et par graine, les cases remplies par le jeu (1136 coffres, 58 tables) ; `generes.json` donne les coffres, générateurs et sables suspects de 29 chunks d'un monde vanilla |
 | `tests-data/oracle-minage` | Minage vanilla : `outils.tsv` donne, par outil, l'empreinte FNV-1a de sa vitesse et de son droit au butin sur les 35 723 états ; `butin.tsv` donne, par bloc et par outil (0 main nue, 1 cisailles, 2 pioche en fer), les totaux de 500 tirages de sa table (objet, tirages qui le donnent, quantité) sur la graine 26 ; `butin-enchante.tsv` fait de même à la pioche en fer (0 Toucher de soie, 1 à 4 Fortune 1, 2, 3 et 7, 5 Toucher de soie et Fortune 3) ; `vitesse.tsv` donne l'empreinte de la part cassée par tick selon l'outil, Efficacité, Affinité aquatique, l'eau et l'appui |
+| `tests-data/oracle-porteurs` | Blocs porteurs vanilla : `porteurs.tsv` donne, pour 95 blocs et jusqu'à 14 objets chacun, l'état posé, les butins à la main, au toucher de soie et en créatif, le contenu répandu et l'étiquette envoyée au client |
 
 ## Données du jeu
 

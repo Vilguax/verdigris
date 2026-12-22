@@ -44,8 +44,9 @@
   L'erreur remonte en `ProtocolError` et ferme la connexion fautive. Aucune allocation ne dépend d'une
   longueur annoncée, l'imbrication est limitée à 512 niveaux et le NBT au quota vanilla de 2 Mio.
 - `component_nbt.rs` traduit une valeur réseau vers sa forme de sauvegarde et retour, par une table
-  de 106 types sur 122. Une valeur en ligne là où vanilla pointe un registre (motif d'armure, instrument), un
+  de 107 types sur 122. Une valeur en ligne là où vanilla pointe un registre (motif d'armure, instrument), un
   champ inconnu ou plus de 64 niveaux rendent `None` : l'appelant garde alors l'original.
+  Un identifiant reçu sans espace de noms reste court, là où vanilla écrit `minecraft:` devant.
   `tests/data/component-nbt-26.3.txt` (`type réseau nbt`) vient de `tools/ComponentNbtProbe.java`.
 - `tests/data/components-26.3.txt` : 5020 cas jugés par le `server.jar` à travers
   `tools/ComponentProbe.java`, un par ligne (`type verdict longueur hexa`). `y` accepté, `n` refusé, `s`
@@ -194,8 +195,12 @@
 
 ## Fichier de chunk (block entities, D6/D9/D10)
 
-- Le format disque est en version 5 : la version 4, plus une liste finale des contenus générés et pas
-  encore distribués. `VarInt` du nombre, puis par entrée l'octet de position, le `y` en `i16` et une
+- Le format disque est en version 6 : la version 5, plus une liste finale des composants portés par les
+  blocs posés. `VarInt` du nombre, puis par entrée l'octet de position, le `y` en `i16` et les composants au
+  format du paquet créatif. Bloc sans entité, doublon, liste vide, type retiré, ou composant que le bloc
+  range ailleurs (`container` et `container_loot` d'un conteneur, `block_state`, `block_entity_data`)
+  donnent `Corrupt`.
+- Version 5 : la version 4, plus une liste finale des contenus générés et pas encore distribués. `VarInt` du nombre, puis par entrée l'octet de position, le `y` en `i16` et une
   marque : 1 pour un butin (table en longueur et octets, graine `i64`), 2 pour la créature d'un
   générateur (`VarInt` du registre `entity_type`). La block entity doit figurer dans la liste
   précédente ; marque inconnue, doublon, table vide ou de plus de 255 octets, créature inconnue ou
@@ -218,7 +223,7 @@
   en `VarInt`, un `VarInt` du nombre de cases non vides, puis chaque case non vide
   en ordre croissant sous la forme case `u8`, objet `VarInt`, quantité `VarInt`.
   Les cases vides sont omises. L'ordre des entrées suit la clé locale x, z, puis y.
-- `decode_chunk` lit toujours les versions 1 à 5, sans ticks avant la 4. Une version 1 rend une colonne
+- `decode_chunk` lit toujours les versions 1 à 6, sans ticks avant la 4. Une version 1 rend une colonne
   sans aucune block entity, même si un état conteneur est présent : c'est le monde
   qui recrée la block entity en mémoire au chargement (D6). Toute autre version
   rend `WrongFormatVersion { found }`.
@@ -230,8 +235,24 @@
   `Corrupt` ; un corps coupé donne `Truncated` ou `Corrupt`. Un état conteneur
   sans entrée n'est pas une erreur, la réparation au chargement s'en charge.
 - Pas de migration sur disque : un fichier v1 propre est lu tel quel et n'est
-  jamais réécrit par la seule lecture. Il ne passe en v5 que lorsqu'une écriture
+  jamais réécrit par la seule lecture. Il ne passe en v6 que lorsqu'une écriture
   d'état, de contenu ou de tick resalit le chunk, puis via `flush_dirty`.
+
+## Blocs porteurs (`carriers.rs`)
+
+- Bannière, tête, ruche, boîte de Shulker, conteneur, pot décoré, balise, statue de golem : `FAMILIES` donne
+  pour chacun le type d'entité, le nombre de cases et s'il accepte une table de butin.
+- `World::place_dressed` pose un bloc avec les composants de l'objet, sous le même verrou que le journal.
+  `container` remplit les cases (le surplus se perd), `container_loot` devient le butin en attente, le reste
+  va dans `BlockEntity::carried`. Les composants retirés de l'objet, `block_state` et `block_entity_data` ne
+  sont pas gardés. `state_from_item` applique `block_state` à l'état avant la pose.
+- `BlockEntity::components` rend l'ensemble, cases comprises. Une boîte de Shulker garde ses piles dans
+  l'objet, tout autre conteneur les répand (`keeps_contents`). `World::pack` lit l'entité avant la casse et
+  vide la boîte sous le même verrou : deux casses au même instant ne doublent pas le contenu.
+- `carrier_tag` donne ce que le client doit savoir : motifs et nom d'une bannière, profil d'une tête,
+  tessons d'un pot. Une étiquette de plus de 64 Kio n'est pas envoyée : un objet créatif géant rendrait le
+  chunk trop gros pour partir.
+- Écart : le `block_entity_data` d'un objet est ignoré à la pose, là où vanilla l'applique au bloc.
 
 ## Butin en attente et générateurs (`blockentity.rs`, `world.rs`)
 
@@ -249,6 +270,7 @@
 
 ## Titre de l'écran (`open_screen_payload`)
 
+- `open_named_screen_payload` prend un titre déjà encodé : le nom d'un conteneur renommé.
 - Le titre est encodé via `text::write_nbt`, sans réimplémentation du NBT. Un
   titre `Component::translate("container.chest")` produit le NBT anonyme
   `0a 08 0009 "translate" 000f "container.chest" 00`, conforme au vecteur de

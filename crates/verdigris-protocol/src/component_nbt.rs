@@ -1,6 +1,7 @@
 use crate::blocks::{block_id_of_name, blocks_data, item_id_of_name, item_name_of_id};
 use crate::component_shape::{component_name, component_type_id};
 use crate::components::ItemComponents;
+use crate::container::take_i32;
 use crate::nbtfile::{Compound, Tag, TagList, decode_network_nbt, encode_network_nbt};
 use crate::network::network_data;
 use crate::play::{take_bool, take_f32, take_f64, take_i64, take_string, take_var_int};
@@ -45,6 +46,8 @@ enum Form {
     Variant(&'static [(&'static str, &'static [Field])]),
     Record(&'static [Field]),
     BlockPos,
+    Uuid,
+    Profile,
     Stack,
     Slots,
 }
@@ -86,6 +89,30 @@ const SOUND: Form = Holder(
         Field("range", &Float, Optional),
     ],
 );
+static PROFILE_PROPERTIES: Form = List(&Record(&[
+    Field("name", &Text, Always),
+    Field("value", &Text, Always),
+    Field("signature", &Text, Optional),
+]));
+static SKIN_MODEL: Form = Choice(&["wide", "slim"]);
+static RESOLVED_PROFILE: [Field; 7] = [
+    Field("id", &Uuid, Always),
+    Field("name", &Text, Always),
+    Field("properties", &PROFILE_PROPERTIES, Omitted(&[0])),
+    Field("texture", &Text, Optional),
+    Field("cape", &Text, Optional),
+    Field("elytra", &Text, Optional),
+    Field("model", &SKIN_MODEL, Optional),
+];
+static PARTIAL_PROFILE: [Field; 7] = [
+    Field("name", &Text, Optional),
+    Field("id", &Uuid, Optional),
+    Field("properties", &PROFILE_PROPERTIES, Omitted(&[0])),
+    Field("texture", &Text, Optional),
+    Field("cape", &Text, Optional),
+    Field("elytra", &Text, Optional),
+    Field("model", &SKIN_MODEL, Optional),
+];
 const RAW_TEXT: Form = Record(&[
     Field("raw", &Text, Always),
     Field("filtered", &Text, Optional),
@@ -151,7 +178,7 @@ const SIGN_TEXT: Form = Record(&[
     Field("has_glowing_text", &Bool, Written(&[0])),
 ]);
 
-static FORMS: [(&str, Form); 106] = [
+static FORMS: [(&str, Form); 107] = [
     ("custom_data", Nbt),
     ("max_stack_size", Number),
     ("max_damage", Number),
@@ -437,6 +464,7 @@ static FORMS: [(&str, Form); 106] = [
             Field("explosions", &List(&EXPLOSION), Omitted(&[0])),
         ]),
     ),
+    ("profile", Profile),
     ("note_block_sound", Text),
     (
         "banner_patterns",
@@ -699,6 +727,21 @@ fn read(form: &Form, cursor: &mut &[u8], depth: usize) -> Option<Tag> {
                 (packed << 26 >> 38) as i32,
             ])
         }
+        Uuid => Tag::IntArray(
+            (0..4)
+                .map(|_| take_i32(cursor).ok())
+                .collect::<Option<_>>()?,
+        ),
+        Profile => {
+            let fields = if take_bool(cursor).ok()? {
+                &RESOLVED_PROFILE
+            } else {
+                &PARTIAL_PROFILE
+            };
+            let mut out = Compound::new();
+            read_fields(fields, cursor, &mut out, depth)?;
+            Tag::Compound(out)
+        }
         Stack => Tag::Compound(read_stack(cursor, depth)?),
         Slots => {
             let mut slots = Vec::new();
@@ -858,6 +901,25 @@ fn write(form: &Form, tag: &Tag, out: &mut Vec<u8>, depth: usize) -> Option<()> 
             let [x, y, z]: [i64; 3] = [x, y, z].map(i64::from);
             let packed = (x & 0x3FF_FFFF) << 38 | (z & 0x3FF_FFFF) << 12 | y & 0xFFF;
             out.extend_from_slice(&packed.to_be_bytes());
+        }
+        Uuid => {
+            let Tag::IntArray(parts) = tag else {
+                return None;
+            };
+            for part in <[i32; 4]>::try_from(parts.as_slice()).ok()? {
+                out.extend_from_slice(&part.to_be_bytes());
+            }
+        }
+        Profile => {
+            let profile = tag.as_compound()?;
+            let resolved = profile.get("id").and(profile.get("name")).is_some();
+            out.push(u8::from(resolved));
+            let fields = if resolved {
+                &RESOLVED_PROFILE
+            } else {
+                &PARTIAL_PROFILE
+            };
+            write_fields(fields, profile.clone(), out, depth)?;
         }
         Stack => write_stack(tag.as_compound()?, out, depth)?,
         Slots => write_slots(tag.as_list()?, out, depth)?,

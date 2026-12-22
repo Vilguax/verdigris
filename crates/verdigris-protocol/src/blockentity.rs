@@ -2,6 +2,8 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use crate::blocks::{block_states_of_name, max_stack_size};
+use crate::carriers;
+use crate::components::{ItemComponents, component_ids};
 use crate::furnace::{FURNACE_INPUT, FURNACE_SLOTS, Furnace, FurnaceKind, FurnaceTick};
 use crate::nbtfile::{Compound, Tag};
 use crate::play::ItemStack;
@@ -63,6 +65,7 @@ pub struct BlockEntity {
     furnace: Option<Furnace>,
     loot: Option<PendingLoot>,
     creature: Option<i32>,
+    pub(crate) carried: ItemComponents,
 }
 
 fn same_kind(a: &ItemStack, b: &ItemStack) -> bool {
@@ -91,6 +94,7 @@ impl BlockEntity {
             furnace: FurnaceKind::of_block_entity_type(kind).map(Furnace::new),
             loot: None,
             creature: None,
+            carried: ItemComponents::EMPTY,
         }
     }
 
@@ -104,8 +108,20 @@ impl BlockEntity {
         } else if is_container_block_entity_type(self.kind) {
             CONTAINER_SLOTS
         } else {
-            0
+            carriers::slots_of(self.kind)
         }
+    }
+
+    pub fn carried(&self) -> &ItemComponents {
+        &self.carried
+    }
+
+    pub fn custom_name(&self) -> Option<&[u8]> {
+        self.carried.get(component_ids().custom_name)
+    }
+
+    pub(crate) fn draws_loot(&self) -> bool {
+        is_container_block_entity_type(self.kind) || carriers::draws_loot(self.kind)
     }
 
     pub fn loot(&self) -> Option<&PendingLoot> {
@@ -113,7 +129,7 @@ impl BlockEntity {
     }
 
     pub fn set_loot(&mut self, loot: PendingLoot) -> bool {
-        let holds = is_container_block_entity_type(self.kind) || self.kind == OTHER_TYPES.brushable;
+        let holds = self.draws_loot() || self.kind == OTHER_TYPES.brushable;
         let named = (1..=MAX_LOOT_TABLE_LEN).contains(&loot.table.len());
         if holds && named {
             self.loot = Some(loot);
@@ -122,13 +138,14 @@ impl BlockEntity {
     }
 
     pub(crate) fn unpack(&mut self, source: &dyn LootSource, biome: u16) -> bool {
-        if !is_container_block_entity_type(self.kind) {
+        if !self.draws_loot() {
             return false;
         }
         let Some(loot) = self.loot.take() else {
             return false;
         };
-        source.fill(&loot, biome, &mut self.slots);
+        let count = self.slot_count();
+        source.fill(&loot, biome, &mut self.slots[..count]);
         true
     }
 
@@ -147,7 +164,7 @@ impl BlockEntity {
 
     pub fn update_tag(&self) -> Option<Tag> {
         if self.kind != OTHER_TYPES.spawner {
-            return None;
+            return self.carrier_tag();
         }
         let mut entity = Compound::new();
         if let Some(name) = self
@@ -185,6 +202,10 @@ impl BlockEntity {
 
     pub fn slots(&self) -> [ItemStack; CONTAINER_SLOTS] {
         self.slots.clone()
+    }
+
+    pub(crate) fn clear_slots(&mut self) {
+        self.slots.fill(ItemStack::Empty);
     }
 
     pub fn set_slot(&mut self, index: usize, stack: ItemStack) -> bool {
@@ -262,6 +283,7 @@ static TYPE_OF_STATE: LazyLock<Vec<Option<i32>>> = LazyLock::new(|| {
         .cloned()
         .chain(furnaces)
         .chain(others)
+        .chain(carriers::carrier_states())
     {
         let states = states.start as usize..states.end as usize;
         types.resize(types.len().max(states.end), None);

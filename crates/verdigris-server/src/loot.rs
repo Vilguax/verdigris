@@ -2,10 +2,11 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use serde_json::{Map, Value, json};
+use verdigris_protocol::carriers::{pot_sherds, state_onto_item};
 use verdigris_protocol::{
-    BLOCK_REGISTRY, ITEM_REGISTRY, ItemStack, LootData, block_id_of_name, block_loot_key,
-    block_of_state, blocks_data, item_id_of_name, loot_data, max_stack_size, network_data,
-    property_of, tag_ids,
+    BLOCK_REGISTRY, ITEM_REGISTRY, ItemComponents, ItemStack, LootData, block_id_of_name,
+    block_loot_key, block_of_state, blocks_data, component_type_id, item_id_of_name, loot_data,
+    network_data, property_of, tag_ids,
 };
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
@@ -18,6 +19,8 @@ use crate::mining_gear::Tool;
 const ENCHANTMENTS_PREDICATE: &str = "minecraft:enchantments";
 const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
 const BLOCK_CONTEXT: &str = "minecraft:block";
+const BLOCK_ENTITY_SOURCE: &str = "block_entity";
+const SHERDS: &str = "minecraft:sherds";
 const MAX_NESTED_TABLES: usize = 8;
 
 pub(crate) trait Draw {
@@ -143,6 +146,8 @@ enum Effect {
     Limit(i32, i32),
     Item(ItemEffect),
     KeepDrawnMap,
+    CopyComponents(Vec<i32>),
+    CopyState(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -156,7 +161,7 @@ enum EntryKind {
     Item(i32),
     Table(Box<LootTable>),
     Alternatives(Vec<Entry>),
-    Dynamic,
+    Sherds,
     Empty,
 }
 
@@ -187,6 +192,7 @@ pub(crate) struct LootContext<'a> {
     pub(crate) tool: &'a Tool,
     pub(crate) above: &'a dyn Fn(i32) -> i32,
     pub(crate) biome: Option<i32>,
+    pub(crate) carried: Option<&'a ItemComponents>,
 }
 
 impl LootContext<'_> {
@@ -257,6 +263,16 @@ fn apply(modifiers: &[Modifier], loot: &mut Loot, context: &LootContext<'_>, rng
             }
             Effect::KeepDrawnMap if loot.is_drawn_map() => loot.count,
             Effect::KeepDrawnMap => 0,
+            Effect::CopyComponents(copied) => {
+                if let Some(carried) = context.carried {
+                    loot.copy(carried, copied);
+                }
+                loot.count
+            }
+            Effect::CopyState(properties) => {
+                loot.components = state_onto_item(context.state, properties, &loot.components);
+                loot.count
+            }
         };
         loot.count = count.max(0);
     }
@@ -331,7 +347,13 @@ impl LootTable {
                 match &entry.kind {
                     EntryKind::Item(item) => finish(Loot::one(*item), rng),
                     EntryKind::Table(table) => table.roll(context, rng, &mut finish),
-                    EntryKind::Alternatives(_) | EntryKind::Dynamic | EntryKind::Empty => {}
+                    EntryKind::Sherds => {
+                        let sherds = context.carried.map(pot_sherds).into_iter().flatten();
+                        for loot in sherds.filter_map(Loot::of) {
+                            finish(loot, rng);
+                        }
+                    }
+                    EntryKind::Alternatives(_) | EntryKind::Empty => {}
                 }
             }
         }
@@ -657,10 +679,26 @@ impl Compiler<'_> {
                 Ok(Effect::Limit(min, max))
             }
             "minecraft:apply_bonus" => self.bonus(value),
-            "minecraft:explosion_decay"
-            | "minecraft:copy_components"
-            | "minecraft:copy_state"
-            | "minecraft:exploration_map" => Ok(Effect::Keep),
+            "minecraft:explosion_decay" | "minecraft:exploration_map" => Ok(Effect::Keep),
+            "minecraft:copy_components" => {
+                self.object(value, &["type", "condition", "include", "source"])?;
+                match self.text(value, "source")? {
+                    BLOCK_ENTITY_SOURCE => Ok(Effect::CopyComponents(self.components(value)?)),
+                    source => self.unknown("source", source),
+                }
+            }
+            "minecraft:copy_state" => {
+                self.object(value, &["type", "condition", "block", "properties"])?;
+                let names = self.list(value, "properties")?.iter();
+                Ok(Effect::CopyState(
+                    names
+                        .map(|name| match name.as_str() {
+                            Some(name) => Ok(name.to_owned()),
+                            None => self.malformed(format!("propriété attendue, reçu {name}")),
+                        })
+                        .collect::<Compiled<_>>()?,
+                ))
+            }
             "minecraft:filtered" => {
                 self.object(value, &["type", "condition", "item_filter", "on_fail"])?;
                 let drawn_map = json!({"predicates": {"minecraft:map_id": {}}});
@@ -677,6 +715,16 @@ impl Compiler<'_> {
                 None => self.unknown("fonction", kind),
             },
         }
+    }
+
+    fn components(&self, value: &Value) -> Compiled<Vec<i32>> {
+        self.list(value, "include")?
+            .iter()
+            .map(|name| match name.as_str().and_then(component_type_id) {
+                Some(component) => Ok(component),
+                None => self.malformed(format!("composant inconnu {name}")),
+            })
+            .collect()
     }
 
     fn modifiers_of(&self, value: &Value) -> Compiled<Vec<Modifier>> {
@@ -718,7 +766,10 @@ impl Compiler<'_> {
             }
             "minecraft:dynamic" => {
                 self.object(value, &["type", "condition", "name"])?;
-                EntryKind::Dynamic
+                match self.text(value, "name")? {
+                    SHERDS => EntryKind::Sherds,
+                    name => return self.unknown("contenu", name),
+                }
             }
             "minecraft:empty" => {
                 self.object(value, &["type", "condition", "weight"])?;
@@ -817,7 +868,7 @@ impl BlockLoot {
         Ok(BlockLoot { by_block })
     }
 
-    fn roll(&self, context: &LootContext<'_>, rng: &mut Xoroshiro, drops: &mut Vec<(i32, i32)>) {
+    fn roll(&self, context: &LootContext<'_>, rng: &mut Xoroshiro, drops: &mut Vec<Loot>) {
         let table = usize::try_from(block_of_state(context.state))
             .ok()
             .and_then(|id| self.by_block.get(id))
@@ -825,10 +876,10 @@ impl BlockLoot {
         if let Some(table) = table {
             table.roll(context, rng, &mut |loot, _| match drops
                 .iter_mut()
-                .find(|(item, _)| *item == loot.item)
+                .find(|kept| kept.stacks_with(&loot))
             {
-                Some((_, total)) => *total += loot.count,
-                None => drops.push((loot.item, loot.count)),
+                Some(kept) => kept.count += loot.count,
+                None => drops.push(loot),
             });
         }
     }
@@ -841,17 +892,8 @@ pub fn block_loot() -> Result<&'static BlockLoot, LootError> {
         .map_err(LootError::clone)
 }
 
-fn into_stacks(drops: Vec<(i32, i32)>) -> Vec<ItemStack> {
-    let mut stacks = Vec::new();
-    for (item, mut left) in drops {
-        let limit = i32::from(max_stack_size(item)).max(1);
-        while left > 0 {
-            let count = left.min(limit);
-            stacks.push(ItemStack::new(item, count));
-            left -= count;
-        }
-    }
-    stacks
+fn into_stacks(drops: Vec<Loot>) -> Vec<ItemStack> {
+    drops.into_iter().flat_map(Loot::into_stacks).collect()
 }
 
 pub fn block_drops(
@@ -859,6 +901,7 @@ pub fn block_drops(
     state: i32,
     tool: &Tool,
     above: &dyn Fn(i32) -> i32,
+    carried: Option<&ItemComponents>,
     rng: &mut Xoroshiro,
 ) -> Vec<ItemStack> {
     if !has_correct_tool(state, tool.item) {
@@ -870,6 +913,7 @@ pub fn block_drops(
         tool,
         above,
         biome: None,
+        carried,
     };
     loot.roll(&context, rng, &mut drops);
     into_stacks(drops)
@@ -924,9 +968,17 @@ mod tests {
         tool: Option<i32>,
         rng: &mut Xoroshiro,
     ) -> Vec<ItemStack> {
-        let mut stacks = block_drops(loot(), state, &tool.into(), &|_| twin.unwrap_or(AIR), rng);
+        let mut stacks = block_drops(
+            loot(),
+            state,
+            &tool.into(),
+            &|_| twin.unwrap_or(AIR),
+            None,
+            rng,
+        );
         if let Some(twin) = twin {
-            stacks.extend(block_drops(loot(), twin, &Tool::default(), &|_| AIR, rng));
+            let bare = Tool::default();
+            stacks.extend(block_drops(loot(), twin, &bare, &|_| AIR, None, rng));
         }
         stacks
     }
@@ -964,12 +1016,13 @@ mod tests {
                     tool,
                     above: &|_| AIR,
                     biome: None,
+                    carried: None,
                 };
                 loot().roll(&context, &mut rng, &mut drops);
-                for (item, count) in drops {
-                    let totals = seen.entry(item).or_default();
+                for loot in drops {
+                    let totals = seen.entry(loot.item).or_default();
                     totals.0 += 1;
-                    totals.1 += count;
+                    totals.1 += loot.count;
                 }
             }
             seen
@@ -1145,16 +1198,17 @@ mod tests {
         let shears = Some(item("shears")).into();
         let world = |dy| if dy == 1 { upper } else { AIR };
         assert_eq!(
-            named(&block_drops(loot(), lower, &shears, &world, &mut rng)),
+            named(&block_drops(loot(), lower, &shears, &world, None, &mut rng)),
             [("short_grass", 2)]
         );
-        assert!(block_drops(loot(), upper, &shears, &world, &mut rng).is_empty());
+        assert!(block_drops(loot(), upper, &shears, &world, None, &mut rng).is_empty());
     }
 
     #[test]
     fn stacks_never_exceed_the_item_limit() {
         let pearl = item("ender_pearl");
-        let stacks = into_stacks(vec![(pearl, 35), (item("stone"), 64)]);
+        let some = |item, count| Loot::of(ItemStack::new(item, count)).unwrap();
+        let stacks = into_stacks(vec![some(pearl, 35), some(item("stone"), 64)]);
         assert_eq!(
             named(&stacks),
             [

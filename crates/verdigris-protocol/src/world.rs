@@ -4,6 +4,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use crate::blockentity::{BlockEntity, CONTAINER_SLOTS, LootSource, block_entity_type};
 use crate::blocks::{block_of_state, default_state_of_name, with_property};
 use crate::chunk::{ChunkColumn, MIN_Y, WORLD_HEIGHT, biome_index, block_index};
+use crate::components::ItemComponents;
 use crate::furnace::RecipesUsed;
 use crate::play::{BlockPos, ItemStack, PlayError, plains_biome_id};
 use crate::ticks::WorldTicks;
@@ -265,12 +266,22 @@ impl World {
     }
 
     pub fn place_state(&self, pos: BlockPos, state: u16, author: i32) -> Replaced {
+        self.place_dressed(pos, state, author, &ItemComponents::EMPTY)
+    }
+
+    pub fn place_dressed(
+        &self,
+        pos: BlockPos,
+        state: u16,
+        author: i32,
+        item: &ItemComponents,
+    ) -> Replaced {
         if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&pos.y) {
             return Replaced::default();
         }
         let column = self.chunk(pos.x.div_euclid(16), pos.z.div_euclid(16));
         let mut edits = self.edits();
-        let replaced = self.replace_state(&column, pos, state);
+        let replaced = self.replace_dressed(&column, pos, state, item);
         if replaced.before != state {
             edits.push(BlockEdit {
                 pos,
@@ -300,6 +311,16 @@ impl World {
     }
 
     pub fn replace_state(&self, column: &SharedChunk, pos: BlockPos, state: u16) -> Replaced {
+        self.replace_dressed(column, pos, state, &ItemComponents::EMPTY)
+    }
+
+    fn replace_dressed(
+        &self,
+        column: &SharedChunk,
+        pos: BlockPos,
+        state: u16,
+        item: &ItemComponents,
+    ) -> Replaced {
         let BlockPos { x, y, z } = pos;
         if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&y) {
             return Replaced::default();
@@ -322,7 +343,9 @@ impl World {
                 let mut removed = Vec::new();
                 if let Some(mut entity) = column.remove_block_entity(lx, y, lz) {
                     self.unpack(&mut entity, biome_at(&column, lx, y, lz));
-                    removed.extend(entity.non_empty_slots().map(|(_, stack)| stack));
+                    if !entity.keeps_contents() {
+                        removed.extend(entity.non_empty_slots().map(|(_, stack)| stack));
+                    }
                     cooked.extend(
                         entity
                             .furnace()
@@ -331,7 +354,10 @@ impl World {
                     );
                 }
                 if let Some(ty) = block_entity_type(state as i32) {
-                    let entity = BlockEntity::empty(ty);
+                    let mut entity = BlockEntity::empty(ty);
+                    if !item.is_empty() {
+                        entity.dress(item);
+                    }
                     furnace = entity.furnace().is_some();
                     column.insert_block_entity(lx, y, lz, entity);
                 }
@@ -397,6 +423,30 @@ impl World {
             self.mark_dirty(chunk_x, chunk_z);
         }
         entity
+    }
+
+    pub fn pack(&self, pos: BlockPos) -> Option<BlockEntity> {
+        if !(WORLD_MIN_Y..=WORLD_MAX_Y).contains(&pos.y) {
+            return None;
+        }
+        let (chunk_x, chunk_z) = (pos.x.div_euclid(16), pos.z.div_euclid(16));
+        let (lx, lz) = (pos.x.rem_euclid(16) as u8, pos.z.rem_euclid(16) as u8);
+        let column = self.chunk(chunk_x, chunk_z);
+        let (packed, changed) = {
+            let mut column = column.lock().unwrap();
+            let unpacked = self.unpack_at(&mut column, lx, pos.y, lz);
+            let entity = column.block_entities.get_mut(&(lx, lz, pos.y))?;
+            let packed = entity.clone();
+            let emptied = entity.keeps_contents();
+            if emptied {
+                entity.clear_slots();
+            }
+            (packed, unpacked || emptied)
+        };
+        if changed {
+            self.mark_dirty(chunk_x, chunk_z);
+        }
+        Some(packed)
     }
 
     pub fn take_recipes_used(&self, pos: BlockPos) -> RecipesUsed {
@@ -768,6 +818,37 @@ mod tests {
         );
         drop(column);
         assert!(world.set_state(1, -60, 1, 0).is_empty());
+    }
+
+    #[test]
+    fn a_shulker_box_packed_twice_gives_its_contents_once() {
+        let world = World::flat().unwrap();
+        let pos = BlockPos { x: 3, y: 70, z: 9 };
+        let mut filled = BlockEntity::empty(
+            block_entity_type(i32::from(first_state("minecraft:shulker_box"))).unwrap(),
+        );
+        assert!(filled.set_slot(4, item(64, 1)));
+        let boxed = filled.components();
+        for _ in 0..200 {
+            let state = first_state("minecraft:shulker_box");
+            world.place_dressed(pos, state, 1, &boxed);
+            let taken: Vec<ItemStack> = std::thread::scope(|scope| {
+                let breakers = [(); 2].map(|()| {
+                    scope.spawn(|| {
+                        let packed = world.pack(pos);
+                        let spilled = world.place_state(pos, 0, 1).contents;
+                        let kept = packed.into_iter().flat_map(|entity| entity.slots());
+                        kept.chain(spilled).collect::<Vec<_>>()
+                    })
+                });
+                breakers
+                    .into_iter()
+                    .flat_map(|breaker| breaker.join().unwrap())
+                    .filter(|stack| *stack != ItemStack::Empty)
+                    .collect()
+            });
+            assert_eq!(taken, [item(64, 1)]);
+        }
     }
 
     #[test]

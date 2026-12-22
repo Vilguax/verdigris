@@ -323,7 +323,15 @@ impl<'a> Level<'a> {
         };
         let world = self.world;
         let above = |dy| i32::from(world.state_at(pos.x, pos.y + dy, pos.z));
-        for stack in block_drops(loot, i32::from(state), &Tool::default(), &above, self.loot) {
+        let carried = world.pack(pos).map(|entity| entity.components());
+        for stack in block_drops(
+            loot,
+            i32::from(state),
+            &Tool::default(),
+            &above,
+            carried.as_ref(),
+            self.loot,
+        ) {
             self.pop_item(pos, stack);
         }
     }

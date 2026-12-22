@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use verdigris_protocol::chunk::SECTION_COUNT;
 use verdigris_protocol::level_packets::{
-    LEVEL_EVENT_ID, SECTION_BLOCKS_UPDATE_ID, level_event_payload, section_blocks_update_payload,
+    BLOCK_ENTITY_DATA_ID, LEVEL_EVENT_ID, SECTION_BLOCKS_UPDATE_ID, block_entity_data_payload,
+    level_event_payload, section_blocks_update_payload,
 };
 use verdigris_protocol::physics_tables::ticks_randomly;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
@@ -227,6 +228,26 @@ struct SectionFrames {
     chunk: (i32, i32),
     whole: Option<Arc<[u8]>>,
     without_own: BTreeMap<i32, Option<Arc<[u8]>>>,
+    entities: Vec<Arc<[u8]>>,
+}
+
+fn entity_frames(
+    column: &ChunkColumn,
+    section: (i32, i32, i32),
+    blocks: impl Iterator<Item = u16>,
+) -> Vec<Arc<[u8]>> {
+    let frames = blocks.filter_map(|local| {
+        let [x, y, z] = [local >> 8, local & 15, local >> 4 & 15].map(i32::from);
+        let pos = BlockPos {
+            x: section.0 * 16 + x,
+            y: section.1 * 16 + y,
+            z: section.2 * 16 + z,
+        };
+        let entity = column.block_entity(x as u8, pos.y, z as u8)?;
+        let payload = block_entity_data_payload(pos, entity.kind(), &entity.network_tag()?);
+        frame_arc(BLOCK_ENTITY_DATA_ID, &payload)
+    });
+    frames.collect()
 }
 
 fn section_frames(world: &World, changes: &SectionChanges) -> Vec<SectionFrames> {
@@ -242,6 +263,7 @@ fn section_frames(world: &World, changes: &SectionChanges) -> Vec<SectionFrames>
             chunk: (section.0, section.2),
             whole: section_frame(&column, section, blocks.keys().copied()),
             without_own: authors.into_iter().map(|own| (own, without(own))).collect(),
+            entities: entity_frames(&column, section, blocks.keys().copied()),
         })
     });
     frames.collect()
@@ -259,9 +281,10 @@ fn broadcast_changes(registry: &PlayerRegistry, world: &World, changes: &Section
                     .without_own
                     .get(&watcher.entity_id)
                     .unwrap_or(&section.whole);
-                if let Some(frame) = frame
-                    && watcher.sent_chunks.contains(&section.chunk)
-                {
+                if !watcher.sent_chunks.contains(&section.chunk) {
+                    continue;
+                }
+                for frame in frame.iter().chain(&section.entities) {
                     let _ = watcher.sender.send(Outbound::Frame(Arc::clone(frame)));
                 }
             }

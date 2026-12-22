@@ -5,6 +5,8 @@ mod assault;
 mod attributes;
 mod brandish;
 mod buckets;
+#[cfg(test)]
+mod carrier_tests;
 mod chest_loot;
 mod chunk_view;
 #[cfg(test)]

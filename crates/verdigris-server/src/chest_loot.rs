@@ -94,6 +94,7 @@ impl ChestLoot {
             tool: &Tool::default(),
             above: &|_| i32::from(AIR_STATE),
             biome: Some(biome),
+            carried: None,
         };
         let mut stacks = Vec::new();
         table.roll(&context, &mut rng, &mut |loot, _| {

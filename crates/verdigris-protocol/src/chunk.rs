@@ -4,7 +4,6 @@ use std::sync::OnceLock;
 use crate::blockentity::BlockEntity;
 use crate::blocks::{is_air, is_fluid, state_to_block};
 use crate::light::{compute_chunk_light, write_light};
-use crate::nbtfile::encode_network_nbt;
 use crate::network::network_data;
 use crate::play::ItemStack;
 use crate::primitives::{write_i16, write_i32, write_i64, write_u16};
@@ -21,6 +20,7 @@ pub const WORLD_HEIGHT: usize = SECTION_COUNT * 16;
 pub const HEIGHTMAP_BITS: u8 = 9;
 
 const NO_TAG: u8 = 0;
+const EMPTY_TAG: [u8; 2] = [0x0A, 0];
 
 const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
 const BLOCK_TAG_REGISTRY: &str = "minecraft:block";
@@ -418,9 +418,8 @@ pub fn write_heightmaps(column: &ChunkColumn, out: &mut Vec<u8>) {
 }
 
 fn write_update_tag(entity: &BlockEntity, out: &mut Vec<u8>) {
-    let mut encoded = Vec::new();
-    match entity.update_tag() {
-        Some(tag) if encode_network_nbt(&tag, 0, &mut encoded).is_ok() => out.extend(encoded),
+    match entity.network_tag() {
+        Some(encoded) if encoded != EMPTY_TAG => out.extend(encoded),
         _ => out.push(NO_TAG),
     }
 }

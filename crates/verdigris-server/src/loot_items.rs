@@ -66,7 +66,7 @@ static IDS: LazyLock<Ids> = LazyLock::new(|| {
 pub(crate) struct Loot {
     pub(crate) item: i32,
     pub(crate) count: i32,
-    components: ItemComponents,
+    pub(crate) components: ItemComponents,
     enchantments: BTreeMap<i32, i32>,
 }
 
@@ -86,6 +86,35 @@ impl Loot {
             components: ItemComponents::EMPTY,
             enchantments: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn of(stack: ItemStack) -> Option<Self> {
+        match stack {
+            ItemStack::Item {
+                item,
+                count,
+                components,
+            } => Some(Loot {
+                count,
+                components,
+                ..Loot::one(item)
+            }),
+            ItemStack::Empty => None,
+        }
+    }
+
+    pub(crate) fn copy(&mut self, from: &ItemComponents, copied: &[i32]) {
+        for (component, value) in from.added() {
+            if copied.contains(&component) {
+                self.set(component, value.to_vec());
+            }
+        }
+    }
+
+    pub(crate) fn stacks_with(&self, other: &Loot) -> bool {
+        self.item == other.item
+            && self.components == other.components
+            && self.enchantments == other.enchantments
     }
 
     pub(crate) fn is_drawn_map(&self) -> bool {

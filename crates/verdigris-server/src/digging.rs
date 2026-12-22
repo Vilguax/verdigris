@@ -56,6 +56,7 @@ pub struct Digging {
     dig: Option<Dig>,
     stages: Vec<CrackStage>,
     drops: Vec<(BlockPos, ItemStack)>,
+    kept_whole: Vec<(BlockPos, ItemStack)>,
     mined: u32,
     strain: i32,
     pub(crate) shown_boosts: Boosts,
@@ -72,6 +73,7 @@ impl Default for Digging {
             dig: None,
             stages: Vec::new(),
             drops: Vec::new(),
+            kept_whole: Vec::new(),
             mined: 0,
             strain: 0,
             shown_boosts: Boosts::default(),
@@ -180,7 +182,8 @@ impl Digging {
         };
         let state = state_at(world, pos);
         let above = |dy| state_at(world, pos.offset(0, dy, 0));
-        for stack in block_drops(loot, state, tool, &above, &mut self.rng) {
+        let carried = world.pack(pos).map(|entity| entity.components());
+        for stack in block_drops(loot, state, tool, &above, carried.as_ref(), &mut self.rng) {
             self.drops.push((pos, stack));
         }
         if has_correct_tool(state, tool.item) {
@@ -195,7 +198,8 @@ impl Digging {
         };
         let alone = |_| i32::from(AIR_STATE);
         let bare = Tool::default();
-        for stack in block_drops(loot, state_at(world, twin), &bare, &alone, &mut self.rng) {
+        let twin_state = state_at(world, twin);
+        for stack in block_drops(loot, twin_state, &bare, &alone, None, &mut self.rng) {
             self.drops.push((twin, stack));
         }
     }
@@ -294,7 +298,7 @@ impl PlayerState {
         }
     }
 
-    fn dig_in_creative(&self, world: &World, action: PlayerAction, outcome: &mut Outcome) {
+    fn dig_in_creative(&mut self, world: &World, action: PlayerAction, outcome: &mut Outcome) {
         if action.action != START_DESTROY_BLOCK
             || !self.within_break_reach(action.pos, CREATIVE_REACH)
         {
@@ -307,6 +311,11 @@ impl PlayerState {
         if harmless {
             outcome.resync(world, action.pos);
         } else {
+            let state = state_at(world, action.pos);
+            let entity = world.pack(action.pos);
+            if let Some(item) = entity.and_then(|entity| entity.creative_item(state)) {
+                self.digging.kept_whole.push((action.pos, item));
+            }
             outcome.break_block(world, self.entity_id, action.pos);
         }
     }
@@ -390,9 +399,12 @@ pub(crate) fn publish(player: &mut PlayerState, registry: &PlayerRegistry, uuid:
     for (pos, stack) in player.digging.drops.drain(..) {
         registry.items.drop_from_block(pos, stack);
     }
+    let center = |pos: BlockPos| [pos.x, pos.y, pos.z].map(|cell| f64::from(cell) + 0.5);
+    for (pos, stack) in player.digging.kept_whole.drain(..) {
+        registry.items.pop(center(pos), stack);
+    }
     for (pos, points) in player.digging.points.drain(..) {
-        let center = [pos.x, pos.y, pos.z].map(|cell| f64::from(cell) + 0.5);
-        registry.drop_experience(center, points);
+        registry.drop_experience(center(pos), points);
     }
 }
 

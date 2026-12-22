@@ -27,7 +27,7 @@
   sont écrits sous leur forme vanilla (`component_nbt.rs` côté protocole). Ce qui ne revient
   pas à l'octet près est ajouté dans la clé `verdigris:components` de l'entrée, que vanilla
   ignore ; elle est liée au `DataVersion` et prime à la relecture.
-- Un composant du fichier sans forme réseau connue (tête de joueur, prédicat, type inconnu)
+- Un composant du fichier sans forme réseau connue (prédicat, type inconnu)
   voyage avec la pile dans son `custom_data`, sous `verdigris:components`, et reprend sa
   place dans le fichier à la sauvegarde. Il n'a pas d'effet en jeu en attendant.
 - Fichier illisible : renommé `.rejete` (puis `.rejete.1`, ...) et `.dat_old` essayé.
@@ -370,6 +370,8 @@ protocole. Le générateur `flat` reste inchangé.
   touché la case dans le même tick ou dans les 20 à 40 ticks précédents (eau, lave, autre joueur) :
   une trame plus ancienne peut encore attendre dans sa file, il reçoit alors aussi l'état final.
 - Une écriture sans effet (casse d'air, pose refusée, hors monde) n'entre pas au journal.
+- Après l'état, chaque case changée qui porte une bannière, une tête, une balise, un pot, une statue ou un
+  générateur envoie son `block_entity_data` à tous ceux qui ont le chunk, l'auteur compris, comme vanilla.
 - `diffuse_block_changes` ne sert plus qu'aux fourneaux, qui changent d'état dans la boucle du monde.
 - Atomicité chunk / diffusion (D7) : `Slot.sent_chunks` n'est plus l'ensemble planifié mais
   l'ensemble des chunks dont la trame a réellement été déposée. `send_difference` appelle
@@ -630,6 +632,7 @@ refusée (hors portée, spectateur, action ignorée) ne modifie rien et ne journ
 
 ## Menus de blocs
 
+Un conteneur nommé s'ouvre sous son nom. Le composant `lock` suit le bloc mais n'empêche pas l'ouverture.
 Un clic droit sur un coffre, un coffre piégé, un tonneau, un établi ou un fourneau ouvre son écran (`container_menu.rs`),
 sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder, jamais modifier.
 Devant un coffre au butin pas encore tiré, il reçoit `container.spectatorCantOpen` dans la barre d'action et
@@ -776,7 +779,7 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - `block_loot()` compile les tables de `loot_tables.json` au démarrage. Un type d'entrée, de condition,
   de fonction ou de nombre non géré, ou un champ inattendu, arrête le serveur en nommant la table et le
   type. Seules les formes présentes dans les tables de blocs et de coffres de la 26.3 sont écrites.
-- `block_drops(tables, état, outil, above, rng)` rend les piles lâchées. Il rend une liste vide
+- `block_drops(tables, état, outil, above, composants, rng)` rend les piles lâchées. Il rend une liste vide
   avec le mauvais outil. `above(dy)` donne l'état du bloc `dy` cases plus haut, lu AVANT la suppression :
   l'herbe haute vérifie que son autre moitié est là.
 - Le jumeau (porte, lit, plante double) est évalué à part, sans outil et avec de l'air autour : la table
@@ -784,14 +787,19 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - Toucher de soie et Fortune sont lus sur l'outil (`Tool`) : `table_bonus` prend la chance du niveau, ou la
   dernière au-delà ; `apply_bonus` multiplie un minerai par `max(1, tirage de 0 à niveau + 1)` (aucun tirage
   au niveau 0), ajoute de 0 à `bonusMultiplier × niveau`, ou ajoute des essais. Un autre enchantement dans
-  une table arrête le serveur. `explosion_decay`, `copy_components` et `copy_state` ne font rien.
+  une table arrête le serveur. `explosion_decay` ne fait rien.
 - Le hasard vient du `Xoroshiro` de vanilla, consommé dans le même ordre. Le test
   `every_block_matches_the_vanilla_oracle` retrouve exactement les totaux de 500 tirages du jar pour tous
   les états, à main nue, aux cisailles et à la pioche en fer (herbe haute et grande fougère exclues : leur
   table lit le monde). `enchanted_tools_match_the_vanilla_oracle` fait de même à la pioche en fer avec
   Toucher de soie, Fortune 1, 2, 3 et 7, puis les deux ensemble.
-- Écarts : `dynamic` (tessons d'un pot fêlé) ne lâche rien ; les ruches, bannières, boîtes de Shulker et
-  têtes tombent sans leurs composants.
+- `copy_components` recopie sur l'objet les composants du bloc (`BlockEntity::components`, lu avant la
+  suppression), `copy_state` les propriétés d'état quand l'une diffère du défaut, `dynamic` les tessons d'un
+  pot fêlé. Des piles d'un même objet ne se cumulent que si leurs composants sont égaux.
+- En créatif, seules une boîte de Shulker non vide et une ruche avec des abeilles ou du miel tombent, avec
+  tous leurs composants et au centre exact du bloc (`BlockEntity::creative_item`).
+- `carrier_tests.rs` rejoue les 368 cas de `tests-data/oracle-porteurs/porteurs.tsv` (95 blocs) : état posé,
+  étiquette envoyée au client, butin à la main et au toucher de soie, butin en créatif, contenu répandu.
 
 ### Butin des coffres (`chest_loot.rs`, `loot_items.rs`)
 

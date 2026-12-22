@@ -35,6 +35,7 @@ pub struct ComponentIds {
     pub base_color: i32,
     pub pot_decorations: i32,
     pub container: i32,
+    pub custom_name: i32,
 }
 
 pub fn component_ids() -> &'static ComponentIds {
@@ -62,6 +63,7 @@ pub fn component_ids() -> &'static ComponentIds {
             base_color: id("minecraft:base_color"),
             pot_decorations: id("minecraft:pot_decorations"),
             container: id("minecraft:container"),
+            custom_name: id("minecraft:custom_name"),
         }
     });
     &IDS
@@ -162,6 +164,13 @@ impl ItemComponents {
 
     pub fn restored(&self, ty: i32) -> Self {
         self.edited(|patch| patch.clear(ty))
+    }
+
+    pub fn keeping(&self, kept: impl Fn(i32) -> bool) -> Self {
+        self.edited(|patch| {
+            patch.removed.clear();
+            patch.added.retain(|(ty, _)| kept(*ty));
+        })
     }
 
     pub(crate) fn with_unless_default(

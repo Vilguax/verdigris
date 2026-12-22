@@ -19,7 +19,8 @@ use crate::ticks::{HIGHEST_PRIORITY, LOWEST_PRIORITY, SavedTick, SavedTicks};
 use crate::varint::write_var_int;
 
 pub const MAGIC: [u8; 4] = *b"VRDG";
-pub const FORMAT_VERSION: u16 = 5;
+pub const FORMAT_VERSION: u16 = 6;
+pub const GENERATED_FORMAT_VERSION: u16 = 5;
 pub const TICKS_FORMAT_VERSION: u16 = 4;
 pub const COMPONENTS_FORMAT_VERSION: u16 = 3;
 pub const PLAIN_STACKS_FORMAT_VERSION: u16 = 2;
@@ -98,6 +99,7 @@ pub fn encode_chunk(column: &ChunkColumn) -> Vec<u8> {
     write_ticks(&column.ticks.blocks, &mut body);
     write_ticks(&column.ticks.fluids, &mut body);
     write_generated(column, &mut body);
+    write_carried(column, &mut body);
 
     let mut out = Vec::new();
     out.extend_from_slice(&MAGIC);
@@ -163,8 +165,11 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
                 fluids: read_ticks(&mut body_reader, FLUID_COUNT)?,
             };
         }
-        if version >= FORMAT_VERSION {
+        if version >= GENERATED_FORMAT_VERSION {
             read_generated(&mut body_reader, &mut column)?;
+        }
+        if version >= FORMAT_VERSION {
+            read_carried(&mut body_reader, &mut column)?;
         }
         if body_reader.remaining() != 0 {
             return Err(ChunkFileError::Corrupt(
@@ -351,6 +356,45 @@ fn read_generated(reader: &mut Reader, column: &mut ChunkColumn) -> Result<(), C
                 }
             }
             mark => return Err(refused(&format!("contenu généré {mark}"))),
+        }
+    }
+    Ok(())
+}
+
+fn write_carried(column: &ChunkColumn, out: &mut Vec<u8>) {
+    let dressed: Vec<(u8, u8, i32, &BlockEntity)> = column
+        .block_entities()
+        .filter(|(.., entity)| !entity.carried().is_empty())
+        .collect();
+    write_var_int(dressed.len() as i32, out);
+    for (x, z, y, entity) in dressed {
+        out.push((x & 15) << 4 | (z & 15));
+        write_i16(y as i16, out);
+        entity.carried().write_delimited(out);
+    }
+}
+
+fn read_carried(reader: &mut Reader, column: &mut ChunkColumn) -> Result<(), ChunkFileError> {
+    let count = reader.read_var_int()?;
+    if count < 0 {
+        return Err(ChunkFileError::Corrupt(
+            "nombre de blocs habillés négatif".to_owned(),
+        ));
+    }
+    for _ in 0..count {
+        let packed = reader.read_u8()?;
+        let (x, z) = (packed >> 4, packed & 15);
+        let y = i32::from(reader.read_i16()?);
+        let carried = reader.read_components()?;
+        let restored = column
+            .block_entities
+            .get_mut(&(x, z, y))
+            .filter(|entity| entity.carried().is_empty())
+            .is_some_and(|entity| entity.restore_carried(carried));
+        if !restored {
+            return Err(ChunkFileError::Corrupt(format!(
+                "composants de bloc refusés en ({x},{y},{z})"
+            )));
         }
     }
     Ok(())
@@ -733,7 +777,7 @@ mod tests {
         let mut base = ChunkColumn::empty(4);
         base.sections[0].states[block_index(0, 0, 0)] = chest;
         let full = inflate_body(&encode_chunk(&base));
-        full[..full.len() - 4].to_vec()
+        full[..full.len() - 5].to_vec()
     }
 
     fn decode_tail(version: u16, tail: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
@@ -743,7 +787,7 @@ mod tests {
     }
 
     #[test]
-    fn u7_round_trips_block_entities_and_writes_version_five() {
+    fn u7_round_trips_block_entities_and_writes_version_six() {
         let chest = block_states_of_name("minecraft:chest").unwrap().start as u16;
         let stone = item_id_of_name("minecraft:stone").unwrap();
         let eye = item_id_of_name("minecraft:ender_eye").unwrap();
@@ -757,7 +801,7 @@ mod tests {
 
         let encoded = encode_chunk(&column);
         assert_eq!(encoded[4], 0x00);
-        assert_eq!(encoded[5], 0x05);
+        assert_eq!(encoded[5], 0x06);
         assert_eq!(decode_chunk(&encoded).unwrap(), column);
 
         let body = inflate_body(&encoded);
@@ -766,7 +810,7 @@ mod tests {
         write_var_int(64, &mut expected);
         expected.extend([0, 0, 26]);
         write_var_int(eye, &mut expected);
-        expected.extend([1, 0, 0, 0, 0, 0]);
+        expected.extend([1, 0, 0, 0, 0, 0, 0]);
         assert!(body.ends_with(&expected), "corps = {body:02x?}");
     }
 
@@ -801,7 +845,7 @@ mod tests {
         assert_eq!(decoded.block_entities().count(), 0);
         assert_eq!(decoded.state_at(0, 0, 0), chest);
 
-        for found in [0, 6] {
+        for found in [0, 7] {
             let mut unknown = encode_chunk(&column);
             unknown[5] = found as u8;
             assert_eq!(
@@ -851,8 +895,10 @@ mod tests {
         assert!(column.ticks.is_empty());
         assert!(decode_tail(TICKS_FORMAT_VERSION, &[0, 0, 0]).is_ok());
         assert!(decode_tail(TICKS_FORMAT_VERSION, &[0]).is_err());
-        assert!(decode_tail(FORMAT_VERSION, &[0, 0, 0, 0]).is_ok());
-        assert!(decode_tail(FORMAT_VERSION, &[0, 0, 0]).is_err());
+        assert!(decode_tail(GENERATED_FORMAT_VERSION, &[0, 0, 0, 0]).is_ok());
+        assert!(decode_tail(GENERATED_FORMAT_VERSION, &[0, 0, 0]).is_err());
+        assert!(decode_tail(FORMAT_VERSION, &[0, 0, 0, 0, 0]).is_ok());
+        assert!(decode_tail(FORMAT_VERSION, &[0, 0, 0, 0]).is_err());
     }
 
     #[test]
@@ -1064,9 +1110,12 @@ mod tests {
     }
 
     #[test]
-    fn version_three_and_four_chunks_are_still_read() {
+    fn version_three_to_five_chunks_are_still_read() {
         let column = cooking_column();
         let mut body = inflate_body(&encode_chunk(&column));
+        assert_eq!(body.pop(), Some(0));
+        let read = decode_chunk(&wrap_body(GENERATED_FORMAT_VERSION, &body));
+        assert_eq!(read.unwrap(), column);
         assert_eq!(body.pop(), Some(0));
         let read = decode_chunk(&wrap_body(TICKS_FORMAT_VERSION, &body));
         assert_eq!(read.unwrap(), column);
@@ -1083,7 +1132,7 @@ mod tests {
         let decode = |marks: &[u8]| {
             let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x00, 0x00, 0x00];
             tail.extend_from_slice(marks);
-            decode_tail(FORMAT_VERSION, &tail)
+            decode_tail(GENERATED_FORMAT_VERSION, &tail)
         };
         let here = [0x00, 0xff, 0xc0];
         let mark = |kind: u8, rest: &[u8]| [&here[..], &[kind], rest].concat();
@@ -1122,6 +1171,102 @@ mod tests {
                 decode(&marks),
                 Err(ChunkFileError::Truncated),
                 "{marks:02x?}"
+            );
+        }
+    }
+
+    fn component(name: &str) -> i32 {
+        crate::component_shape::component_type_id(&format!("minecraft:{name}")).unwrap()
+    }
+
+    fn named(name: &str) -> ItemComponents {
+        let value = [&[8, 0, name.len() as u8][..], name.as_bytes()].concat();
+        ItemComponents::EMPTY
+            .with(component("custom_name"), value)
+            .unwrap()
+    }
+
+    fn dressed_column() -> ChunkColumn {
+        let mut column = ChunkColumn::empty(4);
+        let boxed = named("Boite")
+            .with(component("container"), vec![2, 0, 1, 1, 9, 0, 0])
+            .unwrap();
+        for (x, block, item) in [
+            (0, "white_banner", named("Banniere")),
+            (1, "shulker_box", boxed),
+            (2, "chest", ItemComponents::EMPTY),
+            (3, "furnace", named("Four")),
+        ] {
+            let states = block_states_of_name(&format!("minecraft:{block}")).unwrap();
+            column.sections[0].states[x] = states.start as u16;
+            let mut entity = BlockEntity::empty(block_entity_type(states.start).unwrap());
+            entity.dress(&item);
+            column.insert_block_entity(x as u8, MIN_Y, 0, entity);
+        }
+        column
+    }
+
+    #[test]
+    fn dressed_blocks_round_trip() {
+        let column = dressed_column();
+        let decoded = decode_chunk(&encode_chunk(&column)).unwrap();
+        assert_eq!(decoded, column);
+        let boxed = decoded.block_entity(1, MIN_Y, 0).unwrap();
+        assert_eq!(boxed.slot(1), ItemStack::new(1, 9));
+        assert_eq!(boxed.carried(), &named("Boite"));
+        let banner = decoded.block_entity(0, MIN_Y, 0).unwrap();
+        assert_eq!(banner.carried(), &named("Banniere"));
+        let bare = decoded.block_entity(2, MIN_Y, 0).unwrap();
+        assert!(bare.carried().is_empty());
+    }
+
+    #[test]
+    fn malformed_dressed_blocks_are_corrupt_or_truncated() {
+        let decode = |dressed: &[u8]| {
+            let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x00, 0x00, 0x00, 0x00];
+            tail.extend_from_slice(dressed);
+            decode_tail(FORMAT_VERSION, &tail)
+        };
+        let here = [0x00, 0xff, 0xc0];
+        let mark = |place: [u8; 3], components: &ItemComponents| {
+            let mut out = place.to_vec();
+            components.write_delimited(&mut out);
+            out
+        };
+        let once = |mark: Vec<u8>| [vec![1], mark].concat();
+        let read = decode(&once(mark(here, &named("Nom")))).unwrap();
+        let entity = read.block_entity(0, MIN_Y, 0).unwrap();
+        assert_eq!(entity.carried(), &named("Nom"));
+        assert!(decode(&[0]).is_ok());
+        let with = |name: &str, value: Vec<u8>| {
+            let ty = component(name);
+            mark(here, &ItemComponents::EMPTY.with(ty, value).unwrap())
+        };
+        for dressed in [
+            vec![0xff, 0xff, 0xff, 0xff, 0x0f],
+            once(mark([0x10, 0xff, 0xc0], &named("Nom"))),
+            once(mark(here, &ItemComponents::EMPTY)),
+            once(mark(
+                here,
+                &named("Nom").excluding(component("lore")).unwrap(),
+            )),
+            once(with("container", vec![0])),
+            once(with("container_loot", vec![10, 0])),
+            once(with("block_state", vec![0])),
+            [vec![2], mark(here, &named("a")), mark(here, &named("a"))].concat(),
+            once([&here[..], &[1, 0, 122, 0]].concat()),
+            vec![0, 0],
+        ] {
+            assert!(
+                matches!(decode(&dressed), Err(ChunkFileError::Corrupt(_))),
+                "{dressed:02x?}"
+            );
+        }
+        for dressed in [vec![], vec![1], once(vec![0, 0xff]), once(here.to_vec())] {
+            assert_eq!(
+                decode(&dressed),
+                Err(ChunkFileError::Truncated),
+                "{dressed:02x?}"
             );
         }
     }
@@ -1165,7 +1310,7 @@ mod tests {
         let mut bare = cooking_column();
         bare.remove_block_entity(0, MIN_Y, 0);
         let mut prefix = inflate_body(&encode_chunk(&bare));
-        assert_eq!(prefix.split_off(prefix.len() - 4), [0; 4]);
+        assert_eq!(prefix.split_off(prefix.len() - 5), [0; 5]);
         let decode = |cases: &[u8], state: &[u8]| {
             let mut body = prefix.clone();
             body.extend([0x01, 0x00, 0xff, 0xc0, 0x00]);
