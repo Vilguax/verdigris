@@ -710,6 +710,10 @@ where
     F: Future<Output = ()>,
 {
     block_loot().map_err(std::io::Error::other)?;
+    info!(
+        recettes = verdigris_protocol::recipe_book().recipes().len(),
+        "recettes chargées"
+    );
     let counter = AtomicU64::new(0);
     let mut ticker = interval(FLUSH_INTERVAL);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);

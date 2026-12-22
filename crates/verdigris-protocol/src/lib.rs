@@ -29,6 +29,7 @@ pub mod play;
 pub mod playerlist;
 pub mod portal_tables;
 pub mod primitives;
+pub mod recipes;
 pub mod static_registries;
 pub mod status;
 pub mod text;
@@ -182,6 +183,7 @@ pub use primitives::{
     read_string, read_u16, write_f32, write_f64, write_i16, write_i32, write_i64, write_string,
     write_u16,
 };
+pub use recipes::{Ingredient, Recipe, RecipeBook, RecipeKind, RecipeResult, recipe_book};
 pub use static_registries::{
     BLOCK_ENTITY_TYPE_REGISTRY, ENTITY_TYPE_REGISTRY, MENU_REGISTRY, SOUND_EVENT_REGISTRY,
     static_registries_game_version, static_registries_sha1, static_registry_id,

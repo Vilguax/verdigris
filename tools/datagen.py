@@ -174,6 +174,21 @@ BOOK_CATEGORY = {
 COOKING_INPUT = {"minecraft:smelting": "minecraft:furnace_input", "minecraft:blasting": "minecraft:blast_furnace_input",
                  "minecraft:smoking": "minecraft:smoker_input", "minecraft:campfire_cooking": "minecraft:campfire_input"}
 SMITHING_SLOTS = ["template", "base", "addition"]
+SPECIAL_INGREDIENTS = {
+    "minecraft:crafting_dye": ["target", "dye"],
+    "minecraft:crafting_imbue": ["source", "material"],
+    "minecraft:crafting_decorated_pot": ["back", "left", "right", "front"],
+    "minecraft:crafting_special_bannerduplicate": ["banner"],
+    "minecraft:crafting_special_bookcloning": ["source", "material"],
+    "minecraft:crafting_special_firework_rocket": ["shell", "fuel", "star"],
+    "minecraft:crafting_special_firework_star": ["trail", "twinkle", "fuel", "dye"],
+    "minecraft:crafting_special_firework_star_fade": ["target", "dye"],
+    "minecraft:crafting_special_mapextending": ["map", "material"],
+    "minecraft:crafting_special_repairitem": [],
+    "minecraft:crafting_special_shielddecoration": ["banner", "target"],
+}
+FIREWORK_SHAPES = {"small_ball", "large_ball", "star", "creeper", "burst"}
+RECIPE_COMMON = {"type", "category", "group", "show_notification"}
 
 
 def crafting_doc(generated, static, server_jar):
@@ -204,9 +219,46 @@ def crafting_doc(generated, static, server_jar):
             return flatten("minecraft:item", value["tag"], raw_tags, item_ids)
         return value["items"]
 
+    effect_ids = static["minecraft:mob_effect"]["entries"]
+
+    def components_of(where, result):
+        components = result.get("components", {})
+        if set(components) - {"minecraft:suspicious_stew_effects"}:
+            raise SystemExit(f"{where}: composants de resultat non geres {sorted(components)}")
+        for effect in components.get("minecraft:suspicious_stew_effects", []):
+            if set(effect) != {"id", "duration"} or effect["id"] not in effect_ids:
+                raise SystemExit(f"{where}: effet non gere {effect}")
+        return components
+
     def stack(where, result):
+        if set(result) - {"id", "count", "components"}:
+            raise SystemExit(f"{where}: resultat non gere {result}")
         return {"item": item(where, result["id"]), "count": result.get("count", 1),
-                "has_components": "components" in result}
+                "components": components_of(where, result)}
+
+    def special(rid, d):
+        kind = d["type"]
+        out = {k: ingredient(rid, d[k]) for k in SPECIAL_INGREDIENTS[kind]}
+        known = RECIPE_COMMON | set(out)
+        if kind == "minecraft:crafting_special_firework_star":
+            if not d["shapes"] or set(d["shapes"]) - FIREWORK_SHAPES:
+                raise SystemExit(f"{rid}: formes inconnues {sorted(d['shapes'])}")
+            out["shapes"] = {k: ingredient(rid, v) for k, v in sorted(d["shapes"].items())}
+            known.add("shapes")
+        if kind == "minecraft:crafting_special_bookcloning":
+            allowed = d.get("allowed_generations", {"min": 0, "max": 1})
+            out["min_generation"], out["max_generation"] = allowed["min"], allowed["max"]
+            known.add("allowed_generations")
+        if kind == "minecraft:crafting_special_mapextending":
+            if d["result"]:
+                raise SystemExit(f"{rid}: resultat non gere {d['result']}")
+            known.add("result")
+        elif kind != "minecraft:crafting_special_repairitem":
+            out["result"] = stack(rid, d["result"])
+            known.add("result")
+        if set(d) - known:
+            raise SystemExit(f"{rid}: champs non geres {sorted(set(d) - known)}")
+        return out
 
     def shaped(rid, d):
         pattern = d["pattern"]
@@ -263,7 +315,9 @@ def crafting_doc(generated, static, server_jar):
             return {s: ingredient(rid, d[s]) for s in SMITHING_SLOTS}
         if kind == "minecraft:brewing":
             return {"input": item(rid, d["input"]["item"]), "reagent": item(rid, d["reagent"]["item"])}
-        return {}
+        if kind in SPECIAL_INGREDIENTS:
+            return special(rid, d)
+        raise SystemExit(f"{rid}: type de recette inconnu {kind}")
 
     recipe_root = data / "recipe"
     sources = {"minecraft:" + p.relative_to(recipe_root).with_suffix("").as_posix():

@@ -99,6 +99,19 @@
   comparée à `Block.getLootTable` du jar sur les 1286 blocs, sans écart.
 - `block_destruction` porte l'identifiant 5 dans `packets.json`.
 
+## Recettes (`crafting.json`, `recipes.rs`)
+
+- `recipe_book()` rend la base chargée une seule fois. Le serveur l'appelle au démarrage : une donnée
+  incohérente (tag, objet ou effet inconnu, ingrédient vide, motif faux, numéros d'affichage ou groupes
+  non contigus, génération de livre hors de 0 à 2, forme de feu d'artifice inconnue) l'empêche de
+  partir. Le message donne la valeur fautive, et la recette quand sa forme est lisible.
+- Chaque `Ingredient` porte ses objets déjà résolus et, s'il vient d'un tag, le nom du tag : la
+  correspondance se sert des objets, le réseau du nom.
+- `RecipeResult` porte ses composants. Seules les 17 soupes suspectes en ont. `datagen.py` refuse tout
+  autre composant de résultat, pour qu'une nouvelle version ne le perde pas en silence.
+- Les 31 recettes spéciales ont leurs champs, pas encore de moteur. Les déblocages sont chargés sans
+  être évalués.
+
 ## Fichier de chunk (block entities, D6/D9/D10)
 
 - Le format disque est en version 3 : la version 2 décrite ci-dessous, plus la différence de composants
