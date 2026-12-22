@@ -7,6 +7,7 @@ mod item_entity;
 mod item_physics;
 mod item_slot;
 mod level;
+mod loot;
 mod menu;
 mod mining;
 mod placement;
@@ -30,6 +31,7 @@ pub use generator::{
     read_generator_kind, read_seed,
 };
 pub use level::{LEVEL_FILE, LevelConfig, LevelError, ensure as ensure_level, level_path};
+pub use loot::{BlockLoot, LootError, block_drops, block_loot};
 pub use menu::{ClickOutcome, CloseOutcome};
 pub use mining::{Stance, destroy_progress, has_correct_tool, mining_speed};
 pub use player::{GAMEMODE_ENV, PlayerState, read_gamemode, resolve_gamemode};
@@ -700,6 +702,7 @@ async fn run_core<F>(
 where
     F: Future<Output = ()>,
 {
+    block_loot().map_err(std::io::Error::other)?;
     let counter = AtomicU64::new(0);
     let mut ticker = interval(FLUSH_INTERVAL);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);

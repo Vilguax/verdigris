@@ -1,14 +1,21 @@
 import java.io.PrintWriter;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.packs.PackType;
@@ -16,15 +23,27 @@ import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.tags.TagLoader;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
+import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.LootTable;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
+import net.minecraft.world.phys.Vec3;
 
 public class MiningProbe {
     static final long FNV_OFFSET = 0xcbf29ce484222325L;
     static final long FNV_PRIME = 0x100000001b3L;
+    static final long LOOT_SEED = 26L;
+    static final int LOOT_ROLLS = 500;
 
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
@@ -40,6 +59,9 @@ public class MiningProbe {
         Path folder = Path.of(args[0]);
         try (PrintWriter out = open(folder.resolve("outils.tsv"))) {
             tools(out);
+        }
+        try (PrintWriter out = open(folder.resolve("butin.tsv"))) {
+            loot(out, VanillaRegistries.createReloadableLookup(world));
         }
     }
 
@@ -64,5 +86,71 @@ public class MiningProbe {
             Item item = stack.isEmpty() ? Items.AIR : stack.getItem();
             out.print(BuiltInRegistries.ITEM.getKey(item) + "\t" + String.format("%016x", hash) + "\n");
         }
+    }
+
+    static void loot(PrintWriter out, HolderLookup.Provider data) throws Exception {
+        Constructor<?> context = LootContext.class.getDeclaredConstructors()[0];
+        context.setAccessible(true);
+        Field unsafe = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+        unsafe.setAccessible(true);
+        Entity breaker = (Entity) ((sun.misc.Unsafe) unsafe.get(null)).allocateInstance(ItemEntity.class);
+        HolderLookup.RegistryLookup<LootTable> tables = data.lookupOrThrow(Registries.LOOT_TABLE);
+        ItemStack[] tools = {ItemStack.EMPTY, new ItemStack(Items.SHEARS), new ItemStack(Items.IRON_PICKAXE)};
+        for (Block block : BuiltInRegistries.BLOCK) {
+            var key = block.getLootTable();
+            if (key.isEmpty()) continue;
+            LootTable table = tables.getOrThrow(key.get()).value();
+            Map<String, String> rows = new LinkedHashMap<>();
+            for (int t = 0; t < tools.length; t++) {
+                String current = null;
+                int first = 0;
+                int last = 0;
+                for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+                    String drops = sample(context, data, table, state, tools[t], breaker);
+                    if (current != null && !drops.equals(current)) {
+                        rows.merge(first + "\t" + last + "\t" + current, "" + t, String::concat);
+                        current = null;
+                    }
+                    last = Block.getId(state);
+                    if (current == null) first = last;
+                    current = drops;
+                }
+                rows.merge(first + "\t" + last + "\t" + current, "" + t, String::concat);
+            }
+            for (var row : rows.entrySet()) {
+                out.print(BuiltInRegistries.BLOCK.getKey(block).getPath() + "\t" + row.getValue() + "\t" + row.getKey() + "\n");
+            }
+        }
+    }
+
+    static String sample(Constructor<?> context, HolderGetter.Provider data, LootTable table, BlockState state,
+            ItemStack tool, Entity breaker) throws Exception {
+        LootParams params = new LootParams.Builder(null)
+                .withParameter(LootContextParams.ORIGIN, Vec3.ZERO)
+                .withParameter(LootContextParams.BLOCK_STATE, state)
+                .withParameter(LootContextParams.TOOL, tool)
+                .withParameter(LootContextParams.THIS_ENTITY, breaker)
+                .create(LootContextParamSets.BLOCK);
+        RandomSource random = new XoroshiroRandomSource(LOOT_SEED);
+        Map<String, int[]> seen = new TreeMap<>();
+        try {
+            for (int i = 0; i < LOOT_ROLLS; i++) {
+                Map<String, Integer> roll = new TreeMap<>();
+                table.getRandomItemsRaw((LootContext) context.newInstance(params, random, data), stack -> {
+                    String name = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+                    if (!stack.isEmpty()) roll.merge(name, stack.getCount(), Integer::sum);
+                });
+                for (var drop : roll.entrySet()) {
+                    int[] totals = seen.computeIfAbsent(drop.getKey(), k -> new int[2]);
+                    totals[0]++;
+                    totals[1] += drop.getValue();
+                }
+            }
+        } catch (NullPointerException e) {
+            return "monde requis";
+        }
+        List<String> drops = new ArrayList<>();
+        seen.forEach((name, totals) -> drops.add(name + " " + totals[0] + " " + totals[1]));
+        return String.join(",", drops);
     }
 }

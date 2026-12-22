@@ -88,7 +88,7 @@ Hors périmètre : le format région vanilla `.mca`, les joueurs, les inventaire
 | `tests-data/oracle-materiaux` | Blocs vanilla après les règles de matériaux : 48 chunks au statut terrain, un identifiant de bloc u16 par case |
 | `tests-data/oracle-carvers` | Blocs vanilla avec grottes et canyons : 48 chunks au statut terrain, même format que `oracle-materiaux` |
 | `tests-data/oracle-features-fer`, `oracle-features-minerais` | Décoration vanilla : 84 chunks chacun, monde complet où seules quelques placed features sont actives (fer et argile ; 24 minerais et 3 disques) |
-| `tests-data/oracle-minage` | Minage vanilla : `outils.tsv` donne, par outil, l'empreinte FNV-1a de sa vitesse et de son droit au butin sur les 35 723 états |
+| `tests-data/oracle-minage` | Minage vanilla : `outils.tsv` donne, par outil, l'empreinte FNV-1a de sa vitesse et de son droit au butin sur les 35 723 états ; `butin.tsv` donne, par bloc et par outil (0 main nue, 1 cisailles, 2 pioche en fer), les totaux de 500 tirages de sa table (objet, tirages qui le donnent, quantité) sur la graine 26 |
 
 ## Données du jeu
 

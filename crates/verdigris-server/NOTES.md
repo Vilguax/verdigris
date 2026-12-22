@@ -437,3 +437,23 @@ plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont ém
 - Le test `every_tool_agrees_with_the_vanilla_oracle` compare les 38 outils et la main nue aux
   35 723 états du jar.
 - Enchantements, effets et attributs de minage sont absents : valeurs par défaut.
+
+### Butin des blocs (`loot.rs`)
+
+- `block_loot()` compile les tables de `loot_tables.json` au démarrage. Un type d'entrée, de condition,
+  de fonction ou de nombre non géré, ou un champ inattendu, arrête le serveur en nommant la table et le
+  type. Seules les formes présentes dans les tables de blocs de la 26.3 sont écrites : une entrée par
+  pool, sans poids ni `bonus_rolls`. Les coffres demanderont ces formes en plus.
+- `block_drops(tables, état, jumeau, outil, above, rng)` rend les piles lâchées. Il rend une liste vide
+  avec le mauvais outil. `above(dy)` donne l'état du bloc `dy` cases plus haut, lu AVANT la suppression :
+  l'herbe haute vérifie que son autre moitié est là.
+- Le jumeau (porte, lit, plante double) est évalué ensuite, sans outil et avec de l'air autour : la table
+  d'une porte ne donne l'objet que pour la moitié basse, donc casser le haut doit aussi lire le bas.
+- Niveau d'enchantement 0 partout : toucher de soie faux, première chance de `table_bonus`, `apply_bonus`
+  sans fortune. `explosion_decay`, `copy_components` et `copy_state` ne font rien.
+- Le hasard vient du `Xoroshiro` de vanilla, consommé dans le même ordre. Le test
+  `every_block_matches_the_vanilla_oracle` retrouve exactement les totaux de 500 tirages du jar pour tous
+  les états, à main nue, aux cisailles et à la pioche en fer (herbe haute et grande fougère exclues : leur
+  table lit le monde).
+- Écarts : `dynamic` (tessons d'un pot fêlé) ne lâche rien ; les ruches, bannières, boîtes de Shulker et
+  têtes tombent sans leurs composants.
