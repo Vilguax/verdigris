@@ -92,6 +92,7 @@ fn login_start_frame(name: &str) -> Vec<u8> {
     encode_frame(&body)
 }
 
+const FRAME_PATIENCE: Duration = Duration::from_secs(30);
 const CLIENT_THRESHOLD: usize = 256;
 
 fn compressed_login_acknowledged_frame() -> Vec<u8> {
@@ -255,6 +256,12 @@ fn is_recipe_unlock(id: i32, payload: &[u8]) -> bool {
 }
 
 async fn read_one_compressed_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) -> (i32, Vec<u8>) {
+    timeout(FRAME_PATIENCE, next_useful_frame(stream, buf))
+        .await
+        .expect("a frame other than the periodic ones")
+}
+
+async fn next_useful_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) -> (i32, Vec<u8>) {
     let mut chunk = [0u8; 1024];
     loop {
         if let Some((body, consumed)) = decode_compressed_frame(buf, CLIENT_THRESHOLD).unwrap() {
