@@ -788,7 +788,8 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   relevées sur le jar 26.3, bit pour bit. Le total est un compteur de points qui déborde comme en Java,
   puis est ramené à 0 : ce n'est pas la somme des niveaux, et `set` n'y touche pas.
 - `experience::tick` envoie `set_experience` une fois par tick au plus, en dernier : quand le total a
-  changé, ou après tout changement de niveau. Le premier tick envoie toujours la barre.
+  changé, ou après tout changement de niveau. À l'arrivée et à la réapparition, la barre part à sa place
+  dans la suite de paquets de la survie, par `bar_payload`, et `tick` ne la répète pas.
 - Son de niveau : seulement quand des niveaux sont donnés (les points passent par là), sur un multiple
   de 5, plus de 100 ticks après le précédent. Les 100 premiers ticks après l'arrivée sont donc muets.
 - `set <n> points` est refusé à chaque joueur dont le niveau demande `n` points ou moins ; le retour ne
@@ -804,7 +805,9 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 - Suivi réseau et abonnement des spectateurs partagés avec les objets au sol (`presence.rs`) ; mouvement
   et collisions partagés dans `item_physics.rs`, où `Body` porte sa taille et sa gravité.
 - Une orbe suit le joueur le plus proche à moins de 8 blocs et le garde tant qu'il reste à portée. La
-  portée se mesure aux pieds, la traction vers la mi-hauteur des yeux.
+  portée se mesure aux pieds, la traction vers la mi-hauteur des yeux. Un spectateur ne compte pas. Un
+  mort n'attire rien, mais s'il est le plus proche il cache le vivant plus loin, comme sur le serveur
+  officiel.
 - Feu, lave et cactus : les blocs touchés sont ceux du volume balayé pendant le tick, axe par axe, départ
   compris. Une orbe a 5 points de vie.
 - Ramassage dans `experience::tick` : une orbe tous les deux ticks, au hasard parmi celles touchées, un
@@ -813,6 +816,12 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
   `orb-physics-cases.json`, reproduits à 1e-12 près. La sonde rejoue d'abord les cas de
   `item-physics.json` et les compare au relevé du serveur officiel.
 - Écart : les orbes ne sont pas sauvegardées, comme les objets au sol.
+
+### Mort
+
+- `experience::spill`, appelé par `death::die`, lâche 7 points par niveau, 100 au plus, aux pieds du
+  mort. La barre reste affichée jusqu'à la réapparition, où `lose` la remet à zéro.
+- Un spectateur tué ne lâche rien et garde ses niveaux. Relevé sur le jar 26.3, comme les points.
 
 ### Expérience des blocs (`digging.rs`)
 

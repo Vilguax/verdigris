@@ -23,6 +23,8 @@ const LEVEL_UP_PAUSE: i32 = 100;
 const LEVEL_UP_VOLUME: f32 = 0.75;
 const FULL_VOLUME_LEVEL: i32 = 30;
 const PICKUP_PAUSE: i32 = 2;
+const DEATH_POINTS_PER_LEVEL: i32 = 7;
+const DEATH_POINTS_MAX: i32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Experience {
@@ -132,6 +134,11 @@ impl Experience {
         self.announced = None;
         self.progress = points.max(0) as f32 / needed as f32;
         true
+    }
+
+    pub fn left_at_death(&self) -> i32 {
+        let points = self.level.wrapping_mul(DEATH_POINTS_PER_LEVEL);
+        points.min(DEATH_POINTS_MAX)
     }
 
     pub fn advance(&mut self) {
@@ -419,6 +426,13 @@ pub(crate) fn bar_payload(session: &Session<'_>) -> Vec<u8> {
     set_experience_payload(progress, level, total)
 }
 
+pub(crate) fn spill(session: &Session<'_>) {
+    let registry = &session.registry;
+    let points = registry.with_experience(session.uuid, |xp| xp.left_at_death());
+    let (x, y, z) = session.player.pos;
+    registry.drop_experience([x, y, z], points.unwrap_or_default());
+}
+
 pub(crate) fn lose(session: &Session<'_>) {
     session
         .registry
@@ -466,6 +480,21 @@ mod tests {
             (238_609_312, -2_147_483_646),
         ] {
             assert_eq!(points_to_next_level(level), needed, "niveau {level}");
+        }
+    }
+
+    #[test]
+    fn a_death_leaves_what_the_official_server_leaves() {
+        for (level, points) in [
+            (0, 0),
+            (1, 7),
+            (14, 98),
+            (15, 100),
+            (1000, 100),
+            (400_000_000, -1_494_967_296),
+            (i32::MAX, 100),
+        ] {
+            assert_eq!(at(level, 0.5, 0).left_at_death(), points, "niveau {level}");
         }
     }
 

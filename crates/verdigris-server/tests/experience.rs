@@ -28,6 +28,7 @@ const ADD_ENTITY: i32 = 0x01;
 const CONTAINER_SET_CONTENT: i32 = 0x12;
 const LOGIN: i32 = 0x32;
 const REMOVE_ENTITIES: i32 = 0x4E;
+const RESPAWN: i32 = 0x54;
 const SET_ENTITY_DATA: i32 = 0x65;
 const SET_EXPERIENCE: i32 = 0x69;
 const SOUND: i32 = 0x77;
@@ -264,6 +265,29 @@ impl Client {
             assert_eq!(data[..3], [id, 8, 1]);
             return (id, data[3]);
         }
+    }
+
+    async fn kill(&mut self) {
+        self.send(0x2C, |_| {}).await;
+        self.send(0x07, |body| write_string("kill", body)).await;
+    }
+
+    async fn die(&mut self, levels: i32) -> Vec<i32> {
+        self.command(&format!("xp set @s {levels} levels")).await;
+        while self.bar().await.1 != levels {}
+        self.kill().await;
+        let mut values = Vec::new();
+        for _ in 0..4 {
+            values.push(self.orb().await.1);
+        }
+        values.sort_unstable();
+        values
+    }
+
+    async fn respawn(&mut self) -> (u32, i32, i32) {
+        self.send(0x0C, |body| write_var_int(0, body)).await;
+        self.until(RESPAWN).await;
+        self.bar().await
     }
 
     async fn dig(&mut self, pos: BlockPos, time: Duration) {
@@ -520,6 +544,33 @@ async fn experience_survives_a_quit_and_a_restart() {
     }
     let mut alice = Client::join(&world, "Alice").await;
     assert_eq!(alice.bar().await, (0x3f43_0c31, 8, 107));
+}
+
+#[tokio::test]
+async fn death_leaves_orbs_and_respawn_empties_the_bar() {
+    let world = world_with(&[]).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    alice.walk_to(9.5, 0.5).await;
+    assert_eq!(alice.die(4).await, [1, 3, 7, 17]);
+    bob.walk_to(9.5, 0.5).await;
+    let gained = timeout(PATIENCE, bob.gather([9.5, -60.0, 0.5])).await;
+    assert_eq!(gained.expect("aucune orbe ramassee"), 28);
+
+    assert_eq!(alice.respawn().await, (0, 0, 0));
+    assert_eq!(alice.die(40).await, [3, 7, 17, 73]);
+    assert_eq!(alice.respawn().await, (0, 0, 0));
+}
+
+#[tokio::test]
+async fn a_dead_spectator_keeps_its_levels() {
+    let world = world_with(&[]).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.command("xp set @s 40 levels").await;
+    while alice.bar().await.1 != 40 {}
+    alice.command("gamemode spectator").await;
+    alice.kill().await;
+    assert_eq!(alice.respawn().await, (0, 40, 0));
 }
 
 #[tokio::test]

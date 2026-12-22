@@ -14,6 +14,7 @@ use verdigris_protocol::{
 };
 
 use crate::craft_menu::RESULT_SLOT;
+use crate::experience;
 use crate::fall::FallPlace;
 use crate::player::PlayerState;
 use crate::registry::{PlayerHandle, PlayerRegistry};
@@ -116,9 +117,11 @@ pub(crate) async fn die(
     {
         return true;
     }
-    if session.player.mode != GameMode::Spectator && lose_inventory(stream, framing, session).await
-    {
-        return true;
+    if session.player.mode != GameMode::Spectator {
+        experience::spill(session);
+        if lose_inventory(stream, framing, session).await {
+            return true;
+        }
     }
     session.player.survival.drop_meal();
     session.player.digging.abandon();
