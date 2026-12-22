@@ -628,11 +628,20 @@ async fn a_player_who_quits_while_dying_leaves_each_item_in_one_place() {
     let mut alice = Client::join(&world, "Alice").await;
     alice.command("gamemode spectator").await;
     let blow = DamageSource::environment(GENERIC_KILL);
-    let items = ["stone", "dirt", "bread", "coal", "stick", "apple"];
-    for (index, name) in items.into_iter().enumerate() {
+    let deaths = [
+        ("stone", 9.5, 0.5),
+        ("dirt", -9.5, 0.5),
+        ("bread", 0.5, 9.5),
+        ("coal", 0.5, -9.5),
+        ("stick", 9.5, 9.5),
+        ("apple", -9.5, -9.5),
+    ];
+    for (index, (name, x, z)) in deaths.into_iter().enumerate() {
         let victim = format!("Bob{index}");
         let mut bob = Client::join(&world, &victim).await;
         bob.send(0x2C, |_| {}).await;
+        bob.walk_to(x, z).await;
+        bob.command("xp query @s levels").await;
         alice.command(&format!("give {victim} {name} 5")).await;
         bob.until(CONTAINER_SET_SLOT).await;
         let uuid = offline_uuid(&victim);
