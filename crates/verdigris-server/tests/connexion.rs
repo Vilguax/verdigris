@@ -33,6 +33,7 @@ const HIDDEN: &str = "level-type=minecraft\\:flat\nwhite-list=false\nonline-mode
 
 const NOTCH: u128 = 0x069a79f4_44e9_4726_a5be_fca90e38aaf5;
 const NOTCH_FILE: &str = "069a79f4-44e9-4726-a5be-fca90e38aaf5.dat";
+const NOTCH_OP: &str = r#"[{"uuid":"069a79f4-44e9-4726-a5be-fca90e38aaf5","name":"Notch","level":4,"bypassesPlayerLimit":false}]"#;
 const UNVERIFIED: &str = "multiplayer.disconnect.unverified_username";
 const UNAVAILABLE: &str = "multiplayer.disconnect.authservers_down";
 
@@ -997,11 +998,7 @@ async fn unknown_players_are_named_by_the_profile_service() {
     })
     .await;
     let root = new_root("profils");
-    std::fs::write(
-        root.join("ops.json"),
-        r#"[{"uuid":"069a79f4-44e9-4726-a5be-fca90e38aaf5","name":"Notch","level":4,"bypassesPlayerLimit":false}]"#,
-    )
-    .unwrap();
+    std::fs::write(root.join("ops.json"), NOTCH_OP).unwrap();
     let list = root.join("whitelist.json");
     let server = Server::start_in(
         root,
@@ -1036,6 +1033,55 @@ async fn unknown_players_are_named_by_the_profile_service() {
         ["Panne", "Autre", "Personne", "jeb_"]
             .map(|name| format!("GET /users/profiles/minecraft/{name} HTTP/1.1"))
     );
+}
+
+#[tokio::test]
+async fn a_slow_profile_service_does_not_hold_the_author() {
+    let accounts = Accounts::start(|line| {
+        let mut found = reply(200, &notch("Notch"));
+        if line.contains("/Lent ") {
+            found = reply(200, &account(0x1e47, "Lent", "", ""));
+            found.delay = Duration::from_secs(2);
+        }
+        found
+    })
+    .await;
+    let root = new_root("patience");
+    std::fs::write(root.join("ops.json"), NOTCH_OP).unwrap();
+    let list = root.join("whitelist.json");
+    let server = Server::start_in(
+        root,
+        &accounts.properties(""),
+        KeepAliveConfig::default(),
+        None,
+    )
+    .await;
+    let mut chief = Client::enter(server.addr, "Notch").await;
+    for command in [
+        "whitelist add Lent",
+        "whitelist remove Lent",
+        "deop Notch",
+        "whitelist add Suivant",
+        "list",
+    ] {
+        chief.command(command).await;
+    }
+    for expected in [
+        "commands.list.players",
+        "commands.whitelist.add.success",
+        "commands.whitelist.remove.success",
+        "commands.deop.success",
+        "command.unknown.command",
+    ] {
+        let line = chief.until(play_cb::SYSTEM_CHAT).await;
+        assert!(
+            contains(&line, expected),
+            "{expected} attendu, reçu {}",
+            String::from_utf8_lossy(&line)
+        );
+    }
+    assert!(!std::fs::read_to_string(&list).unwrap().contains("name"));
+    assert!(!accounts.seen().iter().any(|line| line.contains("Suivant")));
 }
 
 #[tokio::test]

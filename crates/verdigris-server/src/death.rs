@@ -358,6 +358,7 @@ mod tests {
             next_teleport_id: 2,
             awaiting_teleport: None,
             drop_throttler: TickThrottler::with_threshold(CREATIVE_DROP_THRESHOLD),
+            administration: None,
             rng: 7,
         }
     }

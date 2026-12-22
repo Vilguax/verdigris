@@ -103,6 +103,7 @@ pub use vitals::{Attacker, DamageSource};
 
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant, MissedTickBehavior, interval, timeout_at};
 use tracing::{Instrument, debug, error, info, info_span, warn};
 use tracing_subscriber::EnvFilter;
@@ -1563,6 +1564,7 @@ struct Session<'a> {
     next_teleport_id: i32,
     awaiting_teleport: Option<(i32, (f64, f64, f64))>,
     drop_throttler: TickThrottler,
+    administration: Option<JoinHandle<()>>,
     rng: u64,
 }
 
@@ -1904,6 +1906,7 @@ async fn enter_play(
         next_teleport_id: PLAY_TELEPORT_ID + 1,
         awaiting_teleport: None,
         drop_throttler: TickThrottler::with_threshold(CREATIVE_DROP_THRESHOLD),
+        administration: None,
         rng: teleport::seed_rng(),
     };
     let closed = death::settle_unfinished(stream, framing, &mut session).await;
@@ -2846,7 +2849,7 @@ async fn execute_command(
     }
 }
 
-async fn administer(session: &Session<'_>, name: &str, command: &str) {
+async fn administer(session: &mut Session<'_>, name: &str, command: &str) {
     let Some(sender) = session.registry.sender_of(session.uuid) else {
         return;
     };
@@ -2856,16 +2859,29 @@ async fn administer(session: &Session<'_>, name: &str, command: &str) {
         announces: true,
     };
     let registry = Arc::clone(&session.registry);
-    let input = command.to_owned();
+    let detached = admin::waits_for_sessions(name);
+    let (input, name) = (command.to_owned(), name.to_owned());
+    let online = registry.login.is_online();
+    let previous = session.administration.take();
+    let uuid = session.uuid;
     let execution = async move {
-        admin::execute(&registry, &source, &input, |line| {
+        let reply = |line| {
             if let Some(frame) = system_chat_frame(&line) {
                 let _ = sender.send(Outbound::Frame(frame));
             }
-        })
-        .await;
+        };
+        if let Some(previous) = previous {
+            let _ = previous.await;
+            if !command_visible(registry.level_of(uuid, &source.name), &name) {
+                let refusal = unknown_command_components(&input, 0);
+                return refusal.into_iter().for_each(reply);
+            }
+        }
+        admin::execute(&registry, &source, &input, reply).await;
     };
-    if admin::waits_for_sessions(name) {
+    if online {
+        session.administration = Some(tokio::spawn(execution));
+    } else if detached {
         tokio::spawn(execution);
     } else {
         execution.await;

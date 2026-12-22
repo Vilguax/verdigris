@@ -138,8 +138,10 @@ Revenir hors ligne fait le chemin inverse et rouvre l'entrée à n'importe quel 
 - `execute` reçoit une `Source` (nom, UUID) et rend chaque ligne par une fermeture : en jeu
   elle pousse dans la file du joueur. `Line::Announced` part aussi aux autres opérateurs
   connectés (`chat.type.admin`), `Line::Private` non ; un échec ne s'annonce pas.
-- Les changements de liste passent par `spawn_blocking` et la session attend la réponse :
-  deux commandes du même joueur gardent leur ordre.
+- Les changements de liste passent par `spawn_blocking`. Hors ligne, la session attend la réponse.
+  En ligne, un nom inconnu peut demander 10 s au service de profils : chaque commande part dans une
+  tâche qui attend la précédente (`Session::administration`), l'auteur continue à jouer. Dans les
+  deux cas l'ordre est gardé. Une commande qui a attendu revérifie le niveau de l'auteur.
 - Une cible est cherchée parmi les connectés, puis dans `usercache.json`, sinon c'est l'UUID
   hors ligne du nom tapé, ou celui du service de profils en mode en ligne. Pour retirer une entrée, la liste elle-même passe en premier.
 - `/ban-ip <joueur>` lit l'adresse gardée dans la case du registre. `login_control::refusal`
