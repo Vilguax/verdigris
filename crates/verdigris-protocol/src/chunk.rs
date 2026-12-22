@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::blockentity::BlockEntity;
@@ -22,6 +22,12 @@ const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
 const BLOCK_TAG_REGISTRY: &str = "minecraft:block";
 const MOTION_TAG: &str = "minecraft:blocks_motion_in_heightmap";
 const MOTION_NO_LEAVES_TAG: &str = "minecraft:blocks_motion_in_heightmap_no_leaves";
+
+const STATE_VALUES: usize = 1 << 16;
+const SURFACE: u8 = 1;
+const FLUID: u8 = 1 << 1;
+const MOTION: u8 = 1 << 2;
+const MOTION_NO_LEAVES: u8 = 1 << 3;
 
 const HEIGHTMAP_WORLD_SURFACE: i32 = 1;
 const HEIGHTMAP_MOTION_BLOCKING: i32 = 4;
@@ -197,16 +203,18 @@ impl Section {
     }
 
     pub fn non_empty_block_count(&self) -> u16 {
-        self.states
-            .iter()
-            .filter(|&&state| !is_air(state as i32))
-            .count() as u16
+        self.count_with(SURFACE)
     }
 
     pub fn fluid_count(&self) -> u16 {
+        self.count_with(FLUID)
+    }
+
+    fn count_with(&self, wanted: u8) -> u16 {
+        let traits = state_traits();
         self.states
             .iter()
-            .filter(|&&state| is_fluid(state as i32))
+            .filter(|&&state| traits[state as usize] & wanted != 0)
             .count() as u16
     }
 }
@@ -293,31 +301,39 @@ pub fn write_chunk_data(column: &ChunkColumn, out: &mut Vec<u8>) {
     }
 }
 
-struct HeightmapTags {
-    motion: Vec<i32>,
-    motion_no_leaves: Vec<i32>,
-}
+static STATE_TRAITS: OnceLock<Box<[u8; STATE_VALUES]>> = OnceLock::new();
 
-static HEIGHTMAP_TAGS: OnceLock<HeightmapTags> = OnceLock::new();
-
-fn heightmap_tags() -> &'static HeightmapTags {
-    HEIGHTMAP_TAGS.get_or_init(|| {
+fn state_traits() -> &'static [u8; STATE_VALUES] {
+    STATE_TRAITS.get_or_init(|| {
         let tags = network_data()
             .tags
             .iter()
             .find(|registry| registry.registry == BLOCK_TAG_REGISTRY);
-        let fetch = |name: &str| -> Vec<i32> {
-            let mut ids = tags
-                .and_then(|registry| registry.tags.iter().find(|tag| tag.name == name))
-                .map(|tag| tag.ids.clone())
-                .unwrap_or_default();
-            ids.sort_unstable();
-            ids
+        let fetch = |name: &str| -> HashSet<i32> {
+            tags.and_then(|registry| registry.tags.iter().find(|tag| tag.name == name))
+                .map(|tag| tag.ids.iter().copied().collect())
+                .unwrap_or_default()
         };
-        HeightmapTags {
-            motion: fetch(MOTION_TAG),
-            motion_no_leaves: fetch(MOTION_NO_LEAVES_TAG),
+        let motion = fetch(MOTION_TAG);
+        let motion_no_leaves = fetch(MOTION_NO_LEAVES_TAG);
+
+        let mut traits = Box::new([0u8; STATE_VALUES]);
+        for (state, entry) in traits.iter_mut().enumerate() {
+            let state = state as i32;
+            let block = state_to_block(state).id;
+            let fluid = is_fluid(state);
+            for (present, flag) in [
+                (!is_air(state), SURFACE),
+                (fluid, FLUID),
+                (fluid || motion.contains(&block), MOTION),
+                (fluid || motion_no_leaves.contains(&block), MOTION_NO_LEAVES),
+            ] {
+                if present {
+                    *entry |= flag;
+                }
+            }
         }
+        traits
     })
 }
 
@@ -328,33 +344,23 @@ enum HeightmapKind {
     MotionBlockingNoLeaves,
 }
 
-fn state_matches(kind: HeightmapKind, state: u16) -> bool {
-    let state = state as i32;
-    match kind {
-        HeightmapKind::WorldSurface => !is_air(state),
-        HeightmapKind::MotionBlocking => {
-            is_fluid(state)
-                || heightmap_tags()
-                    .motion
-                    .binary_search(&state_to_block(state).id)
-                    .is_ok()
-        }
-        HeightmapKind::MotionBlockingNoLeaves => {
-            is_fluid(state)
-                || heightmap_tags()
-                    .motion_no_leaves
-                    .binary_search(&state_to_block(state).id)
-                    .is_ok()
+impl HeightmapKind {
+    fn wanted(self) -> u8 {
+        match self {
+            HeightmapKind::WorldSurface => SURFACE,
+            HeightmapKind::MotionBlocking => MOTION,
+            HeightmapKind::MotionBlockingNoLeaves => MOTION_NO_LEAVES,
         }
     }
 }
 
-pub fn world_surface_heights(column: &ChunkColumn) -> [u16; COLUMNS_PER_CHUNK] {
+fn heights_with(column: &ChunkColumn, wanted: u8) -> [u16; COLUMNS_PER_CHUNK] {
+    let traits = state_traits();
     let mut heights = [0u16; COLUMNS_PER_CHUNK];
     for z in 0..16 {
         for x in 0..16 {
             for y in (0..WORLD_HEIGHT).rev() {
-                if !is_air(column.state_at(x, y, z) as i32) {
+                if traits[column.state_at(x, y, z) as usize] & wanted != 0 {
                     heights[x + z * 16] = (y + 1) as u16;
                     break;
                 }
@@ -364,28 +370,15 @@ pub fn world_surface_heights(column: &ChunkColumn) -> [u16; COLUMNS_PER_CHUNK] {
     heights
 }
 
-fn heightmap_values(column: &ChunkColumn, kind: HeightmapKind) -> Vec<u32> {
-    if matches!(kind, HeightmapKind::WorldSurface) {
-        return world_surface_heights(column)
-            .iter()
-            .map(|&height| height as u32)
-            .collect();
-    }
+pub fn world_surface_heights(column: &ChunkColumn) -> [u16; COLUMNS_PER_CHUNK] {
+    heights_with(column, SURFACE)
+}
 
-    let mut values = vec![0u32; COLUMNS_PER_CHUNK];
-    for z in 0..16 {
-        for x in 0..16 {
-            let mut value = 0u32;
-            for y in (0..WORLD_HEIGHT).rev() {
-                if state_matches(kind, column.state_at(x, y, z)) {
-                    value = (y + 1) as u32;
-                    break;
-                }
-            }
-            values[x + z * 16] = value;
-        }
-    }
-    values
+fn heightmap_values(column: &ChunkColumn, kind: HeightmapKind) -> Vec<u32> {
+    heights_with(column, kind.wanted())
+        .iter()
+        .map(|&height| height as u32)
+        .collect()
 }
 
 fn write_one_heightmap(type_id: i32, values: &[u32], out: &mut Vec<u8>) {
@@ -444,6 +437,7 @@ pub fn write_chunk_payload(x: i32, z: i32, column: &ChunkColumn, out: &mut Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::{EXPECTED_STATE_COUNT, default_state_of_name};
     use crate::varint::read_var_int;
 
     const WATER_STATE: u16 = 89;
@@ -460,6 +454,24 @@ mod tests {
         assert_eq!(bits_for(256), 8);
         assert_eq!(bits_for(257), 9);
         assert_eq!(bits_for(67), 7);
+    }
+
+    #[test]
+    fn state_traits_agree_with_the_block_table() {
+        let traits = state_traits();
+        for state in 0..EXPECTED_STATE_COUNT {
+            let found = traits[state as usize];
+            assert_eq!(found & SURFACE != 0, !is_air(state), "etat {state}");
+            assert_eq!(found & FLUID != 0, is_fluid(state), "etat {state}");
+        }
+        let of = |name: &str| traits[default_state_of_name(name).unwrap() as usize];
+        assert_eq!(of("minecraft:stone"), SURFACE | MOTION | MOTION_NO_LEAVES);
+        assert_eq!(of("minecraft:oak_leaves"), SURFACE | MOTION);
+        assert_eq!(of("minecraft:short_grass"), SURFACE);
+        assert_eq!(
+            of("minecraft:water"),
+            SURFACE | FLUID | MOTION | MOTION_NO_LEAVES
+        );
     }
 
     #[test]
