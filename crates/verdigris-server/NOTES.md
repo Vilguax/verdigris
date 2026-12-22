@@ -423,3 +423,17 @@ plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont ém
   pas prendre la même unité. Un objet n'est ramassable qu'un tick après avoir été montré.
 - Manquent : la destruction dans la lave, le feu et les cactus, les colonnes de bulles, le courant de
   l'eau, la sauvegarde des entités (perdues à l'arrêt du serveur).
+
+## Minage
+
+### Vitesse (`mining.rs`)
+
+- `destroy_progress` rend la part du bloc cassée par tick : `vitesse / dureté / diviseur`, diviseur 30
+  avec le bon outil, 100 sinon. La vitesse est multipliée par 0,2 si l'œil est dans l'eau et divisée
+  par 5 en l'air. Calcul en `f32`, dans l'ordre des opérations de vanilla.
+- Dureté 0 donne l'infini (casse au premier tick), dureté négative donne 0 (jamais cassé).
+- La vitesse et le droit au butin viennent des règles du composant `tool`, lues séparément : la première
+  règle qui porte une vitesse, puis la première qui porte `correct_for_drops`.
+- Le test `every_tool_agrees_with_the_vanilla_oracle` compare les 38 outils et la main nue aux
+  35 723 états du jar.
+- Enchantements, effets et attributs de minage sont absents : valeurs par défaut.

@@ -8,6 +8,7 @@ mod item_physics;
 mod item_slot;
 mod level;
 mod menu;
+mod mining;
 mod placement;
 mod player;
 mod portal;
@@ -30,6 +31,7 @@ pub use generator::{
 };
 pub use level::{LEVEL_FILE, LevelConfig, LevelError, ensure as ensure_level, level_path};
 pub use menu::{ClickOutcome, CloseOutcome};
+pub use mining::{Stance, destroy_progress, has_correct_tool, mining_speed};
 pub use player::{GAMEMODE_ENV, PlayerState, read_gamemode, resolve_gamemode};
 pub use registry::PlayerRegistry;
 use registry::{

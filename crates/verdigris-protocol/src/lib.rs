@@ -19,6 +19,7 @@ pub mod item_tables;
 pub mod light;
 pub mod login;
 pub mod loot_tables;
+pub mod mining_tables;
 pub mod mth;
 pub mod nbt_scan;
 pub mod network;
@@ -132,6 +133,7 @@ pub use login::{
     InvalidName, login_success_payload, offline_uuid, random_session_id, validate_name,
 };
 pub use loot_tables::{BLOCK_LOOT_FOLDER, CHEST_LOOT_FOLDER, LootData, block_loot_key, loot_data};
+pub use mining_tables::{destroy_speed, requires_correct_tool, water_amount};
 pub use mth::{
     Angle, Direction, cos, horizontal_direction, nearest_looking_direction,
     nearest_looking_directions, sin, wrap_degrees,

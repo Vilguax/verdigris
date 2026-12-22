@@ -79,6 +79,7 @@ Hors périmètre : le format région vanilla `.mca`, les joueurs, les inventaire
 | `tools/CollisionProbe.java` | Sonde qui exporte, pour chaque état de bloc, les boîtes de collision exactes, la friction, le facteur de vitesse et le fluide. Sa sortie est `collision.json` |
 | `tools/oracle_items.py` | Lance un serveur officiel, y lâche des objets sur 51 surfaces et relève leur position à chaque tick |
 | `tools/ComponentProbe.java` | Sonde qui fait juger par le `server.jar` officiel chaque ligne de `crates/verdigris-protocol/tests/data/components-26.3.txt` (type de composant, octets) et réécrit le verdict et la longueur lue |
+| `tools/MiningProbe.java` | Sonde qui interroge le `server.jar` officiel sur le minage et écrit `tests-data/oracle-minage` (mêmes bibliothèques que `PhysicsProbe`, un dossier de sortie en argument) |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
 | `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
 | `tests-data/oracle-1a` | Relief vanilla de référence : 40 chunks, solide ou non solide bloc par bloc |
@@ -87,6 +88,7 @@ Hors périmètre : le format région vanilla `.mca`, les joueurs, les inventaire
 | `tests-data/oracle-materiaux` | Blocs vanilla après les règles de matériaux : 48 chunks au statut terrain, un identifiant de bloc u16 par case |
 | `tests-data/oracle-carvers` | Blocs vanilla avec grottes et canyons : 48 chunks au statut terrain, même format que `oracle-materiaux` |
 | `tests-data/oracle-features-fer`, `oracle-features-minerais` | Décoration vanilla : 84 chunks chacun, monde complet où seules quelques placed features sont actives (fer et argile ; 24 minerais et 3 disques) |
+| `tests-data/oracle-minage` | Minage vanilla : `outils.tsv` donne, par outil, l'empreinte FNV-1a de sa vitesse et de son droit au butin sur les 35 723 états |
 
 ## Données du jeu
 
