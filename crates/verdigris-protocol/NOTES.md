@@ -127,12 +127,31 @@
 - Si aucune recette ne correspond plus au calcul des restes, chaque case rend une copie de son contenu,
   comme vanilla. L'appelant ne doit donc demander les restes que d'une grille qui donne un résultat.
 
+## Fourneaux (`furnace.rs`)
+
+- Logique pure : `Furnace::tick` fait avancer d'un tick les trois cases et l'état de cuisson. La règle vient
+  de 1267 fourneaux posés sur un serveur officiel, tick par tick (`tests-data/furnace.json`, relevé par
+  `tools/oracle_furnaces.py`), et le test les rejoue tous.
+- La reprise d'une cuisson dans un four plus rapide se calcule en `f32` : en `f64`, une vingtaine de cas
+  sont décalés d'un tick.
+- Un objet qui ne brûle pas dans la case combustible remet la vitesse à 1 et la cuisson à zéro.
+- Remplacer ou vider l'entrée (`BlockEntity::set_slot`) remet la progression à zéro et la durée totale à
+  celle de la recette, ou à 200 sans recette. L'état d'un fourneau neuf est entièrement nul.
+- `World::tick_furnaces` ne parcourt que les chunks qui ont porté un fourneau. Un fourneau cassé laisse
+  ses cuissons non récompensées dans `World::take_spilled_cooking`.
+- Limite : une pile de seaux de lave (impossible sans composant `max_stack_size`) perd le seau vide de
+  chaque unité brûlée, sauf la dernière.
+
 ## Fichier de chunk (block entities, D6/D9/D10)
 
 - Le format disque est en version 3 : la version 2 décrite ci-dessous, plus la différence de composants
   de chaque pile après sa quantité, au format du paquet créatif (longueurs comprises). Une pile nue
   ajoute deux octets nuls. Des composants mal formés donnent `Corrupt`. Le corps décompressé est limité
   à 256 Mio, parce que des piles créatives peuvent peser plusieurs mégaoctets chacune.
+- Un four, un haut fourneau ou un fumoir ajoute après ses cases, en `VarInt` : combustion restante, durée
+  du combustible, progression, durée de cuisson, vitesse (1 ou 2), nombre de recettes utilisées, puis pour
+  chacune son identifiant (longueur et octets) et son compteur. Une valeur hors de `0..=32767`, une recette
+  inconnue, d'un autre type de fourneau ou en double donne `Corrupt`.
 - Version 2. Après les 24 sections, le corps porte la
   liste des block entities de conteneur : `VarInt` du nombre, puis par entrée un
   octet `(x & 15) << 4 | (z & 15)`, le `y` absolu en `i16` gros-boutiste, le type

@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-use crate::blockentity::{BlockEntity, CONTAINER_SLOTS, container_block_entity_type};
-use crate::blocks::{block_of_state, default_state_of_name};
+use crate::blockentity::{BlockEntity, CONTAINER_SLOTS, block_entity_type};
+use crate::blocks::{block_of_state, default_state_of_name, with_property};
 use crate::chunk::{ChunkColumn, MIN_Y, WORLD_HEIGHT, block_index};
-use crate::play::{ItemStack, PlayError, plains_biome_id};
+use crate::furnace::RecipesUsed;
+use crate::play::{BlockPos, ItemStack, PlayError, plains_biome_id};
 
 pub const BEDROCK: &str = "minecraft:bedrock";
 pub const DIRT: &str = "minecraft:dirt";
@@ -112,6 +113,7 @@ impl Drop for GenerationPermit<'_> {
 struct WorldInner {
     cache: HashMap<(i32, i32), ChunkSlot>,
     dirty: HashSet<(i32, i32)>,
+    furnaces: HashSet<(i32, i32)>,
 }
 
 pub struct World {
@@ -119,6 +121,7 @@ pub struct World {
     loader: Option<Box<dyn ChunkLoader>>,
     limit: Option<GenerationLimit>,
     inner: Mutex<WorldInner>,
+    spilled: Mutex<Vec<(BlockPos, RecipesUsed)>>,
 }
 
 impl World {
@@ -130,7 +133,9 @@ impl World {
             inner: Mutex::new(WorldInner {
                 cache: HashMap::new(),
                 dirty: HashSet::new(),
+                furnaces: HashSet::new(),
             }),
+            spilled: Mutex::new(Vec::new()),
         }
     }
 
@@ -142,7 +147,9 @@ impl World {
             inner: Mutex::new(WorldInner {
                 cache: HashMap::new(),
                 dirty: HashSet::new(),
+                furnaces: HashSet::new(),
             }),
+            spilled: Mutex::new(Vec::new()),
         }
     }
 
@@ -181,6 +188,12 @@ impl World {
             self.generator.generate(chunk_x, chunk_z)
         };
         reconcile_block_entities(&mut column);
+        if column
+            .block_entities()
+            .any(|(_, _, _, entity)| entity.furnace().is_some())
+        {
+            self.remember_furnace(chunk_x, chunk_z);
+        }
         column
     }
 
@@ -206,6 +219,8 @@ impl World {
         let column = self.chunk(chunk_x, chunk_z);
         let lx = x.rem_euclid(16) as u8;
         let lz = z.rem_euclid(16) as u8;
+        let mut cooked = RecipesUsed::new();
+        let mut furnace = false;
         let removed = {
             let mut column = column.lock().unwrap();
             let rel = (y - WORLD_MIN_Y) as usize;
@@ -218,13 +233,30 @@ impl World {
                 let mut removed = Vec::new();
                 if let Some(entity) = column.remove_block_entity(lx, y, lz) {
                     removed.extend(entity.non_empty_slots().map(|(_, stack)| stack));
+                    cooked.extend(
+                        entity
+                            .furnace()
+                            .into_iter()
+                            .flat_map(|f| f.recipes_used.clone()),
+                    );
                 }
-                if let Some(ty) = container_block_entity_type(state as i32) {
-                    column.insert_block_entity(lx, y, lz, BlockEntity::empty(ty));
+                if let Some(ty) = block_entity_type(state as i32) {
+                    let entity = BlockEntity::empty(ty);
+                    furnace = entity.furnace().is_some();
+                    column.insert_block_entity(lx, y, lz, entity);
                 }
                 removed
             }
         };
+        if furnace {
+            self.remember_furnace(chunk_x, chunk_z);
+        }
+        if !cooked.is_empty() {
+            self.spilled
+                .lock()
+                .unwrap()
+                .push((BlockPos { x, y, z }, cooked));
+        }
         self.mark_dirty(chunk_x, chunk_z);
         removed
     }
@@ -308,6 +340,71 @@ impl World {
         Some(result)
     }
 
+    fn remember_furnace(&self, chunk_x: i32, chunk_z: i32) {
+        self.inner
+            .lock()
+            .unwrap()
+            .furnaces
+            .insert((chunk_x, chunk_z));
+    }
+
+    pub fn tick_furnaces(&self, active: impl Fn(i32, i32) -> bool) -> Vec<BlockPos> {
+        let mut chunks: Vec<(i32, i32)> = self
+            .inner
+            .lock()
+            .unwrap()
+            .furnaces
+            .iter()
+            .copied()
+            .collect();
+        chunks.retain(|&(x, z)| active(x, z));
+        let mut switched = Vec::new();
+        for (chunk_x, chunk_z) in chunks {
+            let shared = self.chunk(chunk_x, chunk_z);
+            let mut changed = false;
+            {
+                let mut column = shared.lock().unwrap();
+                let ChunkColumn {
+                    sections,
+                    block_entities,
+                } = &mut *column;
+                for (&(x, z, y), entity) in block_entities.iter_mut() {
+                    let Some(tick) = entity.tick_furnace() else {
+                        continue;
+                    };
+                    changed |= tick.changed;
+                    let Some(lit) = tick.lit else {
+                        continue;
+                    };
+                    let rel = (y - WORLD_MIN_Y) as usize;
+                    let state = &mut sections[rel / 16].states
+                        [block_index(x as usize, rel % 16, z as usize)];
+                    let Some(next) =
+                        with_property(i32::from(*state), "lit", if lit { "true" } else { "false" })
+                    else {
+                        continue;
+                    };
+                    if next != i32::from(*state) {
+                        *state = next as u16;
+                        switched.push(BlockPos {
+                            x: chunk_x * 16 + i32::from(x),
+                            y,
+                            z: chunk_z * 16 + i32::from(z),
+                        });
+                    }
+                }
+            }
+            if changed {
+                self.mark_dirty(chunk_x, chunk_z);
+            }
+        }
+        switched
+    }
+
+    pub fn take_spilled_cooking(&self) -> Vec<(BlockPos, RecipesUsed)> {
+        std::mem::take(&mut *self.spilled.lock().unwrap())
+    }
+
     pub fn mark_dirty(&self, chunk_x: i32, chunk_z: i32) {
         self.inner.lock().unwrap().dirty.insert((chunk_x, chunk_z));
     }
@@ -356,19 +453,19 @@ fn reconcile_block_entities(column: &mut ChunkColumn) {
         sections,
         block_entities,
     } = column;
-    let mut containers = HashMap::new();
+    let mut expected = HashMap::new();
     for (section_index, section) in sections.iter().enumerate() {
         for (index, &state) in section.states.iter().enumerate() {
-            if let Some(ty) = container_block_entity_type(state as i32) {
+            if let Some(ty) = block_entity_type(state as i32) {
                 let x = (index % 16) as u8;
                 let z = (index / 16 % 16) as u8;
                 let y = (section_index * 16 + index / 256) as i32 + MIN_Y;
-                containers.insert((x, z, y), ty);
+                expected.insert((x, z, y), ty);
             }
         }
     }
-    block_entities.retain(|position, entity| containers.get(position) == Some(&entity.kind()));
-    for (position, ty) in containers {
+    block_entities.retain(|position, entity| expected.get(position) == Some(&entity.kind()));
+    for (position, ty) in expected {
         block_entities
             .entry(position)
             .or_insert_with(|| BlockEntity::empty(ty));
@@ -931,5 +1028,106 @@ mod tests {
             item(7, 1)
         );
         assert_eq!(world.dirty_len(), 1);
+    }
+
+    fn put(world: &World, x: i32, items: &[(usize, &str, i32)]) {
+        for &(slot, name, count) in items {
+            let id = item_id_of_name(&format!("minecraft:{name}")).unwrap();
+            assert!(world.set_block_entity_slot(x, -60, 0, slot, item(count, id)));
+        }
+    }
+
+    fn cook_time(world: &World, x: i32) -> i32 {
+        let column = world.chunk(x.div_euclid(16), 0);
+        let column = column.lock().unwrap();
+        let entity = column.block_entity(x.rem_euclid(16) as u8, -60, 0).unwrap();
+        entity.furnace().unwrap().cooking.cook_time
+    }
+
+    #[test]
+    fn furnaces_only_burn_in_active_chunks() {
+        let world = World::flat().unwrap();
+        let unlit = with_property(6883, "lit", "false").unwrap() as u16;
+        for x in [-1, 160] {
+            world.set_state(x, -60, 0, unlit);
+            put(&world, x, &[(0, "raw_iron", 1), (1, "coal", 1)]);
+        }
+        assert!(!world.set_block_entity_slot(-1, -60, 0, 3, item(1, 1)));
+        world.take_dirty();
+        let near = |x: i32, _: i32| x == -1;
+        assert_eq!(
+            world.tick_furnaces(near),
+            [BlockPos {
+                x: -1,
+                y: -60,
+                z: 0
+            }]
+        );
+        assert_eq!(world.state_at(-1, -60, 0), 6883);
+        assert_eq!(world.state_at(160, -60, 0), unlit);
+        assert!(world.tick_furnaces(near).is_empty());
+        assert_eq!((cook_time(&world, -1), cook_time(&world, 160)), (2, 0));
+        let dirty: Vec<_> = world
+            .take_dirty()
+            .iter()
+            .map(|(x, z, _)| (*x, *z))
+            .collect();
+        assert_eq!(dirty, [(-1, 0)]);
+    }
+
+    #[test]
+    fn a_broken_furnace_leaves_its_content_and_its_cooking() {
+        let world = World::flat().unwrap();
+        world.set_state(0, -60, 0, 6884);
+        put(&world, 0, &[(0, "raw_iron", 3), (1, "coal", 1)]);
+        for _ in 0..400 {
+            world.tick_furnaces(|_, _| true);
+        }
+        assert!(world.set_state(0, -60, 0, 6886).is_empty());
+        assert!(world.take_spilled_cooking().is_empty());
+        let ingot = item_id_of_name("minecraft:iron_ingot").unwrap();
+        let ore = item_id_of_name("minecraft:raw_iron").unwrap();
+        assert_eq!(
+            world.set_state(0, -60, 0, 0),
+            [item(1, ore), item(2, ingot)]
+        );
+        let used = RecipesUsed::from([("minecraft:iron_ingot_from_smelting_raw_iron", 2)]);
+        let place = BlockPos { x: 0, y: -60, z: 0 };
+        assert_eq!(world.take_spilled_cooking(), [(place, used)]);
+        assert!(world.take_spilled_cooking().is_empty());
+        assert!(world.tick_furnaces(|_, _| true).is_empty());
+    }
+
+    #[test]
+    fn a_reloaded_furnace_goes_on_where_it_stopped() {
+        struct Saved(Vec<u8>);
+        impl ChunkLoader for Saved {
+            fn load(&self, x: i32, z: i32) -> Option<ChunkColumn> {
+                ((x, z) == (0, 0)).then(|| crate::chunkfile::decode_chunk(&self.0).unwrap())
+            }
+        }
+        let world = World::flat().unwrap();
+        world.set_state(0, -60, 0, 6884);
+        put(&world, 0, &[(0, "raw_iron", 1), (1, "coal", 1)]);
+        for _ in 0..150 {
+            world.tick_furnaces(|_, _| true);
+        }
+        let saved = crate::chunkfile::encode_chunk(&world.chunk(0, 0).lock().unwrap());
+        let world = World::with_loader(
+            Box::new(FlatGenerator::new().unwrap()),
+            Box::new(Saved(saved)),
+        );
+        world.chunk(0, 0);
+        for _ in 0..49 {
+            world.tick_furnaces(|_, _| true);
+        }
+        assert_eq!(cook_time(&world, 0), 199);
+        world.tick_furnaces(|_, _| true);
+        let ingot = item_id_of_name("minecraft:iron_ingot").unwrap();
+        assert_eq!(
+            world.block_entity_slots(0, -60, 0).unwrap()[..3],
+            [ItemStack::Empty, ItemStack::Empty, item(1, ingot)]
+        );
+        assert_eq!(cook_time(&world, 0), 0);
     }
 }

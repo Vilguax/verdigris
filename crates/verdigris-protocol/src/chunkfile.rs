@@ -5,8 +5,7 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 
 use crate::blockentity::{
-    BlockEntity, CONTAINER_SLOTS, container_block_entity_type, is_container_block_entity_type,
-    is_storable,
+    BlockEntity, block_entity_type, is_container_block_entity_type, is_storable,
 };
 use crate::chunk::{
     BIOMES_PER_SECTION, BLOCKS_PER_SECTION, ChunkColumn, MIN_Y, SECTION_COUNT, Section,
@@ -14,6 +13,7 @@ use crate::chunk::{
 };
 use crate::components::ItemComponents;
 use crate::error::ProtocolError;
+use crate::furnace::{Cooking, Furnace, FurnaceKind};
 use crate::play::ItemStack;
 use crate::primitives::{write_i16, write_i64};
 use crate::varint::write_var_int;
@@ -84,6 +84,9 @@ pub fn encode_chunk(column: &ChunkColumn) -> Vec<u8> {
                 write_var_int(count, &mut body);
                 components.write_delimited(&mut body);
             }
+        }
+        if let Some(furnace) = entity.furnace() {
+            write_furnace(furnace, &mut body);
         }
     }
 
@@ -172,14 +175,14 @@ fn read_block_entities(
             )));
         }
         let ty = reader.read_var_int()?;
-        if !is_container_block_entity_type(ty) {
+        if !is_container_block_entity_type(ty) && FurnaceKind::of_block_entity_type(ty).is_none() {
             return Err(ChunkFileError::Corrupt(format!(
                 "type de block entity inconnu: {ty}"
             )));
         }
         let rel = (y - MIN_Y) as usize;
         let state = column.state_at(x as usize, rel, z as usize) as i32;
-        if container_block_entity_type(state) != Some(ty) {
+        if block_entity_type(state) != Some(ty) {
             return Err(ChunkFileError::Corrupt(format!(
                 "état {state} incompatible avec le type {ty} en ({x},{y},{z})"
             )));
@@ -189,17 +192,17 @@ fn read_block_entities(
                 "block entity en double en ({x},{y},{z})"
             )));
         }
+        let mut entity = BlockEntity::empty(ty);
         let case_count = reader.read_var_int()?;
-        if !(0..=CONTAINER_SLOTS as i32).contains(&case_count) {
+        if !(0..=entity.slot_count() as i32).contains(&case_count) {
             return Err(ChunkFileError::Corrupt(format!(
                 "nombre de cases invalide: {case_count}"
             )));
         }
-        let mut entity = BlockEntity::empty(ty);
         let mut cases = HashSet::new();
         for _ in 0..case_count {
             let case = reader.read_u8()?;
-            if case as usize >= CONTAINER_SLOTS {
+            if case as usize >= entity.slot_count() {
                 return Err(ChunkFileError::Corrupt(format!("case hors borne: {case}")));
             }
             if !cases.insert(case) {
@@ -222,12 +225,70 @@ fn read_block_entities(
                 ItemStack::with_components(item, quantity, components),
             );
         }
+        if let Some(furnace) = entity.furnace_mut() {
+            read_furnace(reader, furnace)?;
+        }
         column.insert_block_entity(x, y, z, entity);
     }
     if reader.remaining() != 0 {
         return Err(ChunkFileError::Corrupt(
             "octets restants après les block entities".to_owned(),
         ));
+    }
+    Ok(())
+}
+
+fn write_furnace(furnace: &Furnace, out: &mut Vec<u8>) {
+    let cooking = &furnace.cooking;
+    for value in [
+        cooking.lit_remaining,
+        cooking.lit_total,
+        cooking.cook_time,
+        cooking.cook_total,
+        cooking.speed,
+        furnace.recipes_used.len() as i32,
+    ] {
+        write_var_int(value, out);
+    }
+    for (id, &count) in &furnace.recipes_used {
+        write_var_int(id.len() as i32, out);
+        out.extend_from_slice(id.as_bytes());
+        write_var_int(count, out);
+    }
+}
+
+fn read_furnace(reader: &mut Reader, furnace: &mut Furnace) -> Result<(), ChunkFileError> {
+    let cooking = Cooking {
+        lit_remaining: reader.read_var_int()?,
+        lit_total: reader.read_var_int()?,
+        cook_time: reader.read_var_int()?,
+        cook_total: reader.read_var_int()?,
+        speed: reader.read_var_int()?,
+    };
+    if !cooking.is_valid() {
+        return Err(ChunkFileError::Corrupt(format!(
+            "cuisson invalide: {cooking:?}"
+        )));
+    }
+    furnace.cooking = cooking;
+    let count = reader.read_var_int()?;
+    if count < 0 {
+        return Err(ChunkFileError::Corrupt(
+            "nombre de cuissons négatif".to_owned(),
+        ));
+    }
+    for _ in 0..count {
+        let len = reader.read_var_int()?;
+        let len = usize::try_from(len)
+            .map_err(|_| ChunkFileError::Corrupt("longueur de recette négative".to_owned()))?;
+        let id = String::from_utf8_lossy(reader.read_bytes(len)?);
+        let made = reader.read_var_int()?;
+        let known = furnace.kind.recipe_id(&id);
+        if made <= 0 || known.is_none_or(|id| furnace.recipes_used.insert(id, made).is_some()) {
+            return Err(ChunkFileError::Corrupt(format!(
+                "cuisson {id} invalide, {made} fois"
+            )));
+        }
     }
     Ok(())
 }
@@ -429,6 +490,7 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blockentity::CONTAINER_SLOTS;
     use crate::chunk::block_index;
 
     fn sample_column() -> ChunkColumn {
@@ -767,6 +829,93 @@ mod tests {
         match decode_tail(&[0x01, 0x00, 0xff]) {
             Err(ChunkFileError::Truncated) | Err(ChunkFileError::Corrupt(_)) => {}
             other => panic!("attendu Truncated/Corrupt, obtenu {other:?}"),
+        }
+    }
+
+    fn cooking_column() -> ChunkColumn {
+        let furnace = block_states_of_name("minecraft:furnace").unwrap().start as u16;
+        let mut column = ChunkColumn::empty(4);
+        column.sections[0].states[0] = furnace;
+        let mut entity = BlockEntity::empty(0);
+        for (slot, name, count) in [(0, "raw_iron", 3), (1, "coal", 7), (2, "iron_ingot", 2)] {
+            let item = item_id_of_name(&format!("minecraft:{name}")).unwrap();
+            assert!(entity.set_slot(slot, ItemStack::new(item, count)));
+        }
+        let state = entity.furnace_mut().unwrap();
+        state.cooking = Cooking {
+            lit_remaining: 1234,
+            lit_total: 1600,
+            cook_time: 42,
+            cook_total: 200,
+            speed: 1,
+        };
+        for (id, count) in [
+            ("minecraft:charcoal", 300),
+            ("minecraft:iron_ingot_from_smelting_raw_iron", 2),
+        ] {
+            let id = state.kind.recipe_id(id).unwrap();
+            state.recipes_used.insert(id, count);
+        }
+        column.insert_block_entity(0, MIN_Y, 0, entity);
+        column
+    }
+
+    #[test]
+    fn a_burning_furnace_round_trips() {
+        let column = cooking_column();
+        assert_eq!(decode_chunk(&encode_chunk(&column)).unwrap(), column);
+    }
+
+    #[test]
+    fn malformed_furnaces_are_corrupt_or_truncated() {
+        let mut bare = cooking_column();
+        bare.remove_block_entity(0, MIN_Y, 0);
+        let mut prefix = inflate_body(&encode_chunk(&bare));
+        assert_eq!(prefix.pop(), Some(0));
+        let decode = |cases: &[u8], state: &[u8]| {
+            let mut body = prefix.clone();
+            body.extend([0x01, 0x00, 0xff, 0xc0, 0x00]);
+            body.extend_from_slice(cases);
+            body.extend_from_slice(state);
+            decode_chunk(&wrap_body(FORMAT_VERSION, &body))
+        };
+        let used = |id: &str, count: u8| {
+            let mut state = vec![0, 0, 0, 0, 1, 1, id.len() as u8];
+            state.extend_from_slice(id.as_bytes());
+            state.push(count);
+            state
+        };
+        assert!(decode(&[0], &[0, 0, 0, 0, 1, 0]).is_ok());
+        assert!(decode(&[0], &used("minecraft:charcoal", 1)).is_ok());
+        assert!(decode(&[1, 2, 1, 1, 0, 0], &[0, 0, 0, 0, 1, 0]).is_ok());
+        let negative = [0xff, 0xff, 0xff, 0xff, 0x0f];
+        let twice = [
+            &[0, 0, 0, 0, 1, 2][..],
+            &used("minecraft:charcoal", 1)[6..],
+            &used("minecraft:charcoal", 1)[6..],
+        ]
+        .concat();
+        for (cases, state) in [
+            (&[1, 3, 1, 1, 0, 0][..], &[0, 0, 0, 0, 1, 0][..]),
+            (&[4], &[0, 0, 0, 0, 1, 0]),
+            (&[0], &[0, 0, 0, 0, 0, 0]),
+            (&[0], &[0, 0, 0, 0, 3, 0]),
+            (&[0], &[0x80, 0x80, 0x02, 0, 0, 0, 1, 0]),
+            (&[0], &[&negative[..], &[0, 0, 0, 1, 0]].concat()),
+            (&[0], &[&[0, 0, 0, 0, 1][..], &negative].concat()),
+            (&[0], &[&[0, 0, 0, 0, 1, 1][..], &negative].concat()),
+            (&[0], &used("minecraft:charcoal", 0)),
+            (&[0], &used("minecraft:inconnue", 1)),
+            (&[0], &used("minecraft:cooked_beef_from_smoking", 1)),
+            (&[0], &twice),
+        ] {
+            assert!(
+                matches!(decode(cases, state), Err(ChunkFileError::Corrupt(_))),
+                "{cases:02x?} {state:02x?}"
+            );
+        }
+        for state in [&[][..], &[0, 0, 0, 0, 1], &[0, 0, 0, 0, 1, 1, 9, b'm']] {
+            assert_eq!(decode(&[0], state), Err(ChunkFileError::Truncated));
         }
     }
 }

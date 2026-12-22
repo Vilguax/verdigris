@@ -2,6 +2,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use crate::blocks::{block_states_of_name, max_stack_size};
+use crate::furnace::{FURNACE_INPUT, FURNACE_SLOTS, Furnace, FurnaceKind, FurnaceTick};
 use crate::play::ItemStack;
 use crate::static_registries::{BLOCK_ENTITY_TYPE_REGISTRY, static_registry_id};
 
@@ -31,6 +32,25 @@ pub fn is_storable(item: i32, count: i32) -> bool {
 pub struct BlockEntity {
     kind: i32,
     slots: [ItemStack; CONTAINER_SLOTS],
+    furnace: Option<Furnace>,
+}
+
+fn same_kind(a: &ItemStack, b: &ItemStack) -> bool {
+    match (a, b) {
+        (
+            ItemStack::Item {
+                item: a,
+                components: with,
+                ..
+            },
+            ItemStack::Item {
+                item: b,
+                components: other,
+                ..
+            },
+        ) => a == b && with == other,
+        _ => false,
+    }
 }
 
 impl BlockEntity {
@@ -38,11 +58,33 @@ impl BlockEntity {
         BlockEntity {
             kind,
             slots: [const { ItemStack::Empty }; CONTAINER_SLOTS],
+            furnace: FurnaceKind::of_block_entity_type(kind).map(Furnace::new),
         }
     }
 
     pub fn kind(&self) -> i32 {
         self.kind
+    }
+
+    pub fn slot_count(&self) -> usize {
+        if self.furnace.is_some() {
+            FURNACE_SLOTS
+        } else {
+            CONTAINER_SLOTS
+        }
+    }
+
+    pub fn furnace(&self) -> Option<&Furnace> {
+        self.furnace.as_ref()
+    }
+
+    pub(crate) fn furnace_mut(&mut self) -> Option<&mut Furnace> {
+        self.furnace.as_mut()
+    }
+
+    pub(crate) fn tick_furnace(&mut self) -> Option<FurnaceTick> {
+        let furnace = self.furnace.as_mut()?;
+        Some(furnace.tick(&mut self.slots[..FURNACE_SLOTS]))
     }
 
     pub fn slot(&self, index: usize) -> ItemStack {
@@ -54,8 +96,16 @@ impl BlockEntity {
     }
 
     pub fn set_slot(&mut self, index: usize, stack: ItemStack) -> bool {
-        match (self.slots.get_mut(index), storable_stack(stack)) {
+        let count = self.slot_count();
+        match (self.slots[..count].get_mut(index), storable_stack(stack)) {
             (Some(slot), Some(stack)) => {
+                if index == FURNACE_INPUT
+                    && let Some(furnace) = self.furnace.as_mut()
+                    && *slot != stack
+                    && !same_kind(slot, &stack)
+                {
+                    furnace.input_replaced(&stack);
+                }
                 *slot = stack;
                 true
             }
@@ -93,6 +143,11 @@ pub fn container_block_entity_type(state: i32) -> Option<i32> {
         .iter()
         .find(|(states, _)| states.contains(&state))
         .map(|&(_, ty)| ty)
+}
+
+pub fn block_entity_type(state: i32) -> Option<i32> {
+    container_block_entity_type(state)
+        .or_else(|| FurnaceKind::of_state(state).map(FurnaceKind::block_entity_type))
 }
 
 pub fn is_container_block_entity_type(ty: i32) -> bool {

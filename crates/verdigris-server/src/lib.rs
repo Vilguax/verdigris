@@ -8,6 +8,7 @@ mod dates;
 mod decoration;
 mod digging;
 mod english;
+mod furnaces;
 mod generator;
 mod give;
 mod interaction;
@@ -826,6 +827,7 @@ where
                 run_time_tick(&players);
                 run_entity_tick(&players, compression::threshold());
                 players.items.tick(&players, &world);
+                furnaces::tick(&players, &world);
             }
             Some(request) = requests.recv() => match request {
                 CoreRequest::SaveChunks(done) => {

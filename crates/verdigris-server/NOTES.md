@@ -511,6 +511,15 @@ sauf accroupi avec un objet dans une main. Un spectateur peut ouvrir et regarder
 
 Écarts assumés : un coffre s'ouvre même sous un bloc plein, et ni le couvercle, ni l'état ouvert du tonneau, ni les sons ne sont émis.
 
+## Fourneaux (`furnaces.rs`)
+
+- La boucle à 20 ticks par seconde fait cuire les fourneaux des chunks à 8 chunks au plus d'un joueur
+  (`PLAY_SIMULATION_DISTANCE`). Plus loin ou sans joueur, ils s'arrêtent, sans rattrapage au retour.
+- Un changement de l'état `lit` part en `block_update` à tous ceux qui ont le chunk.
+- Un fourneau cassé rend son contenu comme un coffre. L'expérience due part au tick suivant, au centre du
+  bloc, par `release_experience`, seul point où brancher les orbes : partie entière de compteur ×
+  expérience, plus un point avec la probabilité du reste, recette par recette.
+
 ## Case résultat (`craft_menu.rs`)
 
 - Le résultat est recalculé à chaque écriture dans la grille 2x2 ou 3x3 : `menu_set` déclenche le calcul,

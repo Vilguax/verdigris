@@ -16,6 +16,7 @@ pub mod crafting;
 pub mod entitydata;
 pub mod error;
 pub mod framing;
+pub mod furnace;
 pub mod gamemode;
 pub mod interaction_tables;
 pub mod item_tables;
@@ -62,7 +63,8 @@ pub enum State {
 }
 
 pub use blockentity::{
-    BlockEntity, CONTAINER_SLOTS, container_block_entity_type, is_container_block_entity_type,
+    BlockEntity, CONTAINER_SLOTS, block_entity_type, container_block_entity_type,
+    is_container_block_entity_type,
 };
 pub use blocks::{
     Block, BlocksData, EquipSlot, ItemProps, ItemState, Property, block_has_property,
@@ -124,6 +126,10 @@ pub use error::ProtocolError;
 pub use framing::{
     MAX_UNCOMPRESSED_LEN, decode_compressed_frame, decode_frame, encode_compressed_frame,
     encode_frame,
+};
+pub use furnace::{
+    Cooking, FURNACE_FUEL, FURNACE_INPUT, FURNACE_OUTPUT, FURNACE_SLOTS, Furnace, FurnaceKind,
+    RecipesUsed,
 };
 pub use gamemode::GameMode;
 pub use interaction_tables::{InteractionKind, ender_eye_item, interaction_kind};
