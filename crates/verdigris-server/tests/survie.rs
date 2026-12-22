@@ -1,3 +1,5 @@
+mod common;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -22,6 +24,8 @@ use verdigris_server::{
     ChunkStore, FileState, KeepAliveConfig, OPS_FILE, PROPERTIES_FILE, PlayerRegistry, PlayerStore,
     ServerConfig, dashed_uuid, flush_dirty, run_configured, run_with_registry,
 };
+
+use common::{NEAR, client_information};
 
 const THRESHOLD: usize = 256;
 const PLAYER_POSITION: i32 = 0x49;
@@ -239,6 +243,7 @@ impl Client {
         };
         client.wait_for(0x02).await;
         client.send(0x03, &[]).await;
+        client.send(0x00, &client_information(NEAR, 0, 1)).await;
         client.wait_for(0x0F).await;
         let mut packs = vec![0x01];
         for text in ["minecraft", "core", "26.3"] {

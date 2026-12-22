@@ -1,3 +1,5 @@
+mod common;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +16,8 @@ use verdigris_protocol::{
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
 };
+
+use common::{NEAR, client_information};
 
 const THRESHOLD: usize = 256;
 const START: i32 = 0;
@@ -121,6 +125,9 @@ impl Client {
         client.skip_uncompressed_frame().await;
         client.until(0x02).await;
         client.send(0x03, |_| {}).await;
+        client
+            .send(0x00, |body| body.extend(client_information(NEAR, 0, 1)))
+            .await;
         client.until(0x0F).await;
         client
             .send(0x07, |body| {

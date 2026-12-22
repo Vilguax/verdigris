@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -25,6 +27,8 @@ use verdigris_protocol::{
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, LoadOutcome, PlayerRegistry, flush_dirty, run_with_registry,
 };
+
+use common::{NEAR, client_information};
 
 const ORACLE: &str = include_str!("../../../tests-data/oracle-coffres/coffres.json");
 const THRESHOLD: usize = 256;
@@ -251,6 +255,7 @@ impl Client {
         client.compressed = true;
         client.until(0x02).await;
         client.send(0x03, &[]).await;
+        client.send(0x00, &client_information(NEAR, 0, 1)).await;
         client.until(0x0F).await;
         let mut packs = vec![1];
         for text in ["minecraft", "core", "26.3"] {

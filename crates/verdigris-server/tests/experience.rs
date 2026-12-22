@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -21,6 +23,8 @@ use verdigris_server::{
     ChunkStore, DamageSource, KeepAliveConfig, PlayerRegistry, PlayerStore, SavedPlayer,
     flush_dirty, read_player, run_with_registry,
 };
+
+use common::{NEAR, client_information};
 
 const THRESHOLD: usize = 256;
 
@@ -179,6 +183,9 @@ impl Client {
         client.skip_uncompressed_frame().await;
         client.until(0x02).await;
         client.send(0x03, |_| {}).await;
+        client
+            .send(0x00, |body| body.extend(client_information(NEAR, 0, 1)))
+            .await;
         client.until(0x0F).await;
         client
             .send(0x07, |body| {

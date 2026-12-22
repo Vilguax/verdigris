@@ -1,3 +1,5 @@
+mod common;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,6 +21,8 @@ use verdigris_protocol::{
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, LoadOutcome, PlayerRegistry, run_with_registry,
 };
+
+use common::{NEAR, client_information};
 
 #[path = "composants/fourneaux.rs"]
 mod fourneaux;
@@ -143,6 +147,7 @@ impl Client {
         client.compressed = true;
         client.until(0x02).await;
         client.send(0x03, &[]).await;
+        client.send(0x00, &client_information(NEAR, 0, 1)).await;
         client.until(0x0F).await;
         let mut packs = vec![1];
         for text in ["minecraft", "core", "26.3"] {

@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -25,6 +27,8 @@ use verdigris_protocol::{
 use verdigris_server::{
     ChunkStore, DiskLoader, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
 };
+
+use common::{NEAR, client_information};
 
 const THRESHOLD: usize = 256;
 const TAB_LIST: i32 = 0x7D;
@@ -276,6 +280,7 @@ impl Client {
         };
         client.wait_for(0x02).await;
         client.send(0x03, &[]).await;
+        client.send(0x00, &client_information(NEAR, 0, 1)).await;
         client.wait_for(0x0F).await;
         let mut packs = vec![0x01];
         for text in ["minecraft", "core", "26.3"] {
