@@ -71,6 +71,11 @@ pub(crate) fn fuzzy_cell(seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
     (cxx, cyy, czz)
 }
 
+pub fn biome_cell(seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
+    let (qx, qy, qz) = fuzzy_cell(seed, x, y, z);
+    (qx, qy.clamp(QY_MIN, QY_MAX), qz)
+}
+
 pub(crate) fn biome_at_block<R: Region>(
     region: &R,
     seed: i64,
@@ -78,9 +83,8 @@ pub(crate) fn biome_at_block<R: Region>(
     y: i32,
     z: i32,
 ) -> Result<u16, FeatureError> {
-    let (cxx, cyy, czz) = fuzzy_cell(seed, x, y, z);
-    let qy = cyy.clamp(QY_MIN, QY_MAX);
-    region.stored_biome(cxx, qy, czz)
+    let (qx, qy, qz) = biome_cell(seed, x, y, z);
+    region.stored_biome(qx, qy, qz)
 }
 
 #[cfg(test)]

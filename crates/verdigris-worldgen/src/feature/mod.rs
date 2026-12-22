@@ -3,7 +3,7 @@ mod carpet;
 #[cfg(test)]
 mod cave_vectors;
 mod caves;
-mod climate;
+pub mod climate;
 mod climbers;
 mod corals;
 mod crowded_bin;

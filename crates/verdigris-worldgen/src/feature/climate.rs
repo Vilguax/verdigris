@@ -76,6 +76,16 @@ impl Climate {
             .is_some_and(|b| cold_enough_to_snow(&self.frozen, &self.altitude, b.temperature, pos))
     }
 
+    pub fn rains(&self, biome: u16, pos: Pos) -> bool {
+        self.precipitates(biome) && !self.cold(biome, pos)
+    }
+
+    fn precipitates(&self, biome: u16) -> bool {
+        self.biomes
+            .get(usize::from(biome))
+            .is_some_and(|b| b.precipitation)
+    }
+
     fn freezes<R: Region>(&self, region: &R, biome: u16, pos: Pos) -> Result<bool, FeatureError> {
         if !in_world(pos) || !self.cold(biome, pos) {
             return Ok(false);
@@ -85,11 +95,7 @@ impl Climate {
     }
 
     fn snows<R: Region>(&self, region: &R, biome: u16, pos: Pos) -> Result<bool, FeatureError> {
-        let falls = self
-            .biomes
-            .get(usize::from(biome))
-            .is_some_and(|b| b.precipitation);
-        if !falls || !in_world(pos) || !self.cold(biome, pos) {
+        if !self.precipitates(biome) || !in_world(pos) || !self.cold(biome, pos) {
             return Ok(false);
         }
         let here = u32::from(region.read_block(pos.0, pos.1, pos.2)?);

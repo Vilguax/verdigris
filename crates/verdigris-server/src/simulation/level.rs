@@ -2,19 +2,23 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{MutexGuard, OnceLock};
 
 use tracing::warn;
+use verdigris_protocol::chunk::blocks_rain;
 use verdigris_protocol::collision::FluidKind;
 use verdigris_protocol::mth::Direction;
-use verdigris_protocol::physics_tables::{FluidState, fluid_state};
+use verdigris_protocol::physics_tables::{FluidState, dampens_light, fluid_state};
 use verdigris_protocol::ticks::{MAX_TICKS_PER_ROUND, Tick, TickQueue, WorldTicks};
 use verdigris_protocol::{
     AIR_STATE, BlockEdit, BlockPos, ItemStack, SharedChunk, WORLD_MAX_Y, WORLD_MIN_Y, World,
-    default_state_of_name, is_air,
+    biome_index, default_state_of_name, is_air,
 };
+use verdigris_worldgen::feature::zoom::biome_cell;
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
+use verdigris_worldgen::zoom_seed;
 
-use super::reactions;
+use super::conditions::Conditions;
 use super::ticking::TickingSections;
+use super::{fire, reactions};
 use crate::loot::{block_drops, block_loot};
 use crate::mining_gear::Tool;
 
@@ -103,6 +107,8 @@ pub(crate) struct Level<'a> {
     last: Option<((i32, i32), SharedChunk)>,
     updates: Updates,
     sections: &'a mut TickingSections,
+    unveiled: HashMap<(i32, i32), i32>,
+    pub(crate) conditions: &'a Conditions,
     pub(crate) rng: &'a mut Lcg,
     pub(crate) loot: &'a mut Xoroshiro,
     pub(crate) changes: SectionChanges,
@@ -112,6 +118,7 @@ pub(crate) struct Level<'a> {
 impl<'a> Level<'a> {
     pub(crate) fn new(
         world: &'a World,
+        conditions: &'a Conditions,
         sections: &'a mut TickingSections,
         rng: &'a mut Lcg,
         loot: &'a mut Xoroshiro,
@@ -122,6 +129,8 @@ impl<'a> Level<'a> {
             last: None,
             updates: Updates::default(),
             sections,
+            unveiled: HashMap::new(),
+            conditions,
             rng,
             loot,
             changes: SectionChanges::new(),
@@ -159,6 +168,31 @@ impl<'a> Level<'a> {
                 (pos.y - WORLD_MIN_Y) as usize,
                 pos.z.rem_euclid(16) as usize,
             )
+        })
+    }
+
+    pub(crate) fn biome(&mut self, pos: BlockPos) -> u16 {
+        let seed = zoom_seed(self.world.seed());
+        let (x, y, z) = biome_cell(seed, pos.x, pos.y, pos.z);
+        let level = (y - WORLD_MIN_Y / 4) as usize;
+        self.chunk((x >> 2, z >> 2)).map_or(0, |chunk| {
+            let cell = biome_index((x & 3) as usize, level % 4, (z & 3) as usize);
+            chunk.lock().unwrap().sections[level / 4].biomes[cell]
+        })
+    }
+
+    pub(crate) fn is_under_open_sky(&mut self, pos: BlockPos) -> bool {
+        let lit_since = self.unveiled.get(&(pos.x, pos.z));
+        if !inside(pos) || lit_since.is_some_and(|&top| top >= pos.y) {
+            return false;
+        }
+        let (x, z) = (pos.x.rem_euclid(16) as usize, pos.z.rem_euclid(16) as usize);
+        let bottom = (pos.y - WORLD_MIN_Y) as usize;
+        let top = (WORLD_MAX_Y - WORLD_MIN_Y) as usize;
+        self.chunk(chunk_of(pos)).is_some_and(|chunk| {
+            let column = chunk.lock().unwrap();
+            let covers = |state| blocks_rain(state) || dampens_light(i32::from(state));
+            (bottom..=top).all(|y| !covers(column.state_at(x, y, z)))
         })
     }
 
@@ -246,6 +280,7 @@ impl<'a> Level<'a> {
             .marked(edit.pos)
             .is_some_and(|author| author != Some(edit.author));
         let left = self.state(edit.pos);
+        fire::edited(self, edit.pos, edit.before, edit.after);
         self.react(edit.pos, edit.before, edit.after, PLACE, SHAPE_DEPTH);
         let intact = !shared && self.state(edit.pos) == left;
         self.mark(edit.pos, intact.then_some(edit.author));
@@ -267,6 +302,10 @@ impl<'a> Level<'a> {
 
     fn react(&mut self, pos: BlockPos, before: u16, after: u16, flags: u16, depth: i32) {
         self.sections.replace(pos, before, after);
+        if dampens_light(i32::from(before)) && !dampens_light(i32::from(after)) {
+            let top = self.unveiled.entry((pos.x, pos.z)).or_insert(pos.y);
+            *top = pos.y.max(*top);
+        }
         if flags & UNSEEN == 0 {
             reactions::placed(self, pos, before, after);
         }
@@ -311,7 +350,9 @@ impl<'a> Level<'a> {
 
     fn destroy_block(&mut self, pos: BlockPos, depth: i32) {
         let state = self.state(pos);
-        self.level_event(BREAK_EVENT, pos, i32::from(state));
+        if !fire::is_fire(state) {
+            self.level_event(BREAK_EVENT, pos, i32::from(state));
+        }
         self.drop_loot(pos, state);
         let left = fluid_state(i32::from(state)).map_or(AIR_STATE, FluidState::block_state);
         self.set_block_within(pos, left, PLACE, depth);

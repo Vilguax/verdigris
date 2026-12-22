@@ -1,4 +1,8 @@
 mod bubbles;
+mod conditions;
+pub(crate) mod fire;
+#[cfg(test)]
+mod fire_tests;
 mod fluids;
 mod level;
 mod reactions;
@@ -23,6 +27,7 @@ use verdigris_protocol::{
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
+use self::conditions::Conditions;
 use self::level::{Effect, Level, Place, SectionChanges};
 use self::ticking::{TickingSections, Walk};
 use crate::chunk_view::DEFAULT_SIMULATION_DISTANCE;
@@ -80,16 +85,30 @@ impl Simulation {
                 .map(|watcher| (chunk_coord(watcher.x), chunk_coord(watcher.z)))
                 .collect()
         });
-        let outcome = self.advance(world, registry.time_snapshot().0, &players);
+        let conditions = Conditions::of(registry);
+        let now = registry.time_snapshot().0;
+        let outcome = self.advance(world, now, &players, &conditions);
         broadcast_changes(registry, world, &outcome.changes);
         for effect in outcome.effects {
             deliver(registry, effect);
         }
     }
 
-    fn advance(&mut self, world: &World, now: i64, players: &[(i32, i32)]) -> Outcome {
+    fn advance(
+        &mut self,
+        world: &World,
+        now: i64,
+        players: &[(i32, i32)],
+        conditions: &Conditions,
+    ) -> Outcome {
         let mut edits = world.edits();
-        let mut level = Level::new(world, &mut self.sections, &mut self.rng, &mut self.loot);
+        let mut level = Level::new(
+            world,
+            conditions,
+            &mut self.sections,
+            &mut self.rng,
+            &mut self.loot,
+        );
         world.ticks().now = now - 1;
         for edit in edits.drain(..) {
             level.follow_edit(&edit);

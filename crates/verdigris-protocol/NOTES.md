@@ -315,6 +315,7 @@
 - Les ticks lus d'un fichier dorment, délai compris, jusqu'au premier tour où leur chunk est actif.
 - `World::set_state` écrit sans prévenir personne ; `World::place_state` note aussi le changement
   dans le journal que la simulation du serveur relit ; `loaded_chunk` ne génère jamais.
+- `fire_odds` lit `flammability.json` (chances d'allumage et de combustion) ; un état gorgé d'eau vaut 0.
 - `physics_tables.rs` lit `physics.json` : fluide d'un état, faces porteuses, bloc remplaçable, tick
   aléatoire, résistance aux explosions, et `wall_blocks`, qui dit si deux formes ferment un passage.
 

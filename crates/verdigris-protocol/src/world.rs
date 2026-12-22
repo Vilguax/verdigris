@@ -137,6 +137,7 @@ pub struct World {
     loader: Option<Box<dyn ChunkLoader>>,
     limit: Option<GenerationLimit>,
     loot: Option<&'static dyn LootSource>,
+    seed: i64,
     inner: Mutex<WorldInner>,
     spilled: Mutex<Vec<(BlockPos, RecipesUsed)>>,
     edits: Mutex<Vec<BlockEdit>>,
@@ -150,6 +151,7 @@ impl World {
             loader: None,
             limit: None,
             loot: None,
+            seed: 0,
             inner: Mutex::new(WorldInner {
                 cache: HashMap::new(),
                 dirty: HashSet::new(),
@@ -167,6 +169,7 @@ impl World {
             loader: Some(loader),
             limit: None,
             loot: None,
+            seed: 0,
             inner: Mutex::new(WorldInner {
                 cache: HashMap::new(),
                 dirty: HashSet::new(),
@@ -186,6 +189,15 @@ impl World {
     pub fn with_loot(mut self, source: &'static dyn LootSource) -> Self {
         self.loot = Some(source);
         self
+    }
+
+    pub fn with_seed(mut self, seed: i64) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    pub fn seed(&self) -> i64 {
+        self.seed
     }
 
     fn unpack(&self, entity: &mut BlockEntity, biome: u16) -> bool {

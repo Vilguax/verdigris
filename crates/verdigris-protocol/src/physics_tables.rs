@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use crate::blocks::{default_state_of_name, with_property};
+use serde::Deserialize;
+
+use crate::blocks::{blocks_data, default_state_of_name, state_to_block, with_property};
 use crate::collision::{Aabb, FluidKind, collision_boxes, is_full_collision};
 use crate::item_tables::tag_ids;
 use crate::mining_tables::entry;
@@ -128,6 +131,45 @@ pub fn explosion_resistance(state: i32) -> f32 {
     entry(state).map_or(0.0, |entry| entry.explosion_resistance)
 }
 
+pub fn dampens_light(state: i32) -> bool {
+    entry(state).is_some_and(|entry| entry.light_dampening > 0)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FireOdds {
+    pub ignite: i32,
+    pub burn: i32,
+}
+
+#[derive(Deserialize)]
+struct Flammability {
+    blocks: HashMap<String, (i32, i32)>,
+}
+
+fn block_fire_odds() -> &'static [FireOdds] {
+    static ODDS: OnceLock<Vec<FireOdds>> = OnceLock::new();
+    ODDS.get_or_init(|| {
+        let raw: Flammability =
+            serde_json::from_str(include_str!("../data/26.3/flammability.json"))
+                .expect("embedded 26.3/flammability.json is valid");
+        let mut odds = vec![FireOdds::default(); blocks_data().blocks.len()];
+        for block in &blocks_data().blocks {
+            if let Some(&(ignite, burn)) = raw.blocks.get(&block.name) {
+                odds[block.id as usize] = FireOdds { ignite, burn };
+            }
+        }
+        odds
+    })
+}
+
+pub fn fire_odds(state: i32) -> FireOdds {
+    if fluid_state(state).is_some() {
+        return FireOdds::default();
+    }
+    let block = state_to_block(state).id as usize;
+    block_fire_odds().get(block).copied().unwrap_or_default()
+}
+
 pub fn block_has_tag(block: i32, tag: &str) -> bool {
     tag_ids("minecraft:block", tag).is_some_and(|ids| ids.contains(&block))
 }
@@ -199,4 +241,29 @@ pub fn wall_blocks(from: i32, side: Direction, to: i32) -> bool {
         .chain(faces(far, side.opposite()))
         .collect();
     !joined.is_empty() && covers_square(&joined)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wood_burns_unless_it_is_soaked() {
+        let odds = |name: &str| fire_odds(default_state_of_name(name).unwrap());
+        let known = block_fire_odds().iter().filter(|odds| odds.ignite > 0);
+        assert_eq!(known.count(), 254);
+        for (name, ignite, burn) in [
+            ("minecraft:oak_planks", 5, 20),
+            ("minecraft:white_wool", 30, 60),
+            ("minecraft:tnt", 15, 100),
+            ("minecraft:crimson_planks", 0, 0),
+            ("minecraft:chest", 0, 0),
+        ] {
+            assert_eq!(odds(name), FireOdds { ignite, burn }, "{name}");
+        }
+        let slab = default_state_of_name("minecraft:oak_slab").unwrap();
+        assert_eq!(fire_odds(slab).ignite, 5);
+        let soaked = with_property(slab, "waterlogged", "true").unwrap();
+        assert_eq!(fire_odds(soaked), FireOdds::default());
+    }
 }

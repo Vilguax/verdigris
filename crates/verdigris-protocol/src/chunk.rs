@@ -377,6 +377,12 @@ fn heights_with(column: &ChunkColumn, wanted: u8) -> [u16; COLUMNS_PER_CHUNK] {
     heights
 }
 
+pub fn blocks_rain(state: u16) -> bool {
+    state_traits()
+        .get(usize::from(state))
+        .is_some_and(|traits| traits & MOTION != 0)
+}
+
 pub fn world_surface_heights(column: &ChunkColumn) -> [u16; COLUMNS_PER_CHUNK] {
     heights_with(column, SURFACE)
 }

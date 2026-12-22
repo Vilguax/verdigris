@@ -152,6 +152,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/CarrierProbe.java` | Sonde qui pose puis casse dans le `server.jar` officiel chaque bloc qui garde les composants de son objet et écrit `tests-data/oracle-porteurs/porteurs.tsv` (mêmes bibliothèques que `PhysicsProbe`, un fichier de sortie en argument) |
 | `tools/OrbProbe.java` | Sonde qui fait avancer des orbes d'expérience du `server.jar` officiel, tick par tick, dans les situations de `orb-physics-cases.json` et écrit `orb-physics.json` |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
+| `crates/verdigris-protocol/data/26.3/flammability.json` | Chances d'allumage et de combustion des 254 blocs inflammables, mesurées sur le `server.jar` officiel |
 | `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
 | `tests-data/coups.json` | Combat vanilla : 125 coups joués par le serveur officiel (attaquant, victime, tirages, résultat) et délai de recharge de 44 objets ; les réels sont des chaînes, pour être relus au bit près |
 | `tests-data/orb-physics.json` | Trajectoires d'orbes d'expérience : 100 situations, dont l'attraction par un joueur, l'eau, la lave et le feu |

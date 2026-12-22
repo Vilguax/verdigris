@@ -425,6 +425,15 @@ protocole. Le générateur `flat` reste inchangé.
   s'ouvre sur 64 blocs avec neuf sources de lave.
 - Eau, lave, blocs gorgés et colonnes de bulles : 144 arènes tirées au hasard, 24 instants chacune,
   identiques au serveur officiel (`tests-data/fluids.json`, `tools/oracle_fluids.py`).
+- Feu (`fire.rs`) : `flame_at` donne l'état du feu pour une case, `holds` dit s'il y tient. Chaque
+  pose d'un feu tire son délai (30 à 39 ticks) dans `rng`, l'ordre des tirages est celui de vanilla.
+  Le changement d'âge n'est pas envoyé aux clients. Il faut un joueur non spectateur à moins de
+  128 blocs, distance mesurée depuis le coin de la case (hypothèse). Pas de portail du Nether.
+- `conditions.rs` relève une fois par tick ce que la simulation lit dans le registre : joueurs,
+  pluie, difficulté. `rains_at` demande un ciel ouvert depuis le début du tick : un toit retiré
+  pendant le tick ne laisse passer la pluie qu'au suivant (`Level::unveiled`).
+- Briquet et boule de feu (`ignition.rs`) : usure, son aux autres joueurs, bougies et feux de camp.
+  Un feu retiré par un joueur donne l'événement 1009 à tous, auteur compris, au tick suivant.
 - Manquent : les supports (torche, plante, rail sans appui) et les formes de clôture, de mur ou
   d'escalier après un changement voisin ; les précipitations.
 

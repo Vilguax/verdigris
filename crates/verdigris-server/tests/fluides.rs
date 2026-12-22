@@ -38,6 +38,7 @@ const MOVE_ENTITY_POS: i32 = 0x36;
 const MOVE_ENTITY_POS_ROT: i32 = 0x37;
 const ITEM_ENTITY_TYPE: u8 = 72;
 const FIZZ: i32 = 1501;
+const EXTINGUISHED: i32 = 1009;
 const PATIENCE: Duration = Duration::from_secs(30);
 
 static WORLDS: AtomicU32 = AtomicU32::new(0);
@@ -147,6 +148,10 @@ struct Sight {
 fn cell_of(packed: u64) -> Cell {
     let part = |shift: u32, bits: u32| (packed << (64 - shift - bits)) as i64 >> (64 - bits);
     (part(38, 26) as i32, part(0, 12) as i32, part(12, 26) as i32)
+}
+
+fn packed((x, y, z): Cell) -> u64 {
+    (x as u64 & 0x3FF_FFFF) << 38 | (z as u64 & 0x3FF_FFFF) << 12 | (y as u64 & 0xFFF)
 }
 
 fn long(body: &[u8]) -> u64 {
@@ -343,11 +348,20 @@ impl Client {
         self.send(0x43, &body).await;
     }
 
-    async fn player_action(&mut self, action: u8, (x, y, z): Cell, sequence: u8) {
-        let packed =
-            (x as u64 & 0x3FF_FFFF) << 38 | (z as u64 & 0x3FF_FFFF) << 12 | (y as u64 & 0xFFF);
+    async fn use_item_on(&mut self, cell: Cell, face: u8, sequence: u8) {
+        let mut body = vec![0];
+        body.extend_from_slice(&packed(cell).to_be_bytes());
+        body.push(face);
+        for _ in 0..3 {
+            write_f32(0.5, &mut body);
+        }
+        body.extend_from_slice(&[0, 0, sequence]);
+        self.send(0x42, &body).await;
+    }
+
+    async fn player_action(&mut self, action: u8, cell: Cell, sequence: u8) {
         let mut body = vec![action];
-        body.extend_from_slice(&packed.to_be_bytes());
+        body.extend_from_slice(&packed(cell).to_be_bytes());
         body.extend_from_slice(&[1, sequence]);
         self.send(0x29, &body).await;
     }
@@ -499,4 +513,49 @@ async fn un_objet_suit_le_courant_puis_disparait_dans_la_lave() {
         assert!((5.0..10.0).contains(&item.pos[2]), "{:?}", item.pos);
         assert!((item.pos[0] - 0.5).abs() < 0.4, "{:?}", item.pos);
     }
+}
+
+#[tokio::test]
+async fn un_feu_s_allume_s_eteint_et_brule_la_laine() {
+    const HEARTH: Cell = (3, -61, 0);
+    const FLAME: Cell = (3, -60, 0);
+    let wool = [(4, -60, 0), (3, -60, 1), (3, -60, -1), (3, -59, 0)];
+    let mut blocks = vec![(HEARTH, state("netherrack"))];
+    blocks.extend(wool.map(|cell| (cell, state("white_wool"))));
+    let realm = Realm::open(&prepared(&blocks), GameMode::Creative).await;
+    let mut alice = Client::join(realm.addr, "Alice").await;
+    let mut bob = Client::join(realm.addr, "Bob").await;
+    alice.give("minecraft:flint_and_steel").await;
+    alice.use_item_on(HEARTH, 1, 1).await;
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("feu allumé", |sight| {
+                sight.last(FLAME) == Some(state("fire"))
+            })
+            .await;
+    }
+    let strike = static_registry_id(SOUND_EVENT_REGISTRY, "minecraft:item.flintandsteel.use");
+    bob.see("briquet", |sight| sight.sounds.contains(&strike.unwrap()))
+        .await;
+    assert!(!alice.sight.sounds.contains(&strike.unwrap()));
+
+    alice.player_action(0, FLAME, 2).await;
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("feu éteint", |sight| {
+                sight.last(FLAME) == Some(AIR_STATE)
+                    && sight.events.contains(&(EXTINGUISHED, FLAME))
+            })
+            .await;
+    }
+
+    alice.use_item_on(HEARTH, 1, 3).await;
+    for client in [&mut alice, &mut bob] {
+        client
+            .see("laine brûlée", |sight| {
+                wool.iter().any(|&cell| sight.last(cell).is_some())
+            })
+            .await;
+    }
+    realm.close().await;
 }

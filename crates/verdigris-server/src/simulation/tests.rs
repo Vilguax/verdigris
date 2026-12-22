@@ -9,6 +9,7 @@ use verdigris_protocol::{
     default_state_of_name, encode_chunk,
 };
 
+use super::conditions::Conditions;
 use super::level::{Level, SectionChanges};
 use super::{Outcome, Simulation, simulated_chunks};
 
@@ -18,11 +19,11 @@ const AUTHOR: i32 = 7;
 const WATER: FluidKind = FluidKind::Water;
 const LAVA: FluidKind = FluidKind::Lava;
 
-const fn at(x: i32, y: i32, z: i32) -> BlockPos {
+pub(super) const fn at(x: i32, y: i32, z: i32) -> BlockPos {
     BlockPos { x, y: y - 124, z }
 }
 
-fn state(name: &str) -> u16 {
+pub(super) fn state(name: &str) -> u16 {
     default_state_of_name(&format!("minecraft:{name}")).unwrap() as u16
 }
 
@@ -38,14 +39,15 @@ fn flowing(kind: FluidKind, level: u8) -> u16 {
     }
 }
 
-struct Scene {
-    world: World,
-    simulation: Simulation,
-    now: i64,
+pub(super) struct Scene {
+    pub(super) world: World,
+    pub(super) simulation: Simulation,
+    pub(super) conditions: Conditions,
+    pub(super) now: i64,
 }
 
 impl Scene {
-    fn new() -> Scene {
+    pub(super) fn new() -> Scene {
         Scene::on(World::flat().unwrap())
     }
 
@@ -58,15 +60,20 @@ impl Scene {
         Scene {
             world,
             simulation: Simulation::seeded(1),
+            conditions: Conditions {
+                players: vec![[8.0, -60.0, 8.0]],
+                raining: false,
+                difficulty: 2,
+            },
             now: 0,
         }
     }
 
-    fn build(&self, pos: BlockPos, state: u16) {
+    pub(super) fn build(&self, pos: BlockPos, state: u16) {
         self.world.set_state(pos.x, pos.y, pos.z, state);
     }
 
-    fn place(&self, pos: BlockPos, state: u16) {
+    pub(super) fn place(&self, pos: BlockPos, state: u16) {
         self.world.place_state(pos, state, AUTHOR);
     }
 
@@ -77,19 +84,21 @@ impl Scene {
             sections,
             ..
         } = &mut self.simulation;
-        Level::new(&self.world, sections, rng, loot).command(pos, state);
+        let conditions = &self.conditions;
+        Level::new(&self.world, conditions, sections, rng, loot).command(pos, state);
     }
 
-    fn state(&self, pos: BlockPos) -> u16 {
+    pub(super) fn state(&self, pos: BlockPos) -> u16 {
         self.world.state_at(pos.x, pos.y, pos.z)
     }
 
-    fn step(&mut self) -> Outcome {
+    pub(super) fn step(&mut self) -> Outcome {
         self.now += 1;
-        self.simulation.advance(&self.world, self.now, &HERE)
+        self.simulation
+            .advance(&self.world, self.now, &HERE, &self.conditions)
     }
 
-    fn changes(&mut self) -> BTreeMap<(i32, i32, i32), u16> {
+    pub(super) fn changes(&mut self) -> BTreeMap<(i32, i32, i32), u16> {
         self.step()
             .changes
             .into_iter()
@@ -117,7 +126,7 @@ impl Scene {
             .collect()
     }
 
-    fn planned(&self) -> usize {
+    pub(super) fn planned(&self) -> usize {
         let ticks = self.world.ticks();
         ticks.fluids.len() + ticks.blocks.len()
     }
@@ -396,7 +405,13 @@ fn edges_of_the_world_and_missing_chunks_stop_every_reaction() {
         .flat_map(|x| (-3..=3).map(move |z| (x, z)))
         .collect();
     for now in 1..=200 {
-        scene.simulation.advance(&scene.world, now, &everywhere);
+        let Scene {
+            simulation,
+            world,
+            conditions,
+            ..
+        } = &mut scene;
+        simulation.advance(world, now, &everywhere, conditions);
     }
     assert_eq!(scene.world.loaded_len(), loaded);
     assert_eq!(scene.world.state_at(44, 320, 0), AIR_STATE);
@@ -411,7 +426,7 @@ fn edges_of_the_world_and_missing_chunks_stop_every_reaction() {
         sections,
         ..
     } = &mut scene.simulation;
-    let mut level = Level::new(&scene.world, sections, rng, loot);
+    let mut level = Level::new(&scene.world, &scene.conditions, sections, rng, loot);
     assert!(!level.set_block(far, source(WATER), 3));
     assert_eq!(level.state(far), AIR_STATE);
     level.schedule_block(far, 1, 1, 0);

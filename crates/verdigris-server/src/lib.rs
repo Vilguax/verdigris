@@ -35,6 +35,7 @@ mod furnaces;
 mod generator;
 mod give;
 mod guard;
+mod ignition;
 mod interaction;
 mod item_entity;
 mod item_hazards;
@@ -71,6 +72,7 @@ mod server_config;
 mod simulation;
 mod smash;
 mod spear;
+mod sounds;
 mod storage;
 mod strike;
 mod surroundings;
@@ -726,7 +728,8 @@ where
     let world = Arc::new(
         World::with_loader(generator, Box::new(loader))
             .with_generation_limit(chunk_gen_permits())
-            .with_loot(chest_loot().map_err(std::io::Error::other)?),
+            .with_loot(chest_loot().map_err(std::io::Error::other)?)
+            .with_seed(seed),
     );
     info!(
         monde = %store.base().display(),
@@ -4099,6 +4102,9 @@ async fn handle_play_packet(
                 return true;
             }
             scatter_containers(&session.registry, &result);
+            if ignition::publish(stream, framing, state, session).await {
+                return true;
+            }
             let closed = emit_interaction(stream, framing, state, result).await;
             if !closed && hand == 0 && placed {
                 broadcast_swing(session);

@@ -14,6 +14,7 @@ use crate::buckets::Splash;
 use crate::container_menu;
 use crate::digging::Digging;
 use crate::fighter::Fighter;
+use crate::ignition::Spark;
 use crate::interaction::resolve_interaction;
 use crate::item_slot::{slot_of, stack_of};
 use crate::login_control::Seat;
@@ -463,6 +464,7 @@ pub struct PlayerState {
     pub(crate) survival: Survival,
     pub book: PlayerBook,
     pub(crate) fighter: Fighter,
+    pub(crate) sparks: Vec<Spark>,
     pub(crate) save: Option<PlayerSave>,
     pub(crate) seat: Option<Seat>,
 }
@@ -492,6 +494,7 @@ impl PlayerState {
             survival: Survival::new(),
             book: PlayerBook::default(),
             fighter: Fighter::new(),
+            sparks: Vec::new(),
             save: None,
             seat: None,
         }
@@ -717,6 +720,11 @@ impl PlayerState {
         let face = Direction::from_face(packet.face);
 
         if let Some(result) = self.try_interact(world, &packet, p) {
+            return result;
+        }
+        if let Some(face) = face
+            && let Some(result) = self.strike(world, &packet, face)
+        {
             return result;
         }
 
@@ -1026,6 +1034,7 @@ impl PlayerState {
             survival: Survival::new(),
             book: PlayerBook::default(),
             fighter: Fighter::new(),
+            sparks: Vec::new(),
             save: None,
             seat: None,
         }
