@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
+use verdigris_protocol::survival::change_difficulty_payload;
+use verdigris_protocol::survival::packet_ids::clientbound::CHANGE_DIFFICULTY;
 use verdigris_protocol::{
     Arg, Component, Content, MAX_PERMISSION_LEVEL, Style, argument_error_component, command_usage,
     command_usages, command_visible, game_event_payload, max_stack_size, parse_gamemode,
@@ -13,8 +15,8 @@ use crate::english::plain_text;
 use crate::registry::{ControlMsg, Outbound, PlayerHandle, PlayerRegistry};
 use crate::weather::{Weather, weather_transition};
 use crate::{
-    broadcast_to_all, gamemode_changed_for, give, mode_component, remainder, select_players,
-    selector_error, switch_gamemode, system_chat_frame, teleport, time,
+    broadcast_to_all, death, difficulty, gamemode_changed_for, give, mode_component, remainder,
+    select_players, selector_error, switch_gamemode, system_chat_frame, teleport, time,
 };
 
 const NEEDS_PLAYER: &str = "permissions.requires.player";
@@ -70,8 +72,9 @@ fn run(registry: &Arc<PlayerRegistry>, source: &Source, name: &str, input: &str)
         "teleport" | "tp" => teleport_to(registry, &tokens),
         "time" if tokens.first() == Some(&"set") => announced(set_time(registry, args)?),
         "weather" => announced(set_weather(registry, args)?),
-        "kill" if args.is_empty() => Err(failure(NEEDS_ENTITY)),
-        "time" | "kill" => Err(failure(COMMAND_FAILED)),
+        "kill" => kill(registry, &tokens),
+        "difficulty" => change_difficulty(registry, args),
+        "time" => Err(failure(COMMAND_FAILED)),
         _ => Err(incomplete(input)),
     }
 }
@@ -280,6 +283,30 @@ fn give_to(registry: &PlayerRegistry, args: &str) -> Outcome {
     announced(vec![gift_feedback(&gift, &targets)])
 }
 
+fn kill(registry: &PlayerRegistry, tokens: &[&str]) -> Outcome {
+    let token = tokens.first().ok_or_else(|| failure(NEEDS_ENTITY))?;
+    let mut rng = teleport::seed_rng();
+    let victims = death::find_victims(registry, NOBODY, ORIGIN, token, &mut rng)
+        .map_err(|err| vec![selector_error(err, token)])?;
+    for victim in &victims {
+        death::strike_down(registry, victim);
+    }
+    announced(vec![death::kill_feedback(&victims)])
+}
+
+fn change_difficulty(registry: &PlayerRegistry, args: &str) -> Outcome {
+    let ruling = difficulty::rule(registry, args)?;
+    let Some(state) = ruling.changed else {
+        return private(vec![ruling.answer]);
+    };
+    broadcast_to_all(
+        registry,
+        CHANGE_DIFFICULTY,
+        &change_difficulty_payload(state.value.id(), state.locked),
+    );
+    announced(vec![ruling.answer])
+}
+
 fn teleport_to(registry: &PlayerRegistry, tokens: &[&str]) -> Outcome {
     let (selector, place) = match tokens {
         [_] | [_, _, _] => return Err(failure(NEEDS_ENTITY)),
@@ -324,7 +351,11 @@ mod tests {
     use super::*;
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+    use verdigris_protocol::damage::GENERIC_KILL;
+
     use crate::access::AccessLists;
+    use crate::frame_arc;
+    use crate::registry::PublicVitals;
 
     struct Bench {
         registry: Arc<PlayerRegistry>,
@@ -479,6 +510,57 @@ mod tests {
         let received = frames(&mut bob);
         assert_eq!(received.len(), 2);
         assert_eq!(received[1], system_chat_frame(&said).unwrap());
+    }
+
+    #[tokio::test]
+    async fn kill_strikes_the_living_players_it_names() {
+        let bench = Bench::new(true);
+        let mut alice = bench.connect(1, "Alice");
+        let mut bob = bench.connect(2, "Bob");
+        let nobody = "No entity was found";
+        assert_eq!(bench.run("kill Personne").await, nobody);
+        assert_eq!(bench.run("kill Alice").await, "Killed Alice");
+        assert_eq!(bench.run("/kill @a").await, "Killed 2 entities");
+        for (inbox, blows) in [(&mut alice, 2), (&mut bob, 1)] {
+            for _ in 0..blows {
+                let Ok(Outbound::Control(ControlMsg::Hurt { source, amount })) = inbox.try_recv()
+                else {
+                    panic!("coup attendu");
+                };
+                assert_eq!((source.kind, amount), (GENERIC_KILL, f32::MAX));
+            }
+            assert!(inbox.try_recv().is_err());
+        }
+        let dead = PublicVitals {
+            health: 0.0,
+            ..PublicVitals::healthy()
+        };
+        bench.registry.publish_vitals(1, dead);
+        assert_eq!(bench.run("kill Alice").await, nobody);
+        assert_eq!(bench.run("kill @a").await, "Killed Bob");
+    }
+
+    #[tokio::test]
+    async fn difficulty_is_read_then_changed_for_everyone() {
+        let bench = Bench::new(true);
+        let mut alice = bench.connect(1, "Alice");
+        for (input, expected) in [
+            ("difficulty", "The difficulty is Normal"),
+            (
+                "difficulty normal",
+                "The difficulty did not change; it is already set to Normal",
+            ),
+            ("difficulty hard", "The difficulty has been set to Hard"),
+            ("difficulty", "The difficulty is Hard"),
+        ] {
+            assert_eq!(bench.run(input).await, expected, "{input:?}");
+        }
+        let refused = bench.run("difficulty extreme").await;
+        assert!(refused.starts_with("Unknown or incomplete command"));
+        assert_eq!(
+            frames(&mut alice),
+            [frame_arc(CHANGE_DIFFICULTY, &[3, 0]).unwrap()]
+        );
     }
 
     #[tokio::test]

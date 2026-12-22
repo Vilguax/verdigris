@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use tokio::net::TcpStream;
 use tracing::{debug, info};
 
@@ -14,7 +16,7 @@ use verdigris_protocol::{
 use crate::craft_menu::RESULT_SLOT;
 use crate::fall::FallPlace;
 use crate::player::PlayerState;
-use crate::registry::PlayerHandle;
+use crate::registry::{PlayerHandle, PlayerRegistry};
 use crate::survival::{self, send, send_and_show, send_to_all};
 use crate::vitals::DamageSource;
 use crate::{
@@ -201,7 +203,27 @@ pub(crate) async fn withdraw(
     send(stream, framing, play_cb::REMOVE_ENTITIES, &unseen).await
 }
 
-fn kill_feedback(targets: &[PlayerHandle]) -> Component {
+pub(crate) fn find_victims(
+    registry: &PlayerRegistry,
+    author: u128,
+    from: (f64, f64, f64),
+    token: &str,
+    rng: &mut u64,
+) -> Result<Vec<PlayerHandle>, teleport::SelectError> {
+    let mut victims = teleport::resolve_targets(registry.players(), author, from, token, rng)?;
+    victims.retain(|victim| registry.is_alive(victim.uuid));
+    if victims.is_empty() {
+        return Err(teleport::SelectError::NotFound);
+    }
+    Ok(victims)
+}
+
+pub(crate) fn strike_down(registry: &PlayerRegistry, victim: &PlayerHandle) {
+    let source = DamageSource::environment(GENERIC_KILL);
+    registry.hurt(victim.uuid, source, f32::MAX);
+}
+
+pub(crate) fn kill_feedback(targets: &[PlayerHandle]) -> Component {
     match targets {
         [target] => Component::translate("commands.kill.success.single").with(Arg::Comp(Box::new(
             player_display_name(&target.name, target.uuid),
@@ -218,26 +240,17 @@ pub(crate) async fn handle_kill(
     args: &str,
 ) -> bool {
     let token = args.split_whitespace().next().unwrap_or("@s");
-    let selected = teleport::resolve_targets(
-        session.registry.players(),
-        session.uuid,
-        session.player.pos,
-        token,
-        &mut session.rng,
-    );
-    let mut targets = match selected {
+    let from = session.player.pos;
+    let registry = Arc::clone(&session.registry);
+    let found = find_victims(&registry, session.uuid, from, token, &mut session.rng);
+    let targets = match found {
         Ok(targets) => targets,
         Err(err) => return send_selector_error(stream, framing, err, token).await,
     };
-    targets.retain(|target| session.registry.is_alive(target.uuid));
-    if targets.is_empty() {
-        let err = teleport::SelectError::NotFound;
-        return send_selector_error(stream, framing, err, token).await;
-    }
     let source = DamageSource::environment(GENERIC_KILL);
     for target in &targets {
         if target.uuid != session.uuid {
-            session.registry.hurt(target.uuid, source, f32::MAX);
+            strike_down(&registry, target);
         } else if survival::hurt(stream, framing, session, &source, f32::MAX).await {
             return true;
         }

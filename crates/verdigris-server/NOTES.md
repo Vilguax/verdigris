@@ -100,7 +100,8 @@
   comparaison ne dépend que de la longueur reçue.
 - `console.rs` exécute une ligne sans joueur : les commandes d'administration par
   `admin::execute`, les autres par des versions qui passent par les files des joueurs.
-  `set_time`, `set_weather`, `help`, `list` et `parse_gift` servent aussi en jeu. Une nouvelle
+  `set_time`, `set_weather`, `help`, `list` et `parse_gift` servent aussi en jeu, comme
+  `death::find_victims` et `difficulty::rule` de leur côté. Une nouvelle
   commande de jeu doit y avoir sa branche, sinon RCON répond une erreur de syntaxe.
 - `english.rs` rend les clés émises par le serveur. Clé sans entrée : `cle[arg1, arg2]` ; nom
   d'objet : déduit de l'identifiant (`Tnt` au lieu de `TNT`).

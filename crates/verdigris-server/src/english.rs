@@ -56,6 +56,15 @@ const TEXTS: &[(&str, &str)] = &[
         "Made %s no longer a server operator",
     ),
     (
+        "commands.difficulty.failure",
+        "The difficulty did not change; it is already set to %s",
+    ),
+    ("commands.difficulty.query", "The difficulty is %s"),
+    (
+        "commands.difficulty.success",
+        "The difficulty has been set to %s",
+    ),
+    (
         "commands.gamemode.success.other",
         "Set %s's game mode to %s",
     ),
@@ -67,6 +76,8 @@ const TEXTS: &[(&str, &str)] = &[
     ("commands.give.success.multiple", "Gave %s %s to %s players"),
     ("commands.give.success.single", "Gave %s %s to %s"),
     ("commands.kick.success", "Kicked %s: %s"),
+    ("commands.kill.success.multiple", "Killed %s entities"),
+    ("commands.kill.success.single", "Killed %s"),
     ("commands.list.nameAndId", "%s (%s)"),
     (
         "commands.list.players",
@@ -179,6 +190,10 @@ const TEXTS: &[(&str, &str)] = &[
         "Banned by an operator.",
     ),
     ("multiplayer.disconnect.kicked", "Kicked by an operator"),
+    ("options.difficulty.easy", "Easy"),
+    ("options.difficulty.hard", "Hard"),
+    ("options.difficulty.normal", "Normal"),
+    ("options.difficulty.peaceful", "Peaceful"),
     (
         "permissions.requires.entity",
         "An entity is required to run this command here",

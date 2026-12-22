@@ -6,12 +6,12 @@ use tokio::task::spawn_blocking;
 use tracing::{error, info, warn};
 
 use verdigris_protocol::survival::{change_difficulty_payload, packet_ids};
-use verdigris_protocol::{Arg, Component, failure};
+use verdigris_protocol::{Arg, Component, failure, unknown_command_components};
 
 use crate::level::store_lock;
 use crate::registry::PlayerRegistry;
 use crate::survival::send_to_all;
-use crate::{Framing, Session, send_system_line, send_unknown_command};
+use crate::{Framing, Session, send_lines, send_system_line};
 
 pub const DIFFICULTY_ENV: &str = "VERDIGRIS_DIFFICULTY";
 const DIFFICULTY_PERMISSION: u8 = 2;
@@ -101,6 +101,36 @@ async fn keep_lock(registry: &Arc<PlayerRegistry>) {
     }
 }
 
+pub(crate) struct Ruling {
+    pub(crate) answer: Component,
+    pub(crate) changed: Option<DifficultyState>,
+}
+
+pub(crate) fn rule(registry: &PlayerRegistry, args: &str) -> Result<Ruling, Vec<Component>> {
+    let Some(name) = args.split_whitespace().next() else {
+        let current = registry.difficulty().value;
+        return Ok(Ruling {
+            answer: Component::translate("commands.difficulty.query").with(current.label()),
+            changed: None,
+        });
+    };
+    let wanted = Difficulty::parse(name)
+        .ok_or_else(|| unknown_command_components(&format!("difficulty {args}"), 0))?;
+    let changed = registry.update_difficulty(|state| {
+        let differs = state.value != wanted;
+        state.value = wanted;
+        differs
+    });
+    if changed.is_none() {
+        let same = Component::translate("commands.difficulty.failure").with(wanted.label());
+        return Err(vec![failure(same)]);
+    }
+    Ok(Ruling {
+        answer: Component::translate("commands.difficulty.success").with(wanted.label()),
+        changed,
+    })
+}
+
 async fn announce(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -124,29 +154,16 @@ pub(crate) async fn handle_command(
     session: &Session<'_>,
     args: &str,
 ) -> bool {
-    let Some(name) = args.split_whitespace().next() else {
-        let current = session.registry.difficulty().value;
-        let answer = Component::translate("commands.difficulty.query").with(current.label());
-        return send_system_line(stream, framing, &answer).await;
+    let ruling = match rule(&session.registry, args) {
+        Ok(ruling) => ruling,
+        Err(errors) => return send_lines(stream, framing, errors).await,
     };
-    let Some(wanted) = Difficulty::parse(name) else {
-        return send_unknown_command(stream, framing, &format!("difficulty {args}")).await;
-    };
-    let changed = session.registry.update_difficulty(|state| {
-        let differs = state.value != wanted;
-        state.value = wanted;
-        differs
-    });
-    let answer = match changed {
-        Some(state) => {
-            if announce(stream, framing, session, state).await {
-                return true;
-            }
-            Component::translate("commands.difficulty.success").with(wanted.label())
-        }
-        None => failure(Component::translate("commands.difficulty.failure").with(wanted.label())),
-    };
-    send_system_line(stream, framing, &answer).await
+    if let Some(state) = ruling.changed
+        && announce(stream, framing, session, state).await
+    {
+        return true;
+    }
+    send_system_line(stream, framing, &ruling.answer).await
 }
 
 fn may_change(session: &Session<'_>) -> bool {
