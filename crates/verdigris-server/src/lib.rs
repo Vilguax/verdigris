@@ -1111,6 +1111,8 @@ async fn dispatch(
         | Serverbound::ContainerClick(_)
         | Serverbound::ContainerClose(_)
         | Serverbound::PlayClientCommand(_)
+        | Serverbound::PlayChangeDifficulty(_)
+        | Serverbound::PlayLockDifficulty(_)
         | Serverbound::PlayIgnored { .. } => {
             Next::Terminate(REASON_LOGIN_UNEXPECTED_PACKET.to_owned())
         }
@@ -2696,6 +2698,9 @@ async fn execute_command(
         }
         "time" => handle_time(stream, framing, session, remainder(command, name)).await,
         "kill" => death::handle_kill(stream, framing, session, remainder(command, name)).await,
+        "difficulty" => {
+            difficulty::handle_command(stream, framing, session, remainder(command, name)).await
+        }
         "weather" => handle_weather(stream, framing, session, remainder(command, name)).await,
         name if admin::handles(name) => {
             administer(session, name, command).await;
@@ -4107,6 +4112,12 @@ async fn handle_play_packet(
         Serverbound::ContainerClose(_) => close_menu(stream, framing, state, session).await,
         Serverbound::PlayClientCommand(action) => {
             respawn::handle_client_command(stream, framing, session, action).await
+        }
+        Serverbound::PlayChangeDifficulty(id) => {
+            difficulty::handle_change(stream, framing, session, id).await
+        }
+        Serverbound::PlayLockDifficulty(locked) => {
+            difficulty::handle_lock(stream, framing, session, locked).await
         }
         Serverbound::PlayIgnored { id } => {
             trace_packet("paquet play ignoré", State::Play, id, 0);

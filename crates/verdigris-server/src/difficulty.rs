@@ -1,3 +1,15 @@
+use tokio::net::TcpStream;
+use tracing::{info, warn};
+
+use verdigris_protocol::survival::{change_difficulty_payload, packet_ids};
+use verdigris_protocol::{Arg, Component, failure};
+
+use crate::survival::send_to_all;
+use crate::{Framing, Session, send_system_line, send_unknown_command};
+
+pub const DIFFICULTY_ENV: &str = "VERDIGRIS_DIFFICULTY";
+const DIFFICULTY_PERMISSION: u8 = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Difficulty {
     Peaceful,
@@ -17,6 +29,36 @@ impl Difficulty {
         }
     }
 
+    pub fn from_id(id: i32) -> Option<Self> {
+        match id {
+            0 => Some(Difficulty::Peaceful),
+            1 => Some(Difficulty::Easy),
+            2 => Some(Difficulty::Normal),
+            3 => Some(Difficulty::Hard),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Difficulty::Peaceful => "peaceful",
+            Difficulty::Easy => "easy",
+            Difficulty::Normal => "normal",
+            Difficulty::Hard => "hard",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        (0..4)
+            .filter_map(Difficulty::from_id)
+            .find(|difficulty| difficulty.name() == name)
+    }
+
+    fn label(self) -> Arg {
+        let key = format!("options.difficulty.{}", self.name());
+        Arg::Comp(Box::new(Component::translate(key)))
+    }
+
     pub fn scale_mob_damage(self, amount: f32) -> f32 {
         match self {
             Difficulty::Peaceful => 0.0,
@@ -33,9 +75,146 @@ pub struct DifficultyState {
     pub locked: bool,
 }
 
+pub fn resolve_difficulty(value: Option<&str>) -> Difficulty {
+    let Some(raw) = value else {
+        return Difficulty::default();
+    };
+    Difficulty::parse(raw).unwrap_or_else(|| {
+        warn!(
+            value = raw,
+            "VERDIGRIS_DIFFICULTY inconnue, repli sur normal"
+        );
+        Difficulty::default()
+    })
+}
+
+pub(crate) fn read_difficulty() -> Difficulty {
+    resolve_difficulty(std::env::var(DIFFICULTY_ENV).ok().as_deref())
+}
+
+async fn announce(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &Session<'_>,
+    state: DifficultyState,
+) -> bool {
+    info!(
+        player = %session.player.name,
+        valeur = state.value.name(),
+        verrou = state.locked,
+        "difficulté modifiée"
+    );
+    let id = packet_ids::clientbound::CHANGE_DIFFICULTY;
+    let payload = change_difficulty_payload(state.value.id(), state.locked);
+    send_to_all(stream, framing, session, id, &payload).await
+}
+
+pub(crate) async fn handle_command(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &Session<'_>,
+    args: &str,
+) -> bool {
+    let Some(name) = args.split_whitespace().next() else {
+        let current = session.registry.difficulty().value;
+        let answer = Component::translate("commands.difficulty.query").with(current.label());
+        return send_system_line(stream, framing, &answer).await;
+    };
+    let Some(wanted) = Difficulty::parse(name) else {
+        return send_unknown_command(stream, framing, &format!("difficulty {args}")).await;
+    };
+    let changed = session.registry.update_difficulty(|state| {
+        let differs = state.value != wanted;
+        state.value = wanted;
+        differs
+    });
+    let answer = match changed {
+        Some(state) => {
+            if announce(stream, framing, session, state).await {
+                return true;
+            }
+            Component::translate("commands.difficulty.success").with(wanted.label())
+        }
+        None => failure(Component::translate("commands.difficulty.failure").with(wanted.label())),
+    };
+    send_system_line(stream, framing, &answer).await
+}
+
+fn may_change(session: &Session<'_>) -> bool {
+    let allowed = session.player.permission_level >= DIFFICULTY_PERMISSION;
+    if !allowed {
+        warn!(player = %session.player.name, "changement de difficulté refusé");
+    }
+    allowed
+}
+
+pub(crate) async fn handle_change(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &Session<'_>,
+    id: i32,
+) -> bool {
+    if !may_change(session) {
+        return false;
+    }
+    let Some(wanted) = Difficulty::from_id(id) else {
+        warn!(player = %session.player.name, id, "difficulté inconnue ignorée");
+        return false;
+    };
+    let changed = session.registry.update_difficulty(|state| {
+        if !state.locked {
+            state.value = wanted;
+        }
+        !state.locked
+    });
+    match changed {
+        Some(state) => announce(stream, framing, session, state).await,
+        None => false,
+    }
+}
+
+pub(crate) async fn handle_lock(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &Session<'_>,
+    locked: bool,
+) -> bool {
+    if !may_change(session) {
+        return false;
+    }
+    let changed = session.registry.update_difficulty(|state| {
+        state.locked = locked;
+        true
+    });
+    match changed {
+        Some(state) => announce(stream, framing, session, state).await,
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nom_et_identifiant_aller_retour() {
+        for (id, name) in ["peaceful", "easy", "normal", "hard"].iter().enumerate() {
+            let difficulty = Difficulty::from_id(id as i32).unwrap();
+            assert_eq!(difficulty.id(), id as i32);
+            assert_eq!(difficulty.name(), *name);
+            assert_eq!(Difficulty::parse(name), Some(difficulty));
+        }
+        assert_eq!(Difficulty::from_id(4), None);
+        assert_eq!(Difficulty::from_id(-1), None);
+        assert_eq!(Difficulty::parse("Hard"), None);
+    }
+
+    #[test]
+    fn reglage_de_lancement() {
+        assert_eq!(resolve_difficulty(None), Difficulty::Normal);
+        assert_eq!(resolve_difficulty(Some("peaceful")), Difficulty::Peaceful);
+        assert_eq!(resolve_difficulty(Some("extreme")), Difficulty::Normal);
+    }
 
     #[test]
     fn normale_deverrouillee_par_defaut() {

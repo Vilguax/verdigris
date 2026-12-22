@@ -320,6 +320,11 @@ fn full_tree() -> Vec<Node> {
     let kill = b.literal(root, "kill", 2, true);
     b.argument(kill, "targets", Parser::Entity { flags: 0 }, 2, true, false);
 
+    let difficulty = b.literal(root, "difficulty", 2, true);
+    for name in ["peaceful", "easy", "normal", "hard"] {
+        b.literal(difficulty, name, 2, true);
+    }
+
     add_list_commands(&mut b);
     add_session_commands(&mut b);
 
@@ -790,10 +795,10 @@ pub fn parse_vec3(tokens: &[&str]) -> Result<[f64; 3], ArgParseError> {
 }
 
 pub fn argument_error_component(key: &str, arg: &str) -> Component {
-    red(Component::translate(key).with(crate::text::Arg::Str(arg.to_owned())))
+    failure(Component::translate(key).with(crate::text::Arg::Str(arg.to_owned())))
 }
 
-fn red(inner: Component) -> Component {
+pub fn failure(inner: Component) -> Component {
     Component {
         content: Content::Text(String::new()),
         style: Style {
@@ -979,8 +984,20 @@ mod tests {
     fn level_four_root_children_include_operator_commands() {
         let names = root_command_names(4);
         for expected in [
-            "help", "list", "msg", "tell", "w", "say", "gamemode", "give", "teleport", "tp",
-            "time", "weather", "kill",
+            "help",
+            "list",
+            "msg",
+            "tell",
+            "w",
+            "say",
+            "gamemode",
+            "give",
+            "teleport",
+            "tp",
+            "time",
+            "weather",
+            "kill",
+            "difficulty",
         ] {
             assert!(names.contains(&expected), "{expected} manquant");
         }
@@ -988,7 +1005,7 @@ mod tests {
 
     #[test]
     fn administration_starts_at_level_three() {
-        let admin = &root_command_names(3)[13..];
+        let admin = &root_command_names(3)[14..];
         assert_eq!(
             admin,
             [
@@ -1004,11 +1021,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            &root_command_names(4)[22..],
+            &root_command_names(4)[23..],
             ["stop", "save-all", "save-on", "save-off"]
         );
         assert_eq!(command_usage(4, "save-all").unwrap(), "/save-all [flush]");
-        assert_eq!(root_command_names(2).len(), 13);
+        assert_eq!(root_command_names(2).len(), 14);
         assert!(!command_visible(2, "op") && command_visible(3, "op"));
         assert_eq!(
             command_usage(3, "ban").unwrap(),
@@ -1536,6 +1553,7 @@ mod tests {
                 "time",
                 "weather",
                 "kill",
+                "difficulty",
                 "op",
                 "deop",
                 "ban",

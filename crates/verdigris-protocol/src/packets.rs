@@ -80,6 +80,8 @@ pub enum Serverbound {
     ContainerClick(container::ContainerClick),
     ContainerClose(i32),
     PlayClientCommand(i32),
+    PlayChangeDifficulty(i32),
+    PlayLockDifficulty(bool),
     PlayIgnored { id: i32 },
 }
 
@@ -260,6 +262,14 @@ fn decode_play(id: i32, body: &[u8]) -> Result<Serverbound, ProtocolError> {
     } else if id == survival::packet_ids::serverbound::CLIENT_COMMAND {
         Ok(Serverbound::PlayClientCommand(
             survival::decode_client_command(body)?,
+        ))
+    } else if id == survival::packet_ids::serverbound::CHANGE_DIFFICULTY {
+        Ok(Serverbound::PlayChangeDifficulty(
+            survival::decode_change_difficulty(body)?,
+        ))
+    } else if id == survival::packet_ids::serverbound::LOCK_DIFFICULTY {
+        Ok(Serverbound::PlayLockDifficulty(
+            survival::decode_lock_difficulty(body)?,
         ))
     } else {
         Ok(Serverbound::PlayIgnored { id })

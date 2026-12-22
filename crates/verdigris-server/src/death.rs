@@ -14,7 +14,7 @@ use verdigris_protocol::{
 use crate::craft_menu::RESULT_SLOT;
 use crate::player::PlayerState;
 use crate::registry::PlayerHandle;
-use crate::survival::{self, send, send_and_show};
+use crate::survival::{self, send, send_and_show, send_to_all};
 use crate::vitals::DamageSource;
 use crate::{
     Framing, Session, State, force_close_menu, frame_arc, play_cb, push_frame, send_selector_error,
@@ -130,14 +130,7 @@ async fn tell_everyone(
     message: &Component,
 ) -> bool {
     let line = system_chat_payload(message, false);
-    if let Some(frame) = frame_arc(play_cb::SYSTEM_CHAT, &line) {
-        for handle in session.registry.players() {
-            if handle.uuid != session.uuid {
-                push_frame(&[handle.sender], &frame);
-            }
-        }
-    }
-    send(stream, framing, play_cb::SYSTEM_CHAT, &line).await
+    send_to_all(stream, framing, session, play_cb::SYSTEM_CHAT, &line).await
 }
 
 async fn lose_inventory(

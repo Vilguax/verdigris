@@ -226,6 +226,23 @@ pub(crate) async fn send_and_show(
     send(stream, framing, id, payload).await
 }
 
+pub(crate) async fn send_to_all(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &Session<'_>,
+    id: i32,
+    payload: &[u8],
+) -> bool {
+    if let Some(frame) = frame_arc(id, payload) {
+        for handle in session.registry.players() {
+            if handle.uuid != session.uuid {
+                push_frame(&[handle.sender], &frame);
+            }
+        }
+    }
+    send(stream, framing, id, payload).await
+}
+
 pub(crate) async fn advance(
     stream: &mut TcpStream,
     framing: &Framing,

@@ -104,9 +104,9 @@ pub use commands::{
     MAX_PERMISSION_LEVEL, MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP, MAX_SUGGESTIONS,
     Parser, TIME_MARKERS, argument_error_component, command_suggestions_empty_payload,
     command_usage, command_usages, command_visible, commands_payload, context_component,
-    decode_command_suggestion, entity_event_permission_payload, parse_gamemode, parse_integer,
-    parse_resource_location, parse_time, parse_vec3, root_command_names, suggest_completions,
-    syntax_error_components, unknown_command_components,
+    decode_command_suggestion, entity_event_permission_payload, failure, parse_gamemode,
+    parse_integer, parse_resource_location, parse_time, parse_vec3, root_command_names,
+    suggest_completions, syntax_error_components, unknown_command_components,
 };
 pub use component_shape::{component_name, component_type_id};
 pub use components::{ComponentIds, ItemComponents, component_ids};

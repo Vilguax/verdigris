@@ -45,14 +45,21 @@ const VOID: [f64; 3] = [0.5, -200.0, 0.5];
 
 static WORLDS: AtomicU32 = AtomicU32::new(0);
 
+fn players() -> PlayerRegistry {
+    PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
+        .with_gamemode(GameMode::Survival)
+}
+
 async fn start_server() -> SocketAddr {
+    start_server_with(players()).await
+}
+
+async fn start_server_with(players: PlayerRegistry) -> SocketAddr {
     let index = WORLDS.fetch_add(1, Ordering::Relaxed);
     let dir = format!("verdigris-survie-{}-{index}", std::process::id());
     let store = Arc::new(ChunkStore::new(std::env::temp_dir().join(dir)));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
-        .with_gamemode(GameMode::Survival);
     tokio::spawn(async move {
         let _ = run_with_registry(
             listener,
@@ -868,4 +875,95 @@ async fn immunite_jusqu_au_chargement_apres_reapparition() {
     let blow = alice.wait_for(cb::DAMAGE_EVENT).await;
     let delay = blow.at - loaded;
     assert!(delay < Duration::from_millis(1500), "mesure {delay:?}");
+}
+
+async fn difficulties(clients: [&mut Client; 2]) -> [Vec<Vec<u8>>; 2] {
+    sleep(Duration::from_millis(300)).await;
+    let mut seen = [Vec::new(), Vec::new()];
+    for (client, bodies) in clients.into_iter().zip(&mut seen) {
+        let frames = client.collect_for(Duration::ZERO).await;
+        *bodies = of(&frames, cb::CHANGE_DIFFICULTY);
+    }
+    seen
+}
+
+#[tokio::test]
+async fn difficulte_par_commande_et_par_paquet() {
+    let ops = vec!["Alice".to_owned()];
+    let registry = PlayerRegistry::with_permissions("Verdigris", 20, ops, 0);
+    let addr = start_server_with(registry).await;
+    let mut alice = Client::join(addr, "Alice").await;
+    let mut bob = Client::join(addr, "Bob").await;
+    alice.collect_for(Duration::from_millis(300)).await;
+    bob.collect_for(Duration::ZERO).await;
+
+    let asked = [
+        ("difficulty", "query", "options.difficulty.normal"),
+        ("difficulty normal", "failure", "options.difficulty.normal"),
+    ];
+    for (command, key, value) in asked {
+        alice.command(command).await;
+        let line = alice.wait_for(SYSTEM_CHAT).await.body;
+        assert!(mentions(&line, &format!("commands.difficulty.{key}")));
+        assert!(mentions(&line, value));
+        let seen = difficulties([&mut alice, &mut bob]).await;
+        assert!(seen.iter().all(Vec::is_empty), "{command}");
+    }
+
+    for (name, body) in [("hard", "0300"), ("easy", "0100")] {
+        alice.command(&format!("difficulty {name}")).await;
+        let change = alice.wait_for(cb::CHANGE_DIFFICULTY).await.body;
+        assert_eq!(change, hex(body));
+        let line = alice.wait_for(SYSTEM_CHAT).await.body;
+        assert!(mentions(&line, "commands.difficulty.success"));
+        assert!(mentions(&line, &format!("options.difficulty.{name}")));
+        assert_eq!(bob.wait_for(cb::CHANGE_DIFFICULTY).await.body, hex(body));
+    }
+
+    bob.send(0x04, &[0x03]).await;
+    bob.send(0x1D, &[0x01]).await;
+    let seen = difficulties([&mut alice, &mut bob]).await;
+    assert!(seen.iter().all(Vec::is_empty), "Bob n'a pas la permission");
+
+    let packets = [
+        (0x04, 0x02, "0200"),
+        (0x04, 0x02, "0200"),
+        (0x1D, 0x01, "0201"),
+    ];
+    for (id, value, body) in packets {
+        alice.send(id, &[value]).await;
+        let seen = difficulties([&mut alice, &mut bob]).await;
+        assert!(seen.iter().all(|bodies| *bodies == [hex(body)]), "{seen:?}");
+    }
+    for value in [0x03, 0x07] {
+        alice.send(0x04, &[value]).await;
+        let seen = difficulties([&mut alice, &mut bob]).await;
+        assert!(seen.iter().all(Vec::is_empty), "monde verrouille");
+    }
+    alice.command("difficulty peaceful").await;
+    let seen = difficulties([&mut alice, &mut bob]).await;
+    assert!(
+        seen.iter().all(|bodies| *bodies == [hex("0001")]),
+        "la commande passe malgre le verrou"
+    );
+}
+
+#[tokio::test]
+async fn regeneration_en_paisible() {
+    let addr = start_server().await;
+    let mut alice = Client::join(addr, "Alice").await;
+    alice.command("difficulty peaceful").await;
+    alice.wait_for(SYSTEM_CHAT).await;
+    alice.teleport(VOID).await;
+    alice.wait_for(cb::DAMAGE_EVENT).await;
+    alice.teleport(SPAWN).await;
+    let frames = alice.collect_for(Duration::from_millis(4500)).await;
+    let healths = healths(&frames);
+    assert!(
+        healths.windows(2).all(|pair| pair[1] > pair[0]),
+        "{healths:?}"
+    );
+    assert_eq!(healths.last(), Some(&20.0));
+    let last = of(&frames, cb::SET_HEALTH).pop().unwrap();
+    assert_eq!(last[4], 20, "la faim ne baisse pas");
 }

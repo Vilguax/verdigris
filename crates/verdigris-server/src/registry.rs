@@ -12,7 +12,7 @@ use verdigris_protocol::{
 
 use crate::access::AccessLists;
 use crate::admin::CoreLink;
-use crate::difficulty::DifficultyState;
+use crate::difficulty::{Difficulty, DifficultyState, read_difficulty};
 use crate::item_entity::ItemEntities;
 use crate::login_control::Seats;
 use crate::playerdata::PlayerStore;
@@ -407,6 +407,7 @@ impl PlayerRegistry {
                 .as_deref(),
         );
         PlayerRegistry::with_permissions(motd, max_players, ops, default_permission)
+            .with_difficulty(read_difficulty())
     }
 
     pub fn with_permissions(
@@ -437,6 +438,11 @@ impl PlayerRegistry {
 
     pub fn with_gamemode(mut self, mode: GameMode) -> Self {
         self.default_gamemode = mode;
+        self
+    }
+
+    pub fn with_difficulty(self, value: Difficulty) -> Self {
+        self.difficulty.lock().unwrap().value = value;
         self
     }
 
@@ -518,6 +524,14 @@ impl PlayerRegistry {
 
     pub fn difficulty(&self) -> DifficultyState {
         *self.difficulty.lock().unwrap()
+    }
+
+    pub fn update_difficulty(
+        &self,
+        change: impl FnOnce(&mut DifficultyState) -> bool,
+    ) -> Option<DifficultyState> {
+        let mut state = self.difficulty.lock().unwrap();
+        change(&mut state).then_some(*state)
     }
 
     pub(crate) fn is_named_op(&self, name: &str) -> bool {
