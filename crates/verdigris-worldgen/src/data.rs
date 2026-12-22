@@ -99,6 +99,18 @@ pub struct WorldgenData {
     root: &'static Value,
 }
 
+pub(crate) fn biome_temperature(biome: &Value) -> (f32, TemperatureModifier) {
+    let base = biome
+        .get("temperature")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0) as f32;
+    let modifier = match biome.get("temperature_modifier").and_then(Value::as_str) {
+        Some("frozen") => TemperatureModifier::Frozen,
+        _ => TemperatureModifier::None,
+    };
+    (base, modifier)
+}
+
 impl WorldgenData {
     pub fn embedded() -> Result<Self, DataError> {
         Ok(Self {
@@ -495,14 +507,9 @@ impl WorldgenData {
         let mut biome_temps = vec![(0.0f32, TemperatureModifier::None); biome_names.len()];
         for (id, slot) in biome_temps.iter_mut().enumerate() {
             if let Some(name) = biome_names.name_of(id as u16)
-                && let Some(b) = biome_map.get(name).and_then(Value::as_object)
+                && let Some(b) = biome_map.get(name)
             {
-                let t0 = b.get("temperature").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                let modi = match b.get("temperature_modifier").and_then(Value::as_str) {
-                    Some("frozen") => TemperatureModifier::Frozen,
-                    _ => TemperatureModifier::None,
-                };
-                *slot = (t0, modi);
+                *slot = biome_temperature(b);
             }
         }
 

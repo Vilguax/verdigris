@@ -4,10 +4,13 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::biome::biome_names;
+use crate::feature::climate::Climate;
 use crate::feature::error::FeatureError;
 use crate::feature::features::{
     DiskConfig, OreConfig, OreScratch, run_disk, run_ore, run_scattered_ore,
 };
+use crate::feature::lakes::{Lake, Spring};
+use crate::feature::lichen::MultifaceGrowth;
 use crate::feature::numbers::HeightCtx;
 use crate::feature::order::{GlobalOrder, build_order, overworld_biomes_from_features};
 use crate::feature::palette::physics_of_state;
@@ -18,6 +21,7 @@ use crate::feature::registry::{
     ConfiguredFeature, FEATURES_JSON, FeatureRef, FeatureRegistry, PlacedFeature, PlacedRef,
 };
 use crate::feature::rng::FeatureRng;
+use crate::feature::rocks::{BlockBlob, UnderwaterMagma};
 use crate::feature::zoom::biome_at_block;
 use crate::material::zoom_seed;
 
@@ -65,6 +69,12 @@ pub enum CompiledFeature {
     Disk(Box<DiskConfig>),
     SimpleBlock(Box<SimpleBlock>),
     BlockColumn(Box<BlockColumn>),
+    Lake(Box<Lake>),
+    Spring(Box<Spring>),
+    MultifaceGrowth(Box<MultifaceGrowth>),
+    UnderwaterMagma(Box<UnderwaterMagma>),
+    BlockBlob(Box<BlockBlob>),
+    FreezeTopLayer,
     Unimplemented(String),
 }
 
@@ -310,6 +320,21 @@ fn compile_configured(
             "block_column" => Ok(CompiledFeature::BlockColumn(Box::new(
                 BlockColumn::compile(config, &registry.providers)?,
             ))),
+            "lake" => Ok(CompiledFeature::Lake(Box::new(Lake::compile(
+                config,
+                &registry.providers,
+            )?))),
+            "spring_feature" => Ok(CompiledFeature::Spring(Box::new(Spring::compile(config)?))),
+            "multiface_growth" => Ok(CompiledFeature::MultifaceGrowth(Box::new(
+                MultifaceGrowth::compile(config)?,
+            ))),
+            "underwater_magma" => Ok(CompiledFeature::UnderwaterMagma(Box::new(
+                UnderwaterMagma::compile(config)?,
+            ))),
+            "block_blob" => Ok(CompiledFeature::BlockBlob(Box::new(BlockBlob::compile(
+                config,
+            )?))),
+            "freeze_top_layer" => Climate::embedded().map(|_| CompiledFeature::FreezeTopLayer),
             _ => Ok(CompiledFeature::Unimplemented(ty.clone())),
         },
         ConfiguredFeature::Sequence(v) => {
@@ -645,6 +670,14 @@ fn place_feature<R: Region>(
         CompiledFeature::Disk(cfg) => run_disk(cfg, region, rng, pos.0, pos.1, pos.2),
         CompiledFeature::SimpleBlock(cfg) => cfg.run(region, rng, pos),
         CompiledFeature::BlockColumn(cfg) => cfg.run(region, rng, pos),
+        CompiledFeature::Lake(cfg) => cfg.run(region, rng, rc.zoom_seed, pos),
+        CompiledFeature::Spring(cfg) => cfg.run(region, pos),
+        CompiledFeature::MultifaceGrowth(cfg) => cfg.run(region, rng, pos),
+        CompiledFeature::UnderwaterMagma(cfg) => cfg.run(region, rng, pos),
+        CompiledFeature::BlockBlob(cfg) => cfg.run(region, rng, pos),
+        CompiledFeature::FreezeTopLayer => {
+            Climate::embedded()?.freeze_top_layer(region, rc.zoom_seed, pos)
+        }
         CompiledFeature::Sequence(children) => {
             for child in children {
                 if !run_placed(child, region, &nested, rng, ctx, pos)? {

@@ -13,6 +13,7 @@ use crate::octaves::OctaveStack;
 use crate::sources::PositionalFactory;
 
 pub use compile::{CCond, CRule, MaterialError, OreKind, OreVein};
+pub(crate) use special::cold_enough_to_snow;
 pub use special::{FrozenNoise, Simplex, SimplexStack, TemperatureModifier, zoom_seed};
 
 const ZOOM_A: i64 = 6_364_136_223_846_793_005;
@@ -719,15 +720,9 @@ impl MaterialRules {
             CCond::Hole => ctx.d <= 0,
             CCond::AbovePreliminarySurface => ctx.y >= ctx.m,
             CCond::Temperature => {
-                let (t0, modi) = self.biome_temps[ctx.biome as usize];
-                let mut t = self.frozen.temperature(t0, modi, ctx.x, ctx.z);
-                if ctx.y > 63 + 17 {
-                    let gx = (ctx.x as f32) / 8.0f32;
-                    let gz = (ctx.z as f32) / 8.0f32;
-                    let vv = self.temp_simplex.value(f64::from(gx), f64::from(gz)) * 8.0f32;
-                    t -= ((vv + ctx.y as f32) - 80.0) * 0.05f32 / 40.0f32;
-                }
-                t < 0.15f32
+                let climate = self.biome_temps[ctx.biome as usize];
+                let pos = (ctx.x, ctx.y, ctx.z);
+                cold_enough_to_snow(&self.frozen, &self.temp_simplex, climate, pos)
             }
         }
     }

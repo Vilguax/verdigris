@@ -587,9 +587,10 @@ exhaustivement transcrite : toute feature non-composition est chargée en feuill
 est un test de complétude des listes placement/provider/predicate contre les données.
 
 ## Features connues non implémentées (H5)
-Exécutées : `ore`, `scattered_ore`, `disk`, `simple_block`, `block_column`. Les autres
-features qui posent des blocs (tree, geode…) sont chargées (config JSON
-brute conservée) et exécutées comme échec sans pose : `place_feature` d'une feuille
+Exécutées : `ore`, `scattered_ore`, `disk`, `simple_block`, `block_column`, `lake`,
+`spring_feature`, `multiface_growth`, `underwater_magma`, `block_blob`,
+`freeze_top_layer`. Les autres features qui posent des blocs (tree, geode…) sont chargées
+(config JSON brute conservée) et exécutées comme échec sans pose : `place_feature` d'une feuille
 enregistre la position atteinte dans le contexte (visibilité des tests) et renvoie
 `false`. Les compositions (`no_op`, `sequence`, `overlay`, `random_selector`,
 `simple_random_selector`, `weighted_random_selector`, `random_boolean_selector`) sont
@@ -911,7 +912,7 @@ les rejouer dans le même ordre rend l'égalité exigible sur l'état complet, s
 mise au point (1 128 chunks, 46 687 cases) donnent aussi 0 écart sur la végétation.
 Un seul chunk y diffère déjà sans aucune feature, le (-47, 267) : trois `snow_block` en
 (-750, 102, 4284), (-749, 102, 4284) et (-750, 103, 4283) y sont `grass_block` chez nous.
-C'est un écart de matériaux de surface, non corrigé ici.
+C'est un écart de matériaux de surface, à biomes stockés identiques, non corrigé ici.
 
 ### Survie des plantes
 `feature/survival.rs` : chaque bloc posé a une règle écrite en ensembles d'états autour de
@@ -926,6 +927,16 @@ La lumière n'est pas toujours nulle, ce que supposait §8.7. Dans un chunk dont
 `overrides_mushroom_light_requirement` ne poussent pas (67 poses refusées sur les 47 zones).
 Ailleurs elle vaut 0. Cela dépend de l'ordonnancement de vanilla : l'oracle le note dans le
 masque de `order`, et le serveur garde 0 (`Region::brightness`).
+
+## Lacs, sources, lichen, magma, rochers et gel (spec 09 §9.6, §9.7, §9.10 à §9.14)
+`feature/lakes.rs` (lacs et sources), `lichen.rs`, `rocks.rs`, `climate.rs` (gel). La
+température au bloc est celle des règles de matériaux (`cold_enough_to_snow`, partagée).
+Même rejeu exact que la végétation, sur les mêmes 7 zones : `oracle-features-lacs`
+(1 427 cases) et `oracle-features-gel` (2 664 cases), 0 écart chacun. Sur les 47 zones de
+mise au point : lacs 10 539 cases, gel 66 783, et un monde combiné (végétation, lacs, gel et
+`sulfur_pool`) 137 770, sans autre écart que le chunk (-47, 267) cité plus haut.
+Un lac d'eau gèle aussi sa surface ; dans l'Overworld seul `sulfur_pool` en pose.
+`sculk_vein` passe par le même code que `glow_lichen` sans corpus dédié.
 
 ## Cache de grilles de biomes (perf/cache-biomes)
 

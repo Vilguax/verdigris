@@ -243,6 +243,22 @@ impl FrozenNoise {
     }
 }
 
+pub(crate) fn cold_enough_to_snow(
+    frozen: &FrozenNoise,
+    altitude: &Simplex,
+    (base, modifier): (f32, TemperatureModifier),
+    (x, y, z): (i32, i32, i32),
+) -> bool {
+    let mut temperature = frozen.temperature(base, modifier, x, z);
+    if y > 63 + 17 {
+        let gx = f64::from((x as f32) / 8.0f32);
+        let gz = f64::from((z as f32) / 8.0f32);
+        let shift = altitude.value(gx, gz) * 8.0f32;
+        temperature -= ((shift + y as f32) - 80.0) * 0.05f32 / 40.0f32;
+    }
+    temperature < 0.15f32
+}
+
 impl Default for FrozenNoise {
     fn default() -> Self {
         Self::new()
