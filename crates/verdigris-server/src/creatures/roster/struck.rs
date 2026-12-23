@@ -255,7 +255,13 @@ mod tests {
             let id = registry.spawn_creature("minecraft:zombie", pos).unwrap();
             let odds = Attribute::SpawnReinforcements;
             let sure = |zombie: &mut Creature| zombie.attributes.set_base(odds, 1.0);
-            sure(registry.creatures.lock().herd.get_mut(0).unwrap());
+            {
+                let mut store = registry.creatures.lock();
+                (store.rng, store.dice) = (1, Random::seeded(1));
+                let zombie = store.herd.get_mut(0).unwrap();
+                sure(zombie);
+                zombie.dice = Random::seeded(1);
+            }
             run(&registry, &world, 1);
             packets(&mut channels[0]);
             for _ in 0..15 {
