@@ -81,13 +81,13 @@ mod tests {
     const FLOOR: BlockPos = BlockPos { x: 3, y: -61, z: 5 };
 
     #[test]
-    fn chaque_animal_a_son_oeuf() {
-        for name in ["cow", "pig", "sheep", "chicken"] {
+    fn chaque_espece_a_son_oeuf() {
+        for name in ["cow", "pig", "sheep", "chicken", "zombie"] {
             let item = item_id_of_name(&format!("minecraft:{name}_spawn_egg")).unwrap();
             let species = species_of_egg(item).unwrap();
             assert_eq!(species.name, format!("minecraft:{name}"));
         }
-        for other in ["minecraft:zombie_spawn_egg", "minecraft:egg"] {
+        for other in ["minecraft:warden_spawn_egg", "minecraft:egg"] {
             assert!(species_of_egg(item_id_of_name(other).unwrap()).is_none());
         }
     }
@@ -105,7 +105,7 @@ mod tests {
         let creature = store.herd.get(0).unwrap();
         assert!((-180.0..180.0).contains(&creature.yaw));
         assert_eq!(creature.age, 0);
-        assert!(creature.marks.reach.is_some());
+        assert!(creature.stretched().is_some());
         Some(creature.pos)
     }
 

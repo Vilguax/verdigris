@@ -15,6 +15,8 @@ const ENCHANTMENT_REGISTRY: &str = "minecraft:enchantment";
 const ENCHANTMENTS: &str = "minecraft:enchantments";
 const FLAGS: &str = "minecraft:flags";
 const EQUIPMENT: &str = "minecraft:equipment";
+const VEHICLE: &str = "minecraft:vehicle";
+const ENTITY_TYPE: &str = "minecraft:entity_type";
 const COMPONENTS: &str = "minecraft:components";
 const SHEEP: &str = "minecraft:type_specific/sheep";
 const COLOR: &str = "minecraft:sheep/color";
@@ -43,6 +45,9 @@ pub(crate) struct Slain<'a> {
     pub(crate) burning: bool,
     pub(crate) wool: u8,
     pub(crate) shorn: bool,
+    pub(crate) young: bool,
+    pub(crate) credited: bool,
+    pub(crate) mount: Option<&'a str>,
     pub(crate) weapon: Option<&'a Enchants>,
 }
 
@@ -54,7 +59,11 @@ impl Slain<'_> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CreatureTest {
+    All(Vec<CreatureTest>),
     Burning(bool),
+    Credited,
+    Riding(String),
+    Young(bool),
     Fleece { wool: u8, shorn: bool },
     StruckWith(Vec<Enchant>),
 }
@@ -62,7 +71,11 @@ pub(crate) enum CreatureTest {
 impl CreatureTest {
     pub(crate) fn matches(&self, slain: &Slain<'_>) -> bool {
         match self {
+            CreatureTest::All(tests) => tests.iter().all(|test| test.matches(slain)),
             CreatureTest::Burning(wanted) => slain.burning == *wanted,
+            CreatureTest::Credited => slain.credited,
+            CreatureTest::Riding(mount) => slain.mount == Some(mount),
+            CreatureTest::Young(wanted) => slain.young == *wanted,
             CreatureTest::Fleece { wool, shorn } => (slain.wool, slain.shorn) == (*wool, *shorn),
             CreatureTest::StruckWith(enchants) => {
                 enchants.iter().any(|&enchant| slain.level(enchant) > 0)
@@ -76,11 +89,25 @@ impl CreatureTest {
         predicate: &Value,
     ) -> Compiled<Self> {
         match entity {
-            "this" if predicate.get(FLAGS).is_some() => {
-                compiler.object(predicate, &[FLAGS])?;
-                let flags = compiler.field(predicate, FLAGS)?;
-                compiler.object(flags, &["is_on_fire"])?;
-                Ok(CreatureTest::Burning(truth(compiler, flags, "is_on_fire")?))
+            "this" if predicate.get(FLAGS).or(predicate.get(VEHICLE)).is_some() => {
+                compiler.object(predicate, &[FLAGS, VEHICLE])?;
+                let mut tests = Vec::new();
+                if let Some(flags) = predicate.get(FLAGS) {
+                    for name in compiler.object(flags, &["is_on_fire", "is_baby"])?.keys() {
+                        let wanted = truth(compiler, flags, name)?;
+                        tests.push(if name == "is_baby" {
+                            CreatureTest::Young(wanted)
+                        } else {
+                            CreatureTest::Burning(wanted)
+                        });
+                    }
+                }
+                if let Some(mount) = predicate.get(VEHICLE) {
+                    compiler.object(mount, &[ENTITY_TYPE])?;
+                    let mount = compiler.text(mount, ENTITY_TYPE)?;
+                    tests.push(CreatureTest::Riding(mount.to_owned()));
+                }
+                Ok(CreatureTest::All(tests))
             }
             "this" => {
                 compiler.object(predicate, &[COMPONENTS, SHEEP])?;
@@ -137,10 +164,7 @@ pub(crate) struct Surplus {
 impl Surplus {
     pub(crate) fn compile(compiler: &Compiler<'_>, value: &Value) -> Compiled<Self> {
         compiler.object(value, &["type", "condition", "count", "enchantment"])?;
-        let name = compiler.text(value, "enchantment")?;
-        if name != "minecraft:looting" {
-            return compiler.unknown("enchantement", name);
-        }
+        looting(compiler, value)?;
         let count = compiler.field(value, "count")?;
         compiler.object(count, &["type", "min", "max"])?;
         match compiler.text(count, "type")? {
@@ -159,6 +183,53 @@ impl Surplus {
         }
         let share = level as f32 * (rng.unit() * (self.most - self.least) + self.least);
         (f64::from(share) + 0.5).floor() as i32
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Luck {
+    without: f32,
+    first: f32,
+    step: f32,
+}
+
+impl Luck {
+    pub(crate) fn compile(compiler: &Compiler<'_>, value: &Value) -> Compiled<Self> {
+        let fields = [
+            "type",
+            "enchantment",
+            "unenchanted_chance",
+            "enchanted_chance",
+        ];
+        compiler.object(value, &fields)?;
+        looting(compiler, value)?;
+        let growth = compiler.field(value, "enchanted_chance")?;
+        compiler.object(growth, &["type", "base", "per_level_above_first"])?;
+        match compiler.text(growth, "type")? {
+            "minecraft:linear" => Ok(Luck {
+                without: compiler.float(compiler.field(value, "unenchanted_chance")?)?,
+                first: compiler.float(compiler.field(growth, "base")?)?,
+                step: compiler.float(compiler.field(growth, "per_level_above_first")?)?,
+            }),
+            kind => compiler.unknown("valeur par niveau", kind),
+        }
+    }
+
+    pub(crate) fn holds(&self, slain: &Slain<'_>, rng: &mut dyn Draw) -> bool {
+        let level = slain.level(Enchant::Looting);
+        let chance = if level > 0 {
+            self.first + self.step * (level - 1) as f32
+        } else {
+            self.without
+        };
+        rng.unit() < chance
+    }
+}
+
+fn looting(compiler: &Compiler<'_>, value: &Value) -> Compiled<()> {
+    match compiler.text(value, "enchantment")? {
+        "minecraft:looting" => Ok(()),
+        name => compiler.unknown("enchantement", name),
     }
 }
 

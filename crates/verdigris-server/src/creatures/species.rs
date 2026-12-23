@@ -3,8 +3,58 @@ use verdigris_protocol::entitydata::{
     SERIALIZER_COW_VARIANT, SERIALIZER_PIG_SOUND_VARIANT, SERIALIZER_PIG_VARIANT,
 };
 
+use verdigris_protocol::survival::{SOUND_SOURCE_HOSTILE, SOUND_SOURCE_NEUTRAL};
+
 use super::coat::{Attire, Slot};
 use super::habits::{self, Habits};
+use crate::attributes::Attribute::{
+    self, Armor, AttackDamage, FollowRange, MaxHealth, MovementSpeed,
+};
+
+const RANGE: f64 = 16.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Nature {
+    Animal,
+    Monster,
+}
+
+impl Nature {
+    pub(crate) fn silence(self) -> i32 {
+        match self {
+            Nature::Animal => -120,
+            Nature::Monster => -80,
+        }
+    }
+
+    pub(crate) fn source(self) -> i32 {
+        match self {
+            Nature::Animal => SOUND_SOURCE_NEUTRAL,
+            Nature::Monster => SOUND_SOURCE_HOSTILE,
+        }
+    }
+
+    pub(crate) fn seen_from(self) -> f64 {
+        match self {
+            Nature::Animal => 160.0,
+            Nature::Monster => 128.0,
+        }
+    }
+
+    pub(crate) fn swim(self) -> &'static str {
+        match self {
+            Nature::Animal => "minecraft:entity.generic.swim",
+            Nature::Monster => "minecraft:entity.hostile.swim",
+        }
+    }
+
+    pub(crate) fn splash(self) -> &'static str {
+        match self {
+            Nature::Animal => "minecraft:entity.generic.splash",
+            Nature::Monster => "minecraft:entity.hostile.splash",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Build {
@@ -27,7 +77,9 @@ pub(crate) struct Species {
     pub(crate) name: &'static str,
     pub(crate) adult: Build,
     pub(crate) young: Build,
-    pub(crate) health: f32,
+    pub(crate) nature: Nature,
+    pub(crate) undead: bool,
+    pub(crate) bases: &'static [(Attribute, f64)],
     pub(crate) volume: f32,
     pub(crate) voices: &'static [Voice],
     pub(crate) young_voice: Option<Voice>,
@@ -43,6 +95,11 @@ impl PartialEq for Species {
 }
 
 impl Species {
+    pub(crate) fn base(&self, attribute: Attribute) -> f64 {
+        let own = self.bases.iter().find(|(known, _)| *known == attribute);
+        own.map_or(attribute.base(), |(_, base)| *base)
+    }
+
     pub(crate) fn voice(&'static self, young: bool, tone: u8) -> &'static Voice {
         match &self.young_voice {
             Some(voice) if young => voice,
@@ -132,7 +189,13 @@ pub(crate) static COW: Species = Species {
         height: 0.7,
         eye: 0.69,
     },
-    health: 10.0,
+    nature: Nature::Animal,
+    undead: false,
+    bases: &[
+        (MaxHealth, 10.0),
+        (MovementSpeed, 0.2_f32 as f64),
+        (FollowRange, RANGE),
+    ],
     volume: 0.4,
     voices: &COW_VOICES,
     young_voice: None,
@@ -164,7 +227,13 @@ pub(crate) static PIG: Species = Species {
         height: 0.45,
         eye: 0.40625,
     },
-    health: 10.0,
+    nature: Nature::Animal,
+    undead: false,
+    bases: &[
+        (MaxHealth, 10.0),
+        (MovementSpeed, 0.25),
+        (FollowRange, RANGE),
+    ],
     volume: 1.0,
     voices: &PIG_VOICES,
     young_voice: Some(Voice {
@@ -202,7 +271,13 @@ pub(crate) static SHEEP: Species = Species {
         height: 0.65,
         eye: 0.65625,
     },
-    health: 8.0,
+    nature: Nature::Animal,
+    undead: false,
+    bases: &[
+        (MaxHealth, 8.0),
+        (MovementSpeed, 0.23_f32 as f64),
+        (FollowRange, RANGE),
+    ],
     volume: 1.0,
     voices: &SHEEP_VOICES,
     young_voice: None,
@@ -223,7 +298,13 @@ pub(crate) static CHICKEN: Species = Species {
         height: 0.4,
         eye: 0.28125,
     },
-    health: 4.0,
+    nature: Nature::Animal,
+    undead: false,
+    bases: &[
+        (MaxHealth, 4.0),
+        (MovementSpeed, 0.25),
+        (FollowRange, RANGE),
+    ],
     volume: 1.0,
     voices: &CHICKEN_VOICES,
     young_voice: Some(Voice {
@@ -249,7 +330,44 @@ pub(crate) static CHICKEN: Species = Species {
     },
 };
 
-static ALL: [&Species; 4] = [&COW, &PIG, &SHEEP, &CHICKEN];
+const ZOMBIE_VOICES: [Voice; 1] = [Voice {
+    idle: "minecraft:entity.zombie.ambient",
+    hurt: "minecraft:entity.zombie.hurt",
+    death: "minecraft:entity.zombie.death",
+    step: "minecraft:entity.zombie.step",
+    meal: None,
+}];
+
+pub(crate) static ZOMBIE: Species = Species {
+    name: "minecraft:zombie",
+    adult: Build {
+        width: 0.6,
+        height: 1.95,
+        eye: 1.74,
+    },
+    young: Build {
+        width: 0.49,
+        height: 0.98,
+        eye: 0.775,
+    },
+    nature: Nature::Monster,
+    undead: true,
+    bases: &[
+        (MaxHealth, 20.0),
+        (MovementSpeed, 0.23_f32 as f64),
+        (FollowRange, 35.0),
+        (AttackDamage, 3.0),
+        (Armor, 2.0),
+    ],
+    volume: 1.0,
+    voices: &ZOMBIE_VOICES,
+    young_voice: None,
+    flutters: false,
+    habits: &habits::ZOMBIE,
+    attire: Attire::Bare,
+};
+
+static ALL: [&Species; 5] = [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE];
 
 pub(crate) fn species_of_name(name: &str) -> Option<&'static Species> {
     ALL.into_iter().find(|species| species.name == name)
@@ -266,7 +384,8 @@ mod tests {
         for species in ALL {
             for voice in species.voices.iter().chain(&species.young_voice) {
                 let sounds = [voice.idle, voice.hurt, voice.death, voice.step];
-                for name in sounds.into_iter().chain(voice.meal) {
+                let nature = [species.nature.swim(), species.nature.splash()];
+                for name in sounds.into_iter().chain(voice.meal).chain(nature) {
                     assert!(
                         static_registry_id(SOUND_EVENT_REGISTRY, name).is_some(),
                         "{name}"

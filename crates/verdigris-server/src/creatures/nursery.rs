@@ -245,6 +245,7 @@ mod tests {
                     None,
                 ),
                 Attire::Woolly => (None, None, Some(i64::from(coat.wool))),
+                Attire::Bare => (None, None, None),
             };
             Newborn {
                 name: creature.species.name.replace("minecraft:", ""),
@@ -255,7 +256,7 @@ mod tests {
                 wool,
                 age: i64::from(creature.age),
                 left_handed: creature.marks.left_handed,
-                reach: creature.marks.reach.unwrap(),
+                reach: creature.stretched().unwrap(),
             }
         }
     }

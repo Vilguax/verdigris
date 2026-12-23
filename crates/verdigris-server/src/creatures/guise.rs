@@ -5,6 +5,7 @@ use verdigris_protocol::{EntityDataValue, Pose};
 
 use super::coat::{Attire, Coat};
 use super::creature::Creature;
+use super::gear::Gear;
 use super::species::Species;
 use crate::vitals::MAX_AIR;
 
@@ -12,10 +13,11 @@ const POSE_INDEX: u8 = 6;
 const HABIT_INDEX: u8 = 15;
 const YOUNG_INDEX: u8 = 16;
 const LOCKED_INDEX: u8 = 17;
+const TURNING_INDEX: u8 = 18;
 const LEFT_HANDED: i8 = 2;
 const UNSET_HEALTH: f32 = 1.0;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Guise {
     alight: bool,
     air: i32,
@@ -23,7 +25,8 @@ pub(crate) struct Guise {
     health: f32,
     young: bool,
     locked: bool,
-    pub(crate) saddled: bool,
+    turning: bool,
+    pub(crate) gear: Gear,
     left_handed: bool,
     attire: &'static Attire,
     coat: Coat,
@@ -38,7 +41,8 @@ impl Guise {
             health: UNSET_HEALTH,
             young: false,
             locked: false,
-            saddled: false,
+            turning: false,
+            gear: Gear::default(),
             left_handed: false,
             attire: &species.attire,
             coat: species.attire.plain(),
@@ -53,7 +57,8 @@ impl Guise {
             health: creature.health,
             young: creature.is_young(),
             locked: creature.care.locked,
-            saddled: creature.saddle.is_some(),
+            turning: creature.fiend.is_turning(),
+            gear: creature.gear.clone(),
             left_handed: creature.marks.left_handed,
             attire: &creature.species.attire,
             coat: creature.marks.coat,
@@ -102,6 +107,11 @@ impl Guise {
                 self.locked != before.locked,
                 LOCKED_INDEX,
                 EntityDataValue::Bool(self.locked),
+            ),
+            (
+                self.turning != before.turning,
+                TURNING_INDEX,
+                EntityDataValue::Bool(self.turning),
             ),
         ]
         .into_iter()

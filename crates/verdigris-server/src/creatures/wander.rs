@@ -5,12 +5,14 @@ use verdigris_protocol::{WORLD_MAX_Y, WORLD_MIN_Y, state_to_block};
 use super::creature::Creature;
 use super::footing::{above, below, footing_at};
 use super::random::Random;
+use super::species::Nature;
 use super::terrain::{Terrain, traits};
 use crate::item_physics::cell;
 
 const TRIES: usize = 10;
 const GRASS_WORTH: f32 = 10.0;
 const FULL_LIGHT: f32 = 15.0;
+pub(crate) const HALF_LIGHT: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Aim {
@@ -27,11 +29,13 @@ fn stray(dice: &mut Random, reach: i32) -> i32 {
     dice.bounded(2 * reach + 1) - reach
 }
 
-fn worth(terrain: &impl Terrain, at: [i32; 3]) -> f32 {
-    if state_to_block(terrain.state(below(at))).name == "minecraft:grass_block" {
+fn worth(nature: Nature, terrain: &impl Terrain, at: [i32; 3]) -> f32 {
+    if nature == Nature::Monster {
+        HALF_LIGHT - brightness(terrain.light(at))
+    } else if state_to_block(terrain.state(below(at))).name == "minecraft:grass_block" {
         GRASS_WORTH
     } else {
-        brightness(terrain.light(at)) - 0.5
+        brightness(terrain.light(at)) - HALF_LIGHT
     }
 }
 
@@ -74,7 +78,7 @@ pub(crate) fn random_spot(
         if best.is_some_and(|(most, _)| most >= GRASS_WORTH) {
             continue;
         }
-        let worth = worth(terrain, at);
+        let worth = worth(creature.species.nature, terrain, at);
         if best.is_none_or(|(most, _)| worth > most) {
             best = Some((worth, at));
         }

@@ -12,16 +12,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tracing::debug;
 use verdigris_protocol::combat::{
-    ParticleBurst, level_particles_payload, packet_ids as combat_ids,
+    AttributeSnapshot, ParticleBurst, level_particles_payload, packet_ids as combat_ids,
+    update_attributes_payload,
 };
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::survival::{
-    SOUND_SOURCE_NEUTRAL, SoundAt, damage_event_payload, entity_event_payload, packet_ids,
-    sound_payload,
+    SoundAt, damage_event_payload, entity_event_payload, packet_ids, sound_payload,
 };
 use verdigris_protocol::{
-    BlockPos, ENTITY_TYPE_REGISTRY, ItemStack, SOUND_EVENT_REGISTRY, World, item_id_of_name,
-    set_entity_data_payload, set_equipment_payload, static_registry_id,
+    BlockPos, ENTITY_TYPE_REGISTRY, SOUND_EVENT_REGISTRY, World, set_entity_data_payload,
+    set_equipment_payload, static_registry_id,
 };
 
 use self::lodging::{ChunkPos, Lodging};
@@ -31,7 +31,6 @@ use super::herd::Herd;
 use super::mind::reroute;
 use super::random::Random;
 use super::record::FARTHEST;
-use super::saddle::SADDLE;
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
 use super::step::{Fate, tick};
@@ -46,7 +45,6 @@ use crate::{frame_arc, push_frame};
 
 const EARSHOT: f64 = 16.0;
 const EYESHOT: f64 = 32.0;
-const SADDLE_PLACE: i8 = 7;
 
 struct Listener {
     pos: [f64; 3],
@@ -56,6 +54,7 @@ struct Listener {
 struct Link {
     presence: Presence,
     guise: Guise,
+    source: i32,
     active: bool,
     gone: bool,
     lodging: Lodging,
@@ -89,22 +88,29 @@ fn look_of(creature: &Creature) -> Look {
     }
 }
 
-fn saddle_frame(id: i32, saddled: bool) -> Option<Arc<[u8]>> {
-    let saddle = item_id_of_name(SADDLE).filter(|_| saddled);
-    let worn = saddle.map_or(ItemStack::Empty, |saddle| ItemStack::new(saddle, 1));
-    let payload = set_equipment_payload(id, &[(SADDLE_PLACE, worn)]);
-    frame_arc(play_cb::SET_EQUIPMENT, &payload)
-}
-
-fn guise_frame(id: i32, guise: &Guise, before: &Guise) -> Option<Arc<[u8]>> {
+fn guise_frame(
+    id: i32,
+    guise: &Guise,
+    before: &Guise,
+    attributes: &[AttributeSnapshot],
+) -> Option<Arc<[u8]>> {
     let mut frames = Vec::new();
     let changes = guise.changes(before);
     if !changes.is_empty() {
         let payload = set_entity_data_payload(id, &changes);
         frames.extend(frame_arc(play_cb::SET_ENTITY_DATA, &payload));
     }
-    if guise.saddled != before.saddled {
-        frames.extend(saddle_frame(id, guise.saddled));
+    if !attributes.is_empty() {
+        let payload = update_attributes_payload(id, attributes);
+        frames.extend(frame_arc(
+            combat_ids::clientbound::UPDATE_ATTRIBUTES,
+            &payload,
+        ));
+    }
+    let worn = guise.gear.changes(&before.gear);
+    if !worn.is_empty() {
+        let payload = set_equipment_payload(id, &worn);
+        frames.extend(frame_arc(play_cb::SET_EQUIPMENT, &payload));
     }
     (!frames.is_empty()).then(|| frames.concat().into())
 }
@@ -145,12 +151,16 @@ impl Store {
             let kind = creature.species.name;
             let entity_type = static_registry_id(ENTITY_TYPE_REGISTRY, kind).unwrap_or_default();
             let body = creature.shown();
-            let presence = Presence::lively(entity_type, look_of(creature), &body, &mut self.rng);
+            let nature = creature.species.nature;
+            let (range, look) = (nature.seen_from(), look_of(creature));
+            let presence = Presence::lively(entity_type, range, look, &body, &mut self.rng);
             creature.id = presence.id();
+            creature.attributes.take_changes();
             debug!(entity = creature.id, kind, "creature");
             self.links.push(Link {
                 presence,
                 guise: Guise::of(creature),
+                source: nature.source(),
                 active: false,
                 gone: false,
                 lodging: Lodging::default(),
@@ -183,11 +193,12 @@ impl Store {
             let Some(creature) = self.herd.get(slot) else {
                 continue;
             };
-            let guise = link.guise;
+            let guise = &link.guise;
             link.active =
                 link.presence
                     .update_viewers(&creature.shown(), watchers, self.tick, |id| {
-                        guise_frame(id, &guise, &Guise::plain(creature.species))
+                        let plain = Guise::plain(creature.species);
+                        guise_frame(id, guise, &plain, &creature.attributes.public())
                     });
         }
     }
@@ -195,7 +206,8 @@ impl Store {
     fn show(&mut self, slot: usize, creature: &mut Creature) {
         let link = &mut self.links[slot];
         let guise = Guise::of(creature);
-        let changed = guise != link.guise;
+        let attributes = creature.attributes.take_changes();
+        let changed = guise != link.guise || !attributes.is_empty();
         link.presence.turn(look_of(creature));
         link.presence
             .synchronize(&creature.shown(), changed || creature.shoved);
@@ -203,13 +215,15 @@ impl Store {
         if changed {
             let id = link.presence.id();
             link.presence
-                .broadcast(guise_frame(id, &guise, &link.guise));
+                .broadcast(guise_frame(id, &guise, &link.guise, &attributes));
             link.guise = guise;
         }
     }
 
     fn tell(&mut self, slot: usize, pos: [f64; 3]) {
-        let presence = &self.links[slot].presence;
+        let Link {
+            presence, source, ..
+        } = &self.links[slot];
         for note in self.notes.drain(..) {
             match note {
                 Note::Sound {
@@ -230,7 +244,7 @@ impl Store {
                     }
                     let sound = SoundAt {
                         event_id,
-                        source: SOUND_SOURCE_NEUTRAL,
+                        source: *source,
                         pos,
                         volume,
                         pitch,
@@ -402,13 +416,15 @@ mod tests {
     use tokio::sync::mpsc::UnboundedReceiver;
     use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
     use verdigris_protocol::{
-        ENTITY_POSITION_SYNC_ID, ItemStack, MOVE_ENTITY_POS_ID, ROTATE_HEAD_ID, damage,
-        item_id_of_name, read_var_int,
+        ATTRIBUTE_REGISTRY, ENTITY_POSITION_SYNC_ID, ItemStack, MOVE_ENTITY_POS_ID, ROTATE_HEAD_ID,
+        damage, item_id_of_name, read_var_int,
     };
 
+    use super::super::gear::{Piece, SADDLE};
     use super::super::health::{Hit, hurt};
     use super::super::spoils::Toll;
     use super::*;
+    use crate::player::ItemSlot;
     use crate::presence::scene::{ids, packets, scene};
     use crate::registry::Outbound;
 
@@ -673,6 +689,82 @@ mod tests {
         });
         run(&registry, &world, 1);
         assert_eq!(worn(&seen(&mut channels)), [7, 0]);
+    }
+
+    #[test]
+    fn un_petit_zombie_casque_arrive_avec_ses_attributs_et_son_equipement() {
+        const HEAD: usize = 5;
+        let (registry, world, mut channels) = scene(2);
+        registry.spawn_creature("minecraft:zombie", GROUND).unwrap();
+        quiet(&registry);
+        let helmet = item_id_of_name("minecraft:iron_helmet").unwrap();
+        change(&registry, |zombie| {
+            zombie.set_small(true);
+            zombie.care.kept = true;
+            zombie.wear(HEAD, Some(Piece::given(ItemSlot::new(helmet, 1))));
+        });
+        for x in [500.0, 0.5] {
+            for uuid in [1, 2] {
+                registry.set_position(uuid, x, -60.0, 0.5, true);
+            }
+            run(&registry, &world, 1);
+        }
+        let mut found = seen(&mut channels);
+        let arrival = found.iter().rposition(|(id, _)| *id == play_cb::ADD_ENTITY);
+        found.drain(..arrival.unwrap() - 1);
+        let attributes = combat_ids::clientbound::UPDATE_ATTRIBUTES;
+        assert_eq!(
+            ids(&found)[..6],
+            [
+                play_cb::BUNDLE_DELIMITER,
+                play_cb::ADD_ENTITY,
+                play_cb::SET_ENTITY_DATA,
+                attributes,
+                play_cb::SET_EQUIPMENT,
+                play_cb::BUNDLE_DELIMITER
+            ]
+        );
+        assert_eq!(data_of(&found), [[9, 3, 0x41, 0xA0, 0, 0, 16, 8, 1, 0xFF]]);
+        let speed = static_registry_id(ATTRIBUTE_REGISTRY, "minecraft:movement_speed").unwrap();
+        let mut haste = vec![speed as u8];
+        haste.extend(f64::from(0.23_f32).to_be_bytes());
+        haste.extend([1, 14]);
+        haste.extend(b"minecraft:baby");
+        haste.extend(0.5f64.to_be_bytes());
+        haste.push(1);
+        let sent = &found[3].1;
+        assert!(sent.windows(haste.len()).any(|part| part == haste));
+        run(&registry, &world, 5);
+        seen(&mut channels);
+        change(&registry, |zombie| zombie.wear(HEAD, None));
+        run(&registry, &world, 1);
+        let bare = seen(&mut channels);
+        assert_eq!(ids(&bare), [attributes, play_cb::SET_EQUIPMENT]);
+        assert_eq!(bare[1].1.last_chunk(), Some(&[5, 0]));
+        change(&registry, |zombie| zombie.silence = 1000);
+        run(&registry, &world, 1);
+        let heard = seen(&mut channels);
+        assert_eq!(ids(&heard), [survival_cb::SOUND]);
+        let (_, used) = read_var_int(&heard[0].1).unwrap().unwrap();
+        assert_eq!(heard[0].1[used], 5);
+    }
+
+    #[test]
+    fn un_monstre_se_voit_a_128_blocs_et_un_animal_a_160() {
+        for (name, away, shown) in [
+            ("minecraft:zombie", 127.0, true),
+            ("minecraft:zombie", 129.0, false),
+            ("minecraft:cow", 159.0, true),
+            ("minecraft:cow", 161.0, false),
+        ] {
+            let (registry, world, mut channels) = scene(1);
+            registry.spawn_creature(name, GROUND).unwrap();
+            change(&registry, |creature| creature.lasting = true);
+            registry.set_position(1, GROUND[0] + away, -60.0, 0.5, true);
+            run(&registry, &world, 1);
+            let arrived = ids(&seen(&mut channels)).contains(&play_cb::ADD_ENTITY);
+            assert_eq!(arrived, shown, "{name} {away}");
+        }
     }
 
     #[test]

@@ -206,7 +206,7 @@ mod tests {
                 .collect();
             let falls = |name: &str| left.contains(&format!("minecraft:{name}").as_str());
             assert!(falls(fallen) && !falls(spared), "{gesture} : {left:?}");
-            assert_eq!(registry.creatures.lock().herd.get(0).unwrap().saddle, None);
+            assert!(!registry.creatures.lock().herd.get(0).unwrap().is_saddled());
         }
     }
 
@@ -223,7 +223,7 @@ mod tests {
         run(&registry, &world, 5);
         let store = registry.creatures.lock();
         let calf = store.herd.get(0).unwrap();
-        assert!(calf.health < calf.species.health && calf.credit.is_some());
+        assert!(calf.health < calf.most_health() && calf.credit.is_some());
         let bytes = record::write(calf, None, &Default::default()).unwrap();
         let back = record::read(&bytes, Random::seeded(0)).unwrap().creature;
         for calf in [calf, &back] {

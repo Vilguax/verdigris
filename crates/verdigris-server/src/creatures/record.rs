@@ -1,21 +1,21 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use verdigris_protocol::combat_tables::Operation;
 use verdigris_protocol::nbtfile::{Compound, Tag, TagList, decode_nbt, encode_nbt};
 
 use super::coat::{Attire, Coat, SKINS};
 use super::creature::{Creature, Credit};
+use super::fiend::{Fiend, STEADY};
 use super::health::{MOST_CREDIT, MOST_FLINCH};
 use super::random::Random;
-use super::saddle::Saddle;
-use super::species::species_of_name;
+use super::species::{Nature, species_of_name};
+use crate::attributes::{Attribute, Modifier};
 use crate::vitals::{DROWNING_AIR, MAX_AIR, VANISH_TICKS};
 
 pub(crate) const FARTHEST: f64 = 3.0e7;
 const FASTEST: f64 = 10.0;
-const REACH: &str = "minecraft:follow_range";
-const REACH_BASE: f64 = 16.0;
-const REACH_BONUS: &str = "minecraft:random_spawn_bonus";
-const SHARE_OF_BASE: &str = "add_multiplied_base";
+const ATTRIBUTES: &str = "attributes";
+const MODIFIERS: &str = "modifiers";
 const AGE_STEP: i32 = 1200;
 const LAYING: &str = "EggLayTime";
 const FLINCH: &str = "HurtTime";
@@ -45,7 +45,9 @@ impl Stamp {
         let care = &creature.care;
         (care.debt, care.locked, care.kept).hash(&mut hasher);
         (coat.skin, coat.tone, coat.wool, coat.shorn).hash(&mut hasher);
-        creature.saddle.is_some().hash(&mut hasher);
+        creature.gear.revision().hash(&mut hasher);
+        (creature.is_small(), creature.marks.loots).hash(&mut hasher);
+        creature.fiend.breaks_doors.hash(&mut hasher);
         let steady = hasher.finish();
         [creature.yaw, creature.pitch]
             .map(f32::to_bits)
@@ -53,6 +55,7 @@ impl Stamp {
         (creature.age, creature.love, creature.egg, creature.dying).hash(&mut hasher);
         (creature.burning, creature.air, creature.flinch).hash(&mut hasher);
         creature.credit.hash(&mut hasher);
+        creature.fiend.hash(&mut hasher);
         creature.fall.to_bits().hash(&mut hasher);
         creature.velocity.map(f64::to_bits).hash(&mut hasher);
         Stamp {
@@ -81,31 +84,77 @@ fn joined(parts: &[i32]) -> Option<u128> {
     })
 }
 
-fn attributes(reach: f64) -> Tag {
-    let mut bonus = Compound::new();
-    bonus.set("id", Tag::text(REACH_BONUS));
-    bonus.set("amount", Tag::Double(reach));
-    bonus.set("operation", Tag::text(SHARE_OF_BASE));
-    let mut attribute = Compound::new();
-    attribute.set("id", Tag::text(REACH));
-    attribute.set("base", Tag::Double(REACH_BASE));
-    attribute.set("modifiers", Tag::List(TagList::compounds(vec![bonus])));
-    Tag::List(TagList::compounds(vec![attribute]))
+fn compounds<'a>(root: &'a Compound, key: &str) -> impl Iterator<Item = &'a Compound> {
+    let list = root.get(key).and_then(Tag::as_list);
+    let entries = list.into_iter().flat_map(|list| list.iter());
+    entries.filter_map(Tag::as_compound)
 }
 
-fn named<'a>(list: &'a Tag, id: &str) -> Option<&'a Compound> {
-    list.as_list()?
-        .iter()
-        .filter_map(Tag::as_compound)
-        .find(|entry| entry.get("id").and_then(Tag::as_text).as_deref() == Some(id))
+fn write_modifier(modifier: &Modifier) -> Compound {
+    let mut entry = Compound::new();
+    entry.set("id", Tag::text(&modifier.id));
+    entry.set("amount", Tag::Double(modifier.amount));
+    entry.set("operation", Tag::text(modifier.operation.name()));
+    entry
 }
 
-fn reach_of(attributes: &Tag) -> Option<f64> {
-    let bonus = named(named(attributes, REACH)?.get("modifiers")?, REACH_BONUS)?;
-    bonus
-        .get("amount")?
-        .as_f64()
-        .filter(|bonus| bonus.is_finite())
+fn read_modifier(attribute: Attribute, entry: &Compound) -> Option<Modifier> {
+    let amount = entry.get("amount")?.as_f64()?;
+    let modifier = Modifier {
+        attribute,
+        id: entry.get("id")?.as_text()?,
+        amount,
+        operation: Operation::from_name(&entry.get("operation")?.as_text()?)?,
+    };
+    amount.is_finite().then_some(modifier)
+}
+
+fn write_attributes(root: &mut Compound, creature: &Creature, rest: &Compound) {
+    let mut entries = Vec::new();
+    for attribute in Attribute::all() {
+        let base = creature.attributes.base(attribute);
+        let given = creature.attributes.lasting();
+        let given = given.filter(|given| given.attribute == attribute);
+        let modifiers: Vec<Compound> = given.map(write_modifier).collect();
+        if modifiers.is_empty() && base == creature.species.base(attribute) {
+            continue;
+        }
+        let mut entry = Compound::new();
+        entry.set("id", Tag::text(&attribute.full_name()));
+        entry.set("base", Tag::Double(base));
+        if !modifiers.is_empty() {
+            entry.set(MODIFIERS, Tag::List(TagList::compounds(modifiers)));
+        }
+        entries.push(entry);
+    }
+    entries.extend(compounds(rest, ATTRIBUTES).cloned());
+    if !entries.is_empty() {
+        root.set(ATTRIBUTES, Tag::List(TagList::compounds(entries)));
+    }
+}
+
+fn read_attributes(root: &mut Compound, creature: &mut Creature) {
+    let mut others = Vec::new();
+    for entry in compounds(root, ATTRIBUTES) {
+        let name = entry.get("id").and_then(Tag::as_text);
+        let Some(attribute) = name.as_deref().and_then(Attribute::of_name) else {
+            others.push(entry.clone());
+            continue;
+        };
+        let base = entry.get("base").and_then(Tag::as_f64);
+        if let Some(base) = base.filter(|base| base.is_finite()) {
+            creature.attributes.set_base(attribute, base);
+        }
+        for modifier in compounds(entry, MODIFIERS) {
+            if let Some(modifier) = read_modifier(attribute, modifier) {
+                creature.attributes.bestow(modifier);
+            }
+        }
+    }
+    root.remove(ATTRIBUTES);
+    if !others.is_empty() {
+        root.set(ATTRIBUTES, Tag::List(TagList::compounds(others)));
+    }
 }
 
 fn dress(root: &mut Compound, attire: &Attire, coat: &Coat) {
@@ -124,6 +173,7 @@ fn dress(root: &mut Compound, attire: &Attire, coat: &Coat) {
             root.set("Color", Tag::Byte(coat.wool as i8));
             root.set("Sheared", Tag::Byte(i8::from(coat.shorn)));
         }
+        Attire::Bare => {}
     }
 }
 
@@ -147,6 +197,7 @@ fn undress(root: &mut Compound, attire: &Attire) -> Coat {
             coat.wool = whole(root, "Color").map_or(coat.wool, |color| (color & 15) as u8);
             coat.shorn = flag(root, "Sheared");
         }
+        Attire::Bare => {}
     }
     coat
 }
@@ -204,22 +255,25 @@ pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) ->
         root.set(HURT_BY, Tag::IntArray(split(player)));
         root.set(HURT_BY_TIME, Tag::Int(left));
     }
-    if let Some(saddle) = creature.saddle {
-        saddle.write(&mut root, rest);
+    creature.gear.write(&mut root, rest);
+    let truth = |value: bool| Tag::Byte(i8::from(value));
+    if creature.species.nature == Nature::Animal {
+        root.set("Age", Tag::Int(creature.age));
+        root.set("InLove", Tag::Int(creature.love));
+        root.set("ForcedAge", Tag::Int(creature.care.debt));
+        root.set("AgeLocked", truth(creature.care.locked));
     }
-    root.set("Age", Tag::Int(creature.age));
-    root.set("InLove", Tag::Int(creature.love));
-    root.set("ForcedAge", Tag::Int(creature.care.debt));
-    root.set("AgeLocked", Tag::Byte(i8::from(creature.care.locked)));
-    root.set(
-        "PersistenceRequired",
-        Tag::Byte(i8::from(creature.care.kept)),
-    );
-    let left = i8::from(creature.marks.left_handed);
-    root.set("LeftHanded", Tag::Byte(left));
-    if let Some(reach) = creature.marks.reach {
-        root.set("attributes", attributes(reach));
+    if creature.species.habits.turns {
+        let fiend = &creature.fiend;
+        root.set("IsBaby", truth(creature.is_small()));
+        root.set("CanBreakDoors", truth(fiend.breaks_doors));
+        root.set("InWaterTime", Tag::Int(fiend.wet));
+        root.set("DrownedConversionTime", Tag::Int(fiend.turning));
     }
+    root.set("PersistenceRequired", truth(creature.care.kept));
+    root.set("LeftHanded", truth(creature.marks.left_handed));
+    root.set("CanPickUpLoot", truth(creature.marks.loots));
+    write_attributes(&mut root, creature, rest);
     if creature.species.habits.lays {
         root.set(LAYING, Tag::Int(creature.egg));
     }
@@ -250,27 +304,38 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
     creature.fall = fall.filter(|fall| fall.is_finite()).unwrap_or_default();
     creature.burning = whole(&mut root, "Fire").unwrap_or_default().max(0);
     creature.air = whole(&mut root, "Air").map_or(MAX_AIR, |air| air.clamp(DROWNING_AIR, MAX_AIR));
+    read_attributes(&mut root, &mut creature);
+    let most = creature.most_health();
     let health = root.remove("Health").and_then(|tag| tag.as_f64());
     creature.health = health
         .filter(|health| health.is_finite())
-        .map_or(species.health, |health| {
-            (health as f32).clamp(0.0, species.health)
-        });
+        .map_or(most, |health| (health as f32).clamp(0.0, most));
     creature.flinch = whole(&mut root, FLINCH).map_or(0, |ticks| ticks.clamp(0, MOST_FLINCH));
     creature.credit = credit(&mut root);
-    creature.saddle = Saddle::read(&mut root);
+    creature.read_gear(&mut root);
     let dying = whole(&mut root, "DeathTime").unwrap_or_default();
     creature.dying = dying.clamp(0, VANISH_TICKS as i32);
-    creature.age = whole(&mut root, "Age").unwrap_or_default();
-    creature.love = whole(&mut root, "InLove").unwrap_or_default().max(0);
-    creature.care.debt = whole(&mut root, "ForcedAge").unwrap_or_default();
-    creature.care.locked = flag(&mut root, "AgeLocked");
+    if species.nature == Nature::Animal {
+        creature.age = whole(&mut root, "Age").unwrap_or_default();
+        creature.love = whole(&mut root, "InLove").unwrap_or_default().max(0);
+        creature.care.debt = whole(&mut root, "ForcedAge").unwrap_or_default();
+        creature.care.locked = flag(&mut root, "AgeLocked");
+    }
+    if species.habits.turns {
+        let small = flag(&mut root, "IsBaby");
+        creature.set_small(small);
+        creature.fiend = Fiend {
+            breaks_doors: flag(&mut root, "CanBreakDoors"),
+            wet: whole(&mut root, "InWaterTime").unwrap_or_default(),
+            turning: whole(&mut root, "DrownedConversionTime").unwrap_or(STEADY),
+        };
+    }
     creature.care.kept = flag(&mut root, "PersistenceRequired");
     if species.habits.lays {
         creature.egg = whole(&mut root, LAYING).unwrap_or(creature.egg);
     }
     creature.marks.left_handed = flag(&mut root, "LeftHanded");
-    creature.marks.reach = root.remove("attributes").as_ref().and_then(reach_of);
+    creature.marks.loots = flag(&mut root, "CanPickUpLoot");
     creature.marks.coat = undress(&mut root, &species.attire);
     let uuid = identity(&mut root, "UUID");
     Some(Record {
@@ -282,10 +347,17 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::species::{CHICKEN, COW, PIG, SHEEP, Species};
+    use super::super::gear::{Piece, SADDLE_PLACE};
+    use super::super::species::{CHICKEN, COW, PIG, SHEEP, Species, ZOMBIE};
     use super::*;
+    use crate::player::ItemSlot;
+    use verdigris_protocol::item_id_of_name;
 
     const UUID: Option<u128> = Some(0x5929_478f_856f_4c0f_99c7_9036_1e5c_be10);
+
+    fn item(name: &str) -> ItemSlot {
+        ItemSlot::new(item_id_of_name(&format!("minecraft:{name}")).unwrap(), 1)
+    }
 
     fn lived(species: &'static Species) -> Creature {
         let pos = [-3.25, 64.5, 1_000.062_5];
@@ -303,19 +375,33 @@ mod tests {
             player: 0x1234_5678_9abc_def0_0fed_cba9_8765_4321,
             left: 62,
         });
-        creature.saddle = (species.name == PIG.name).then_some(Saddle { chance: 2.0 });
-        creature.age = -12_345;
-        creature.care.debt = 2_400;
-        creature.care.locked = true;
+        if species.name == PIG.name {
+            creature.wear(SADDLE_PLACE, Some(Piece::given(item("saddle"))));
+        }
+        if species.nature == Nature::Animal {
+            creature.age = -12_345;
+            creature.care.debt = 2_400;
+            creature.care.locked = true;
+            creature.love = 90;
+        } else {
+            creature.set_small(true);
+            creature.fiend = Fiend {
+                breaks_doors: true,
+                wet: 312,
+                turning: 41,
+            };
+            creature.wear(3, Some(Piece::usual(item("leather_leggings"))));
+        }
         creature.care.kept = true;
-        creature.love = 90;
         creature.egg = if species.habits.lays { 8127 } else { 0 };
         creature.marks.left_handed = true;
-        creature.marks.reach = Some(-0.040_946_592_128_067_28);
+        creature.marks.loots = true;
+        creature.stretch(-0.040_946_592_128_067_28);
         let coat = &mut creature.marks.coat;
         match species.attire {
             Attire::Skinned { .. } => (coat.skin, coat.tone) = (2, 1),
             Attire::Woolly => (coat.wool, coat.shorn) = (12, true),
+            Attire::Bare => {}
         }
         creature
     }
@@ -326,7 +412,7 @@ mod tests {
 
     #[test]
     fn une_creature_revient_telle_quelle() {
-        for species in [&COW, &PIG, &SHEEP, &CHICKEN] {
+        for species in [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE] {
             let before = lived(species);
             let bytes = write(&before, UUID, &Compound::new()).unwrap();
             let Record {
@@ -340,10 +426,11 @@ mod tests {
             assert_eq!(after.pos, before.pos);
             assert_eq!(Stamp::of(&after), Stamp::of(&before));
             assert_eq!(after.on_ground, before.on_ground);
-            assert_eq!(after.marks.left_handed, before.marks.left_handed);
-            assert_eq!(after.marks.reach, before.marks.reach);
-            assert_eq!(after.marks.coat, before.marks.coat);
-            assert_eq!(after.saddle, before.saddle);
+            assert_eq!(after.marks, before.marks);
+            assert_eq!(after.stretched(), before.stretched());
+            assert_eq!(after.speed(), before.speed());
+            assert_eq!(after.gear, before.gear);
+            assert_eq!(after.fiend, before.fiend);
             assert_eq!(after.care, before.care);
             assert_eq!((after.flinch, after.credit), (before.flinch, before.credit));
         }
@@ -404,11 +491,61 @@ mod tests {
         let chance = inside(root.get("drop_chances"), "saddle");
         assert_eq!(chance, Some(Tag::Float(2.0)));
         let record = restored(&bytes);
-        assert_eq!((record.creature.saddle, &record.rest), (pig.saddle, &rest));
-        pig.saddle = Some(Saddle { chance: 0.085 });
+        assert_eq!(
+            (record.creature.gear, &record.rest),
+            (pig.gear.clone(), &rest)
+        );
+        pig.wear(SADDLE_PLACE, Some(Piece::usual(item("saddle"))));
         let bytes = write(&pig, UUID, &rest).unwrap();
         assert_eq!(decode_nbt(&bytes).unwrap().get("drop_chances"), None);
-        assert_eq!(restored(&bytes).creature.saddle, pig.saddle);
+        assert_eq!(restored(&bytes).creature.gear, pig.gear);
+    }
+
+    #[test]
+    fn les_attributs_reviennent_et_les_inconnus_restent() {
+        let mut zombie = lived(&ZOMBIE);
+        zombie.attributes.bestow(Modifier {
+            attribute: Attribute::MaxHealth,
+            id: "minecraft:leader_zombie_bonus".to_owned(),
+            amount: 3.5,
+            operation: Operation::AddMultipliedTotal,
+        });
+        zombie
+            .attributes
+            .set_base(Attribute::SpawnReinforcements, 0.05);
+        zombie.health = 90.0;
+        let mut strange = Compound::new();
+        strange.set("id", Tag::text("minecraft:luck"));
+        strange.set("base", Tag::Double(2.0));
+        let mut rest = Compound::new();
+        rest.set(ATTRIBUTES, Tag::List(TagList::compounds(vec![strange])));
+        let bytes = write(&zombie, UUID, &rest).unwrap();
+        let root = decode_nbt(&bytes).unwrap();
+        let names: Vec<String> = compounds(&root, ATTRIBUTES)
+            .map(|entry| entry.get("id").unwrap().as_text().unwrap())
+            .collect();
+        let known = ["follow_range", "max_health", "spawn_reinforcements", "luck"];
+        assert_eq!(names, known.map(|name| format!("minecraft:{name}")));
+        for (key, tag) in [
+            ("IsBaby", Tag::Byte(1)),
+            ("CanBreakDoors", Tag::Byte(1)),
+            ("CanPickUpLoot", Tag::Byte(1)),
+            ("InWaterTime", Tag::Int(312)),
+            ("DrownedConversionTime", Tag::Int(41)),
+        ] {
+            assert_eq!(root.get(key), Some(&tag), "{key}");
+        }
+        assert_eq!((root.get("Age"), root.get("InLove")), (None, None));
+        let Record {
+            creature,
+            rest: left,
+            ..
+        } = restored(&bytes);
+        assert_eq!(left, rest);
+        assert_eq!((creature.most_health(), creature.health), (90.0, 90.0));
+        let bonus = creature.attributes.value(Attribute::SpawnReinforcements);
+        assert_eq!(bonus, 0.05);
+        assert_eq!(creature.speed(), 0.23_f32 as f64 * 1.5);
     }
 
     #[test]
@@ -436,7 +573,7 @@ mod tests {
         };
         let doubles = |values: &[f64]| Tag::List(TagList::doubles(values));
         for (key, tag) in [
-            ("id", Tag::text("minecraft:zombie")),
+            ("id", Tag::text("minecraft:warden")),
             ("id", Tag::Int(3)),
             ("Pos", doubles(&[0.0, f64::NAN, 0.0])),
             ("Pos", doubles(&[0.0, 64.0])),
@@ -447,9 +584,9 @@ mod tests {
         }
         assert!(read(&[1, 2, 3], Random::seeded(0)).is_none());
         let healthy = changed("Health", Tag::Float(f32::NAN)).unwrap();
-        assert_eq!(healthy.creature.health, COW.health);
+        assert_eq!(healthy.creature.health, 10.0);
         let strong = changed("Health", Tag::Float(9000.0)).unwrap();
-        assert_eq!(strong.creature.health, COW.health);
+        assert_eq!(strong.creature.health, 10.0);
         let fast = changed("Motion", doubles(&[50.0, 0.2, f64::MIN])).unwrap();
         assert_eq!(fast.creature.velocity, [0.0, 0.2, 0.0]);
         let odd = changed("variant", Tag::text("minecraft:purple")).unwrap();

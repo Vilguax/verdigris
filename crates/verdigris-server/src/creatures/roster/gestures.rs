@@ -5,11 +5,12 @@ use super::super::arrival::offspring;
 use super::super::care::Meal;
 use super::super::coat::{wool_item, wool_of_dye};
 use super::super::creature::{Creature, Note};
+use super::super::gear::{Piece, SADDLE, SADDLE_PLACE};
 use super::super::habits::Boon;
 use super::super::random::Dice;
-use super::super::saddle::{SADDLE, Saddle};
 use super::egg::species_of_egg;
 use super::{Creatures, Store, hand_over};
+use crate::player::ItemSlot;
 use crate::registry::PlayerRegistry;
 use crate::sequences::Sequences;
 
@@ -131,11 +132,11 @@ impl Creature {
         Some(self.answer(Price::One, false, Some(echo)))
     }
 
-    fn saddled(&mut self) -> Option<Answer> {
-        if self.is_young() || self.saddle.is_some() {
+    fn saddled(&mut self, saddle: i32) -> Option<Answer> {
+        if self.is_young() || self.is_saddled() {
             return None;
         }
-        self.saddle = Some(Saddle::GIVEN);
+        self.wear(SADDLE_PLACE, Some(Piece::given(ItemSlot::new(saddle, 1))));
         let echo = Echo {
             source: SOUND_SOURCE_NEUTRAL,
             ..Echo::of("minecraft:entity.pig.saddle", Place::Spot(self.pos))
@@ -157,7 +158,7 @@ impl Creature {
             }
             Boon::Fleece if is(SHEARS) => self.sheared(sequences, notes),
             Boon::Fleece => self.dyed(wool_of_dye(held)?),
-            Boon::Ride if is(SADDLE) => self.saddled(),
+            Boon::Ride if is(SADDLE) => self.saddled(held),
             Boon::Nothing | Boon::Milk | Boon::Ride => None,
         }
     }
@@ -185,7 +186,8 @@ impl Store {
         if item_id_of_name(DANDELION) == Some(held) {
             return creature.turned_by_dandelion();
         }
-        if creature.species.habits.food.tempts(held) {
+        let food = creature.species.habits.food;
+        if food.is_some_and(|food| food.tempts(held)) {
             let meal = creature.feed(&mut self.notes)?;
             return Some(creature.answer(Price::One, meal == Meal::Courting, None));
         }
@@ -307,7 +309,10 @@ mod tests {
         creature.love = whole(&before[2]);
         creature.marks.coat.wool = rank_of(&before[3]);
         creature.marks.coat.shorn = before[4] == true;
-        creature.saddle = (before[5] == true).then_some(Saddle::GIVEN);
+        if before[5] == true {
+            let saddle = ItemSlot::new(item_id_of_name(SADDLE).unwrap(), 1);
+            creature.wear(SADDLE_PLACE, Some(Piece::given(saddle)));
+        }
         let mode = if gesture["creative"] == true {
             GameMode::Creative
         } else {
@@ -366,7 +371,7 @@ mod tests {
             creature.love,
             DYES[usize::from(coat.wool)],
             coat.shorn,
-            creature.saddle.is_some(),
+            creature.is_saddled(),
         ]);
         assert_eq!(gesture["after"], after, "{gesture}");
         let dice = drawn(GESTURE_SEED, &gesture["draws"]);
@@ -512,6 +517,7 @@ mod tests {
             match parent.species.attire {
                 Attire::Woolly => parent.marks.coat.wool = 11,
                 Attire::Skinned { .. } => parent.marks.coat.skin = 2,
+                Attire::Bare => {}
             }
             let egg = |name: &str| item_id_of_name(&format!("minecraft:{name}_spawn_egg"));
             let sequences = Sequences::default();

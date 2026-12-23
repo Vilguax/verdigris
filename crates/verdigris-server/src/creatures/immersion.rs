@@ -49,7 +49,7 @@ fn splash(creature: &mut Creature) -> Note {
     let [vx, vy, vz] = creature.velocity;
     let force = (vx * vx * 0.2 + vy * vy + vz * vz * 0.2).sqrt() as f32;
     let note = Note::Sound {
-        name: "minecraft:entity.generic.splash",
+        name: creature.species.nature.splash(),
         volume: (force * 0.2).min(1.0),
         pitch: creature.dice.pitch(1.0, SPLASH_SPREAD),
     };

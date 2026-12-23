@@ -23,12 +23,20 @@ pub enum Operation {
 }
 
 impl Operation {
-    fn from_name(name: &str) -> Option<Self> {
+    pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "add_value" => Some(Operation::AddValue),
             "add_multiplied_base" => Some(Operation::AddMultipliedBase),
             "add_multiplied_total" => Some(Operation::AddMultipliedTotal),
             _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Operation::AddValue => "add_value",
+            Operation::AddMultipliedBase => "add_multiplied_base",
+            Operation::AddMultipliedTotal => "add_multiplied_total",
         }
     }
 
@@ -85,7 +93,7 @@ impl WornSlot {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             WornSlot::MainHand => "mainhand",
             WornSlot::OffHand => "offhand",

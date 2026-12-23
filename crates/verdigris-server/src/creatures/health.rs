@@ -1,15 +1,17 @@
 use verdigris_protocol::damage::{
-    TAG_BYPASSES_COOLDOWN, TAG_NO_IMPACT, TAG_NO_KNOCKBACK, has_damage_tag,
+    TAG_BYPASSES_ARMOR, TAG_BYPASSES_COOLDOWN, TAG_BYPASSES_EFFECTS, TAG_BYPASSES_ENCHANTMENTS,
+    TAG_NO_IMPACT, TAG_NO_KNOCKBACK, has_damage_tag,
 };
 
 use super::creature::{Creature, Credit, Note};
 use super::spoils::{Toll, perish};
 use crate::assault::{Assault, Verdict};
+use crate::attributes::Attribute;
 use crate::enchants::Enchants;
+use crate::guard::{past_armor, past_enchantments};
 use crate::knockback::{BASE_KNOCKBACK, Push, behind, pushed};
 use crate::vitals::{DamageSource, HURT_COOLDOWN, HURT_COOLDOWN_GUARD};
 
-pub(crate) const SILENCE: i32 = -120;
 pub(crate) const MOST_FLINCH: i32 = 10;
 pub(crate) const MOST_CREDIT: i32 = 100;
 
@@ -39,9 +41,23 @@ impl Creature {
             force: f64::from(force),
             toward,
         };
-        if let Some(velocity) = pushed(self.velocity, self.on_ground, &push, 0.0, &mut self.dice) {
+        let held = self.attributes.value(Attribute::KnockbackResistance);
+        if let Some(velocity) = pushed(self.velocity, self.on_ground, &push, held, &mut self.dice) {
             self.velocity = velocity;
         }
+    }
+
+    fn softened(&self, hit: &Hit<'_>, amount: f32) -> f32 {
+        let is = |tag: &str| has_damage_tag(hit.source.kind, tag);
+        let mut amount = amount;
+        if !is(TAG_BYPASSES_ARMOR) {
+            let breach = hit.weapon.map_or(0.0, Enchants::breach);
+            amount = past_armor(&self.attributes, breach, amount);
+        }
+        if amount <= 0.0 || is(TAG_BYPASSES_EFFECTS) || is(TAG_BYPASSES_ENCHANTMENTS) {
+            return amount;
+        }
+        past_enchantments(self.gear.protection(hit.source.kind), amount)
     }
 }
 
@@ -87,7 +103,7 @@ pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) 
     creature.last_blow = amount;
     creature.wound = Some((kind, creature.now));
     creature.love = 0;
-    creature.health = (creature.health - felt).max(0.0);
+    creature.health = (creature.health - creature.softened(hit, felt)).max(0.0);
     if let Some(player) = hit.by {
         let left = MOST_CREDIT;
         creature.credit = Some(Credit { player, left });
@@ -102,7 +118,7 @@ pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) 
         }
         let voice = creature.voice();
         let note = if creature.is_alive() {
-            creature.silence = SILENCE;
+            creature.silence = creature.species.nature.silence();
             creature.cry(voice.hurt)
         } else {
             creature.cry(voice.death)

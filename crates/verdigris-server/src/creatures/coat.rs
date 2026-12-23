@@ -92,6 +92,7 @@ pub(crate) enum Attire {
         usual: u8,
     },
     Woolly,
+    Bare,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +109,7 @@ impl Attire {
             skin: Climate::Temperate as u8,
             tone: match self {
                 Attire::Skinned { usual, .. } => *usual,
-                Attire::Woolly => 0,
+                Attire::Woolly | Attire::Bare => 0,
             },
             wool: WHITE,
             shorn: false,
@@ -130,6 +131,7 @@ impl Attire {
                 wool: fleece(climate, dice),
                 ..plain
             },
+            Attire::Bare => plain,
         }
     }
 
@@ -159,6 +161,7 @@ impl Attire {
                 }),
                 ..plain
             },
+            Attire::Bare => plain,
         }
     }
 
@@ -172,6 +175,7 @@ impl Attire {
                 let wool = EntityDataValue::Byte((coat.wool | shorn) as i8);
                 [Some((WOOL_INDEX, wool)), None]
             }
+            Attire::Bare => [None, None],
         }
     }
 }

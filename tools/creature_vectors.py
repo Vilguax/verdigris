@@ -7,7 +7,10 @@ SOURCES = ["creatures-socle", "creature-vache", "creature-cochon", "creature-mou
 PLAIN = ["x", "y", "z", "vx", "vy", "vz", "lacet", "tangage", "tete", "corps", "sol/collision/eau", "chute",
          "graine_creature", "entree_droite", "entree_avant", "vitesse", "sante", "feu", "graine_niveau",
          "inactivite", "objectifs", "etat"]
-KINDS = {"creature-vache": "cow", "creature-cochon": "pig", "creature-mouton": "sheep", "creature-poule": "chicken"}
+KINDS = {"creature-vache": "cow", "creature-cochon": "pig", "creature-mouton": "sheep", "creature-poule": "chicken",
+         "creature-zombie": "zombie"}
+MONSTERS = ["creature-zombie"]
+USUAL_BOUND = "3"
 DEATH_FLAGS = {"joueur": "p", "feu": "f", "bebe": "y", "selle": "s", "tondu": "t"}
 OWN = ["age", "amour", "oeuf"]
 LOWEST_LIGHT = 63
@@ -92,14 +95,22 @@ def path_record(case):
     }
 
 
+def draw_text(draw):
+    call, value = draw.split("=")
+    bound = re.search(r"entier\((\d+)\)", call)
+    return value if call.startswith("Rn") or not bound or bound[1] == USUAL_BOUND else f"{bound[1]}:{value}"
+
+
 def death_record(death):
     how = death["entree"]
     levels = dict(re.findall(r"(\w+):(\d+)", how.get("arme", "")))
     flags = "".join(letter for name, letter in DEATH_FLAGS.items() if how.get(name))
-    drawn = {source: " ".join(draw.split("=")[1] for draw in death["tirages"] if draw.startswith(source))
+    drawn = {source: " ".join(draw_text(draw) for draw in death["tirages"] if draw.startswith(source))
              for source in ["Rc", "Rn"]}
+    chances = how.get("chances") or {}
+    gear = {place: [item, chances.get(place)] for place, item in (how.get("porte") or {}).items()}
     return [how["graine"], flags, int(levels.get("looting", 0)), int(levels.get("fire_aspect", 0)),
-            how.get("couleur", ""), ",".join(death["sorti"]), drawn["Rc"], drawn["Rn"]]
+            how.get("couleur", ""), ",".join(death["sorti"]), drawn["Rc"], drawn["Rn"]] + ([gear] if gear else [])
 
 
 def drawn_floats(record):
@@ -141,6 +152,7 @@ def write(path, head, name, records):
 def main():
     prose, out = Path(sys.argv[1]), Path(sys.argv[2])
     records = {name: json.loads((prose / f"{name}.json").read_text(encoding="utf-8")) for name in SOURCES}
+    monsters = {name: json.loads((prose / f"{name}.json").read_text(encoding="utf-8")) for name in MONSTERS}
     base = records[SOURCES[0]]
     lives = [life_record(source, rank, life, base["format_ticks"])
              for source, record in records.items() for rank, life in enumerate(record["vies"])]
@@ -149,7 +161,7 @@ def main():
     malus = json.dumps(base["malus"], separators=(",", ":"))
     write(out / "creature-paths.json", f'"malus":{malus},', "paths", [path_record(case) for case in base["chemins"]])
     deaths = [{"kind": KINDS[source], "salt": group["graine_sequence"], "deaths": [death_record(death) for death in group["morts"]]}
-              for source, record in records.items() for group in record.get("butin", [])]
+              for source, record in {**records, **monsters}.items() for group in record.get("butin", [])]
     write(out / "creature-deaths.json", "", "species", deaths)
     gestures = [gesture_record(KINDS[source], gesture)
                 for source, record in records.items() for gesture in record.get("gestes", [])]

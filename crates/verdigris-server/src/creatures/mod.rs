@@ -4,7 +4,9 @@ mod coat;
 mod contact;
 mod creature;
 mod drives;
+mod fiend;
 mod footing;
+mod gear;
 mod guise;
 mod habitat;
 mod habits;
@@ -26,7 +28,6 @@ mod roster;
 mod route;
 #[cfg(test)]
 mod route_replay;
-mod saddle;
 mod scene;
 mod sight;
 mod species;

@@ -99,9 +99,9 @@ impl Presence {
         }
     }
 
-    pub fn lively(entity_type: i32, look: Look, body: &Body, rng: &mut u64) -> Self {
+    pub fn lively(entity_type: i32, range: f64, look: Look, body: &Body, rng: &mut u64) -> Self {
         Presence {
-            range: WIDE_TRACK_RANGE,
+            range,
             interval: LIVELY_INTERVAL,
             ..Presence::facing(entity_type, random_uuid(rng), look, body)
         }

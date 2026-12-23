@@ -244,7 +244,7 @@ fn read_numbers<const N: usize>(
         .ok_or(PlayerDataError::Field(name))
 }
 
-fn read_stack(tag: &Compound) -> Result<Option<ItemSlot>, ()> {
+pub(crate) fn read_stack(tag: &Compound) -> Result<Option<ItemSlot>, ()> {
     let name = tag.get("id").and_then(Tag::as_text).ok_or(())?;
     if name == AIR {
         return Ok(None);
@@ -336,7 +336,7 @@ fn write_components(entry: &mut Compound, components: &ItemComponents) {
     }
 }
 
-fn write_stack(mut entry: Compound, stack: &ItemSlot) -> Option<Compound> {
+pub(crate) fn write_stack(mut entry: Compound, stack: &ItemSlot) -> Option<Compound> {
     let Some(name) = item_name_of_id(stack.item) else {
         error!(objet = stack.item, "objet sans nom, case non sauvegardée");
         return None;

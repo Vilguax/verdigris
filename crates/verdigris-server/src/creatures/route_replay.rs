@@ -89,7 +89,9 @@ fn ask(
     }
     let mut animal = Creature::new(species, walker.pos, 0.0, Random::seeded(0));
     animal.on_ground = walker.on_ground;
-    animal.marks.reach = case["bonus"].as_str().map(read);
+    if let Some(bonus) = case["bonus"].as_str() {
+        animal.stretch(read(bonus));
+    }
     animal.water = f64::from(u8::from(walker.wet));
     Some(Navigator::default().plot(&animal, terrain, target, reach))
 }

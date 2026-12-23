@@ -81,7 +81,7 @@ fn walker_of(creature: &Creature) -> Walker {
         on_ground: creature.on_ground,
         wet: creature.water > 0.0,
         floats: habits.floats,
-        opens_doors: false,
+        opens_doors: creature.fiend.breaks_doors,
         longest_drop: habits.longest_drop,
         reluctance: &habits.reluctance,
     }

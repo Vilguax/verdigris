@@ -5,7 +5,7 @@ use verdigris_protocol::{ItemStack, item_id_of_name};
 
 use super::contact::touch_blocks;
 use super::creature::{Creature, Credit, Note, laying_time};
-use super::health::{Hit, SILENCE, hurt};
+use super::health::{Hit, hurt};
 use super::immersion::soak;
 use super::mind::think;
 use super::motion::travel;
@@ -116,7 +116,7 @@ fn live<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
     creature.credit = creature.credit.and_then(Credit::faded);
     let drawn = creature.dice.bounded(VOICE_ODDS);
     if drawn < creature.silence {
-        creature.silence = SILENCE;
+        creature.silence = creature.species.nature.silence();
         let note = creature.cry(creature.voice().idle);
         scene.notes.push(note);
     } else {
@@ -143,7 +143,7 @@ fn is_stifled<T: Terrain>(creature: &Creature, scene: &Scene<'_, T>) -> bool {
 }
 
 fn breathe<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
-    if !creature.eyes_wet {
+    if !creature.eyes_wet || creature.species.undead {
         creature.air = (creature.air + AIR_RECOVERY).min(MAX_AIR);
         return;
     }
@@ -156,6 +156,7 @@ fn breathe<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
 }
 
 fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
+    creature.dislikes_light(scene.terrain);
     creature.jump_delay = (creature.jump_delay - 1).max(0);
     for speed in &mut creature.velocity {
         if speed.abs() < SLOWEST {

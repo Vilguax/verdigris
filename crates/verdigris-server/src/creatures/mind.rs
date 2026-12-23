@@ -19,6 +19,7 @@ pub(crate) struct Limbs {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Mind {
+    pub(crate) targets: Urges,
     pub(crate) urges: Urges,
     pub(crate) limbs: Limbs,
 }
@@ -70,17 +71,23 @@ pub(crate) fn think<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T
     let Some(mut mind) = creature.mind.take() else {
         return;
     };
-    let Mind { urges, limbs } = &mut *mind;
+    let Mind {
+        targets,
+        urges,
+        limbs,
+    } = &mut *mind;
     let whole = creature.lived <= 1 || (creature.lived.wrapping_add(creature.id)) % 2 == 0;
     let mut being = Being {
         body: creature,
         limbs,
         scene,
     };
-    if whole {
-        urges.cycle(&mut being);
-    } else {
-        urges.prolong(&mut being);
+    for list in [targets, urges] {
+        if whole {
+            list.cycle(&mut being);
+        } else {
+            list.prolong(&mut being);
+        }
     }
     let terrain = scene.terrain;
     limbs

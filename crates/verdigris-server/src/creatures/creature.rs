@@ -1,14 +1,17 @@
 use verdigris_protocol::ItemStack;
 use verdigris_protocol::collision::Aabb;
+use verdigris_protocol::combat_tables::Operation;
 
 use super::care::Care;
 use super::coat::Coat;
+use super::fiend::Fiend;
+use super::gear::Gear;
 use super::mind::{Limbs, Mind};
 use super::random::Random;
-use super::saddle::Saddle;
-use super::species::{Build, Species, Voice};
+use super::species::{Build, Nature, Species, Voice};
 use super::terrain::{EPSILON, Obstacle, Terrain, obstacles};
 use super::urges::Urges;
+use crate::attributes::{Attribute, Attributes, Modifier};
 use crate::item_physics::{Body, cell};
 use crate::vitals::{DamageSource, MAX_AIR};
 
@@ -23,6 +26,8 @@ const GLANCE: f32 = 15.0;
 const STILL_TICKS: i32 = 10;
 const MOVED_SQUARED: f32 = 2.500_000_3e-7;
 const LAYING_PERIOD: i32 = 6000;
+const SMALL: &str = "minecraft:baby";
+const SMALL_HASTE: f64 = 0.5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Note {
@@ -61,7 +66,7 @@ pub(crate) enum Note {
 pub(crate) struct Marks {
     pub(crate) coat: Coat,
     pub(crate) left_handed: bool,
-    pub(crate) reach: Option<f64>,
+    pub(crate) loots: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -107,6 +112,7 @@ pub(crate) struct Creature {
     pub(crate) dice: Random,
     pub(crate) fresh: bool,
     pub(crate) age: i32,
+    small: bool,
     pub(crate) love: i32,
     pub(crate) egg: i32,
     pub(crate) care: Care,
@@ -129,7 +135,9 @@ pub(crate) struct Creature {
     pub(crate) idle: i32,
     pub(crate) lasting: bool,
     pub(crate) shoved: bool,
-    pub(crate) saddle: Option<Saddle>,
+    pub(crate) attributes: Attributes,
+    pub(crate) gear: Gear,
+    pub(crate) fiend: Fiend,
     pub(crate) marks: Marks,
 }
 
@@ -180,9 +188,11 @@ impl Creature {
             0
         };
         let mind = Mind {
+            targets: Urges::new((species.habits.hunts)()),
             urges: Urges::new((species.habits.urges)()),
             limbs: Limbs::default(),
         };
+        let attributes = Attributes::with_bases(species.bases);
         Creature {
             id: 0,
             species,
@@ -212,10 +222,11 @@ impl Creature {
             dice,
             fresh: true,
             age: 0,
+            small: false,
             love: 0,
             egg,
             care: Care::default(),
-            health: species.health,
+            health: attributes.value(Attribute::MaxHealth) as f32,
             burning: 0,
             air: MAX_AIR,
             guard: 0,
@@ -232,24 +243,48 @@ impl Creature {
             sideways: 0.0,
             pace: 0.0,
             idle: 0,
-            lasting: true,
+            lasting: species.nature == Nature::Animal,
             shoved: false,
-            saddle: None,
+            attributes,
+            gear: Gear::default(),
+            fiend: Fiend::default(),
             marks: Marks {
                 coat: species.attire.plain(),
                 left_handed: false,
-                reach: None,
+                loots: false,
             },
         }
     }
 
     pub(crate) fn range(&self) -> f64 {
-        let base = self.species.habits.range;
-        base + base * self.marks.reach.unwrap_or_default()
+        self.attributes.value(Attribute::FollowRange)
+    }
+
+    pub(crate) fn speed(&self) -> f64 {
+        self.attributes.value(Attribute::MovementSpeed)
+    }
+
+    pub(crate) fn most_health(&self) -> f32 {
+        self.attributes.value(Attribute::MaxHealth) as f32
     }
 
     pub(crate) fn is_young(&self) -> bool {
-        self.age < 0
+        self.small || self.age < 0
+    }
+
+    pub(crate) fn is_small(&self) -> bool {
+        self.small
+    }
+
+    pub(crate) fn set_small(&mut self, small: bool) {
+        self.small = small;
+        let haste = Modifier {
+            attribute: Attribute::MovementSpeed,
+            id: SMALL.to_owned(),
+            amount: SMALL_HASTE,
+            operation: Operation::AddMultipliedBase,
+        };
+        self.attributes.toggle(small, haste);
     }
 
     pub(crate) fn is_alive(&self) -> bool {

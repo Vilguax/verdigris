@@ -75,7 +75,7 @@ impl Steering {
     }
 
     fn push(&self, creature: &mut Creature) {
-        creature.pace = (self.pace * creature.species.habits.speed) as f32;
+        creature.pace = (self.pace * creature.speed()) as f32;
         creature.forward = creature.pace;
     }
 

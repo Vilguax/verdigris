@@ -22,10 +22,13 @@ pub(crate) enum Attribute {
     BlockRange,
     BurningTime,
     EntityRange,
+    FollowRange,
     KnockbackResistance,
+    MaxHealth,
     MovementSpeed,
     OxygenBonus,
     SneakingSpeed,
+    SpawnReinforcements,
     SweepingRatio,
     WaterEfficiency,
 }
@@ -58,7 +61,7 @@ const fn spec(
 
 use Attribute::*;
 
-const SPECS: [Spec; 15] = [
+const SPECS: [Spec; 18] = [
     spec(Armor, "armor", 0.0, [0.0, 30.0], true),
     spec(ArmorToughness, "armor_toughness", 0.0, [0.0, 20.0], true),
     spec(AttackDamage, "attack_damage", 1.0, [0.0, 2048.0], false),
@@ -86,6 +89,7 @@ const SPECS: [Spec; 15] = [
         [0.0, 64.0],
         true,
     ),
+    spec(FollowRange, "follow_range", 32.0, [0.0, 2048.0], false),
     spec(
         KnockbackResistance,
         "knockback_resistance",
@@ -93,6 +97,7 @@ const SPECS: [Spec; 15] = [
         [-2.0, 1.0],
         false,
     ),
+    spec(MaxHealth, "max_health", 20.0, [1.0, 1024.0], true),
     spec(
         MovementSpeed,
         "movement_speed",
@@ -102,6 +107,13 @@ const SPECS: [Spec; 15] = [
     ),
     spec(OxygenBonus, "oxygen_bonus", 0.0, [0.0, 1024.0], true),
     spec(SneakingSpeed, "sneaking_speed", 0.3, [0.0, 1.0], true),
+    spec(
+        SpawnReinforcements,
+        "spawn_reinforcements",
+        0.0,
+        [0.0, 1.0],
+        false,
+    ),
     spec(
         SweepingRatio,
         "sweeping_damage_ratio",
@@ -129,6 +141,10 @@ static IDS: LazyLock<Vec<i32>> = LazyLock::new(|| {
 });
 
 impl Attribute {
+    pub(crate) fn all() -> impl Iterator<Item = Self> {
+        SPECS.iter().map(|spec| spec.attribute)
+    }
+
     fn spec(self) -> &'static Spec {
         SPECS
             .iter()
@@ -151,6 +167,16 @@ impl Attribute {
         let index = IDS.iter().position(|&known| known == id)?;
         Some(SPECS[index].attribute)
     }
+
+    pub(crate) fn of_name(name: &str) -> Option<Self> {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        let spec = SPECS.iter().find(|spec| spec.name == name)?;
+        Some(spec.attribute)
+    }
+
+    pub(crate) fn full_name(self) -> String {
+        format!("minecraft:{}", self.spec().name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -165,10 +191,12 @@ pub(crate) struct Modifier {
 enum Origin {
     Worn(WornSlot),
     Trait,
+    Lasting,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Attributes {
+    bases: Vec<(Attribute, f64)>,
     applied: Vec<(Origin, Modifier)>,
     touched: Vec<Attribute>,
     stale: Vec<Attribute>,
@@ -178,10 +206,47 @@ impl Attributes {
     pub(crate) fn new() -> Self {
         let usual = vec![BlockRange, MovementSpeed, EntityRange];
         Attributes {
+            bases: Vec::new(),
             applied: Vec::new(),
             stale: usual.clone(),
             touched: usual,
         }
+    }
+
+    pub(crate) fn with_bases(bases: &[(Attribute, f64)]) -> Self {
+        Attributes {
+            bases: bases.to_vec(),
+            applied: Vec::new(),
+            stale: Vec::new(),
+            touched: Vec::new(),
+        }
+    }
+
+    pub(crate) fn base(&self, attribute: Attribute) -> f64 {
+        let own = self.bases.iter().find(|(known, _)| *known == attribute);
+        own.map_or(attribute.spec().base, |(_, base)| *base)
+    }
+
+    pub(crate) fn set_base(&mut self, attribute: Attribute, base: f64) {
+        self.bases.retain(|(known, _)| *known != attribute);
+        self.bases.push((attribute, base));
+        self.mark(attribute);
+    }
+
+    pub(crate) fn lasting(&self) -> impl Iterator<Item = &Modifier> {
+        let given = self.applied.iter();
+        given
+            .filter(|(origin, _)| *origin == Origin::Lasting)
+            .map(|(_, modifier)| modifier)
+    }
+
+    pub(crate) fn bestow(&mut self, modifier: Modifier) {
+        self.remove(|origin, given| {
+            origin == Origin::Lasting
+                && given.attribute == modifier.attribute
+                && given.id == modifier.id
+        });
+        self.add(Origin::Lasting, modifier);
     }
 
     pub(crate) fn value(&self, attribute: Attribute) -> f64 {
@@ -195,7 +260,8 @@ impl Attributes {
                 })
                 .map(|modifier| modifier.amount)
         };
-        let base = amounts(Operation::AddValue).fold(spec.base, |sum, amount| sum + amount);
+        let base = self.base(attribute);
+        let base = amounts(Operation::AddValue).fold(base, |sum, amount| sum + amount);
         let scaled =
             amounts(Operation::AddMultipliedBase).fold(base, |sum, amount| sum + base * amount);
         let total =
@@ -212,11 +278,12 @@ impl Attributes {
         let Some(item) = item else {
             return;
         };
-        let place = place_name(worn);
+        let place = worn.name();
         let own = combat_traits(item.item, &item.components).modifiers;
         let own = own.into_iter().filter(|modifier| modifier.applies_in(worn));
         for modifier in own {
-            if let Some(attribute) = Attribute::from_id(modifier.attribute) {
+            let known = Attribute::from_id(modifier.attribute);
+            if let Some(attribute) = known.filter(|known| *known != MaxHealth) {
                 self.add(
                     Origin::Worn(worn),
                     Modifier {
@@ -276,7 +343,7 @@ impl Attributes {
         }
     }
 
-    fn toggle(&mut self, wanted: bool, modifier: Modifier) {
+    pub(crate) fn toggle(&mut self, wanted: bool, modifier: Modifier) {
         let present = self
             .applied
             .iter()
@@ -336,7 +403,7 @@ impl Attributes {
     fn snapshot(&self, attribute: Attribute) -> AttributeSnapshot {
         AttributeSnapshot {
             attribute: attribute.id(),
-            base: attribute.spec().base,
+            base: self.base(attribute),
             modifiers: self
                 .applied
                 .iter()
@@ -372,17 +439,6 @@ fn granted(enchant: Enchant, level: i32, worn: WornSlot) -> Option<(Attribute, f
         _ => Operation::AddValue,
     };
     fits.then_some((attribute, amount, operation))
-}
-
-fn place_name(worn: WornSlot) -> &'static str {
-    match worn {
-        WornSlot::MainHand => "mainhand",
-        WornSlot::OffHand => "offhand",
-        WornSlot::Feet => "feet",
-        WornSlot::Legs => "legs",
-        WornSlot::Chest => "chest",
-        WornSlot::Head => "head",
-    }
 }
 
 #[cfg(test)]

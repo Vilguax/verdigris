@@ -397,7 +397,7 @@ fn stride<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, moved: 
         let [vx, vy, vz] = creature.velocity;
         let effort = (vx * vx * 0.2 + vy * vy + vz * vz * 0.2).sqrt() as f32;
         scene.notes.push(Note::Sound {
-            name: "minecraft:entity.generic.swim",
+            name: creature.species.nature.swim(),
             volume: (effort * 0.35).min(1.0),
             pitch: creature.dice.pitch(1.0, 0.4),
         });

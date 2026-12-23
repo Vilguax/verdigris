@@ -182,15 +182,7 @@ impl Gear<'_> {
                 self.wear_piece(place, source, amount);
             }
         }
-        let armor = self.attributes.value(Attribute::Armor).floor() as f32;
-        let toughness = self.attributes.value(Attribute::ArmorToughness) as f32;
-        let give = 2.0 + toughness / 4.0;
-        let held = clamp(armor - amount / give, armor * ARMOR_FLOOR, ARMOR_CAP);
-        let mut share = held / ARMOR_SCALE;
-        if self.threat.breach != 0.0 {
-            share = (share + self.threat.breach).clamp(0.0, 1.0);
-        }
-        amount * (1.0 - share)
+        past_armor(self.attributes, self.threat.breach, amount)
     }
 
     fn enchantments(&self, kind: i32) -> f32 {
@@ -198,6 +190,26 @@ impl Gear<'_> {
             .iter()
             .map(|piece| Enchants::of(piece.as_ref()).protection(kind))
             .sum()
+    }
+}
+
+pub(crate) fn past_armor(attributes: &Attributes, breach: f32, amount: f32) -> f32 {
+    let armor = attributes.value(Attribute::Armor).floor() as f32;
+    let toughness = attributes.value(Attribute::ArmorToughness) as f32;
+    let give = 2.0 + toughness / 4.0;
+    let held = clamp(armor - amount / give, armor * ARMOR_FLOOR, ARMOR_CAP);
+    let mut share = held / ARMOR_SCALE;
+    if breach != 0.0 {
+        share = (share + breach).clamp(0.0, 1.0);
+    }
+    amount * (1.0 - share)
+}
+
+pub(crate) fn past_enchantments(protection: f32, amount: f32) -> f32 {
+    if protection > 0.0 {
+        amount * (1.0 - capped(protection) / ARMOR_SCALE)
+    } else {
+        amount
     }
 }
 
@@ -260,11 +272,7 @@ impl Guard for Gear<'_> {
         if amount <= 0.0 || has_damage_tag(kind, TAG_BYPASSES_ENCHANTMENTS) {
             return amount.max(0.0);
         }
-        let protection = self.enchantments(kind);
-        if protection > 0.0 {
-            amount *= 1.0 - capped(protection) / ARMOR_SCALE;
-        }
-        amount
+        past_enchantments(self.enchantments(kind), amount)
     }
 
     fn clang(&mut self) {

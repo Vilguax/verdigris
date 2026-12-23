@@ -61,7 +61,7 @@ impl Creature {
     }
 
     pub(crate) fn turn_growth(&mut self) -> bool {
-        if !self.is_young() || self.care.turned > 0 {
+        if self.age >= 0 || self.care.turned > 0 {
             return false;
         }
         self.care.locked = !self.care.locked;

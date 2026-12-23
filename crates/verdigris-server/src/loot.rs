@@ -12,7 +12,7 @@ use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
 use crate::enchants::Enchant;
-use crate::loot_creature::{CreatureTest, Slain, Surplus};
+use crate::loot_creature::{CreatureTest, Luck, Slain, Surplus};
 use crate::loot_items::{ItemEffect, Loot};
 use crate::mining::has_correct_tool;
 use crate::mining_gear::Tool;
@@ -135,6 +135,7 @@ enum Condition {
     ChanceByLevel(Enchant, Vec<f32>),
     Biome(Vec<i32>),
     Creature(CreatureTest),
+    LootingChance(Luck),
     SurvivesBlast,
 }
 
@@ -247,6 +248,9 @@ impl Condition {
             }
             Condition::SurvivesBlast => context.survives(rng),
             Condition::Creature(test) => context.slain.is_some_and(|slain| test.matches(slain)),
+            Condition::LootingChance(luck) => {
+                context.slain.is_some_and(|slain| luck.holds(slain, rng))
+            }
             Condition::Biome(biomes) => context.biome.is_some_and(|here| biomes.contains(&here)),
         }
     }
@@ -594,6 +598,13 @@ impl Compiler<'_> {
                         CreatureTest::compile(self, entity, predicate).map(Condition::Creature)
                     }
                 }
+            }
+            "minecraft:killed_by_player" => {
+                self.object(value, &["type"])?;
+                Ok(Condition::Creature(CreatureTest::Credited))
+            }
+            "minecraft:random_chance_with_enchanted_bonus" => {
+                Luck::compile(self, value).map(Condition::LootingChance)
             }
             "minecraft:all_of" => Ok(Condition::All(self.terms(value)?)),
             "minecraft:any_of" => Ok(Condition::Any(self.terms(value)?)),

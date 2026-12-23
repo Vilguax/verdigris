@@ -37,9 +37,10 @@ pub enum Enchant {
     SwiftSneak,
     Thorns,
     Unbreaking,
+    VanishingCurse,
 }
 
-const NAMES: [(Enchant, &str); 24] = [
+const NAMES: [(Enchant, &str); 25] = [
     (Enchant::AquaAffinity, "aqua_affinity"),
     (Enchant::BaneOfArthropods, "bane_of_arthropods"),
     (Enchant::BlastProtection, "blast_protection"),
@@ -64,6 +65,7 @@ const NAMES: [(Enchant, &str); 24] = [
     (Enchant::SwiftSneak, "swift_sneak"),
     (Enchant::Thorns, "thorns"),
     (Enchant::Unbreaking, "unbreaking"),
+    (Enchant::VanishingCurse, "vanishing_curse"),
 ];
 
 static KNOWN: LazyLock<HashMap<i32, Enchant>> = LazyLock::new(|| {

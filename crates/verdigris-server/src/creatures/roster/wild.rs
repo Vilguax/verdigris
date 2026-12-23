@@ -385,7 +385,7 @@ mod tests {
             assert_eq!((x.rem_euclid(1.0), y, z.rem_euclid(1.0)), (0.5, -60.0, 0.5));
             let away = distance_squared(creature.pos, MIDDLE);
             assert!(away > 24.0 * 24.0 && away <= 128.0 * 128.0, "{away}");
-            assert!(creature.marks.reach.is_some());
+            assert!(creature.stretched().is_some());
             assert!(cells.insert(creature.feet()));
         }
         let kinds: HashSet<&str> = born.iter().map(|creature| creature.species.name).collect();

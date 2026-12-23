@@ -1,19 +1,50 @@
+use verdigris_protocol::combat_tables::Operation;
+
 use super::coat::{Climate, Coat};
 use super::creature::Creature;
 use super::random::{Dice, Random};
+use super::species::Nature;
+use crate::attributes::{Attribute, Modifier};
 use crate::teleport::next_rand;
 
 pub(crate) const NEWBORN_AGE: i32 = -24_000;
 const YOUNG_ODDS: f32 = 0.05;
 const LEFT_ODDS: f32 = 0.05;
 const REACH_SPREAD: f64 = 0.114_850_000_000_000_01;
+const REACH_BONUS: &str = "minecraft:random_spawn_bonus";
+
+impl Creature {
+    pub(crate) fn stretch(&mut self, amount: f64) {
+        self.attributes.bestow(Modifier {
+            attribute: Attribute::FollowRange,
+            id: REACH_BONUS.to_owned(),
+            amount,
+            operation: Operation::AddMultipliedBase,
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stretched(&self) -> Option<f64> {
+        let mut given = self.attributes.lasting();
+        let bonus = given.find(|given| given.id == REACH_BONUS);
+        bonus.map(|bonus| bonus.amount)
+    }
+
+    fn start_young(&mut self) {
+        match self.species.nature {
+            Nature::Animal => self.age = NEWBORN_AGE,
+            Nature::Monster => self.set_small(true),
+        }
+    }
+}
 
 pub(crate) fn arrive(creature: &mut Creature, climate: Climate, first: bool, dice: &mut impl Dice) {
     creature.marks.coat = creature.species.attire.pick(climate, dice);
-    if !first && dice.float() <= YOUNG_ODDS {
-        creature.age = NEWBORN_AGE;
+    let is_animal = creature.species.nature == Nature::Animal;
+    if is_animal && !first && dice.float() <= YOUNG_ODDS {
+        creature.start_young();
     }
-    creature.marks.reach = Some(REACH_SPREAD * (dice.double() - dice.double()));
+    creature.stretch(REACH_SPREAD * (dice.double() - dice.double()));
     creature.marks.left_handed = dice.float() < LEFT_ODDS;
 }
 
@@ -27,7 +58,7 @@ pub(crate) fn offspring(
     let coat = attire.inherit([parent.marks.coat, other], &mut parent.dice, shared);
     let own = Random::seeded(next_rand(seeds) as i64);
     let mut newborn = Creature::new(parent.species, parent.pos, 0.0, own);
-    newborn.age = NEWBORN_AGE;
+    newborn.start_young();
     newborn.marks.coat = coat;
     newborn
 }
@@ -89,7 +120,7 @@ mod tests {
                 arrive(&mut creature, climate, rank == 0, &mut dice);
                 let marks = creature.marks;
                 assert_eq!(i64::from(creature.age), born["age"].as_i64().unwrap());
-                assert_eq!(marks.reach, text(&born["reach"]).parse().ok());
+                assert_eq!(creature.stretched(), text(&born["reach"]).parse().ok());
                 assert_eq!(marks.left_handed, born["left"].as_bool().unwrap());
                 match &species.attire {
                     Attire::Skinned { tones, .. } => {
@@ -99,6 +130,7 @@ mod tests {
                     Attire::Woolly => {
                         assert_eq!(DYES[usize::from(marks.coat.wool)], born["wool"]);
                     }
+                    Attire::Bare => panic!("{}", species.name),
                 }
                 count += 1;
             }
