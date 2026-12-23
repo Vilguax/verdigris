@@ -1504,7 +1504,7 @@ tests.
   œuf tire sur un joueur en survie sans l'approcher à moins de 5 blocs, le tue, et le message le nomme chez les
   deux clients.
 - Écarts : ni le vagabond, ni le loup, ni le golem, ni la tortue n'existent ; aucune créature ne gèle dans la
-  poudreuse ; Halloween n'est pas mesuré.
+  poudreuse.
 
 ### Montures (`saddle.rs`, `carried.rs`, `passengers.rs`)
 
@@ -1579,7 +1579,9 @@ tests.
   n'y en a pas, rien, sans second tirage. Sinon un tirage sur vingt crée une poule, avec sa propre apparition
   finale. Elle garde `IsChickenJockey` : pas de ponte, dix points d'expérience, et elle disparaît comme un
   monstre, même une fois son cavalier parti.
-- Halloween : le 31 octobre en temps universel, citrouille sur une tête nue. La fiche ne l'a pas mesuré.
+- Halloween : le 31 octobre, citrouille sur une tête nue, chance de chute nulle. 300 groupes de zombies et 300
+  de squelettes nés ce jour-là sur le jar se rejouent tirage par tirage (`festive-births.json`). Écart : le jar
+  prend le jour dans le fuseau de la machine (mesuré), Verdigris en temps universel, faute de fuseau local.
 - À la génération (`nursery.rs`, appelé par `DecoratedGenerator::generate`, hors verrou) : aléa semé par
   la position du chunk, apparition finale dans un second aléa propre au chunk. Un chunk lu sur le disque
   n'en reçoit pas, un monde plat non plus (comme vanilla, relevé sur 81 chunks).

@@ -3,6 +3,7 @@ import io.netty.channel.ChannelFutureListener;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.MonthDay;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -23,6 +24,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.util.SpecialDates;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.InteractionHand;
@@ -212,7 +214,16 @@ public class BirthProbe {
         return line;
     }
 
-    static void record(Path out, EntityType<? extends Mob> kind) throws Exception {
+    static void feast(MonthDay day) throws Exception {
+        for (String part : new String[] {"month", "day"}) {
+            Field field = MonthDay.class.getDeclaredField(part);
+            field.setAccessible(true);
+            field.setInt(SpecialDates.HALLOWEEN, part.equals("month") ? day.getMonthValue() : day.getDayOfMonth());
+        }
+        if (!SpecialDates.isHalloween()) throw new IllegalStateException("pas la fete le " + SpecialDates.dayNow());
+    }
+
+    static void record(Path out, EntityType<? extends Mob> kind, int count) throws Exception {
         List<ServerPlayer> players = new ArrayList<>();
         on(() -> {
             server.tickRateManager().setFrozen(true);
@@ -227,14 +238,14 @@ public class BirthProbe {
             List<String> lines = new ArrayList<>();
             Difficulty[] steps = {Difficulty.HARD, Difficulty.HARD, Difficulty.HARD, Difficulty.NORMAL, Difficulty.EASY};
             long[] clocks = {3000000, 1512000, 600000, 3000000, 3000000};
-            for (int seed = 1; seed <= 1000; seed++) {
+            for (int seed = 1; seed <= count; seed++) {
                 int step = seed % steps.length;
                 lines.add(birth(kind, seed * SPREAD, steps[step], clocks[step], 900000L * (seed % 7), seed % 4 * 0.25f, 1 + seed % 4, seed % 3));
             }
             for (Chicken one : chickens()) one.discard();
             return lines;
         });
-        if (kind != EntityTypes.ZOMBIE) {
+        if (kind != EntityTypes.ZOMBIE || count < 1000) {
             Files.writeString(out, "{\"births\":[\n" + String.join(",\n", births) + "\n]}\n");
             return;
         }
@@ -265,7 +276,10 @@ public class BirthProbe {
         }
         level = server.overworld();
         try {
-            record(Path.of(args[0]), args.length > 1 && args[1].equals("skeleton") ? EntityTypes.SKELETON : EntityTypes.ZOMBIE);
+            System.out.println("fete : " + SpecialDates.HALLOWEEN + ", jour : " + SpecialDates.dayNow() + ", utc : " + MonthDay.now(java.time.ZoneOffset.UTC));
+            boolean festive = args.length > 2 && args[2].equals("halloween");
+            if (festive) feast(SpecialDates.dayNow());
+            record(Path.of(args[0]), args.length > 1 && args[1].equals("skeleton") ? EntityTypes.SKELETON : EntityTypes.ZOMBIE, festive ? 300 : 1000);
         } catch (Exception error) {
             error.printStackTrace();
         }

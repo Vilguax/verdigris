@@ -190,6 +190,8 @@ pub(crate) mod tests {
     const BIRTHS: &str = include_str!("../../../../tests-data/zombie-births.json");
     pub(crate) const RISINGS: &str = include_str!("../../../../tests-data/zombie-risings.json");
 
+    const FESTIVE: &str = include_str!("../../../../tests-data/festive-births.json");
+
     pub(crate) fn rows(source: &str, name: &str) -> Vec<Value> {
         let mut data: Value = serde_json::from_str(source).unwrap();
         serde_json::from_value(data[name].take()).unwrap()
@@ -233,7 +235,7 @@ pub(crate) mod tests {
             let levels = piece.item.components.get(enchanted);
             let levels = levels.map(enchantments).unwrap_or_default().concat();
             let chance = if chances {
-                format!("*{}", piece.chance)
+                format!("*{:?}", piece.chance)
             } else {
                 String::new()
             };
@@ -332,10 +334,17 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn raise_groups(source: &str, species: &'static Species) -> [usize; 4] {
+        raise(&rows(source, "births"), species, false)
+    }
+
+    fn raise(groups: &[Value], species: &'static Species, festive: bool) -> [usize; 4] {
         let (mut count, mut dressed, mut enchanted, mut mounted) = (0, 0, 0, 0);
-        for group in rows(source, "births") {
+        for group in groups {
             let seed = whole(&group[0]);
-            let setting = setting(&group[1], &group[3], &group[4], &group[5]);
+            let setting = Setting {
+                festive,
+                ..setting(&group[1], &group[3], &group[4], &group[5])
+            };
             assert_eq!(setting.peril.special(), number(&group[2]));
             let mut dice = Random::seeded(seed);
             let mut band = Band::default();
@@ -384,6 +393,17 @@ pub(crate) mod tests {
     #[test]
     fn mille_groupes_de_zombies_sont_ceux_du_jar() {
         assert_eq!(raise_groups(RISINGS, &ZOMBIE), [2500, 321, 216, 13]);
+    }
+
+    #[test]
+    fn un_31_octobre_les_citrouilles_sont_celles_du_jar_tirages_compris() {
+        for (species, told) in [
+            (&ZOMBIE, [750, 259, 73, 4]),
+            (&SKELETON, [750, 750, 171, 0]),
+        ] {
+            let name = species.name.replace("minecraft:", "");
+            assert_eq!(raise(&rows(FESTIVE, &name), species, true), told, "{name}");
+        }
     }
 
     #[test]
