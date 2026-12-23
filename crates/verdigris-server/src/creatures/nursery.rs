@@ -185,6 +185,7 @@ mod tests {
     use super::*;
     use crate::decoration::DecoratedGenerator;
     use crate::generator::GenMetrics;
+    use crate::storage::{ChunkStore, DiskLoader};
 
     const NURSERIES: &str = include_str!("../../../../tests-data/creature-nurseries.json");
 
@@ -268,12 +269,16 @@ mod tests {
         born
     }
 
+    fn decorated(seed: i64) -> DecoratedGenerator {
+        let generator = Arc::new(WorldGenerator::new(seed).unwrap());
+        let metrics = Arc::new(GenMetrics::default());
+        DecoratedGenerator::new(generator, seed, metrics).unwrap()
+    }
+
     fn strays(wanted: impl Fn((i32, i32)) -> bool) -> (usize, Vec<(i32, i32)>) {
         let truth: Value = serde_json::from_str(NURSERIES).unwrap();
         let seed = truth["seed"].as_i64().unwrap();
-        let generator = Arc::new(WorldGenerator::new(seed).unwrap());
-        let metrics = Arc::new(GenMetrics::default());
-        let generator = DecoratedGenerator::new(generator, seed, metrics).unwrap();
+        let generator = decorated(seed);
         let peopled = truth["peopled"].as_array().unwrap().iter();
         let peopled = peopled.map(|entry| {
             let creatures = entry["creatures"].as_array().unwrap();
@@ -300,6 +305,25 @@ mod tests {
     fn les_troupeaux_de_vanilla_naissent_aux_memes_endroits() {
         let some = [(-177, -88), (-176, -90), (90, 42), (216, 86), (-176, -89)];
         assert_eq!(strays(|chunk| some.contains(&chunk)), (16, Vec::new()));
+    }
+
+    #[test]
+    fn un_chunk_deja_sur_le_disque_ne_recoit_pas_de_troupeau() {
+        const PASTURE: (i32, i32) = (90, 42);
+        let name = format!("verdigris-nursery-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let store = Arc::new(ChunkStore::new(&dir));
+        for expected in [4, 0] {
+            let loader = DiskLoader::new(Arc::clone(&store));
+            let generator = decorated(crate::generator::DEFAULT_SEED);
+            let world = World::with_loader(Box::new(generator), Box::new(loader));
+            let column = world.chunk(PASTURE.0, PASTURE.1);
+            let settlers = world.settlers().get(&PASTURE).map_or(0, Vec::len);
+            assert_eq!(settlers, expected);
+            let column = column.lock().unwrap();
+            store.save_chunk(PASTURE.0, PASTURE.1, &column).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
