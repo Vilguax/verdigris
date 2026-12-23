@@ -1,9 +1,12 @@
+use std::future::pending;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 use verdigris_bots::orchestrator::{Config, run};
+use verdigris_server::{ChunkStore, KeepAliveConfig, run_with_store};
 
 fn spawn_verdigris() -> u16 {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -16,7 +19,9 @@ fn spawn_verdigris() -> u16 {
         runtime.block_on(async move {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             tx.send(listener.local_addr().unwrap().port()).unwrap();
-            let _ = verdigris_server::run(listener).await;
+            let world = format!("verdigris-robots-{}", std::process::id());
+            let store = Arc::new(ChunkStore::new(std::env::temp_dir().join(world)));
+            let _ = run_with_store(listener, KeepAliveConfig::default(), store, pending()).await;
         });
     });
     rx.recv().unwrap()
