@@ -161,10 +161,13 @@ impl Sight {
         let Some(beast) = self.beasts.get_mut(&entity) else {
             return;
         };
+        if frame.id == play::SET_ENTITY_DATA {
+            beast.looks.get_or_insert_with(|| body.to_vec());
+            return;
+        }
+        let (_, used) = read_var_int(body).unwrap().unwrap();
+        let body = &body[used..];
         match frame.id {
-            play::SET_ENTITY_DATA => {
-                beast.looks.get_or_insert_with(|| body.to_vec());
-            }
             ENTITY_POSITION_SYNC_ID => beast.pos = place(body),
             _ => {
                 for (axis, side) in beast.pos.iter_mut().enumerate() {
