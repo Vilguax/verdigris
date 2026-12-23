@@ -633,6 +633,7 @@ enum ReadOutcome {
     Timeout,
 }
 
+#[derive(Clone, Copy)]
 enum Framing {
     Uncompressed,
     Compressed(usize),
@@ -4528,6 +4529,14 @@ fn on_ground_flag(flags: u8) -> bool {
     flags & 0x01 != 0
 }
 
+fn frame_packet(framing: &Framing, id: i32, payload: &[u8]) -> Result<Vec<u8>, WriteError> {
+    match framing {
+        Framing::Uncompressed => build_packet(id, payload),
+        Framing::Compressed(threshold) => build_compressed_packet(id, payload, *threshold),
+    }
+    .map_err(WriteError::Encode)
+}
+
 async fn write_packet(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -4536,14 +4545,8 @@ async fn write_packet(
     payload: &[u8],
 ) -> Result<(), WriteError> {
     trace_packet("paquet émis", state, id, payload.len());
-    let framed = match framing {
-        Framing::Uncompressed => build_packet(id, payload).map_err(WriteError::Encode)?,
-        Framing::Compressed(threshold) => {
-            build_compressed_packet(id, payload, *threshold).map_err(WriteError::Encode)?
-        }
-    };
-    stream.write_all(&framed).await.map_err(WriteError::Io)?;
-    Ok(())
+    let framed = frame_packet(framing, id, payload)?;
+    stream.write_all(&framed).await.map_err(WriteError::Io)
 }
 
 async fn disconnect(stream: &mut TcpStream, framing: &Framing, state: State, reason: &str) {

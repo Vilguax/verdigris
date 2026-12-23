@@ -1,5 +1,9 @@
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, LazyLock};
 
+use tokio::runtime::Handle;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::task::{JoinHandle, spawn_blocking};
 use tracing::{error, info};
 
 use verdigris_protocol::{
@@ -10,12 +14,16 @@ use verdigris_protocol::{
 
 use crate::registry::PlayerRegistry;
 use crate::transport::ClientStream as TcpStream;
-use crate::{Framing, PlayerView, Session, State, play_cb, write_packet};
+use crate::{
+    Framing, PlayerView, Session, State, WriteError, frame_packet, play_cb, trace_packet,
+    write_packet,
+};
 
 pub const DEFAULT_VIEW_DISTANCE: i32 = 10;
 pub const DEFAULT_SIMULATION_DISTANCE: i32 = 10;
 const NO_SIMULATION: i32 = -2;
 const YIELD_STRIDE: usize = 8;
+const MOST_AHEAD: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Distances {
@@ -160,6 +168,61 @@ async fn send_difference(
     false
 }
 
+static SPARE_CORES: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(crate::chunk_gen_permits())));
+static ENCODERS: LazyLock<Semaphore> =
+    LazyLock::new(|| Semaphore::new(crate::chunk_gen_permits().div_ceil(2)));
+
+type Prepared = JoinHandle<Result<(usize, Vec<u8>), WriteError>>;
+
+struct Preparation<'a> {
+    world: &'a Arc<World>,
+    framing: Framing,
+    waiting: std::slice::Iter<'a, (i32, i32)>,
+    started: VecDeque<((i32, i32), Prepared)>,
+}
+
+impl<'a> Preparation<'a> {
+    fn new(world: &'a Arc<World>, framing: Framing, load: &'a [(i32, i32)]) -> Self {
+        Preparation {
+            world,
+            framing,
+            waiting: load.iter(),
+            started: VecDeque::new(),
+        }
+    }
+
+    fn start(&mut self, spare: Option<OwnedSemaphorePermit>) {
+        if let Some(&(x, z)) = self.waiting.next() {
+            let world = Arc::clone(self.world);
+            let framing = self.framing;
+            let task = spawn_blocking(move || {
+                let _spare = spare;
+                let column = world.chunk(x, z);
+                let _encoder = Handle::current().block_on(ENCODERS.acquire());
+                let mut payload = Vec::new();
+                write_chunk_payload(x, z, &column.lock().unwrap(), &mut payload);
+                let packet = frame_packet(&framing, play_cb::LEVEL_CHUNK_WITH_LIGHT, &payload)?;
+                Ok((payload.len(), packet))
+            });
+            self.started.push_back(((x, z), task));
+        }
+    }
+
+    fn next(&mut self) -> Option<((i32, i32), Prepared)> {
+        if self.started.is_empty() {
+            self.start(None);
+        }
+        while self.started.len() < MOST_AHEAD
+            && !self.waiting.as_slice().is_empty()
+            && let Ok(spare) = Arc::clone(&SPARE_CORES).try_acquire_owned()
+        {
+            self.start(Some(spare));
+        }
+        self.started.pop_front()
+    }
+}
+
 async fn send_batch(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -175,37 +238,25 @@ async fn send_batch(
     {
         return true;
     }
-    for (sent_count, &(x, z)) in load.iter().enumerate() {
-        let world = Arc::clone(world);
-        let payload = match tokio::task::spawn_blocking(move || {
-            let column = world.chunk(x, z);
-            let mut payload = Vec::new();
-            let column = column.lock().unwrap();
-            write_chunk_payload(x, z, &column, &mut payload);
-            payload
-        })
-        .await
-        {
-            Ok(payload) => payload,
+    let mut preparation = Preparation::new(world, *framing, load);
+    while let Some(((x, z), task)) = preparation.next() {
+        let (size, packet) = match task.await {
+            Ok(Ok(prepared)) => prepared,
+            Ok(Err(err)) => {
+                error!(x, z, erreur = %err, "chunk impossible à encoder");
+                return true;
+            }
             Err(err) => {
                 error!(x, z, erreur = %err, "génération de chunk interrompue");
                 return true;
             }
         };
-        if write_packet(
-            stream,
-            framing,
-            state,
-            play_cb::LEVEL_CHUNK_WITH_LIGHT,
-            &payload,
-        )
-        .await
-        .is_err()
-        {
+        trace_packet("paquet émis", state, play_cb::LEVEL_CHUNK_WITH_LIGHT, size);
+        if stream.write_all(&packet).await.is_err() {
             return true;
         }
         view.sent.insert((x, z));
-        if sent_count % YIELD_STRIDE == YIELD_STRIDE - 1 {
+        if view.sent.len().is_multiple_of(YIELD_STRIDE) {
             tokio::task::yield_now().await;
         }
     }
@@ -240,6 +291,31 @@ mod tests {
             (i8::MAX, 12),
         ] {
             assert_eq!(distances.granted(requested), granted, "demande {requested}");
+        }
+    }
+
+    #[tokio::test]
+    async fn chunks_come_in_the_asked_order_even_without_a_spare_core() {
+        let world = Arc::new(World::flat().unwrap());
+        let load: Vec<(i32, i32)> = (0..3 * MOST_AHEAD as i32).map(|n| (n % 7, -n)).collect();
+        let every_core = crate::chunk_gen_permits() as u32;
+        for busy in [false, true] {
+            let held = if busy {
+                Some(SPARE_CORES.acquire_many(every_core).await.unwrap())
+            } else {
+                None
+            };
+            let mut preparation = Preparation::new(&world, Framing::Compressed(256), &load);
+            let mut order = Vec::new();
+            while let Some((place, task)) = preparation.next() {
+                let (size, packet) = task.await.unwrap().unwrap_or_else(|err| panic!("{err}"));
+                assert!(size > 0 && !packet.is_empty());
+                assert!(preparation.started.len() < MOST_AHEAD);
+                assert!(!busy || preparation.started.is_empty());
+                order.push(place);
+            }
+            assert_eq!(order, load);
+            drop(held);
         }
     }
 }

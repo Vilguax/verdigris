@@ -237,12 +237,37 @@ Revenir hors ligne fait le chemin inverse et rouvre l'entrée à n'importe quel 
   `spawn_blocking`. Les joueurs qui attendaient le même chunk gardaient chacun un permis,
   et la boucle d'envoi attendait un permis avant d'envoyer des chunks déjà prêts : 64
   générations en 30 s, 6613 chunks reçus (régression).
-- Écarté après mesure : quatre demandes d'avance par joueur. Inutile une fois la génération
-  hors verrou (le débit vient du parallélisme entre joueurs), et défavorable au monde plat.
-- Piste suivante, mesurée mais non livrée : construire la trame compressée dans la tâche
-  bloquante plutôt que sur les workers async. En noise, 31 811 chunks reçus au lieu de
-  23 451 ; en plat, premier chunk plus lent faute de borne sur ce travail (jusqu'à 100
-  threads bloquants pour 20 cœurs). À reprendre avec une borne d'encodage.
+- Préparation en parallèle (`chunk_view::Preparation`) : une tâche bloquante par chunk prend la
+  colonne, l'encode et compresse la trame. La boucle du joueur n'a plus qu'à écrire, dans l'ordre
+  demandé. Un chunk est toujours en route par joueur ; les suivants (16 au plus) ne partent que
+  si un cœur est libre (`SPARE_CORES`), donc un joueur seul prend toute la machine et cent
+  joueurs se la partagent.
+- `ENCODERS` borne l'encodage à la moitié des permis de génération. Le permis se prend APRÈS
+  `world.chunk`, dans la tâche bloquante : une tâche qui attend le chunk d'un autre n'en retient
+  aucun. Sans cette borne, cent compressions affament les workers async (monde plat, 100
+  joueurs : premier chunk p95 à 1,49 s).
+
+### Mesure (2026-12-23, release, 12 cœurs)
+
+Un joueur, vue 10, 473 chunks, du login au dernier chunk :
+
+| variante | terrain neuf | terrain déjà généré |
+|---|---|---|
+| génération d'avant | 26 s | non mesuré |
+| génération nouvelle, chunks un par un | 3,9 s | 0,54 s |
+| génération nouvelle, préparation en parallèle | 3,1 s | 0,07 s |
+
+100 bots à 50/s, vue 8, marche 4 blocs/s, 12 s :
+
+| générateur | variante | échecs | premier chunk p50 | p95 | chunks reçus |
+|---|---|---|---|---|---|
+| noise | génération d'avant | 35 | 42 ms | 1 934 ms | 12 220 |
+| noise | nouvelle, un par un | 0 | 9 ms | 121 ms | 66 963 |
+| noise | nouvelle, en parallèle | 0 | 20 ms | 153 ms | 67 264 |
+| flat | un par un (2 mesures) | 0 | 126 à 233 ms | 772 à 1 095 ms | 62 989 à 67 873 |
+| flat | en parallèle (2 mesures) | 0 | 8 à 9 ms | 12 à 14 ms | 64 210 à 64 979 |
+
+Limite actuelle sur terrain neuf : la décoration, 3,3 ms par chunk sous un verrou unique.
 
 ### Mesure (2026-11-05, release, 20 cœurs, verdigris-bots : 100 bots à 50/s, rayon 8, marche 4 blocs/s, 30 s)
 
