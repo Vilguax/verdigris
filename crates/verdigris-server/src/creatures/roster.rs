@@ -611,6 +611,7 @@ mod tests {
     use super::super::gear::{MAIN_HAND, Piece, SADDLE};
     use super::super::health::{Hit, hurt};
     use super::super::outfit::piece;
+    use super::super::species::SKELETON;
     use super::super::spoils::{Toll, perish};
     use super::super::terrain::unlit;
     use super::*;
@@ -1376,20 +1377,42 @@ mod tests {
                 0,
                 false,
             ),
+            ("cavalieres sans cible", "minecraft:spider", 1, true),
+            (
+                "cavalieres et joueur qui tourne",
+                "minecraft:spider",
+                0,
+                true,
+            ),
+            (
+                "cavalieres et joueur immobile",
+                "minecraft:spider",
+                0,
+                false,
+            ),
         ] {
             let (registry, world, mut channels) = scene(1);
             registry.set_overworld_time(NIGHT);
             registry.set_gamemode(1, mode);
             let mut dice = Random::seeded(7);
-            let (spread, radius) = if name == "minecraft:skeleton" {
+            let ridden = label.starts_with("cavalieres");
+            let (spread, radius) = if ridden || name == "minecraft:skeleton" {
                 (24.0, 4.0)
             } else {
                 (72.0, 16.0)
             };
-            for _ in 0..200 {
+            for _ in 0..if ridden { 100 } else { 200 } {
                 let mut side = || dice.double() * spread - spread / 2.0 + 5.0;
                 let pos = [side(), -60.0, side()];
                 registry.spawn_creature(name, pos).unwrap();
+            }
+            for mount in 0..if ridden { 100 } else { 0 } {
+                let own = Random::seeded(mount as i64);
+                let store = &mut *registry.creatures.lock();
+                let pos = store.herd.get(mount).unwrap().pos;
+                let rider = Creature::new(&SKELETON, pos, 0.0, own);
+                let rider = store.enter(rider, None).unwrap();
+                store.herd.seat(rider, mount);
             }
             for slot in 0..200 {
                 let mut store = registry.creatures.lock();
