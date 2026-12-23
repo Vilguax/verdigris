@@ -40,6 +40,7 @@ pub(crate) enum Fate {
 }
 
 pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
+    scene.rally(creature);
     if is_forgotten(creature, scene) {
         return Fate::Leaves;
     }

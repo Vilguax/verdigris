@@ -94,17 +94,21 @@ impl Creatures {
 #[cfg(test)]
 mod tests {
     use verdigris_protocol::damage::{GENERIC, PLAYER_ATTACK};
+    use verdigris_protocol::play::packet_ids::clientbound as play_cb;
     use verdigris_protocol::{ItemStack, World, item_id_of_name, item_name_of_id};
 
     use super::super::super::creature::Note;
     use super::super::super::health::hurt;
+    use super::super::super::quarry::Quarry;
     use super::super::super::random::Random;
     use super::super::super::record;
     use super::*;
     use crate::assault::Manner;
+    use crate::attributes::Attribute;
+    use crate::difficulty::Difficulty;
     use crate::enchants::Enchants;
     use crate::melee::{brushed, deliver};
-    use crate::presence::scene::scene;
+    use crate::presence::scene::{ids, packets, scene};
     use crate::simulation::TickingSections;
     use crate::vitals::{Attacker, DamageSource};
 
@@ -235,6 +239,46 @@ mod tests {
             assert_eq!((calf.age, calf.flinch), (-24_000, 5));
         }
         assert_eq!(back.credit, calf.credit);
+    }
+
+    #[test]
+    fn un_renfort_appele_en_difficile_se_montre_et_vise_le_joueur() {
+        for (difficulty, called) in [(Difficulty::Hard, 1), (Difficulty::Normal, 0)] {
+            let (registry, world, mut channels) = scene(1);
+            registry.set_overworld_time(18_000);
+            registry.set_gamemode(1, 0);
+            registry.update_difficulty(|state| {
+                state.value = difficulty;
+                true
+            });
+            let pos = [4.5, -60.0, 0.5];
+            let id = registry.spawn_creature("minecraft:zombie", pos).unwrap();
+            let odds = Attribute::SpawnReinforcements;
+            let sure = |zombie: &mut Creature| zombie.attributes.set_base(odds, 1.0);
+            sure(registry.creatures.lock().herd.get_mut(0).unwrap());
+            run(&registry, &world, 1);
+            packets(&mut channels[0]);
+            for _ in 0..15 {
+                strike(&registry, id, 1.0);
+                run(&registry, &world, 11);
+                if registry.creatures.lock().herd.len() > 1 {
+                    break;
+                }
+            }
+            let found = ids(&packets(&mut channels[0]));
+            let count = |wanted: i32| found.iter().filter(|id| **id == wanted).count();
+            assert_eq!(count(play_cb::ADD_ENTITY), called);
+            let store = registry.creatures.lock();
+            assert_eq!(
+                (store.herd.len(), store.links.len()),
+                (1 + called, 1 + called)
+            );
+            for slot in 0..=called {
+                let zombie = store.herd.get(slot).unwrap();
+                assert_eq!(zombie.id, store.links[slot].presence.id());
+                assert_eq!(zombie.hunt.quarry, Some(Quarry::Player(1)));
+            }
+        }
     }
 
     #[test]

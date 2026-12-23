@@ -13,6 +13,8 @@ use verdigris_protocol::{
 };
 
 use super::arrival::{Moment, Setting};
+use super::habitat::{has_room, is_dark};
+use super::random::Random;
 use crate::item_physics::cell;
 use crate::simulation::level::Level;
 use crate::simulation::under;
@@ -31,6 +33,7 @@ pub(crate) trait Terrain {
     fn light(&self, at: [i32; 3]) -> u8;
     fn is_exposed(&self, moment: &Moment, at: [i32; 3]) -> bool;
     fn setting(&self, moment: &Moment, at: [i32; 3]) -> Setting;
+    fn haunts(&self, moment: &Moment, feet: [i32; 3], dice: &mut Random) -> bool;
 
     fn is_lit(&self, at: [i32; 3], least: u8) -> bool {
         self.light(at) >= least
@@ -110,6 +113,13 @@ impl Terrain for Ground<'_> {
     fn setting(&self, moment: &Moment, at @ [x, y, z]: [i32; 3]) -> Setting {
         let look = |level: &mut Level<'_>| level.biome(BlockPos { x, y, z });
         moment.setting(self.world, at, under(self.world, moment.sky, look))
+    }
+
+    fn haunts(&self, moment: &Moment, [x, y, z]: [i32; 3], dice: &mut Random) -> bool {
+        let feet = BlockPos { x, y, z };
+        under(self.world, moment.sky, |level| {
+            has_room(level, feet) && is_dark(level, feet, moment.gloom, dice)
+        })
     }
 }
 

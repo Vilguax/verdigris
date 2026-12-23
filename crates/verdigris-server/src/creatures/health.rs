@@ -5,9 +5,7 @@ use verdigris_protocol::damage::{
 
 use super::creature::{Creature, Credit, Note};
 use super::quarry::Quarry;
-use super::scene::Scene;
 use super::spoils::{Toll, perish};
-use super::terrain::Terrain;
 use crate::assault::{Assault, Verdict};
 use crate::attributes::Attribute;
 use crate::enchants::Enchants;
@@ -95,12 +93,6 @@ pub(crate) fn withstand(
     }
 }
 
-impl<T: Terrain> Scene<'_, T> {
-    pub(crate) fn hurt(&mut self, creature: &mut Creature, hit: &Hit<'_>) -> bool {
-        hurt(creature, hit, &mut self.toll())
-    }
-}
-
 pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) -> bool {
     if !creature.is_alive() {
         return false;
@@ -151,5 +143,6 @@ pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) 
     if !creature.is_alive() {
         perish(creature, hit.weapon, toll);
     }
+    creature.call_allies(hit.by);
     true
 }

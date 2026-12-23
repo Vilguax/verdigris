@@ -26,7 +26,7 @@ use crate::sequences::Sequences;
 const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
 const HUNTS: &str = include_str!("../../../../tests-data/creature-hunts.json");
 const SHARED_COLUMNS: usize = 22;
-const HUNTING_RANKS: [usize; 5] = [0, 1, 2, 4, 6];
+const HUNTING_RANKS: [usize; 6] = [0, 1, 2, 4, 6, 7];
 const FIRST_ID: i64 = 1_000_000;
 const EPOCH: i64 = 100_000;
 const EYE_HEIGHT: f32 = 1.62;
@@ -36,6 +36,12 @@ const UNKNOWN: &str = "?";
 
 fn item(name: &str) -> i32 {
     item_id_of_name(&format!("minecraft:{name}")).unwrap()
+}
+
+pub(crate) fn recorded(name: &str) -> Value {
+    let data: Value = serde_json::from_str(HUNTS).unwrap();
+    let mut lives = data["lives"].as_array().unwrap().iter();
+    lives.find(|life| life["name"] == name).unwrap().clone()
 }
 
 struct Row {
@@ -470,5 +476,5 @@ fn chaque_tick_releve_sur_le_jeu_est_retrouve_au_bit_pres() {
 
 #[test]
 fn chaque_tick_d_un_zombie_en_chasse_est_retrouve_au_bit_pres() {
-    assert_eq!(replay_all(HUNTS), (11, 1_814));
+    assert_eq!(replay_all(HUNTS), (15, 2_974));
 }

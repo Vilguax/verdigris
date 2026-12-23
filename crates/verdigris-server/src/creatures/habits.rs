@@ -1,6 +1,6 @@
 use super::drives::{
-    Avenge, Brawl, Court, Crave, Game, Gape, Graze, Lure, PATIENCE, Panic, Stalk, Stomp, Stroll,
-    Swim, Trail, Watch,
+    Avenge, Batter, Brawl, Court, Crave, Game, Gape, Graze, Lure, PATIENCE, Panic, Stalk, Stomp,
+    Stroll, Swim, Trail, Watch,
 };
 use super::footing::{Footing, Reluctance};
 use super::urges::Urge;
@@ -39,6 +39,7 @@ pub(crate) struct Habits {
     pub(crate) food: Option<Lure>,
     pub(crate) boon: Boon,
     pub(crate) turns: bool,
+    pub(crate) rallies: bool,
     pub(crate) spares_eggs: bool,
     pub(crate) hunts: fn() -> Vec<(i32, Urge)>,
     pub(crate) urges: fn() -> Vec<(i32, Urge)>,
@@ -52,6 +53,7 @@ const ANIMAL: Habits = Habits {
     food: Some(COW_FOOD),
     boon: Boon::Nothing,
     turns: false,
+    rallies: false,
     spares_eggs: false,
     hunts: Vec::new,
     urges: Vec::new,
@@ -137,6 +139,7 @@ pub(crate) static ZOMBIE: Habits = Habits {
     reluctance: Reluctance::COMMON,
     food: None,
     turns: true,
+    rallies: true,
     spares_eggs: true,
     hunts: || {
         vec![
@@ -154,6 +157,7 @@ pub(crate) static ZOMBIE: Habits = Habits {
             (8, Gape::default().into()),
             (3, Brawl::new(1.0).into()),
             (7, Stroll::new(1.0).into()),
+            (1, Batter::default().into()),
         ]
     },
     ..ANIMAL

@@ -48,6 +48,7 @@ pub(crate) struct Hunt {
     pub(crate) foe: Option<Quarry>,
     pub(crate) struck: i32,
     pub(crate) fierce: bool,
+    pub(crate) call: Option<Quarry>,
     pub(crate) swinging_until: i32,
 }
 
@@ -86,6 +87,10 @@ impl Creature {
         let held = self.gear.at(MAIN_HAND).map(|piece| &piece.item);
         held.map(|item| combat_traits(item.item, &item.components).swing)
             .unwrap_or_default()
+    }
+
+    pub(crate) fn is_swinging(&self) -> bool {
+        self.lived < self.hunt.swinging_until
     }
 
     pub(crate) fn struck_by(&mut self, foe: Quarry) {

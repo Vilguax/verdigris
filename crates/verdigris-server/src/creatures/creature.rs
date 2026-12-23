@@ -50,6 +50,10 @@ pub(crate) enum Note {
         at: [i32; 3],
         data: i32,
     },
+    Crack {
+        at: [i32; 3],
+        stage: i8,
+    },
     Drop {
         at: [f64; 3],
         stack: ItemStack,

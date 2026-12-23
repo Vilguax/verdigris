@@ -9,6 +9,7 @@ use verdigris_protocol::{block_of_state, default_state_of_name, state_with};
 use super::arrival::{Moment, Setting};
 use super::coat::Climate;
 use super::peril::Peril;
+use super::random::Random;
 use super::terrain::Terrain;
 
 const FLOOR: i32 = 63;
@@ -68,6 +69,10 @@ impl Terrain for Stage {
             },
             festive: false,
         }
+    }
+
+    fn haunts(&self, _moment: &Moment, _feet: [i32; 3], _dice: &mut Random) -> bool {
+        false
     }
 }
 

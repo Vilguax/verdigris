@@ -17,6 +17,7 @@ use verdigris_protocol::combat::{
     AttributeSnapshot, ParticleBurst, level_particles_payload, packet_ids as combat_ids,
     update_attributes_payload,
 };
+use verdigris_protocol::play::block_destruction_payload;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::survival::{
     SOUND_SOURCE_BLOCKS, SoundAt, damage_event_payload, entity_event_payload, packet_ids,
@@ -185,6 +186,7 @@ fn hand_over(registry: &PlayerRegistry, gift: Note) {
         | Note::Status(_)
         | Note::Swing(_)
         | Note::Hurt(_)
+        | Note::Crack { .. }
         | Note::Spark { .. } => {}
     }
 }
@@ -307,6 +309,13 @@ impl Store {
                     let payload = level_particles_payload(&burst);
                     let frame = frame_arc(combat_ids::clientbound::LEVEL_PARTICLES, &payload);
                     expose(&self.listeners, at, frame);
+                }
+                Note::Crack { at, stage } => {
+                    let [x, y, z] = at;
+                    let pos = BlockPos { x, y, z };
+                    let payload = block_destruction_payload(presence.id(), pos, stage);
+                    let frame = frame_arc(play_cb::BLOCK_DESTRUCTION, &payload);
+                    expose(&self.listeners, at.map(f64::from), frame);
                 }
                 Note::Status(event) => presence.broadcast(frame_arc(
                     packet_ids::clientbound::ENTITY_EVENT,

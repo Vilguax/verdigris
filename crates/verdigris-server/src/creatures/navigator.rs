@@ -158,7 +158,6 @@ impl Navigator {
         self.stale
     }
 
-    #[cfg(test)]
     pub(crate) fn route(&self) -> Option<&Route> {
         self.route.as_ref()
     }

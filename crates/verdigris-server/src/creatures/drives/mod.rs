@@ -1,4 +1,5 @@
 mod avenge;
+mod batter;
 mod brawl;
 mod court;
 mod crave;
@@ -12,6 +13,7 @@ mod trail;
 mod watch;
 
 pub(crate) use avenge::Avenge;
+pub(crate) use batter::Batter;
 pub(crate) use brawl::Brawl;
 pub(crate) use court::Court;
 pub(crate) use crave::{Crave, Lure};
