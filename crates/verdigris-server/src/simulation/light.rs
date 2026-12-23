@@ -87,10 +87,14 @@ impl Level<'_> {
     }
 
     pub(crate) fn lit(&mut self, pos: BlockPos, reading: Reading, least: u8) -> bool {
-        self.light(pos, reading, least) >= least
+        self.light_up_to(pos, reading, least, least) >= least
     }
 
     pub(crate) fn light(&mut self, pos: BlockPos, reading: Reading, least: u8) -> u8 {
+        self.light_up_to(pos, reading, least, FULL_LIGHT)
+    }
+
+    fn light_up_to(&mut self, pos: BlockPos, reading: Reading, least: u8, enough: u8) -> u8 {
         let shade = match reading {
             Reading::Raw => 0,
             Reading::Local => self.sky.darkness,
@@ -105,13 +109,18 @@ impl Level<'_> {
             };
             return raw.saturating_sub(shade).max(given.block);
         }
-        self.brightest(pos, shade, least.max(1))
+        self.brightest(pos, shade, least.max(1), enough)
     }
 
-    fn brightest(&mut self, pos: BlockPos, shade: u8, least: u8) -> u8 {
+    fn brightest(&mut self, pos: BlockPos, shade: u8, least: u8, enough: u8) -> u8 {
         let mut best = 0;
         let reach = i32::from(FULL_LIGHT.saturating_sub(least));
-        if FULL_LIGHT - shade < least && !self.may_glow(pos, reach) {
+        let most = if shade == 0 || self.may_glow(pos, reach) {
+            FULL_LIGHT
+        } else {
+            FULL_LIGHT - shade
+        };
+        if most < least {
             return best;
         }
         let mut rings: [Vec<BlockPos>; FULL_LIGHT as usize] = Default::default();
@@ -119,7 +128,7 @@ impl Level<'_> {
         let width = (2 * reach + 1) as usize;
         let mut seen = vec![false; width.pow(3)];
         for spent in 0..FULL_LIGHT {
-            if FULL_LIGHT - spent < least.max(best + 1) {
+            if best >= enough || most.saturating_sub(spent) < least.max(best + 1) {
                 break;
             }
             for at in std::mem::take(&mut rings[usize::from(spent)]) {
@@ -138,7 +147,7 @@ impl Level<'_> {
                 };
                 best = best.max(glow).max(daylight);
                 let next = spent + light_dampening(i32::from(state)).max(1);
-                if next >= FULL_LIGHT || FULL_LIGHT - next < least.max(best + 1) {
+                if next >= FULL_LIGHT || most.saturating_sub(next) < least.max(best + 1) {
                     continue;
                 }
                 for side in NEIGHBOR_ORDER {

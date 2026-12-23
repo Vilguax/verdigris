@@ -13,6 +13,8 @@ use crate::simulation::light::Reading;
 
 const DAZZLING: u8 = 14;
 const GRAZING_LIGHT: u8 = 9;
+const SKY_VEIL: i32 = 32;
+const DIMMEST: i32 = 8;
 
 static BARRED: LazyLock<Kinds> = LazyLock::new(|| {
     Kinds::of(&[
@@ -62,6 +64,23 @@ pub(crate) fn has_room(level: &mut Level<'_>, feet: BlockPos) -> bool {
 
 pub(crate) fn is_pasture(level: &mut Level<'_>, feet: BlockPos) -> bool {
     PASTURE.has(level.state(feet.offset(0, -1, 0))) && level.lit(feet, Reading::Raw, GRAZING_LIGHT)
+}
+
+pub(crate) fn is_dark(
+    level: &mut Level<'_>,
+    feet: BlockPos,
+    gloom: u8,
+    dice: &mut impl Dice,
+) -> bool {
+    let veil = dice.bounded(SKY_VEIL) as u8;
+    if level.lit(feet, Reading::Raw, veil + 1) || level.lit(feet, Reading::Block, 1) {
+        return false;
+    }
+    let most = dice.bounded(DIMMEST) as u8;
+    let usual = std::mem::replace(&mut level.sky.darkness, gloom);
+    let lit = level.lit(feet, Reading::Local, most + 1);
+    level.sky.darkness = usual;
+    !lit
 }
 
 pub(crate) fn choose<'a>(groups: &'a [SpawnGroup], dice: &mut impl Dice) -> Option<&'a SpawnGroup> {

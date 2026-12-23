@@ -13,11 +13,10 @@ use super::habitat::{choose, has_room, head_count, is_pasture};
 use super::random::Random;
 use super::record::write;
 use super::species::{COW, species_of_name};
-use super::terrain::{Ground, is_clear};
+use super::terrain::{Ground, is_clear, unlit};
 use crate::item_physics::cell;
 use crate::simulation::level::Level;
 use crate::simulation::probe;
-use crate::simulation::sky::Sky;
 
 const TRIES: usize = 4;
 const STRAY: i32 = 5;
@@ -152,7 +151,7 @@ pub(crate) fn populate(
     let born = probe(&world, |level| {
         let mut nursery = Nursery {
             column,
-            ground: Ground::new(level.world(), Sky::default()),
+            ground: Ground::new(level.world(), &unlit),
             level,
             corner,
             biome,

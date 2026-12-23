@@ -263,8 +263,8 @@
 
 ## Apparitions par biome (`spawns.json`, `spawns.rs`)
 
-- `biome_spawns(biome)` donne la chance de peupler un chunk neuf et les groupes de la catégorie
-  `creature` : espèce, poids, effectif. Un effectif fixe a deux bornes égales, et ne coûte aucun tirage.
+- `biome_spawns(biome)` donne la chance de peupler un chunk neuf et les groupes des catégories `creature` et
+  `monster` : espèce, poids, effectif. Un effectif fixe a deux bornes égales, et ne coûte aucun tirage.
 - `datagen.py` s'arrête si un biome utilise une forme d'effectif qu'il ne connaît pas.
 
 ## Blocs porteurs (`carriers.rs`)

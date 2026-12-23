@@ -55,6 +55,9 @@ pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
 }
 
 fn is_forgotten<T: Terrain>(creature: &mut Creature, scene: &Scene<'_, T>) -> bool {
+    if creature.species.is_barred(scene.difficulty) {
+        return true;
+    }
     let nearest = scene
         .players
         .iter()

@@ -12,19 +12,24 @@ use super::zombie::{is_halloween, rise};
 use crate::attributes::{Attribute, Modifier};
 use crate::difficulty::Difficulty;
 use crate::registry::PlayerRegistry;
+use crate::simulation::sky::Sky;
 use crate::teleport::next_rand;
+use crate::weather::Weather;
 
 pub(crate) const NEWBORN_AGE: i32 = -24_000;
 const YOUNG_ODDS: f32 = 0.05;
 const LEFT_ODDS: f32 = 0.05;
 const REACH_SPREAD: f64 = 0.114_850_000_000_000_01;
+const STORM_GLOOM: u8 = 10;
 const REACH_BONUS: &str = "minecraft:random_spawn_bonus";
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Moment {
     pub(crate) difficulty: Difficulty,
-    pub(crate) clock: i64,
+    clock: i64,
     festive: bool,
+    pub(crate) sky: Sky,
+    pub(crate) gloom: u8,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -36,10 +41,18 @@ pub(crate) struct Setting {
 
 impl Moment {
     pub(crate) fn now(registry: &PlayerRegistry) -> Self {
+        let (clock, weather) = (registry.overworld_total(), registry.weather());
+        let sky = Sky::at(clock - 1, weather);
         Moment {
             difficulty: registry.difficulty().value,
-            clock: registry.overworld_total(),
+            clock,
             festive: is_halloween(SystemTime::now()),
+            sky,
+            gloom: if weather == Weather::Thunder {
+                STORM_GLOOM
+            } else {
+                sky.darkness
+            },
         }
     }
 

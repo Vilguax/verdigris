@@ -17,6 +17,7 @@ pub struct SpawnGroup {
 pub struct BiomeSpawns {
     pub chance: f32,
     pub creature: Vec<SpawnGroup>,
+    pub monster: Vec<SpawnGroup>,
 }
 
 #[derive(Deserialize)]
@@ -81,12 +82,28 @@ mod tests {
     }
 
     #[test]
+    fn monsters_live_where_the_game_puts_them() {
+        let zombies = |name: &str| {
+            let spawns = biome_spawns(biome(name)).unwrap();
+            let mut groups = spawns.monster.iter();
+            let zombie = groups.find(|group| group.entity == "minecraft:zombie");
+            zombie.map(|group| (group.weight, group.least, group.most))
+        };
+        assert_eq!(zombies("plains"), Some((90, 4, 4)));
+        assert_eq!(zombies("forest"), Some((95, 4, 4)));
+        assert_eq!(zombies("desert"), Some((19, 4, 4)));
+        for calm in ["mushroom_fields", "deep_dark"] {
+            assert_eq!(biome_spawns(biome(calm)).unwrap().monster, []);
+        }
+    }
+
+    #[test]
     fn every_biome_is_known() {
         let registry = network_data().registry("minecraft:worldgen/biome").unwrap();
         for id in 0..registry.entries.len() as u16 {
             let spawns = biome_spawns(id).unwrap();
             assert!((0.0..1.0).contains(&spawns.chance));
-            for group in &spawns.creature {
+            for group in spawns.creature.iter().chain(&spawns.monster) {
                 assert!(group.weight > 0 && group.least > 0 && group.least <= group.most);
             }
         }

@@ -5,7 +5,7 @@ use tracing::warn;
 use verdigris_protocol::chunk::{SECTION_COUNT, blocks_rain};
 use verdigris_protocol::collision::{Aabb, FluidKind, collision_boxes};
 use verdigris_protocol::mth::Direction;
-use verdigris_protocol::physics_tables::{FluidState, dampens_light, fluid_state};
+use verdigris_protocol::physics_tables::{FluidState, dampens_light, fluid_state, light_emission};
 use verdigris_protocol::ticks::{MAX_TICKS_PER_ROUND, Tick, TickQueue, WorldTicks};
 use verdigris_protocol::{
     AIR_STATE, BlockEdit, BlockPos, ItemStack, SharedChunk, WORLD_MAX_Y, WORLD_MIN_Y, World,
@@ -127,6 +127,7 @@ pub(crate) struct Level<'a> {
     updates: Updates,
     sections: &'a mut TickingSections,
     unveiled: HashMap<(i32, i32), i32>,
+    glimpsed: HashMap<((i32, i32), usize), bool>,
     pub(crate) conditions: &'a Conditions,
     pub(super) columns: HashMap<(i32, i32), Column>,
     zoom_seed: Option<i64>,
@@ -156,6 +157,7 @@ impl<'a> Level<'a> {
             updates: Updates::default(),
             sections,
             unveiled: HashMap::new(),
+            glimpsed: HashMap::new(),
             conditions,
             columns: HashMap::new(),
             zoom_seed: None,
@@ -244,16 +246,43 @@ impl<'a> Level<'a> {
         true
     }
 
-    pub(super) fn may_glow(&self, pos: BlockPos, reach: i32) -> bool {
+    fn glows(&mut self, at: (i32, i32), section: usize) -> bool {
+        if self.sections.knows(at) {
+            return self.sections.may_glow(at, section);
+        }
+        if let Some(&glows) = self.glimpsed.get(&(at, section)) {
+            return glows;
+        }
+        let glows = self.chunk(at).is_some_and(|chunk| {
+            let column = chunk.lock().unwrap();
+            let mut states = column.sections[section].states.iter();
+            states.any(|&state| light_emission(i32::from(state)) > 0)
+        });
+        self.glimpsed.insert((at, section), glows);
+        glows
+    }
+
+    pub(crate) fn surface(&mut self, x: i32, z: i32) -> Option<i32> {
+        let mut top = WORLD_MIN_Y;
+        let loaded = self.descend(x, z, |y, state| {
+            let empty = is_air(i32::from(state));
+            if !empty {
+                top = y + 1;
+            }
+            empty
+        });
+        loaded.then_some(top)
+    }
+
+    pub(super) fn may_glow(&mut self, pos: BlockPos, reach: i32) -> bool {
         let sections = |middle: i32| (middle - reach) >> 4..=(middle + reach) >> 4;
         let rows = 0..SECTION_COUNT as i32;
         sections(pos.y)
             .map(|section| section - (WORLD_MIN_Y >> 4))
             .filter(|section| rows.contains(section))
             .any(|section| {
-                sections(pos.x).any(|x| {
-                    sections(pos.z).any(|z| self.sections.may_glow((x, z), section as usize))
-                })
+                sections(pos.x)
+                    .any(|x| sections(pos.z).any(|z| self.glows((x, z), section as usize)))
             })
     }
 
@@ -396,6 +425,7 @@ impl<'a> Level<'a> {
 
     fn react(&mut self, pos: BlockPos, before: u16, after: u16, flags: u16, depth: i32) {
         self.sections.replace(pos, before, after);
+        self.glimpsed.clear();
         if dampens_light(i32::from(before)) && !dampens_light(i32::from(after)) {
             let top = self.unveiled.entry((pos.x, pos.z)).or_insert(pos.y);
             *top = pos.y.max(*top);

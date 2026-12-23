@@ -1,21 +1,20 @@
 use std::collections::BTreeSet;
 
 use verdigris_protocol::spawns::{BiomeSpawns, SpawnGroup, biome_spawns};
-use verdigris_protocol::{BlockPos, WORLD_MIN_Y, World, chebyshev, chunk_coord, surface_height};
+use verdigris_protocol::{BlockPos, WORLD_MIN_Y, World, chebyshev, chunk_coord};
 
 use super::super::arrival::{Band, Moment, join};
 use super::super::creature::{Creature, wrap};
-use super::super::habitat::{choose, has_room, head_count, is_pasture};
+use super::super::habitat::{choose, has_room, head_count, is_dark, is_pasture};
 use super::super::random::Random;
-use super::super::species::{CHICKEN, COW, PIG, SHEEP, Species};
-use super::super::terrain::{Ground, Terrain, is_clear, traits};
+use super::super::species::{Nature, Species, species_of_name};
+use super::super::terrain::{Ground, Terrain, is_clear, traits, unlit};
 use super::lodging::ChunkPos;
 use super::{Creatures, Store};
+use crate::difficulty::Difficulty;
 use crate::presence::distance_squared;
 use crate::registry::PlayerRegistry;
 use crate::simulation::level::Level;
-use crate::simulation::probe;
-use crate::simulation::sky::Sky;
 use crate::spawn_position;
 use crate::teleport::next_rand;
 
@@ -32,19 +31,45 @@ struct Category {
     cap: usize,
     period: i64,
     reach: f64,
-    members: &'static [&'static Species],
-    groups: fn(&BiomeSpawns) -> &[SpawnGroup],
-    suits: fn(&mut Level<'_>, BlockPos, &mut Random) -> bool,
+    nature: Nature,
+    groups: fn(&'static BiomeSpawns) -> &'static [SpawnGroup],
 }
 
-static CATEGORIES: [Category; 1] = [Category {
+static MONSTERS: Category = Category {
+    cap: 70,
+    period: 1,
+    reach: 128.0,
+    nature: Nature::Monster,
+    groups: |spawns| &spawns.monster,
+};
+
+static ANIMALS: Category = Category {
     cap: 10,
     period: 400,
     reach: 128.0,
-    members: &[&COW, &PIG, &SHEEP, &CHICKEN],
+    nature: Nature::Animal,
     groups: |spawns| &spawns.creature,
-    suits: |level, feet, _| is_pasture(level, feet),
-}];
+};
+
+static CATEGORIES: [&Category; 2] = [&MONSTERS, &ANIMALS];
+
+impl Category {
+    fn is_due(&self, time: i64, difficulty: Difficulty) -> bool {
+        let calm = self.nature == Nature::Monster && difficulty == Difficulty::Peaceful;
+        time % self.period == 0 && !calm
+    }
+
+    fn member(&self, group: &SpawnGroup) -> Option<&'static Species> {
+        species_of_name(&group.entity).filter(|species| species.nature == self.nature)
+    }
+
+    fn suits(&self, site: &mut Site<'_, '_>, feet: BlockPos, dice: &mut Random) -> bool {
+        match self.nature {
+            Nature::Animal => is_pasture(site.level, feet),
+            Nature::Monster => is_dark(site.level, feet, site.moment.gloom, dice),
+        }
+    }
+}
 
 struct Onlooker {
     pos: [f64; 3],
@@ -164,18 +189,26 @@ impl Store {
         (0..self.herd.len())
             .filter_map(|slot| self.herd.get(slot))
             .filter(|creature| !creature.care.kept)
-            .filter(|creature| category.members.contains(&creature.species))
+            .filter(|creature| creature.species.nature == category.nature)
             .map(|creature| chunk_of(creature.pos))
             .collect()
     }
 
-    fn populate(&mut self, world: &World, crowd: &Crowd, time: i64, moment: Moment) {
+    fn populate(
+        &mut self,
+        level: &mut Level<'_>,
+        crowd: &Crowd,
+        categories: &[&'static Category],
+        time: i64,
+        moment: Moment,
+    ) {
+        let world = level.world();
         let around = crowd.neighborhood();
         let mut chunks = crowd.hosted(world, &around);
         inhabit(world, &chunks);
         let mut due = Vec::new();
-        let timely = CATEGORIES.iter().filter(|it| time % it.period == 0);
-        for category in timely.filter(|_| self.wild) {
+        let timely = categories.iter().copied();
+        for category in timely.filter(|it| self.wild && it.is_due(time, moment.difficulty)) {
             let homes = self.homes(category);
             let loaded = homes.iter().filter(|home| crowd.sees(**home)).count();
             if loaded < category.cap * around.len() / LONE_NEIGHBORHOOD {
@@ -196,23 +229,21 @@ impl Store {
             let [x, y, z] = spawn_position(world);
             [x, y + 0.5, z]
         });
-        probe(world, |level| {
-            let mut site = Site {
-                world: level.world(),
-                ground: Ground::new(level.world(), Sky::default()),
-                level,
-                crowd,
-                respawn,
-                moment,
-            };
-            for chunk in chunks {
-                for (category, tally) in &mut due {
-                    if crowd.has_quota(chunk, category.cap, tally) {
-                        self.attempt(&mut site, category, tally, chunk);
-                    }
+        let mut site = Site {
+            world,
+            ground: Ground::new(world, &unlit),
+            level,
+            crowd,
+            respawn,
+            moment,
+        };
+        for chunk in chunks {
+            for (category, tally) in &mut due {
+                if crowd.has_quota(chunk, category.cap, tally) {
+                    self.attempt(&mut site, category, tally, chunk);
                 }
             }
-        });
+        }
     }
 
     fn attempt(
@@ -224,15 +255,10 @@ impl Store {
     ) {
         let x = chunk.0 * 16 + self.dice.bounded(16);
         let z = chunk.1 * 16 + self.dice.bounded(16);
-        let Some(column) = site.world.loaded_chunk(chunk.0, chunk.1) else {
+        let Some(top) = site.level.surface(x, z) else {
             return;
         };
-        let top = surface_height(
-            &column.lock().unwrap(),
-            (x & 15) as usize,
-            (z & 15) as usize,
-        );
-        let y = WORLD_MIN_Y + self.dice.bounded(i32::from(top) + 1);
+        let y = WORLD_MIN_Y + self.dice.bounded(top - WORLD_MIN_Y + 1);
         if y == WORLD_MIN_Y || traits(site.ground.state([x, y, z])).stifling {
             return;
         }
@@ -275,8 +301,7 @@ impl Store {
                         break;
                     };
                     wanted = head_count(group, &mut self.dice);
-                    let mut members = category.members.iter().copied();
-                    let Some(species) = members.find(|member| member.name == group.entity) else {
+                    let Some(species) = category.member(group) else {
                         break;
                     };
                     elected = Some(species);
@@ -285,7 +310,7 @@ impl Store {
             };
             if distance > category.reach * category.reach
                 || !has_room(site.level, feet)
-                || !(category.suits)(site.level, feet, &mut self.dice)
+                || !category.suits(site, feet, &mut self.dice)
             {
                 continue;
             }
@@ -329,7 +354,12 @@ impl Store {
 }
 
 impl Creatures {
-    pub(super) fn populate(&self, registry: &PlayerRegistry, world: &World) {
+    pub(super) fn populate(
+        &self,
+        registry: &PlayerRegistry,
+        level: &mut Level<'_>,
+        moment: Moment,
+    ) {
         let onlookers: Vec<Onlooker> = registry.with_watchers(|watchers| {
             let present = watchers.iter().filter(|watcher| watcher.attracts_orbs);
             present
@@ -347,20 +377,28 @@ impl Creatures {
             view: registry.distances().view,
         };
         let time = registry.time_snapshot().0;
-        let moment = Moment::now(registry);
-        self.lock().populate(world, &crowd, time, moment);
+        self.lock()
+            .populate(level, &crowd, &CATEGORIES, time, moment);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{BTreeMap, HashSet};
+    use std::sync::{Arc, LazyLock};
+    use std::time::Instant;
 
     use serde_json::Value;
-    use verdigris_protocol::default_state_of_name;
+    use verdigris_protocol::{default_state_of_name, plains_biome_id};
+    use verdigris_worldgen::WorldGenerator;
 
     use super::*;
+    use crate::creatures::species::ZOMBIE;
+    use crate::decoration::DecoratedGenerator;
+    use crate::generator::{DEFAULT_SEED, GenMetrics};
     use crate::presence::scene::scene;
+    use crate::simulation::{TickingSections, probe, probe_with};
+    use crate::weather::Weather;
 
     const FAR: i32 = 10;
     const NIGHTS: &str = include_str!("../../../../../tests-data/creature-nights.json");
@@ -391,7 +429,11 @@ mod tests {
 
     fn rounds(registry: &PlayerRegistry, world: &World, count: usize) -> Vec<Creature> {
         for _ in 0..count {
-            registry.creatures.populate(registry, world);
+            let moment = Moment::now(registry);
+            probe(world, |level| {
+                level.sky = moment.sky;
+                registry.creatures.populate(registry, level, moment);
+            });
         }
         herd(registry)
     }
@@ -425,9 +467,10 @@ mod tests {
             registry.creatures.spawn("minecraft:cow", pos).unwrap();
         }
         let mut store = registry.creatures.lock();
-        assert_eq!(store.homes(&CATEGORIES[0]).len(), 2);
+        assert_eq!(store.homes(&ANIMALS).len(), 2);
+        assert_eq!(store.homes(&MONSTERS), []);
         store.herd.get_mut(0).unwrap().care.kept = true;
-        assert_eq!(store.homes(&CATEGORIES[0]), [(0, 0)]);
+        assert_eq!(store.homes(&ANIMALS), [(0, 0)]);
     }
 
     #[test]
@@ -539,11 +582,204 @@ mod tests {
                 }
             }
             let born = rounds(&registry, &world, 10);
-            assert_eq!(
-                born.is_empty(),
-                name != "minecraft:poppy",
-                "{height} {name}"
-            );
+            let of = |nature| born.iter().any(|born| born.species.nature == nature);
+            let [animals, monsters] = [Nature::Animal, Nature::Monster].map(of);
+            assert_eq!(animals, name == "minecraft:poppy", "{height} {name}");
+            assert_eq!(monsters, height == -58, "{height} {name}");
+        }
+    }
+
+    static ZOMBIES: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| {
+        let spawns = biome_spawns(plains_biome_id().unwrap() as u16).unwrap();
+        let mut groups = spawns.monster.clone();
+        groups.retain(|group| group.entity == ZOMBIE.name);
+        groups
+    });
+
+    static ONLY_ZOMBIES: Category = Category {
+        groups: |_| &ZOMBIES,
+        ..MONSTERS
+    };
+
+    fn lamps(world: &World) {
+        let state = |name: &str| default_state_of_name(name).unwrap() as u16;
+        let (glowstone, stone) = (state("minecraft:glowstone"), state("minecraft:stone"));
+        for (x, z) in (-140..=220_i32).flat_map(|x| (-170..=190_i32).map(move |z| (x, z))) {
+            if x.rem_euclid(20) == 0 && z.rem_euclid(20) == 0 {
+                world.place_state(BlockPos { x, y: -61, z }, glowstone, 0);
+            } else if x.rem_euclid(20) == 10 && z.rem_euclid(5) != 0 {
+                for y in -60..=-58 {
+                    world.place_state(BlockPos { x, y, z }, stone, 0);
+                }
+            }
+        }
+    }
+
+    fn spread(counts: &str) -> BTreeMap<i32, f64> {
+        let pairs = counts.split_terminator(' ');
+        let pairs = pairs.map(|pair| pair.split_once(':').unwrap());
+        pairs
+            .map(|(key, count)| (key.parse().unwrap(), count.parse().unwrap()))
+            .collect()
+    }
+
+    fn moments(spread: &BTreeMap<i32, f64>) -> [f64; 2] {
+        let whole: f64 = spread.values().sum();
+        let mean = |of: &dyn Fn(f64) -> f64| {
+            let parts = spread
+                .iter()
+                .map(|(&key, count)| of(f64::from(key)) * count);
+            parts.sum::<f64>() / whole
+        };
+        let middle = mean(&|key| key);
+        [middle, mean(&|key| (key - middle).powi(2)).sqrt()]
+    }
+
+    fn assert_alike(name: &str, ours: &BTreeMap<i32, f64>, theirs: &BTreeMap<i32, f64>) {
+        let [mine, whole] = [ours, theirs].map(|spread| spread.values().sum::<f64>());
+        for key in ours.keys().chain(theirs.keys()) {
+            let [mine_at, whole_at] = [ours, theirs].map(|spread| spread.get(key).unwrap_or(&0.0));
+            let part = (mine_at + whole_at) / (mine + whole);
+            let slack = 5.0 * (part * (1.0 / mine + 1.0 / whole)).sqrt() + 1.0 / mine;
+            let away = (mine_at / mine - whole_at / whole).abs();
+            assert!(away <= slack, "{name} {key} : {mine_at} contre {whole_at}");
+        }
+    }
+
+    fn compare_nights(ticks: usize) {
+        const PLAYER: [f64; 3] = [40.5, -60.0, 8.5];
+        let nights: Value = serde_json::from_str(NIGHTS).unwrap();
+        for night in nights["scenes"].as_array().unwrap() {
+            let name = night["name"].as_str().unwrap();
+            let (registry, world) = wild(&[PLAYER]);
+            registry.set_overworld_time(night["clock"].as_i64().unwrap());
+            if night["thunder"] == true {
+                registry.swap_weather(Weather::Thunder);
+            }
+            if name == "lampes" {
+                lamps(&world);
+            }
+            let moment = Moment::now(&registry);
+            assert_eq!(u64::from(moment.sky.darkness), night["darkness"]);
+            let crowd = Crowd {
+                onlookers: vec![Onlooker {
+                    pos: PLAYER,
+                    simulation: FAR,
+                }],
+                view: FAR,
+            };
+            let store = &mut *registry.creatures.lock();
+            let [mut distance, mut height, mut crowds] = [(); 3].map(|()| BTreeMap::new());
+            for _ in 0..ticks {
+                probe(&world, |level| {
+                    level.sky = moment.sky;
+                    store.populate(level, &crowd, &[&ONLY_ZOMBIES], 1, moment);
+                });
+                let born = (0..store.herd.len()).filter_map(|slot| store.herd.get(slot));
+                let mut count = 0;
+                for zombie in born.filter(|born| *born.species == ZOMBIE) {
+                    let away = distance_squared(zombie.pos, PLAYER).sqrt() as i32;
+                    *distance.entry(away / 8 * 8).or_default() += 1.0;
+                    *height.entry(zombie.feet()[1]).or_default() += 1.0;
+                    count += 1;
+                }
+                *crowds.entry(count).or_default() += 1.0;
+                store.herd.retain(|_| false);
+                store.links.clear();
+            }
+            let told = |key: &str| spread(night[key].as_str().unwrap());
+            let theirs = told("per_tick");
+            let ([mean, wide], [wanted, wanted_wide]) = (moments(&crowds), moments(&theirs));
+            println!("{name} : {mean:.2} ± {wide:.2}, jar {wanted:.2} ± {wanted_wide:.2}");
+            let slack = 4.0 * wanted_wide / (ticks as f64).sqrt();
+            assert!((mean - wanted).abs() <= slack, "{name} {mean} {wanted}");
+            assert!((wide - wanted_wide).abs() <= 2.0 * slack, "{name} {wide}");
+            if wanted > 0.0 {
+                assert_alike(name, &distance, &told("distance"));
+                assert_alike(name, &height, &told("height"));
+            }
+        }
+    }
+
+    #[test]
+    fn les_nuits_ressemblent_a_celles_du_jar() {
+        compare_nights(60);
+    }
+
+    #[test]
+    #[ignore = "4 000 ticks par nuit comme sur le jar, a lancer en release"]
+    fn les_nuits_ressemblent_a_celles_du_jar_sur_4000_ticks() {
+        compare_nights(4000);
+    }
+
+    fn measured(world: &World, registry: &PlayerRegistry, sections: &mut TickingSections) {
+        const TICKS: usize = 600;
+        for (name, clock) in [("nuit", 18_000), ("jour", 6_000)] {
+            registry.set_overworld_time(clock);
+            for _ in 0..200 {
+                registry.tick_time();
+                registry.creatures.tick(registry, world, sections);
+            }
+            let [mut births, mut whole] = [Vec::new(), Vec::new()];
+            for _ in 0..TICKS {
+                registry.tick_time();
+                let moment = Moment::now(registry);
+                let start = Instant::now();
+                probe_with(world, sections, |level| {
+                    level.sky = moment.sky;
+                    registry.creatures.populate(registry, level, moment);
+                });
+                births.push(start.elapsed().as_secs_f64() * 1000.0);
+                let start = Instant::now();
+                registry.creatures.tick(registry, world, sections);
+                whole.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            let there = herd(registry).len();
+            for (part, mut costs) in [("naissances", births), ("tick entier", whole)] {
+                costs.sort_by(f64::total_cmp);
+                println!(
+                    "  {name}, {there} creatures, {part} : moyenne {:.3} ms, mediane {:.3} ms, 99e centile {:.3} ms",
+                    costs.iter().sum::<f64>() / TICKS as f64,
+                    costs[TICKS / 2],
+                    costs[TICKS * 99 / 100]
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "mesure de temps, a lancer en release"]
+    fn cout_des_naissances() {
+        for players in [1, 10] {
+            for generated in [false, true] {
+                let (mut registry, flat, _channels) = scene(players);
+                registry.creatures.go_wild();
+                let world = if generated {
+                    let generator = Arc::new(WorldGenerator::new(DEFAULT_SEED).unwrap());
+                    let metrics = Arc::new(GenMetrics::default());
+                    let decorated = DecoratedGenerator::new(generator, DEFAULT_SEED, metrics);
+                    World::new(Box::new(decorated.unwrap()))
+                } else {
+                    flat
+                };
+                let mut sections = TickingSections::default();
+                for index in 0..players {
+                    let [x, z] = [index % 4 * 160 + 200, index / 4 * 160 + 200];
+                    let middle = (x >> 4, z >> 4);
+                    for dx in -FAR..=FAR {
+                        for dz in -FAR..=FAR {
+                            let chunk = (middle.0 + dx, middle.1 + dz);
+                            let column = world.chunk(chunk.0, chunk.1);
+                            sections.survey(chunk, &column.lock().unwrap());
+                        }
+                    }
+                    let top = probe(&world, |level| level.surface(x, z)).unwrap();
+                    let [x, y, z] = [x, top, z].map(f64::from);
+                    registry.set_position(index as u128 + 1, x + 0.5, y, z + 0.5, true);
+                }
+                println!("{players} joueur(s), terrain genere {generated}");
+                measured(&world, &registry, &mut sections);
+            }
         }
     }
 

@@ -12,6 +12,7 @@ use super::spoils::Toll;
 use super::stage::{Stage, point, read};
 use super::steering::Stride;
 use super::step::{Fate, tick};
+use crate::difficulty::Difficulty;
 use crate::sequences::Sequences;
 
 const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
@@ -175,6 +176,7 @@ impl Life {
             scratch: &mut Scratch::default(),
             seeds: &mut self.seeds,
             sequences: &self.sequences,
+            difficulty: Difficulty::Normal,
             now: EPOCH + now,
         };
         tick(&mut self.creature, &mut scene)

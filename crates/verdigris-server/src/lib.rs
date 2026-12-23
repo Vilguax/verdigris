@@ -930,7 +930,7 @@ where
                 players.items.tick(&players, &world);
                 furnaces::tick(&players, &world);
                 players.orbs.tick(&players, &world);
-                players.creatures.tick(&players, &world);
+                players.creatures.tick(&players, &world, simulation.sections());
             }
             Some(request) = requests.recv() => match request {
                 CoreRequest::SaveChunks(done) => {

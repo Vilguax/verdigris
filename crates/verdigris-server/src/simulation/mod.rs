@@ -44,7 +44,8 @@ use self::explosion::Target;
 pub(crate) use self::level::{BREAK_EVENT, Effect};
 use self::level::{Level, Place, SectionChanges};
 use self::sky::Sky;
-use self::ticking::{TickingSections, Walk};
+pub(crate) use self::ticking::TickingSections;
+use self::ticking::Walk;
 use crate::chunk_view::DEFAULT_SIMULATION_DISTANCE;
 use crate::registry::{Outbound, PlayerRegistry};
 use crate::sounds::{self, SOUND_RANGE};
@@ -80,23 +81,23 @@ pub(crate) struct Simulation {
 }
 
 pub(crate) fn probe<T>(world: &World, look: impl FnOnce(&mut Level<'_>) -> T) -> T {
+    probe_with(world, &mut TickingSections::default(), look)
+}
+
+pub(crate) fn probe_with<T>(
+    world: &World,
+    sections: &mut TickingSections,
+    look: impl FnOnce(&mut Level<'_>) -> T,
+) -> T {
     let (mut rng, mut loot) = (Lcg::from_seed(0), Xoroshiro::from_seed(0));
-    let mut sections = TickingSections::default();
     let conditions = Conditions::default();
     look(&mut Level::new(
         world,
         &conditions,
-        &mut sections,
+        sections,
         &mut rng,
         &mut loot,
     ))
-}
-
-pub(crate) fn light_at(world: &World, sky: Sky, pos: BlockPos) -> u8 {
-    probe(world, |level| {
-        level.sky = sky;
-        level.light(pos, light::Reading::Local, 0)
-    })
 }
 
 impl Simulation {
@@ -122,6 +123,10 @@ impl Simulation {
             sky: Sky::default(),
             chores: Vec::new(),
         }
+    }
+
+    pub(crate) fn sections(&mut self) -> &mut TickingSections {
+        &mut self.sections
     }
 
     pub(crate) fn tick(&mut self, registry: &PlayerRegistry, world: &World) {

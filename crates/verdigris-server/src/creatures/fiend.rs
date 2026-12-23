@@ -1,10 +1,10 @@
 use super::creature::Creature;
 use super::species::Nature;
 use super::terrain::Terrain;
-use super::wander::{HALF_LIGHT, brightness};
 use crate::item_physics::cell;
 
 const DAZZLED: i32 = 2;
+const DAZZLING: u8 = 12;
 pub(crate) const STEADY: i32 = -1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,7 +35,7 @@ impl Creature {
         if self.species.nature != Nature::Monster {
             return;
         }
-        if brightness(terrain.light(self.eye().map(cell))) > HALF_LIGHT {
+        if terrain.is_lit(self.eye().map(cell), DAZZLING) {
             self.idle += DAZZLED;
         }
     }
@@ -51,11 +51,19 @@ mod tests {
     use super::super::species::{COW, Species, ZOMBIE};
     use super::super::spoils::Toll;
     use super::super::stage::Stage;
+    use super::super::wander::{HALF_LIGHT, brightness};
     use super::*;
     use crate::sequences::Sequences;
 
     fn stood(species: &'static Species) -> Creature {
         Creature::new(species, [0.5, 64.0, 0.5], 0.0, Random::seeded(3))
+    }
+
+    #[test]
+    fn un_monstre_est_ebloui_au_dela_de_la_demi_luminosite() {
+        for light in 0..=15 {
+            assert_eq!(brightness(light) > HALF_LIGHT, light >= DAZZLING, "{light}");
+        }
     }
 
     #[test]

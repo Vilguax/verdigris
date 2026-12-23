@@ -122,7 +122,7 @@ def main(generated, server_jar, out):
     spawns = spawns_doc(data / "worldgen" / "biome", server_jar)
     spawns_out.write_text(json.dumps(spawns, separators=(",", ":"), ensure_ascii=False) + NEWLINE, encoding="utf-8")
     print(f"{spawns_out}: {len(spawns['biomes'])} biomes, "
-          f"{sum(len(b['creature']) for b in spawns['biomes'].values())} apparitions de creatures")
+          f"{sum(len(b['creature']) + len(b['monster']) for b in spawns['biomes'].values())} apparitions")
     templates_out = Path(out).parent / "templates.json"
     templates = templates_doc(features, data / "worldgen", server_jar)
     templates_out.write_text(json.dumps(templates, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
@@ -705,7 +705,8 @@ def spawns_doc(folder, server_jar):
         spawns = attributes.get(SPAWNS, {}).get("argument", {}).get("spawns_by_category", {})
         biomes[f"minecraft:{path.stem}"] = {
             "chance": attributes.get(SPAWN_CHANCE, USUAL_SPAWN_CHANCE),
-            "creature": [group(path.stem, spawner) for spawner in spawns.get("creature", [])]}
+            **{category: [group(path.stem, spawner) for spawner in spawns.get(category, [])]
+               for category in ("creature", "monster")}}
     return {"game_version": GAME_VERSION, "server_jar_sha1": hashlib.sha1(Path(server_jar).read_bytes()).hexdigest(),
             "biomes": biomes}
 

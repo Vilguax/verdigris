@@ -5,6 +5,7 @@ use super::herd::{Herd, Kin};
 use super::random::Random;
 use super::spoils::Toll;
 use super::terrain::{Obstacle, Terrain};
+use crate::difficulty::Difficulty;
 use crate::presence::distance_squared;
 use crate::sequences::Sequences;
 
@@ -55,6 +56,7 @@ pub(crate) struct Scene<'a, T> {
     pub(crate) scratch: &'a mut Scratch,
     pub(crate) seeds: &'a mut u64,
     pub(crate) sequences: &'a Sequences,
+    pub(crate) difficulty: Difficulty,
     pub(crate) now: i64,
 }
 

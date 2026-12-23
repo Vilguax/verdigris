@@ -5,12 +5,11 @@ use super::super::arrival::{Band, Moment, join};
 use super::super::creature::{Creature, wrap};
 use super::super::random::Random;
 use super::super::species::{Species, species_of_name};
-use super::super::terrain::{Ground, Terrain, obstacles, slide_all, traits};
+use super::super::terrain::{Ground, Terrain, obstacles, slide_all, traits, unlit};
 use super::Creatures;
 use crate::placement::offset;
 use crate::registry::PlayerRegistry;
 use crate::simulation::probe;
-use crate::simulation::sky::Sky;
 use crate::teleport::next_rand;
 
 pub(crate) fn species_of_egg(item: i32) -> Option<&'static Species> {
@@ -42,7 +41,7 @@ impl Creatures {
         if species.is_barred(moment.difficulty) {
             return None;
         }
-        let ground = Ground::new(world, Sky::default());
+        let ground = Ground::new(world, &unlit);
         let solid = traits(ground.state([clicked.x, clicked.y, clicked.z])).shaped;
         let target = if solid {
             offset(clicked, face)
@@ -89,6 +88,7 @@ mod tests {
     use super::*;
     use crate::difficulty::Difficulty;
     use crate::presence::scene::{ids, packets, scene};
+    use crate::simulation::TickingSections;
     use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
 
     const FLOOR: BlockPos = BlockPos { x: 3, y: -61, z: 5 };
@@ -107,7 +107,8 @@ mod tests {
 
     fn hatched(clicked: BlockPos, face: Direction, block: Option<i32>) -> Option<[f64; 3]> {
         let (registry, world, mut channels) = scene(1);
-        registry.creatures.tick(&registry, &world);
+        let sections = &mut TickingSections::default();
+        registry.creatures.tick(&registry, &world, sections);
         if let Some(state) = block {
             world.place_state(clicked, state as u16, 0);
         }

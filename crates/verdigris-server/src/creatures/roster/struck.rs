@@ -108,12 +108,14 @@ mod tests {
     use crate::enchants::Enchants;
     use crate::melee::{brushed, deliver};
     use crate::presence::scene::scene;
+    use crate::simulation::TickingSections;
     use crate::vitals::{Attacker, DamageSource};
 
     fn run(registry: &PlayerRegistry, world: &World, ticks: usize) {
         for _ in 0..ticks {
             registry.tick_time();
-            registry.creatures.tick(registry, world);
+            let sections = &mut TickingSections::default();
+            registry.creatures.tick(registry, world, sections);
         }
     }
 

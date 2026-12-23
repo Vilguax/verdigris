@@ -1265,14 +1265,18 @@ tests.
   métadonnées (`Presence::lively`).
 - Une créature vit dès qu'un joueur est à portée de simulation, même si son chunk n'est pas encore
   envoyé : il n'en reçoit alors que les sons.
-- Écarts : `update_attributes` n'est pas envoyé ; ticks de gel, pluie et décalage des bambous ignorés ; un bloc
-  changé par une créature n'alerte les autres qu'au tick suivant.
+- Écarts : ticks de gel, pluie et décalage des bambous ignorés ; un bloc changé par une créature n'alerte les
+  autres qu'au tick suivant.
 - À vérifier sur un vrai serveur : un joueur pousse ici la créature une fois par tick, au tour de la
   créature. Dans le relevé, les joueurs de la sonde touchent des animaux sans jamais les pousser :
   `replay.rs` les déclare donc non solides (`Passerby::solid`).
 - Disparition : `step.rs`, au début du tick. Un animal ne disparaît pas mais fait le tirage de l'oubli
   dans son propre aléa dès que son inactivité dépasse 600. Une créature persistante (`Care::kept`) ne le
-  fait pas, et ne compte plus dans le plafond d'apparition.
+  fait pas, et ne compte plus dans le plafond d'apparition. Un monstre part au-delà de 128 blocs du joueur
+  le plus proche, ou par ce tirage au-delà de 32 ; en paisible, au tick suivant, même persistant, sans
+  butin.
+- Lumière : un `Level` unique sert aux naissances et à la vie du tick, avec le relevé des sections de la
+  simulation (`TickingSections`). `Ground` l'interroge par sa `Lamp` ; `is_lit` s'arrête au seuil demandé.
 - Coût (2026-12-23, release, deux joueurs, monde plat, animaux qui pensent) : 0,2 ms par tick pour 100,
   1,1 ms pour 500, 5,8 ms pour 2000 ; 2,3 ms pour 500 tous attirés par un aliment. `cargo test --release
   -p verdigris-server cout_d_un_tick -- --ignored --nocapture`.
@@ -1358,10 +1362,19 @@ tests.
 - `tests-data/creature-nurseries.json` : 1 176 chunks d'un monde du jar, 1 168 identiques. Les huit autres
   sont nommés dans le test : six ont une végétation différente, deux une espèce absente qui décale la
   suite. Le test complet est `les_troupeaux_de_vanilla_sont_tous_la`, avec `--ignored` (80 s).
-- Naturelle (`roster/wild.rs`) : `CATEGORIES` donne plafond, période, portée, espèces, liste du biome et
-  règle. `habitat.rs` porte la place et la règle des animaux. Activée par `with_natural_spawning`, que
-  seul `run_configured` appelle. 26.3 n'a pas de clé `spawn-animals`, et la règle `spawn_mobs` attend
+- Naturelle (`roster/wild.rs`) : `CATEGORIES` donne plafond, période, portée, nature et liste du biome des
+  monstres (70, chaque tick) puis des animaux (10, tous les 400 ticks). `habitat.rs` porte la place et les
+  deux règles, `is_pasture` et `is_dark`. Activée par `with_natural_spawning`, que seul `run_configured`
+  appelle. 26.3 n'a pas de clé `spawn-animals` ; les règles `spawn_mobs` et `spawn_monsters` attendent
   les règles de jeu.
+- Le plafond global ne se lit qu'au début du tick, la part de chaque joueur à chaque naissance : une nuit
+  qui commence donne donc de 70 à 81 zombies d'un coup, comme sur le jar.
+- `is_dark` : ciel plein au-dessus d'un tirage sur 32, refus ; un bloc éclaire la case, refus ; lumière du
+  moment au-dessus d'un tirage sur 8, refus. Sous l'orage, l'assombrissement vaut 10 (`Moment::gloom`).
+- Nuits comparées au jar (`creature-nights.json`, 4 000 ticks par scène) : zombies par tick 72,1 ± 2,0
+  contre 72,2 ± 2,2 de nuit, 27,7 contre 28,0 au crépuscule, 69,8 contre 69,7 sous l'orage, 19,6 contre
+  19,5 entre des lampes, aucun de jour. Distances et hauteurs concordent. La suite en joue 60 ticks par
+  scène ; `les_nuits_ressemblent_a_celles_du_jar_sur_4000_ticks` les joue tous, avec `--ignored`.
 - Temps habité (`inhabit`) : chaque tick, +1 pour les chunks chargés dont le centre est à moins de 128
   blocs d'un joueur non spectateur. Les 796 chunks relevés autour de cinq positions
   (`creature-nights.json`, `tools/SpawnProbe.java`) sont les mêmes. Un chunk que rien d'autre ne modifie
@@ -1372,12 +1385,16 @@ tests.
   (80 clics relevés, tous identiques). En paisible, un œuf de monstre ne fait rien et reste en main.
 - Écarts : la liste des chunks part triée, vanilla suit une table de hachage ; elle n'est mélangée que si
   une catégorie est essayée ; un chunk n'est jamais déchargé, donc seules comptent les créatures à portée
-  de vue ; une espèce du biome sans modèle ici perd son groupe ; la lumière d'un chunk neuf est calculée
-  sans ses voisins.
+  de vue ; une espèce du biome sans modèle ici perd son groupe, donc le zombie seul finit par remplir le
+  plafond des monstres ; la lumière d'un chunk neuf est calculée sans ses voisins.
 - Avant d'ajouter une espèce large d'un bloc ou plus : refuser un liquide dans sa boîte. Avec moins d'un
   bloc, les deux cases vérifiées suffisent.
-- Coût (2026-12-23, release) : 0,1 ms pour un essai naturel (un joueur, tous les 400 ticks), 4 ms pour
-  400 chunks neufs qui en prennent 3 500 à générer.
+- Coût (2026-12-23, release, vue 10, `cout_des_naissances`), moyenne par tick des naissances puis de toutes
+  les créatures. Un joueur, nuit : 0,03 et 0,16 ms sur le plat (81 créatures), 0,03 et 0,49 ms sur le relief
+  (118). Un joueur, jour : 0,25 et 0,39 ms, 0,09 et 0,67 ms. Dix joueurs, nuit : 0,26 et 1,2 ms (527), 0,34
+  et 2,8 ms (623). De jour sur le plat le plafond n'est jamais atteint, les 289 chunks sont donc essayés à
+  chaque tick : c'est le cas le plus cher. Pour les chunks neufs, 4 ms sur 400, qui en prennent 3 500 à
+  générer.
 
 ### Sauvegarde
 

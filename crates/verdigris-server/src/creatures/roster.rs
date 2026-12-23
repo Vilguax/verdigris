@@ -7,6 +7,7 @@ mod struck;
 mod struck_replay;
 mod wild;
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -25,6 +26,7 @@ use verdigris_protocol::{
 };
 
 use self::lodging::{ChunkPos, Lodging};
+use super::arrival::Moment;
 use super::creature::{Creature, Note};
 use super::guise::Guise;
 use super::herd::Herd;
@@ -38,8 +40,9 @@ use super::terrain::Ground;
 use crate::presence::{Look, Presence, distance_squared, surroundings_loaded};
 use crate::registry::{OutboundSender, PlayerRegistry, Watcher};
 use crate::sequences::Sequences;
-use crate::simulation::sky::Sky;
-use crate::simulation::{BREAK_EVENT, Effect, deliver};
+use crate::simulation::level::Level;
+use crate::simulation::light::Reading;
+use crate::simulation::{BREAK_EVENT, Effect, TickingSections, deliver, probe_with};
 use crate::teleport::{next_rand, seed_rng};
 use crate::{frame_arc, push_frame};
 
@@ -303,8 +306,14 @@ impl Store {
         }
     }
 
-    fn live(&mut self, world: &World, sky: Sky, now: i64, sequences: &Sequences) {
-        let ground = Ground::new(world, sky);
+    fn live(&mut self, level: &mut Level<'_>, moment: Moment, now: i64, sequences: &Sequences) {
+        let world = level.world();
+        let level = RefCell::new(level);
+        let lamp = |[x, y, z]: [i32; 3], least| {
+            let mut level = level.borrow_mut();
+            level.light(BlockPos { x, y, z }, Reading::Local, least)
+        };
+        let ground = Ground::new(world, &lamp);
         self.reroute(&ground, now);
         let mut left = false;
         for slot in 0..self.herd.len() {
@@ -323,6 +332,7 @@ impl Store {
                     scratch: &mut self.scratch,
                     seeds: &mut self.rng,
                     sequences,
+                    difficulty: moment.difficulty,
                     now,
                 };
                 fate = tick(&mut creature, &mut scene);
@@ -392,19 +402,26 @@ impl Creatures {
         }
     }
 
-    pub(crate) fn tick(&self, registry: &PlayerRegistry, world: &World) {
+    pub(crate) fn tick(
+        &self,
+        registry: &PlayerRegistry,
+        world: &World,
+        sections: &mut TickingSections,
+    ) {
         self.lock().adopt(world);
-        self.populate(registry, world);
-        let mut store = registry.with_watchers(|watchers| {
-            let mut store = self.lock();
-            store.meet(watchers);
-            store
+        let moment = Moment::now(registry);
+        let gifts = probe_with(world, sections, |level| {
+            level.sky = moment.sky;
+            self.populate(registry, level, moment);
+            let mut store = registry.with_watchers(|watchers| {
+                let mut store = self.lock();
+                store.meet(watchers);
+                store
+            });
+            let now = registry.time_snapshot().0;
+            store.live(level, moment, now, &registry.sequences);
+            std::mem::take(&mut store.gifts)
         });
-        let (now, clock, _) = registry.time_snapshot();
-        let sky = Sky::at(clock - 1, registry.weather());
-        store.live(world, sky, now, &registry.sequences);
-        let gifts = std::mem::take(&mut store.gifts);
-        drop(store);
         for gift in gifts {
             hand_over(registry, gift);
         }
@@ -424,7 +441,9 @@ mod tests {
     use super::super::gear::{Piece, SADDLE};
     use super::super::health::{Hit, hurt};
     use super::super::spoils::{Toll, perish};
+    use super::super::terrain::unlit;
     use super::*;
+    use crate::difficulty::Difficulty;
     use crate::player::ItemSlot;
     use crate::presence::scene::{ids, packets, scene};
     use crate::registry::Outbound;
@@ -438,7 +457,8 @@ mod tests {
     fn run(registry: &PlayerRegistry, world: &World, ticks: usize) {
         for _ in 0..ticks {
             registry.tick_time();
-            registry.creatures.tick(registry, world);
+            let sections = &mut TickingSections::default();
+            registry.creatures.tick(registry, world, sections);
         }
     }
 
@@ -853,6 +873,66 @@ mod tests {
     }
 
     #[test]
+    fn un_zombie_non_retenu_s_efface_au_loin_ou_apres_une_longue_attente() {
+        let there = |kept: bool, idle: i32, away: f64, ticks: usize| {
+            let (registry, world, _channels) = scene(1);
+            registry.spawn_creature("minecraft:zombie", GROUND).unwrap();
+            quiet(&registry);
+            change(&registry, |zombie| {
+                zombie.care.kept = kept;
+                zombie.idle = idle;
+                zombie.dice = Random::seeded(3);
+            });
+            registry.set_position(1, GROUND[0] + away, -60.0, 0.5, true);
+            run(&registry, &world, ticks);
+            registry.creatures.lock().herd.len() == 1
+        };
+        for (kept, idle, away, ticks, stays) in [
+            (false, 0, 127.5, 1, true),
+            (false, 0, 128.5, 1, false),
+            (true, 0, 128.5, 200, true),
+            (false, 601, 33.0, 6000, false),
+            (true, 601, 33.0, 6000, true),
+            (false, 601, 31.0, 6000, true),
+        ] {
+            let found = there(kept, idle, away, ticks);
+            assert_eq!(found, stays, "{kept} {idle} {away}");
+        }
+    }
+
+    #[test]
+    fn en_paisible_les_zombies_partent_aussitot_sans_rien_laisser() {
+        let (registry, world, mut channels) = scene(1);
+        for (kept, x) in [(false, 2.5), (true, 6.5)] {
+            let pos = [x, GROUND[1], GROUND[2]];
+            registry.spawn_creature("minecraft:zombie", pos).unwrap();
+            let mut store = registry.creatures.lock();
+            let slot = store.herd.len() - 1;
+            let zombie = store.herd.get_mut(slot).unwrap();
+            zombie.care.kept = kept;
+            zombie.wear(5, Some(Piece::given(ItemSlot::new(1, 1))));
+        }
+        let cow = [10.5, GROUND[1], GROUND[2]];
+        registry.spawn_creature("minecraft:cow", cow).unwrap();
+        run(&registry, &world, 2);
+        assert_eq!(registry.creatures.lock().herd.len(), 3);
+        seen(&mut channels);
+        registry.update_difficulty(|state| {
+            state.value = Difficulty::Peaceful;
+            true
+        });
+        run(&registry, &world, 1);
+        let store = registry.creatures.lock();
+        let left = store.herd.get(0).unwrap().species.name;
+        assert_eq!((store.herd.len(), left), (1, "minecraft:cow"));
+        let found = ids(&seen(&mut channels));
+        let count = |wanted: i32| found.iter().filter(|id| **id == wanted).count();
+        assert_eq!(count(play_cb::REMOVE_ENTITIES), 2);
+        assert_eq!(count(survival_cb::ENTITY_EVENT), 0);
+        assert!(registry.items.stacks().is_empty());
+    }
+
+    #[test]
     fn un_animal_inactif_tire_l_oubli_dans_son_propre_alea() {
         let after = |idle: i32| {
             let (registry, world, _channels) = scene(1);
@@ -935,7 +1015,7 @@ mod tests {
         let grew = |slot| store.herd.get(slot).unwrap().age > -24_000 + 400;
         assert!((0..16).any(grew));
         let dirt = verdigris_protocol::default_state_of_name("minecraft:dirt");
-        let ground = Ground::new(&world, Sky::default());
+        let ground = Ground::new(&world, &unlit);
         let bare = |rank: i32| [rank % 48 - 24, -61, rank / 48 - 24];
         let state = |rank| crate::creatures::terrain::Terrain::state(&ground, bare(rank));
         assert!((0..48 * 48).any(|rank| Some(state(rank)) == dirt));
@@ -947,7 +1027,7 @@ mod tests {
         registry.spawn_creature("minecraft:cow", GROUND).unwrap();
         dull(&registry);
         run(&registry, &world, 30);
-        let ground = Ground::new(&world, Sky::default());
+        let ground = Ground::new(&world, &unlit);
         let now = registry.time_snapshot().0;
         change(&registry, |creature| {
             let mut mind = creature.mind.take().unwrap();

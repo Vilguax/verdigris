@@ -494,6 +494,7 @@ mod tests {
                 scratch: &mut store.scratch,
                 seeds: &mut store.rng,
                 sequences: &sequences,
+                difficulty: Difficulty::Normal,
                 now: 100_000 + now,
             };
             assert_eq!(tick(&mut creature, &mut scene), Fate::Stays, "{label}");
