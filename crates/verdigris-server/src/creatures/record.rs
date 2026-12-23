@@ -8,6 +8,7 @@ use super::creature::{Creature, Credit};
 use super::fiend::{Fiend, STEADY};
 use super::fuse::Fuse;
 use super::health::{MOST_CREDIT, MOST_FLINCH};
+use super::passengers::disembark;
 use super::random::Random;
 use super::species::{Nature, species_of_name};
 use crate::attributes::{Attribute, Modifier};
@@ -28,6 +29,7 @@ pub(crate) struct Record {
     pub(crate) creature: Creature,
     pub(crate) uuid: Option<u128>,
     pub(crate) rest: Compound,
+    pub(crate) rider: Option<Box<Record>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,6 +55,7 @@ impl Stamp {
         (coat.skin, coat.tone, coat.wool, coat.shorn).hash(&mut hasher);
         creature.gear.revision().hash(&mut hasher);
         (creature.is_small(), creature.marks.loots).hash(&mut hasher);
+        creature.saddle.steed.hash(&mut hasher);
         creature.fiend.breaks_doors.hash(&mut hasher);
         let fuse = &creature.fuse;
         (fuse.length, fuse.radius, fuse.charged, fuse.lit).hash(&mut hasher);
@@ -92,7 +95,7 @@ fn joined(parts: &[i32]) -> Option<u128> {
     })
 }
 
-fn compounds<'a>(root: &'a Compound, key: &str) -> impl Iterator<Item = &'a Compound> {
+pub(crate) fn compounds<'a>(root: &'a Compound, key: &str) -> impl Iterator<Item = &'a Compound> {
     let list = root.get(key).and_then(Tag::as_list);
     let entries = list.into_iter().flat_map(|list| list.iter());
     entries.filter_map(Tag::as_compound)
@@ -242,6 +245,10 @@ fn credit(root: &mut Compound) -> Option<Credit> {
 }
 
 pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) -> Option<Vec<u8>> {
+    encode_nbt(&inscribe(creature, uuid, rest)).ok()
+}
+
+pub(crate) fn inscribe(creature: &Creature, uuid: Option<u128>, rest: &Compound) -> Compound {
     let short = |value: i32| Tag::Short(value.clamp(0, i32::from(i16::MAX)) as i16);
     let mut root = Compound::new();
     root.set("id", Tag::text(creature.species.name));
@@ -301,7 +308,7 @@ pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) ->
     }
     dress(&mut root, &creature.species.attire, &creature.marks.coat);
     root.fill_from(rest.clone());
-    encode_nbt(&root).ok()
+    root
 }
 
 pub(crate) fn is_readable(bytes: &[u8]) -> bool {
@@ -309,7 +316,11 @@ pub(crate) fn is_readable(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
-    let mut root = decode_nbt(bytes).ok()?;
+    recognize(decode_nbt(bytes).ok()?, dice)
+}
+
+pub(crate) fn recognize(mut root: Compound, dice: Random) -> Option<Record> {
+    let rider = disembark(&mut root, &dice);
     let species = species_of_name(&root.remove("id")?.as_text()?)?;
     let pos = numbers::<3>(&mut root, "Pos")?;
     if pos.iter().any(|side| side.abs() > FARTHEST) {
@@ -381,6 +392,7 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
         creature,
         uuid,
         rest: root,
+        rider,
     })
 }
 
@@ -476,9 +488,10 @@ mod tests {
                 creature: after,
                 uuid,
                 rest,
+                rider,
             } = restored(&bytes);
             assert_eq!(uuid, UUID);
-            assert!(rest.is_empty(), "{rest:?}");
+            assert!(rest.is_empty() && rider.is_none(), "{rest:?}");
             assert_eq!(after.species.name, species.name);
             assert_eq!(after.pos, before.pos);
             assert_eq!(Stamp::of(&after), Stamp::of(&before));

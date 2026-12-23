@@ -30,6 +30,7 @@ mod navigator_tests;
 mod node;
 mod nursery;
 mod outfit;
+mod passengers;
 mod peril;
 mod quarry;
 mod rally;

@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use tracing::warn;
-use verdigris_protocol::nbtfile::Compound;
+use verdigris_protocol::nbtfile::{Compound, encode_nbt};
 use verdigris_protocol::{ChunkColumn, World, chunk_coord};
 
+use super::super::passengers::embark;
 use super::super::random::Random;
-use super::super::record::{Record, Stamp, read, write};
-use super::{Creatures, Link, Store};
+use super::super::record::{Record, Stamp, inscribe, read};
+use super::{Creatures, Store};
 use crate::arrows;
 use crate::teleport::next_rand;
 
@@ -115,30 +116,50 @@ impl Store {
                     self.emptied.insert(home);
                     continue;
                 };
-                if record.uuid.is_some_and(|uuid| known.contains(&uuid)) {
-                    warn!(chunk = ?home, "créature déjà présente, écartée");
-                    self.emptied.insert(home);
-                    continue;
-                }
-                let Record {
-                    creature,
-                    uuid,
-                    rest,
-                } = record;
-                let stamp = Stamp::of(&creature);
-                if self.add(creature).is_none() {
-                    continue;
-                }
-                if let Some(link) = self.links.last_mut() {
-                    if let Some(uuid) = uuid {
-                        link.presence.identify(uuid);
-                    }
-                    known.insert(link.presence.uuid());
-                    link.lodging = Lodging::at(home, stamp, rest);
+                let mut next = Some((record, None));
+                while let Some((mut record, mount)) = next {
+                    let rider = record.rider.take();
+                    let slot = self.admit(home, record, mount, &mut known);
+                    next = slot.and_then(|slot| Some((*rider?, Some(slot))));
                 }
             }
         }
         strays
+    }
+
+    fn admit(
+        &mut self,
+        home: ChunkPos,
+        record: Record,
+        mount: Option<usize>,
+        known: &mut HashSet<u128>,
+    ) -> Option<usize> {
+        if record.uuid.is_some_and(|uuid| known.contains(&uuid)) {
+            warn!(chunk = ?home, "créature déjà présente, écartée");
+            self.emptied.insert(home);
+            return None;
+        }
+        let slot = self.enter(record.creature, None)?;
+        if let Some(mount) = mount {
+            self.herd.seat(slot, mount);
+        }
+        let stamp = Stamp::of(self.herd.get(slot)?);
+        let link = &mut self.links[slot];
+        if let Some(uuid) = record.uuid {
+            link.presence.identify(uuid);
+        }
+        known.insert(link.presence.uuid());
+        link.lodging = Lodging::at(home, stamp, record.rest);
+        Some(slot)
+    }
+
+    fn portray(&self, slot: usize) -> Option<Compound> {
+        let (creature, link) = (self.herd.get(slot)?, self.links.get(slot)?);
+        let uuid = Some(link.presence.uuid());
+        let mut told = inscribe(creature, uuid, &link.lodging.rest);
+        let rider = creature.saddle.rider;
+        embark(&mut told, rider.and_then(|rider| self.portray(rider)));
+        Some(told)
     }
 
     pub(super) fn part_with_the_gone(&mut self) {
@@ -152,10 +173,11 @@ impl Store {
         let mut lodged = HashMap::new();
         let mut residents: HashMap<ChunkPos, Vec<(usize, Stamp)>> = HashMap::new();
         for (slot, link) in self.links.iter().enumerate() {
-            let Some(creature) = self.herd.get(slot) else {
+            let root = self.herd.root_of(slot);
+            let (Some(creature), Some(root)) = (self.herd.get(slot), self.herd.get(root)) else {
                 continue;
             };
-            let here = (chunk_coord(creature.pos[0]), chunk_coord(creature.pos[2]));
+            let here = (chunk_coord(root.pos[0]), chunk_coord(root.pos[2]));
             let stamp = Stamp::of(creature);
             residents.entry(here).or_default().push((slot, stamp));
             link.lodging
@@ -167,20 +189,18 @@ impl Store {
         let mut columns = world.take_dirty();
         for (x, z, column) in &mut columns {
             for &(slot, stamp) in residents.get(&(*x, *z)).into_iter().flatten() {
-                let Some(Link {
-                    presence, lodging, ..
-                }) = self.links.get(slot)
-                else {
-                    continue;
-                };
-                let bytes = self
-                    .herd
-                    .get(slot)
-                    .and_then(|creature| write(creature, Some(presence.uuid()), &lodging.rest));
-                if let Some(bytes) = bytes {
+                let link = &self.links[slot];
+                let root = self.herd.root_of(slot);
+                if root == slot {
+                    let told = self.portray(slot).and_then(|told| encode_nbt(&told).ok());
+                    let Some(bytes) = told else {
+                        continue;
+                    };
                     column.creatures.push(bytes);
-                    lodged.insert(presence.id(), ((*x, *z), stamp));
+                } else if !lodged.contains_key(&self.links[root].presence.id()) {
+                    continue;
                 }
+                lodged.insert(link.presence.id(), ((*x, *z), stamp));
             }
         }
         Muster {
@@ -215,6 +235,9 @@ mod tests {
 
     use verdigris_protocol::FlatGenerator;
 
+    use super::super::super::creature::Creature;
+    use super::super::super::saddle::Steed;
+    use super::super::super::species::{CHICKEN, ZOMBIE};
     use super::*;
     use crate::arrows::Arrows;
     use crate::saving::write_out;
@@ -276,6 +299,13 @@ mod tests {
             act(self.creatures.lock().herd.get_mut(0).unwrap());
         }
 
+        fn ride_at(&self, at: [f64; 3]) {
+            let mut store = self.creatures.lock();
+            store.herd.get_mut(0).unwrap().pos = at;
+            let mount = store.herd.get(0).unwrap().clone();
+            store.herd.get_mut(1).unwrap().sit_on(&mount);
+        }
+
         fn save(&self, whole: bool) -> (usize, usize) {
             let muster = self.creatures.muster(&self.world, whole);
             let homes = Some((&self.creatures, &self.arrows));
@@ -324,6 +354,131 @@ mod tests {
         assert_eq!(house.save(false), (2, 0));
         let reopened = House::open(&dir).wake(&[(0, 0), (1, 0)]);
         assert_eq!(reopened, [(uuid, EAST_EDGE)]);
+    }
+
+    fn jockey(house: &House, at: [f64; 3]) -> Vec<(u128, [f64; 3])> {
+        let mut rider = Creature::new(&ZOMBIE, at, 90.0, Random::seeded(2));
+        rider.set_small(true);
+        let mount = Creature::new(&CHICKEN, at, 90.0, Random::seeded(1));
+        let mut store = house.creatures.lock();
+        assert_eq!(
+            store.enter(rider, Some(Steed::Born(Box::new(mount)))),
+            Some(1)
+        );
+        drop(store);
+        house.ride_at(at);
+        house.inhabitants()
+    }
+
+    fn aboard(house: &House) -> Vec<(Option<usize>, Option<usize>)> {
+        let store = house.creatures.lock();
+        let slots = 0..store.herd.len();
+        slots
+            .map(|slot| store.herd.get(slot).unwrap().saddle)
+            .map(|saddle| (saddle.mount, saddle.rider))
+            .collect()
+    }
+
+    const SEATED: [(Option<usize>, Option<usize>); 2] = [(None, Some(1)), (Some(0), None)];
+
+    #[test]
+    fn un_couple_a_cheval_sur_deux_chunks_suit_sa_monture() {
+        let dir = folder();
+        let house = House::open(&dir);
+        house.wake(&[(0, 0), (1, 0)]);
+        let before = jockey(&house, [15.95, -60.0, 0.5]);
+        assert!(before[0].1[0] < 16.0 && before[1].1[0] > 16.0, "{before:?}");
+        let muster = house.creatures.muster(&house.world, false);
+        let written = muster.columns.iter();
+        let written = written.map(|(x, _, told)| (*x, told.creatures.len()));
+        assert_eq!(written.collect::<Vec<_>>(), [(0, 1)]);
+        house.creatures.settle(muster, &HashSet::new());
+        assert_eq!(house.save(false), (1, 0));
+        assert_eq!(house.save(false), (0, 0));
+        assert!(House::open(&dir).wake(&[(1, 0)]).is_empty());
+        let house = House::open(&dir);
+        let after = house.wake(&[(0, 0), (1, 0)]);
+        assert_eq!(after.len(), 2);
+        assert_eq!([after[0].0, after[1].0], [before[0].0, before[1].0]);
+        assert_eq!(after[0].1, before[0].1);
+        assert_eq!(after[1].1, [15.95, before[1].1[1], 0.5]);
+        assert_eq!(aboard(&house), SEATED);
+        house.alter(|chicken| assert!(!chicken.lasting));
+    }
+
+    #[test]
+    fn un_couple_qui_change_de_chunk_ne_perd_ni_ne_double() {
+        let dir = folder();
+        let house = House::open(&dir);
+        house.wake(&[(0, 0), (1, 0)]);
+        let ids: Vec<u128> = jockey(&house, EAST_EDGE).iter().map(|one| one.0).collect();
+        assert_eq!(house.save(false), (1, 0));
+        for (at, empty) in [(NEXT_DOOR, 0), (EAST_EDGE, 1)] {
+            house.ride_at(at);
+            assert_eq!(house.save(false), (2, 0));
+            assert!(House::open(&dir).wake(&[(empty, 0)]).is_empty());
+            let again = House::open(&dir);
+            let found = again.wake(&[(0, 0), (1, 0)]);
+            assert_eq!(found.iter().map(|one| one.0).collect::<Vec<_>>(), ids);
+            assert_eq!((found[0].1, aboard(&again)), (at, SEATED.to_vec()));
+        }
+    }
+
+    #[test]
+    fn un_cavalier_qui_perd_sa_monture_s_ecrit_seul() {
+        let dir = folder();
+        let house = House::open(&dir);
+        house.wake(&[(0, 0), (1, 0)]);
+        let before = jockey(&house, [15.95, -60.0, 0.5]);
+        house.save(false);
+        {
+            let mut store = house.creatures.lock();
+            store.links[0].gone = true;
+            store.part_with_the_gone();
+            store.herd.unseat(0);
+            store.herd.retain(|slot| slot != 0);
+            store.links.remove(0);
+        }
+        assert_eq!(house.save(false), (2, 0));
+        assert!(House::open(&dir).wake(&[(0, 0)]).is_empty());
+        let house = House::open(&dir);
+        assert_eq!(house.wake(&[(0, 0), (1, 0)]), [before[1]]);
+        assert_eq!(aboard(&house), [(None, None)]);
+    }
+
+    #[test]
+    fn descendre_sans_bouger_se_sauvegarde() {
+        let dir = folder();
+        let house = House::open(&dir);
+        house.wake(&[(0, 0)]);
+        jockey(&house, EAST_EDGE);
+        assert_eq!(house.save(false), (1, 0));
+        house.creatures.lock().herd.unseat(1);
+        assert_eq!(house.save(false), (1, 0));
+        let again = House::open(&dir);
+        assert_eq!(again.wake(&[(0, 0)]).len(), 2);
+        assert_eq!(aboard(&again), [(None, None); 2]);
+    }
+
+    #[test]
+    fn un_cavalier_deja_present_laisse_sa_monture_seule() {
+        let dir = folder();
+        let house = House::open(&dir);
+        house.wake(&[(0, 0)]);
+        let before = jockey(&house, EAST_EDGE);
+        house.save(false);
+        let muster = house.creatures.muster(&house.world, true);
+        drop(muster);
+        let again = House::open(&dir);
+        let known = again.creatures.spawn("minecraft:cow", NEXT_DOOR).unwrap();
+        assert!(known > 0);
+        again.creatures.lock().links[0]
+            .presence
+            .identify(before[1].0);
+        let found = again.wake(&[(0, 0)]);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1].0, before[0].0);
+        assert_eq!(aboard(&again), [(None, None); 2]);
     }
 
     #[test]
