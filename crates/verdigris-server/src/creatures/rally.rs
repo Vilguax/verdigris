@@ -101,10 +101,10 @@ impl<T: Terrain> Scene<'_, T> {
         ally.hunt.quarry = Some(quarry);
         let setting = self.terrain.setting(self.moment, ally.feet());
         let band = &mut Band::default();
-        let steed = join(&mut ally, band, &setting, self.seeds, self.dice);
+        let partner = join(&mut ally, band, &setting, self.seeds, self.dice);
         creature.charge(CALLER, COST);
         ally.charge(CALLED, CALLED_COST);
-        self.herd.enter(ally, steed);
+        self.herd.enter(ally, partner);
     }
 }
 

@@ -1,19 +1,17 @@
-use std::f32::consts::TAU;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use verdigris_protocol::combat_tables::Operation;
 
-use super::arrival::{Setting, arrive};
+use super::arrival::{Setting, arrive, beside};
 use super::creature::Creature;
 use super::gear::{HEAD, MAIN_HAND};
 use super::outfit::piece;
 use super::peril::Peril;
 use super::random::Random;
-use super::saddle::Steed;
+use super::saddle::Partner;
 use super::species::CHICKEN;
 use crate::attributes::{Attribute, Modifier};
 use crate::difficulty::Difficulty;
-use crate::teleport::next_rand;
 
 const LOOTING_ODDS: f32 = 0.55;
 const SMALL_ODDS: f32 = 0.05;
@@ -135,10 +133,8 @@ impl Creature {
 }
 
 fn mount(rider: &Creature, setting: &Setting, seeds: &mut u64, dice: &mut Random) -> Creature {
-    let own = Random::seeded(next_rand(seeds) as i64);
-    let mut chicken = Creature::new(&CHICKEN, rider.pos, rider.yaw, own);
+    let mut chicken = beside(&CHICKEN, rider, seeds);
     arrive(&mut chicken, setting.climate, true, dice);
-    (chicken.head, chicken.trunk) = (chicken.dice.float() * TAU, 0.0);
     chicken
 }
 
@@ -148,7 +144,7 @@ pub(crate) fn rise(
     small: &mut Option<bool>,
     seeds: &mut u64,
     dice: &mut Random,
-) -> Option<Steed> {
+) -> Option<Partner> {
     let peril = &setting.peril;
     let special = peril.special();
     zombie.may_loot(peril, dice.float());
@@ -156,9 +152,11 @@ pub(crate) fn rise(
     if *small.get_or_insert_with(|| dice.float() < SMALL_ODDS) {
         zombie.set_small(true);
         if dice.float() < MOUNTED_ODDS {
-            steed = Some(Steed::Near(CHICKEN.name, MOUNT_REACH));
+            steed = Some(Partner::Near(CHICKEN.name, MOUNT_REACH));
         } else if dice.float() < MOUNTED_ODDS {
-            steed = Some(Steed::Born(Box::new(mount(zombie, setting, seeds, dice))));
+            steed = Some(Partner::Mount(Box::new(mount(
+                zombie, setting, seeds, dice,
+            ))));
         }
     }
     zombie.fiend.breaks_doors = dice.float() < special * DOOR_ODDS;
@@ -174,6 +172,7 @@ pub(crate) fn rise(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::f32::consts::TAU;
     use std::time::Duration;
 
     use serde_json::Value;
@@ -283,7 +282,12 @@ pub(crate) mod tests {
         assert_eq!(worn(zombie, chances), text(&told[2]), "{told}");
     }
 
-    fn setting(difficulty: &Value, clock: &Value, inhabited: &Value, moon: &Value) -> Setting {
+    pub(crate) fn setting(
+        difficulty: &Value,
+        clock: &Value,
+        inhabited: &Value,
+        moon: &Value,
+    ) -> Setting {
         let difficulty = Difficulty::parse(text(difficulty)).unwrap();
         let moon = number(moon);
         Setting {
@@ -293,7 +297,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn stood(species: &'static Species, own: i64) -> Creature {
+    pub(crate) fn stood(species: &'static Species, own: i64) -> Creature {
         Creature::new(species, [0.5, -60.0, 0.5], 30.0, Random::seeded(own))
     }
 
@@ -310,7 +314,7 @@ pub(crate) mod tests {
                 let own = whole(&group[1]) + rank as i64;
                 let mut zombie = stood(species, own);
                 let mount = join(&mut zombie, &mut band, &setting, &mut 1, &mut dice);
-                assert!(!matches!(mount, Some(Steed::Born(_))));
+                assert!(!matches!(mount, Some(Partner::Mount(_))));
                 assert_told(&zombie, told, false);
                 let mut reference = Random::seeded(own);
                 for draw in told[3].as_array().unwrap() {

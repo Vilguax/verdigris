@@ -50,14 +50,13 @@ impl<T: Terrain> Being<'_, '_, T> {
     }
 
     pub(crate) fn set_out(&mut self, route: Option<Route>, pace: f64) -> bool {
-        let Limbs { navigator, .. } = &mut *self.limbs;
-        let steed = self.scene.herd.steed_of(self.body);
-        let legs = steed.and_then(|slot| self.scene.herd.get(slot));
-        navigator.set_out(legs.unwrap_or(self.body), self.scene.terrain, route, pace)
+        let legs = self.scene.herd.legs_of(self.body);
+        let navigator = &mut self.limbs.navigator;
+        navigator.set_out(legs, self.scene.terrain, route, pace)
     }
 
     pub(crate) fn follow(&mut self, to: [f64; 3], pace: f64) {
-        let climbs = self.legs().species.habits.arachnid;
+        let climbs = self.scene.herd.legs_of(self.body).species.habits.arachnid;
         let reach = if climbs { 0 } else { REACH };
         if climbs {
             self.limbs.navigator.pace = pace;
@@ -88,19 +87,10 @@ impl<T: Terrain> Being<'_, '_, T> {
         self.body.face(at, turn);
     }
 
-    fn legs(&self) -> &Creature {
-        let steed = self.scene.herd.steed_of(self.body);
-        steed
-            .and_then(|slot| self.scene.herd.get(slot))
-            .unwrap_or(self.body)
-    }
-
     fn plot(&mut self, to: [f64; 3], reach: i32) -> Option<Route> {
+        let legs = self.scene.herd.legs_of(self.body);
         let navigator = &mut self.limbs.navigator;
-        let steed = self.scene.herd.steed_of(self.body);
-        let legs = steed.and_then(|slot| self.scene.herd.get(slot));
-        let (legs, terrain) = (legs.unwrap_or(self.body), self.scene.terrain);
-        navigator.plot(legs, terrain, to.map(cell), reach)
+        navigator.plot(legs, self.scene.terrain, to.map(cell), reach)
     }
 }
 

@@ -109,11 +109,16 @@ public class BirthProbe {
         return found.toString();
     }
 
-    static String told(Mob one, String ride) {
+    static String sheet(Mob one, String ride) {
         double calls = one.getAttributes().hasAttribute(Attributes.SPAWN_REINFORCEMENTS_CHANCE) ? one.getAttributeValue(Attributes.SPAWN_REINFORCEMENTS_CHANCE) : 0.0;
         String flags = (one.isBaby() ? "b" : "") + (one instanceof Zombie zombie && zombie.canBreakDoors() ? "d" : "") + (one.isLeftHanded() ? "l" : "") + (one.canPickUpLoot() ? "p" : "") + ride;
-        return "[\"" + flags + "\",\"" + one.getHealth() + " " + one.getAttributeValue(Attributes.FOLLOW_RANGE) + " " + one.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE)
-            + " " + calls + " " + one.getAttributeValue(Attributes.MAX_HEALTH) + "\",\"" + worn(one) + "\",\"" + one.getRandom().nextLong() + "\"]";
+        return "\"" + flags + "\",\"" + one.getHealth() + " " + one.getAttributeValue(Attributes.FOLLOW_RANGE) + " " + one.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE)
+            + " " + calls + " " + one.getAttributeValue(Attributes.MAX_HEALTH) + "\",\"" + worn(one) + "\"";
+    }
+
+    static String told(Mob one, String ride) {
+        String rider = one.getFirstPassenger() instanceof Mob over ? "," + sheet(over, "") : "";
+        return "[" + sheet(one, ride) + ",\"" + one.getRandom().nextLong() + "\"" + rider + "]";
     }
 
     static List<Chicken> chickens() {
@@ -238,9 +243,11 @@ public class BirthProbe {
             List<String> lines = new ArrayList<>();
             Difficulty[] steps = {Difficulty.HARD, Difficulty.HARD, Difficulty.HARD, Difficulty.NORMAL, Difficulty.EASY};
             long[] clocks = {3000000, 1512000, 600000, 3000000, 3000000};
+            boolean ridden = kind == EntityTypes.SPIDER;
             for (int seed = 1; seed <= count; seed++) {
                 int step = seed % steps.length;
-                lines.add(birth(kind, seed * SPREAD, steps[step], clocks[step], 900000L * (seed % 7), seed % 4 * 0.25f, 1 + seed % 4, seed % 3));
+                String line = birth(kind, seed * SPREAD, steps[step], clocks[step], 900000L * (seed % 7), seed % 4 * 0.25f, 1 + seed % 4, ridden ? 0 : seed % 3);
+                if (!ridden || line.contains("bow")) lines.add(line);
             }
             for (Chicken one : chickens()) one.discard();
             return lines;
@@ -279,7 +286,8 @@ public class BirthProbe {
             System.out.println("fete : " + SpecialDates.HALLOWEEN + ", jour : " + SpecialDates.dayNow() + ", utc : " + MonthDay.now(java.time.ZoneOffset.UTC));
             boolean festive = args.length > 2 && args[2].equals("halloween");
             if (festive) feast(SpecialDates.dayNow());
-            record(Path.of(args[0]), args.length > 1 && args[1].equals("skeleton") ? EntityTypes.SKELETON : EntityTypes.ZOMBIE, festive ? 300 : 1000);
+            EntityType<? extends Mob> kind = args.length < 2 ? EntityTypes.ZOMBIE : args[1].equals("skeleton") ? EntityTypes.SKELETON : args[1].equals("spider") ? EntityTypes.SPIDER : EntityTypes.ZOMBIE;
+            record(Path.of(args[0]), kind, festive ? 300 : kind == EntityTypes.SPIDER ? 12000 : 1000);
         } catch (Exception error) {
             error.printStackTrace();
         }

@@ -1,3 +1,4 @@
+use std::f32::consts::TAU;
 use std::time::SystemTime;
 
 use verdigris_protocol::World;
@@ -7,9 +8,9 @@ use super::coat::{Climate, Coat};
 use super::creature::Creature;
 use super::peril::Peril;
 use super::random::{Dice, Random};
-use super::saddle::Steed;
+use super::saddle::Partner;
 use super::skeleton::string;
-use super::species::{Nature, SKELETON, SPIDER, ZOMBIE};
+use super::species::{Nature, SKELETON, SPIDER, Species, ZOMBIE};
 use super::spider::weave;
 use super::zombie::{is_halloween, rise};
 use crate::attributes::{Attribute, Modifier};
@@ -113,13 +114,20 @@ pub(crate) fn arrive(creature: &mut Creature, climate: Climate, first: bool, dic
     creature.marks.left_handed = dice.float() < LEFT_ODDS;
 }
 
+pub(crate) fn beside(species: &'static Species, other: &Creature, seeds: &mut u64) -> Creature {
+    let own = Random::seeded(next_rand(seeds) as i64);
+    let mut newborn = Creature::new(species, other.pos, other.yaw, own);
+    (newborn.head, newborn.trunk) = (newborn.dice.float() * TAU, 0.0);
+    newborn
+}
+
 pub(crate) fn join(
     creature: &mut Creature,
     band: &mut Band,
     setting: &Setting,
     seeds: &mut u64,
     dice: &mut Random,
-) -> Option<Steed> {
+) -> Option<Partner> {
     let first = !std::mem::replace(&mut band.started, true);
     arrive(creature, setting.climate, first, dice);
     if *creature.species == ZOMBIE {
@@ -129,7 +137,7 @@ pub(crate) fn join(
         string(creature, setting, dice);
     }
     if *creature.species == SPIDER {
-        weave(&setting.peril, first, dice);
+        return weave(creature, setting, first, seeds, dice);
     }
     None
 }

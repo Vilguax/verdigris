@@ -11,7 +11,7 @@ use super::super::creature::Creature;
 use super::super::health::{Hit, hurt};
 use super::super::quarry::Quarry;
 use super::super::random::Random;
-use super::super::saddle::{Saddle, Steed};
+use super::super::saddle::{Partner, Saddle};
 use super::super::species::{CHICKEN, ZOMBIE};
 use super::super::spoils::Toll;
 use super::*;
@@ -41,7 +41,7 @@ fn pair(viewers: i32) -> Pair {
     rider.set_small(true);
     let mount = Creature::new(&CHICKEN, GROUND, 30.0, Random::seeded(1));
     assert_eq!(
-        store.enter(rider, Some(Steed::Born(Box::new(mount)))),
+        store.enter(rider, Some(Partner::Mount(Box::new(mount)))),
         Some(RIDER)
     );
     for slot in [MOUNT, RIDER] {

@@ -250,7 +250,8 @@ def birth_record(group):
 def brood_record(group):
     given = group["entree"]
     born = [["l" if one["gaucher"] else "", str(one["attributs"]["follow_range"]["total"]),
-             " ".join(one["effets"]), "passagers" in one] for one in group["creatures"]]
+             " ".join(one["effets"]), [[rider["type"], "l" if rider["gaucher"] else "", rider["arme"]]
+                                       for rider in one.get("passagers", [])]] for one in group["creatures"]]
     draws = [draw[3:] for draw in group["tirages"] if not draw.startswith("--")]
     return [given["graineN"], given["diff"], text([group["m"]]), given["temps"], given["habite"],
             text([given["lune"]]), born, draws]

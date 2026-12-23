@@ -343,8 +343,8 @@ impl Store {
         let feet @ [x, y, z] = creature.feet();
         let biome = site.level.biome(BlockPos { x, y, z });
         let setting = site.moment.setting(site.world, feet, biome);
-        let steed = join(&mut creature, band, &setting, &mut self.rng, &mut self.dice);
-        self.enter(creature, steed).is_some()
+        let partner = join(&mut creature, band, &setting, &mut self.rng, &mut self.dice);
+        self.enter(creature, partner).is_some()
     }
 }
 
@@ -703,6 +703,8 @@ mod tests {
             }],
             view: FAR,
         };
+        let kinds = (category.groups)(biome_spawns(plains_biome_id().unwrap() as u16).unwrap());
+        let probed = |one: &&Creature| kinds.iter().any(|kind| kind.entity == one.species.name);
         let store = &mut *registry.creatures.lock();
         for _ in 0..ticks {
             probe(world, |level| {
@@ -710,7 +712,7 @@ mod tests {
                 store.populate(level, &crowd, &[category], 1, moment);
             });
             let born: Vec<Creature> = (0..store.herd.len())
-                .filter_map(|slot| store.herd.get(slot).cloned())
+                .filter_map(|slot| store.herd.get(slot).filter(probed).cloned())
                 .collect();
             each(&born);
             store.herd.retain(|_| false);
@@ -777,7 +779,7 @@ mod tests {
         compare_nights(CREEPER_NIGHTS, &ONLY_CREEPERS, 4000);
     }
 
-    fn compare_ponds(source: &str, category: &'static Category) {
+    fn compare_ponds(source: &str, category: &'static Category) -> [usize; 2] {
         let told: Value = serde_json::from_str(source).unwrap();
         let ponds = &told["ponds"];
         let rows: Vec<Vec<u32>> = serde_json::from_value(ponds["around"].clone()).unwrap();
@@ -791,8 +793,10 @@ mod tests {
             }
         }
         let mut around = vec![vec![0; rows.len()]; rows.len()];
-        let mut together = 0;
+        let (mut together, mut count, mut ridden) = (0, 0, 0);
         broods(&registry, &world, category, 60, |born| {
+            count += born.len();
+            ridden += born.iter().filter(|one| one.is_ridden()).count();
             for one in born {
                 let [x, _, z] = one.feet().map(|side| side.rem_euclid(step) as usize);
                 around[z][x] += 1;
@@ -806,13 +810,18 @@ mod tests {
             rows.iter().map(row).collect()
         };
         assert_eq!(bare(&around), bare(&rows), "{around:?}");
+        [count, ridden]
     }
 
     #[test]
     fn un_monstre_ne_nait_ni_dans_l_eau_ni_contre_un_autre() {
-        compare_ponds(SPIDER_NIGHTS, &ONLY_SPIDERS);
-        compare_ponds(SKELETON_NIGHTS, &ONLY_SKELETONS);
-        compare_ponds(CREEPER_NIGHTS, &ONLY_CREEPERS);
+        let [spiders, ridden] = compare_ponds(SPIDER_NIGHTS, &ONLY_SPIDERS);
+        assert!(
+            spiders > 2_000 && (15..=80).contains(&ridden),
+            "{ridden} sur {spiders}"
+        );
+        assert_eq!(compare_ponds(SKELETON_NIGHTS, &ONLY_SKELETONS)[1], 0);
+        assert_eq!(compare_ponds(CREEPER_NIGHTS, &ONLY_CREEPERS)[1], 0);
     }
 
     fn measured(world: &World, registry: &PlayerRegistry, sections: &mut TickingSections) {

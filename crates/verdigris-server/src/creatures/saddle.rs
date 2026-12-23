@@ -11,9 +11,10 @@ pub(crate) struct Saddle {
     pub(crate) steed: Option<&'static str>,
 }
 
-pub(crate) enum Steed {
+pub(crate) enum Partner {
     Near(&'static str, [f64; 3]),
-    Born(Box<Creature>),
+    Mount(Box<Creature>),
+    Rider(Box<Creature>),
 }
 
 struct Perch {
@@ -111,10 +112,16 @@ impl Creature {
 }
 
 impl Herd {
-    pub(crate) fn enter(&mut self, creature: Creature, steed: Option<Steed>) -> usize {
-        let mount = match steed {
-            Some(Steed::Born(mount)) => Some(self.add(*mount)),
-            Some(Steed::Near(kind, reach)) => self.free(kind, &creature.bounds().inflate(reach)),
+    pub(crate) fn enter(&mut self, creature: Creature, partner: Option<Partner>) -> usize {
+        let mount = match partner {
+            Some(Partner::Rider(rider)) => {
+                let slot = self.add(creature);
+                let rider = self.add(*rider);
+                self.seat(rider, slot);
+                return slot;
+            }
+            Some(Partner::Mount(mount)) => Some(self.add(*mount)),
+            Some(Partner::Near(kind, reach)) => self.free(kind, &creature.bounds().inflate(reach)),
             None => None,
         };
         if let Some(mount) = mount.and_then(|slot| self.get_mut(slot)) {
@@ -193,6 +200,11 @@ impl Herd {
     pub(crate) fn steed_of(&self, creature: &Creature) -> Option<usize> {
         creature.saddle.mount.map(|slot| self.root_of(slot))
     }
+
+    pub(crate) fn legs_of<'a>(&'a self, creature: &'a Creature) -> &'a Creature {
+        let steed = self.steed_of(creature);
+        steed.and_then(|slot| self.get(slot)).unwrap_or(creature)
+    }
 }
 
 #[cfg(test)]
@@ -256,7 +268,7 @@ mod tests {
     fn seule_une_poule_libre_vivante_et_proche_est_montee() {
         let chicken = |x: f64, y: f64| Creature::new(&CHICKEN, [x, y, 0.5], 0.0, Random::seeded(0));
         let near = |herd: &mut Herd| {
-            let slot = herd.enter(small(), Some(Steed::Near(CHICKEN.name, REACH)));
+            let slot = herd.enter(small(), Some(Partner::Near(CHICKEN.name, REACH)));
             herd.get(slot).unwrap().saddle.mount
         };
         for (x, y, taken) in [
@@ -287,7 +299,10 @@ mod tests {
     fn le_lien_suit_les_places_et_se_rompt_des_deux_cotes() {
         let mut herd = Herd::default();
         herd.add(one("cow", HERE));
-        let rider = herd.enter(small(), Some(Steed::Born(Box::new(one("chicken", HERE)))));
+        let rider = herd.enter(
+            small(),
+            Some(Partner::Mount(Box::new(one("chicken", HERE)))),
+        );
         herd.retain(|slot| slot != 0);
         let links = |herd: &Herd, slot: usize| {
             let saddle = herd.get(slot).unwrap().saddle;
@@ -299,7 +314,10 @@ mod tests {
         assert_eq!((herd.root_of(1), herd.root_of(0)), (0, 0));
         for slot in [0, 1] {
             let mut herd = Herd::default();
-            herd.enter(small(), Some(Steed::Born(Box::new(one("chicken", HERE)))));
+            herd.enter(
+                small(),
+                Some(Partner::Mount(Box::new(one("chicken", HERE)))),
+            );
             herd.unseat(slot);
             assert_eq!([links(&herd, 0), links(&herd, 1)], [(None, None, None); 2]);
         }
@@ -315,7 +333,7 @@ mod tests {
                 life.herd.add(one("cow", HERE));
             }
             for _ in 0..pairs {
-                let steed = Some(Steed::Born(Box::new(one("chicken", HERE))));
+                let steed = Some(Partner::Mount(Box::new(one("chicken", HERE))));
                 life.herd.enter(small(), steed);
             }
             life

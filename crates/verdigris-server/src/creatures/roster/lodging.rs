@@ -236,7 +236,7 @@ mod tests {
     use verdigris_protocol::FlatGenerator;
 
     use super::super::super::creature::Creature;
-    use super::super::super::saddle::Steed;
+    use super::super::super::saddle::Partner;
     use super::super::super::species::{CHICKEN, ZOMBIE};
     use super::*;
     use crate::arrows::Arrows;
@@ -362,7 +362,7 @@ mod tests {
         let mount = Creature::new(&CHICKEN, at, 90.0, Random::seeded(1));
         let mut store = house.creatures.lock();
         assert_eq!(
-            store.enter(rider, Some(Steed::Born(Box::new(mount)))),
+            store.enter(rider, Some(Partner::Mount(Box::new(mount)))),
             Some(1)
         );
         drop(store);

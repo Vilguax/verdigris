@@ -2,6 +2,8 @@ mod aim;
 mod blasted;
 #[cfg(test)]
 pub(super) mod blasted_replay;
+#[cfg(test)]
+mod cavalry_tests;
 pub(crate) mod egg;
 pub(crate) mod gestures;
 pub(crate) mod lodging;
@@ -44,7 +46,7 @@ use super::herd::Herd;
 use super::mind::reroute;
 use super::random::Random;
 use super::record::FARTHEST;
-use super::saddle::Steed;
+use super::saddle::Partner;
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
 use super::step::Fate;
@@ -220,9 +222,9 @@ fn hand_over(registry: &PlayerRegistry, gift: Note) {
 }
 
 impl Store {
-    fn enter(&mut self, creature: Creature, steed: Option<Steed>) -> Option<usize> {
+    fn enter(&mut self, creature: Creature, partner: Option<Partner>) -> Option<usize> {
         static_registry_id(ENTITY_TYPE_REGISTRY, creature.species.name)?;
-        let slot = self.herd.enter(creature, steed);
+        let slot = self.herd.enter(creature, partner);
         self.welcome();
         Some(slot)
     }
