@@ -1,4 +1,5 @@
 use super::creature::Creature;
+use super::herd::Herd;
 use super::navigator::Navigator;
 use super::quarry::{Mark, Quarry};
 use super::route::Route;
@@ -34,6 +35,14 @@ pub(crate) struct Being<'a, 's, T> {
     pub(crate) scene: &'a mut Scene<'s, T>,
 }
 
+impl Herd {
+    pub(crate) fn reaches(&self, hunter: &Creature, mark: &Mark) -> bool {
+        let reach = f64::from(BLOW_REACH).sqrt() - f64::from(BLOW_MARGIN);
+        let around = self.girth_of(hunter).inflate([reach, 0.0, reach]);
+        around.intersects(&mark.bounds)
+    }
+}
+
 impl<T: Terrain> Being<'_, '_, T> {
     pub(crate) fn go(&mut self, to: [f64; 3], pace: f64) {
         let route = self.plot(to, REACH);
@@ -63,10 +72,7 @@ impl<T: Terrain> Being<'_, '_, T> {
     }
 
     pub(crate) fn reaches(&self, mark: &Mark) -> bool {
-        let reach = f64::from(BLOW_REACH).sqrt() - f64::from(BLOW_MARGIN);
-        let around = self.scene.herd.girth_of(self.body);
-        let around = around.inflate([reach, 0.0, reach]);
-        around.intersects(&mark.bounds)
+        self.scene.herd.reaches(self.body, mark)
     }
 
     fn plot(&mut self, to: [f64; 3], reach: i32) -> Option<Route> {

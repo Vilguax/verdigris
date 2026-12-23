@@ -30,6 +30,7 @@ use crate::sequences::Sequences;
 use crate::simulation::explosion::Blast;
 use crate::simulation::level::Effect;
 use crate::simulation::rehearse;
+use crate::surroundings::Posture;
 
 const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
 const HUNTS: &str = include_str!("../../../../tests-data/creature-hunts.json");
@@ -41,7 +42,6 @@ const ZOMBIE_RANKS: [usize; 7] = [0, 1, 2, 3, 4, 6, 7];
 const SKELETON_RANKS: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 6];
 pub(crate) const FIRST_ID: i64 = 1_000_000;
 pub(crate) const EPOCH: i64 = 100_000;
-pub(crate) const EYE_HEIGHT: f32 = 1.62;
 const SAME: [&str; 2] = [".", ""];
 const SOAKED: i32 = 600;
 const FROZEN: i32 = 140;
@@ -232,12 +232,12 @@ impl<T: Terrain> Life<T> {
                     id: rank as i32,
                     who: rank as u128,
                     pos: point(&player[0]),
-                    eye_height: EYE_HEIGHT,
+                    posture: Posture::Standing,
                     hands: [player[2].as_str().map_or(0, item), 0],
                     alive: true,
                     solid: false,
                     hunted: player[3] != "creative",
-                    crouching: false,
+                    discreet: false,
                     drift: [0.0; 3],
                 })
                 .collect(),

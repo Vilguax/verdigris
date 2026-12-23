@@ -14,6 +14,7 @@ use crate::player::{Inventory, ItemSlot, PlayerState, SlotUpdate, index_to_menu_
 use crate::survival::{Noise, play_sound_to_all, send_and_show, show};
 use crate::teleport::seed_rng;
 use crate::transport::ClientStream as TcpStream;
+use crate::vitals::Immersion;
 use crate::{
     Framing, Session, State, emit_slot_updates, frame_arc, on_ground_flag, play_cb, push_frame,
     sync_equipment,
@@ -201,7 +202,7 @@ async fn publish_motion(
     let news = session.player.fighter.motion.take_news();
     let medium = Medium {
         on_ground: on_ground_flag(session.view.flags),
-        in_water: session.player.survival.in_water,
+        in_water: session.player.survival.water != Immersion::Dry,
         flying: session.player.flying,
     };
     session.player.fighter.motion.step(medium);

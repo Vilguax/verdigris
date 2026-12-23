@@ -22,14 +22,22 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.monster.RangedAttackMob;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -159,6 +167,121 @@ public class SenseProbe {
             + "\n],\"shares\":[\n" + String.join(",\n", shares) + "\n],\"limits\":[\n" + String.join(",\n", limits) + "\n]}\n");
     }
 
+    static String box(AABB box) {
+        return at(box.getMinPosition()) + "\",\"" + at(box.getMaxPosition());
+    }
+
+    static String aimed(Mob archer, int count) {
+        double[] sum = new double[3];
+        for (int rank = 0; rank < count; rank++) {
+            ((RangedAttackMob) archer).performRangedAttack(player, 1.0f);
+            List<AbstractArrow> flying = level.getEntitiesOfClass(AbstractArrow.class, archer.getBoundingBox().inflate(4.0));
+            if (flying.size() != 1) throw new IllegalStateException(flying.size() + " fleches");
+            Vec3 speed = flying.get(0).getDeltaMovement();
+            sum[0] += speed.x / count;
+            sum[1] += speed.y / count;
+            sum[2] += speed.z / count;
+            flying.get(0).discard();
+        }
+        return sum[0] + " " + sum[1] + " " + sum[2];
+    }
+
+    static void fill(int x, int y, int z, String name) {
+        level.setBlock(new BlockPos(x, y, z), BuiltInRegistries.BLOCK.getValue(Identifier.parse("minecraft:" + name)).defaultBlockState(), 2 | 16);
+    }
+
+    static void clear() {
+        for (int x = -6; x <= 6; x++) for (int y = FLOOR; y < FLOOR + 6; y++) for (int z = -6; z <= 6; z++) fill(x, y, z, "air");
+    }
+
+    static void flood(int depth) {
+        for (int x = -2; x <= 2; x++) for (int y = 0; y < 4; y++) for (int z = -2; z <= 2; z++) fill(x, FLOOR + y, z, y < depth ? "water" : "air");
+    }
+
+    static String stance(String name) {
+        clear();
+        player.setShiftKeyDown(false);
+        player.setSprinting(false);
+        player.getAbilities().flying = false;
+        player.stopFallFlying();
+        player.setItemSlot(EquipmentSlot.CHEST, ItemStack.EMPTY);
+        player.setPose(Pose.STANDING);
+        for (int tick = 0; tick < 3; tick++) {
+            player.snapTo(0.5, FLOOR, 0.5, 0.0f, 0.0f);
+            player.doTick();
+        }
+        player.snapTo(0.5, FLOOR, 0.5, 0.0f, 0.0f);
+        String[] words = name.split(" ");
+        for (String word : words) switch (word) {
+            case "accroupi" -> player.setShiftKeyDown(true);
+            case "vol" -> player.getAbilities().flying = true;
+            case "sprint" -> player.setSprinting(true);
+            case "eau" -> flood(4);
+            case "mare" -> flood(1);
+            case "bassin" -> flood(2);
+            case "dalle" -> {
+                BlockState slab = BuiltInRegistries.BLOCK.getValue(Identifier.parse("minecraft:oak_slab")).defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP);
+                for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) level.setBlock(new BlockPos(x, FLOOR + 1, z), slab, 2 | 16);
+            }
+            case "plafond" -> {
+                for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) fill(x, FLOOR + 1, z, "stone");
+            }
+            case "elytres" -> {
+                player.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.ELYTRA));
+                player.setPos(0.5, FLOOR + 30, 0.5);
+                player.setOnGround(false);
+                player.startFallFlying();
+            }
+            default -> {
+            }
+        }
+        List<String> poses = new ArrayList<>();
+        for (int tick = 0; tick < 4; tick++) {
+            if (tick == 2 && words[0].equals("baisse")) flood(1);
+            if (tick == 2 && words[0].equals("vide")) flood(0);
+            if (tick == 2 && words[0].equals("ralentit")) player.setSprinting(false);
+            player.doTick();
+            if (words[0].equals("baisse") || words[0].equals("vide") || words[0].equals("ralentit")) player.snapTo(0.5, FLOOR, 0.5, 0.0f, 0.0f);
+            if (words[0].equals("elytres")) player.setPos(0.5, FLOOR + 30, 0.5);
+            poses.add(player.getPose().name().toLowerCase(Locale.ROOT));
+        }
+        Mob zombie = creature("zombie");
+        String line = "[\"" + name + "\",\"" + String.join(" ", poses) + "\"," + player.getBbHeight() + "," + player.getEyeHeight() + "," + player.getVisibilityPercent(level, zombie) + "]";
+        clear();
+        return line;
+    }
+
+    static void postures(Path out, int count) throws Exception {
+        List<String> boxes = new ArrayList<>(), blows = new ArrayList<>(), shots = new ArrayList<>(), stances = new ArrayList<>();
+        server.setDifficulty(Difficulty.HARD, true);
+        Random dice = new Random(27);
+        for (Pose pose : new Pose[] {Pose.STANDING, Pose.CROUCHING, Pose.SWIMMING, Pose.FALL_FLYING}) {
+            String name = pose.name().toLowerCase(Locale.ROOT);
+            player.snapTo(5.3, FLOOR, 0.7, 0.0f, 0.0f);
+            player.setPose(pose);
+            boxes.add("[\"" + name + "\",\"" + at(player.position()) + "\",\"" + box(player.getBoundingBox()) + "\",\"" + player.getEyePosition().y + "\"]");
+            double height = player.getBbHeight();
+            for (String kind : new String[] {"zombie", "skeleton", "spider", "creeper"}) {
+                Mob one = creature(kind);
+                double wide = (one.getBbWidth() + player.getBbWidth()) / 2.0;
+                double[] lifts = {0.0, height - 0.01, height + 0.01, 1.55, 1.7, 0.01 - one.getBbHeight(), -0.01 - one.getBbHeight()};
+                for (double lift : lifts) for (double gap : new double[] {0.2, 0.8, 0.82, 0.83, 0.84, 1.0}) {
+                    one.setPos(player.getX() + wide + gap, FLOOR + lift, player.getZ() + dice.nextDouble() * 0.5);
+                    blows.add("[\"" + kind + "\",\"" + name + "\",\"" + at(one.position()) + "\"," + (one.isWithinMeleeAttackRange(player) ? 1 : 0) + "]");
+                }
+            }
+            for (double away : new double[] {4.0, 8.0, 14.0}) {
+                Mob archer = creature("skeleton");
+                archer.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+                archer.setPos(5.3 - away, FLOOR, 1.9);
+                shots.add("[\"" + name + "\",\"" + at(archer.getEyePosition()) + "\",\"" + aimed(archer, count) + "\"]");
+            }
+        }
+        for (String name : new String[] {"debout", "accroupi", "sprint", "eau", "eau sprint", "eau accroupi", "eau sprint accroupi", "mare sprint", "bassin sprint", "baisse eau sprint", "vide eau sprint", "ralentit eau sprint", "vol accroupi", "vol eau sprint", "dalle", "dalle accroupi", "plafond", "elytres", "elytres accroupi"}) stances.add(stance(name));
+        Files.writeString(out, "{\"boxes\":[\n" + String.join(",\n", boxes) + "\n],\"blows\":[\n" + String.join(",\n", blows) + "\n],\"shots\":[\n" + String.join(",\n", shots)
+            + "\n],\"stances\":[\n" + String.join(",\n", stances) + "\n]}\n");
+    }
+
     static <T> T on(java.util.concurrent.Callable<T> work) throws Exception {
         AtomicReference<T> found = new AtomicReference<>();
         AtomicReference<Exception> lost = new AtomicReference<>();
@@ -193,6 +316,7 @@ public class SenseProbe {
                 player = visitor();
                 switch (args[1]) {
                     case "rayons" -> rays(Path.of(args[0]), Integer.parseInt(args[2]));
+                    case "postures" -> postures(Path.of(args[0]), Integer.parseInt(args[2]));
                     default -> throw new IllegalArgumentException(args[1]);
                 }
                 return null;

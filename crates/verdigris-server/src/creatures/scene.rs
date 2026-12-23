@@ -9,39 +9,34 @@ use super::spoils::Toll;
 use super::terrain::{Obstacle, Terrain};
 use crate::difficulty::Difficulty;
 use crate::item_entity::ItemEntities;
-use crate::player::CROUCHING_HEIGHT;
 use crate::presence::distance_squared;
 use crate::sequences::Sequences;
+use crate::surroundings::Posture;
 
 const WIDTH: f32 = 0.6;
-const HEIGHT: f32 = 1.8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Passerby {
     pub(crate) id: i32,
     pub(crate) who: u128,
     pub(crate) pos: [f64; 3],
-    pub(crate) eye_height: f32,
+    pub(crate) posture: Posture,
     pub(crate) hands: [i32; 2],
     pub(crate) alive: bool,
     pub(crate) solid: bool,
     pub(crate) hunted: bool,
-    pub(crate) crouching: bool,
+    pub(crate) discreet: bool,
     pub(crate) drift: [f64; 3],
 }
 
 impl Passerby {
     pub(crate) fn eye(&self) -> [f64; 3] {
         let [x, y, z] = self.pos;
-        [x, y + f64::from(self.eye_height), z]
+        [x, y + f64::from(self.posture.eye_height() as f32), z]
     }
 
     pub(crate) fn height(&self) -> f64 {
-        if self.crouching {
-            CROUCHING_HEIGHT
-        } else {
-            f64::from(HEIGHT)
-        }
+        f64::from(self.posture.height() as f32)
     }
 
     pub(crate) fn bounds(&self) -> Aabb {

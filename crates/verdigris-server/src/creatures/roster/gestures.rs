@@ -294,6 +294,7 @@ mod tests {
     use crate::presence::distance_squared;
     use crate::presence::scene::scene;
     use crate::sequences::sequence;
+    use crate::surroundings::Posture;
 
     const GESTURES: &str = include_str!("../../../../../tests-data/creature-gestures.json");
     const LIVES: &str = include_str!("../../../../../tests-data/creature-care.json");
@@ -470,12 +471,12 @@ mod tests {
             id: 0,
             who: 0,
             pos: [12.5, 64.0, 0.5],
-            eye_height: 1.62,
+            posture: Posture::Standing,
             hands: [0; 2],
             alive: true,
             solid: true,
             hunted: true,
-            crouching: false,
+            discreet: false,
             drift: [0.0; 3],
         };
         let sequences = Sequences::default();

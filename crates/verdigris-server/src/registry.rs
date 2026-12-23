@@ -28,7 +28,6 @@ use crate::login::LoginPolicy;
 use crate::login_control::Seats;
 use crate::orb_entity::ExperienceOrbs;
 use crate::orb_physics::Magnet;
-use crate::player::{EYE_HEIGHT, SNEAKING_EYE_HEIGHT};
 use crate::playerdata::PlayerStore;
 use crate::presence::distance_squared;
 use crate::sequences::Sequences;
@@ -265,6 +264,7 @@ struct Slot {
     yaw: f32,
     pitch: f32,
     sneaking: bool,
+    posture: Posture,
     on_ground: bool,
     ready: bool,
     tracked: TrackedState,
@@ -471,7 +471,7 @@ pub struct Watcher<'a> {
     pub x: f64,
     pub y: f64,
     pub z: f64,
-    pub eye_height: f32,
+    pub posture: Posture,
     pub sneaking: bool,
     pub drift: [f64; 3],
     pub attracts_orbs: bool,
@@ -501,7 +501,7 @@ impl Watcher<'_> {
         self.attracts_orbs.then_some(Magnet {
             id: self.entity_id,
             feet: [self.x, self.y, self.z],
-            eye_height: self.eye_height,
+            eye_height: self.posture.eye_height() as f32,
             alive: self.alive,
         })
     }
@@ -996,6 +996,7 @@ impl PlayerRegistry {
                 yaw: 0.0,
                 pitch: 0.0,
                 sneaking: false,
+                posture: Posture::default(),
                 on_ground: true,
                 ready: false,
                 tracked: TrackedState::new(entity_id, &snapshot),
@@ -1107,6 +1108,7 @@ impl PlayerRegistry {
         slot.pitch = 0.0;
         slot.on_ground = false;
         slot.sneaking = false;
+        slot.posture = Posture::default();
         slot.meta.flags = 0;
         slot.meta.pose = Pose::Standing;
         slot.meta.vitals = PublicVitals::healthy();
@@ -1155,6 +1157,13 @@ impl PlayerRegistry {
         let mut slots = self.slots.lock().unwrap();
         if let Some(slot) = slots.get_mut(&uuid) {
             slot.on_ground = on_ground;
+        }
+    }
+
+    pub(crate) fn set_posture(&self, uuid: u128, posture: Posture) {
+        let mut slots = self.slots.lock().unwrap();
+        if let Some(slot) = slots.get_mut(&uuid) {
+            slot.posture = posture;
         }
     }
 
@@ -1585,11 +1594,7 @@ impl PlayerRegistry {
                 x: slot.x,
                 y: slot.y,
                 z: slot.z,
-                eye_height: if slot.sneaking {
-                    SNEAKING_EYE_HEIGHT as f32
-                } else {
-                    EYE_HEIGHT as f32
-                },
+                posture: slot.posture,
                 sneaking: slot.sneaking,
                 drift: slot.drift,
                 attracts_orbs: !is_spectator(slot.game_mode),
@@ -1617,11 +1622,7 @@ impl PlayerRegistry {
                 uuid,
                 stance: Stance {
                     feet: [slot.x, slot.y, slot.z],
-                    posture: if slot.sneaking {
-                        Posture::Crouching
-                    } else {
-                        Posture::Standing
-                    },
+                    posture: slot.posture,
                 },
             })
             .collect()

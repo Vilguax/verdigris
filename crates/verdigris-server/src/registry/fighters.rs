@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 
 use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::combat::AttributeSnapshot;
-use verdigris_protocol::{ItemStack, PLAYER_ENTITY_TYPE, Pose};
+use verdigris_protocol::{ItemStack, PLAYER_ENTITY_TYPE};
 
 use super::{
     ControlMsg, Outbound, OutboundSender, PlayerRegistry, Slot, is_spectator, observer_senders,
@@ -11,7 +11,7 @@ use super::{
 use crate::arrows::{Pickup, Shooter, Shot};
 use crate::assault::Assault;
 use crate::feud::Foe;
-use crate::player::{CROUCHING_HEIGHT, HALF_WIDTH, STANDING_HEIGHT};
+use crate::player::HALF_WIDTH;
 use crate::smash::Wave;
 use crate::target::{Prey, Target};
 use crate::vitals::DamageSource;
@@ -19,17 +19,12 @@ use crate::vitals::DamageSource;
 const FIRST_PIECE: i8 = 2;
 
 fn sighted(uuid: u128, slot: &Slot) -> Target {
-    let height = if slot.meta.pose == Pose::Crouching {
-        CROUCHING_HEIGHT
-    } else {
-        STANDING_HEIGHT
-    };
     Target {
         prey: Prey::Player(uuid),
         entity_type: PLAYER_ENTITY_TYPE,
         feet: [slot.x, slot.y, slot.z],
         half: HALF_WIDTH,
-        height,
+        height: slot.posture.height(),
         on_ground: slot.on_ground,
         drift: slot.drift,
         alive: slot.meta.vitals.health > 0.0,

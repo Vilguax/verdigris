@@ -27,11 +27,12 @@ use verdigris_protocol::{
     BlockPos, ENTITY_TYPE_REGISTRY, FlatGenerator, GameMode, ItemComponents, ItemStack,
     SOUND_EVENT_REGISTRY, World, component_type_id, damage, decode_compressed_frame, decode_frame,
     default_state_of_name, encode_compressed_frame, encode_frame, item_id_of_name, network_data,
-    read_var_int, read_velocity, static_registry_id, write_item_stack, write_string, write_u16,
-    write_var_int,
+    read_var_int, read_velocity, static_registry_id, with_property, write_item_stack, write_string,
+    write_u16, write_var_int,
 };
 use verdigris_server::{
-    ChunkStore, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty, run_with_registry,
+    ChunkStore, KeepAliveConfig, PlayerRegistry, PlayerStore, Posture, flush_dirty,
+    run_with_registry,
 };
 
 use arrival::whole_view;
@@ -79,6 +80,8 @@ const CLIENT_INFORMATION: i32 = 0x0E;
 const INTERACT: i32 = 0x1A;
 const MOVE_PLAYER_POS: i32 = 0x1E;
 const PLAYER_ACTION: i32 = 0x29;
+const PLAYER_COMMAND: i32 = 0x2A;
+const PLAYER_INPUT: i32 = 0x2B;
 const PLAYER_LOADED: i32 = 0x2C;
 const SET_CARRIED_ITEM: i32 = 0x36;
 const STAB: u8 = 8;
@@ -87,6 +90,9 @@ const FIRST_HOTBAR_SLOT: u16 = 36;
 const CHEST_SLOT: u16 = 6;
 const OFFHAND_SLOT: u16 = 45;
 const RELEASE: u8 = 6;
+const SNEAK: u8 = 0x20;
+const START_SPRINTING: u8 = 1;
+const STOP_SPRINTING: u8 = 2;
 const USE_ITEM_ON: i32 = 0x42;
 const USE_ITEM: i32 = 0x43;
 const TOP: i32 = 1;
@@ -371,6 +377,33 @@ impl Client {
         for _ in 0..2 {
             self.send(CLIENT_TICK_END, |_| {}).await;
         }
+    }
+
+    async fn sprint(&mut self, action: u8) {
+        let me = self.entity_id;
+        self.send(PLAYER_COMMAND, |body| {
+            write_var_int(me, body);
+            body.extend([action, 0]);
+        })
+        .await;
+    }
+
+    fn posture(&self) -> Option<Posture> {
+        self.players.with_watchers(|watchers| {
+            let me = watchers.iter().find(|one| one.entity_id == self.entity_id);
+            me.map(|one| one.posture)
+        })
+    }
+
+    async fn takes(&mut self, wanted: Posture) {
+        let mut seen = Vec::new();
+        let change = async {
+            while self.posture() != Some(wanted) {
+                self.linger(&mut seen, 1).await;
+            }
+        };
+        let changed = timeout(PATIENCE, change).await;
+        changed.unwrap_or_else(|_| panic!("{:?} au lieu de {wanted:?}", self.posture()));
     }
 
     async fn command(&mut self, text: &str) {
@@ -1322,6 +1355,49 @@ fn tells(seen: &[Packet], id: i32, words: &[&str]) -> bool {
         let text = String::from_utf8_lossy(&told.1);
         words.iter().all(|word| text.contains(word))
     })
+}
+
+fn dig_a_pool_under_ceilings(world: &World) {
+    let named = |name: &str| default_state_of_name(&format!("minecraft:{name}")).unwrap();
+    let slab = with_property(named("oak_slab"), "type", "top").unwrap();
+    let lay = |x: i32, y: i32, state: i32| {
+        for (x, z) in (x - 1..=x + 1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            world.place_state(BlockPos { x, y, z }, state as u16, 0);
+        }
+    };
+    lay(4, -59, slab);
+    lay(8, -59, named("stone"));
+    for y in -63..=-61 {
+        lay(12, y, named("water"));
+    }
+}
+
+#[tokio::test]
+async fn les_creatures_savent_un_joueur_accroupi_a_plat_ventre_ou_a_la_nage() {
+    let world = TestWorld::prepared(dig_a_pool_under_ceilings, |players| players).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.walk_to([0.5, -60.0, 0.5]).await;
+    for (flags, posture) in [(SNEAK, Posture::Crouching), (0, Posture::Standing)] {
+        alice.send(PLAYER_INPUT, |body| body.push(flags)).await;
+        alice.takes(posture).await;
+    }
+    for (x, posture) in [
+        (4.5, Posture::Crouching),
+        (8.5, Posture::Crawling),
+        (0.5, Posture::Standing),
+    ] {
+        alice.walk_to([x, -60.0, 0.5]).await;
+        alice.takes(posture).await;
+    }
+    alice.walk_to([12.5, -63.0, 0.5]).await;
+    for (action, posture) in [
+        (START_SPRINTING, Posture::Crawling),
+        (STOP_SPRINTING, Posture::Standing),
+    ] {
+        alice.sprint(action).await;
+        alice.takes(posture).await;
+    }
+    world.close().await;
 }
 
 #[tokio::test]

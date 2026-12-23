@@ -186,7 +186,7 @@ impl<T: Terrain> Being<'_, '_, T> {
             .iter()
             .filter(|player| player.alive && player.hunted);
         let marks = fair.map(|player| {
-            let stealth = if player.crouching { CROUCHED } else { 1.0 };
+            let stealth = if player.discreet { CROUCHED } else { 1.0 };
             let quarry = Quarry::Player(player.who);
             (quarry, Mark::of_player(player), range * stealth)
         });
@@ -241,14 +241,18 @@ impl<T: Terrain> Being<'_, '_, T> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use serde_json::Value;
+
     use super::super::arrival::Moment;
     use super::super::random::Random;
     use super::super::replay::Life;
     use super::super::species::ZOMBIE;
-    use super::super::stage::{Stage, state_of};
+    use super::super::stage::{Stage, point, state_of};
     use super::super::step::Fate;
     use super::*;
     use crate::attributes::Attribute;
+    use crate::surroundings::Posture;
+    use crate::surroundings::tests::POSTURES;
 
     const NIGHT: i64 = 18_000;
     const LONG: usize = 400;
@@ -258,12 +262,12 @@ pub(crate) mod tests {
             id: who as i32,
             who,
             pos: [0.5, 64.0, 0.5 + away],
-            eye_height: 1.62,
+            posture: Posture::Standing,
             hands: [0; 2],
             alive: true,
             solid: false,
             hunted: true,
-            crouching: false,
+            discreet: false,
             drift: [0.0; 3],
         }
     }
@@ -333,29 +337,65 @@ pub(crate) mod tests {
 
     #[test]
     fn un_joueur_accroupi_se_voit_a_28_blocs() {
-        for (away, crouching, seen) in [
+        for (away, discreet, seen) in [
             (27.9, true, true),
             (28.1, true, false),
             (28.1, false, true),
             (35.1, false, false),
         ] {
             let mut player = visitor(0, away);
-            player.crouching = crouching;
+            player.discreet = discreet;
             let found = quarry_after(&mut hunter(vec![player]), LONG);
-            assert_eq!(found.is_some(), seen, "{away} {crouching}");
+            assert_eq!(found.is_some(), seen, "{away} {discreet}");
         }
     }
 
+    pub(crate) fn posed(name: &Value, data: &Value) -> Option<Passerby> {
+        let posture = match name.as_str().unwrap() {
+            "standing" => Posture::Standing,
+            "crouching" => Posture::Crouching,
+            "swimming" => Posture::Crawling,
+            _ => return None,
+        };
+        let boxes = data["boxes"].as_array().unwrap();
+        let place = boxes.iter().find(|told| told[0] == *name).unwrap();
+        Some(Passerby {
+            posture,
+            pos: point(&place[1]),
+            ..visitor(0, 0.0)
+        })
+    }
+
     #[test]
-    fn un_joueur_accroupi_ne_tient_qu_un_bloc_et_demi() {
-        for (crouching, height) in [(false, f64::from(1.8_f32)), (true, 1.5)] {
-            let player = Passerby {
-                crouching,
-                ..visitor(0, 3.0)
+    fn debout_accroupi_ou_a_la_nage_un_joueur_est_vu_et_atteint_comme_sur_le_jar() {
+        let data: Value = serde_json::from_str(POSTURES).unwrap();
+        let records = |key: &str| data[key].as_array().unwrap().iter();
+        for told in records("boxes") {
+            let Some(player) = posed(&told[0], &data) else {
+                continue;
             };
-            assert_eq!(player.height(), height);
-            assert_eq!(player.bounds().max[1], 64.0 + height);
+            let bounds = player.bounds();
+            assert_eq!(
+                [bounds.min, bounds.max],
+                [2, 3].map(|rank| point(&told[rank]))
+            );
+            assert_eq!(
+                player.eye()[1],
+                told[4].as_str().unwrap().parse::<f64>().unwrap()
+            );
         }
+        let (mut blows, mut landed) = (0, 0);
+        for blow in records("blows") {
+            let Some(player) = posed(&blow[1], &data) else {
+                continue;
+            };
+            let hunter = Life::bare(blow[0].as_str().unwrap(), point(&blow[2]));
+            let mark = Mark::of_player(&player);
+            let reached = hunter.herd.reaches(&hunter.creature, &mark);
+            assert_eq!(reached, blow[3] == 1, "{blow}");
+            (blows, landed) = (blows + 1, landed + i32::from(reached));
+        }
+        assert_eq!((blows, landed), (504, 132));
     }
 
     #[test]

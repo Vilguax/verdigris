@@ -140,6 +140,7 @@ pub use storage::{
     CHUNKS_SUBDIR, ChunkStore, DEFAULT_WORLD_DIR, DiskLoader, LoadOutcome, REJECTED_SUFFIX,
     WORLD_ENV, world_dir,
 };
+pub use surroundings::Posture;
 use tick_clock::TickClock;
 use transport::ClientStream as TcpStream;
 pub use vitals::{Attacker, DamageSource};

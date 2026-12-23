@@ -29,7 +29,7 @@ use crate::fighter::mark_worn;
 use crate::guard::{Clang, Gear, Report, Shield, Threat};
 use crate::melee::{Arms, deliver};
 use crate::registry::{OutboundSender, PublicVitals};
-use crate::surroundings::{self, Posture, Stance, Surroundings};
+use crate::surroundings::{self, Gait, Posture, Stance, Surroundings};
 use crate::target::Prey;
 use crate::teleport::next_rand;
 use crate::tending;
@@ -55,7 +55,8 @@ pub(crate) struct Survival {
     pub(crate) raised: Option<Raised>,
     pub(crate) using_item: u8,
     posture: Posture,
-    pub(crate) in_water: bool,
+    pub(crate) water: Immersion,
+    swimming: bool,
     pub(crate) sprinting: bool,
     pub(crate) last_death: Option<DeathLocation>,
     respawned: bool,
@@ -72,7 +73,8 @@ impl Survival {
             raised: None,
             using_item: 0,
             posture: Posture::default(),
-            in_water: false,
+            water: Immersion::Dry,
+            swimming: false,
             sprinting: false,
             last_death: None,
             respawned: false,
@@ -119,6 +121,7 @@ impl Survival {
         self.raised = None;
         self.using_item = 0;
         self.posture = Posture::default();
+        self.swimming = false;
         self.sprinting = false;
         self.respawned = true;
         self.announced = true;
@@ -457,14 +460,24 @@ pub(crate) async fn tick(
     let careless = on_ground_flag(session.view.flags) && !sneaking && stance.is_reachable();
     let (around, hot_floor) = {
         let states = surroundings::loaded_states(session.world);
-        session.player.survival.posture = stance.settle(sneaking, &states);
         let below = careless.then(|| surroundings::ground(&stance, &states));
-        (
-            surroundings::survey(&stance, &states),
-            below.is_some_and(surroundings::is_hot_floor),
-        )
+        let around = surroundings::survey(&stance, &states);
+        let survival = &mut session.player.survival;
+        let mut gait = Gait {
+            sneaking,
+            flying: session.player.flying,
+            swimming: survival.swimming,
+        };
+        gait.swimming = gait.swims(survival.sprinting, survival.water, around.water);
+        survival.swimming = gait.swimming;
+        survival.water = around.water;
+        survival.posture = stance.settle(gait, &states);
+        (around, below.is_some_and(surroundings::is_hot_floor))
     };
-    session.player.survival.in_water = around.water != Immersion::Dry;
+    let posture = session.player.survival.posture;
+    if posture != stance.posture {
+        session.registry.set_posture(session.uuid, posture);
+    }
     settle(
         &mut session.player.survival.fall,
         &around,

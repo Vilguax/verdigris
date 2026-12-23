@@ -9,7 +9,7 @@ use super::health::{Hit, hurt};
 use super::herd::Herd;
 use super::quarry::Quarry;
 use super::random::Random;
-use super::replay::{EPOCH, EYE_HEIGHT, FIRST_ID, Life, Row, UNKNOWN, item};
+use super::replay::{EPOCH, FIRST_ID, Life, Row, UNKNOWN, item};
 use super::scene::Passerby;
 use super::spoils::Toll;
 use super::stage::{Stage, point};
@@ -18,6 +18,7 @@ use super::strangers::anyone;
 use crate::difficulty::Difficulty;
 use crate::player::ItemSlot;
 use crate::sequences::Sequences;
+use crate::surroundings::Posture;
 
 const RIDES: &str = include_str!("../../../../tests-data/mount-rides.json");
 const LAYING: i32 = 9000;
@@ -89,12 +90,12 @@ impl Troop {
             id: 0,
             who: 0,
             pos: [0.0; 3],
-            eye_height: EYE_HEIGHT,
+            posture: Posture::Standing,
             hands: [0; 2],
             alive: true,
             solid: true,
             hunted: mode == "survival",
-            crouching: false,
+            discreet: false,
             drift: [0.0; 3],
         }];
         Troop {

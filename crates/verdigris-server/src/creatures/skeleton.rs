@@ -118,19 +118,22 @@ pub(crate) fn string(skeleton: &mut Creature, setting: &Setting, dice: &mut Rand
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use serde_json::Value;
     use verdigris_protocol::{ItemStack, item_name_of_id};
 
     use super::super::arrival::Moment;
     use super::super::fiend::STEADY;
     use super::super::gear::HEAD;
-    use super::super::quarry::tests::visitor;
+    use super::super::quarry::tests::{posed, visitor};
     use super::super::replay::Life;
     use super::super::species::SKELETON;
-    use super::super::stage::{Stage, state_of};
+    use super::super::stage::{Stage, point, state_of};
     use super::super::step::Fate;
     use super::super::zombie::tests::{raise_groups, redraw_births};
     use super::*;
     use crate::attributes::Attribute;
+    use crate::knockback::normalized;
+    use crate::surroundings::tests::POSTURES;
     use crate::target::Prey;
 
     const BIRTHS: &str = include_str!("../../../../tests-data/skeleton-births.json");
@@ -138,6 +141,28 @@ pub(crate) mod tests {
 
     const MIDNIGHT: i64 = 18_000;
     const POWDER: &str = "powder_snow";
+
+    #[test]
+    fn la_fleche_vise_le_tiers_du_corps_debout_accroupi_ou_a_la_nage() {
+        let data: Value = serde_json::from_str(POSTURES).unwrap();
+        let mut aimed = 0;
+        for told in data["shots"].as_array().unwrap() {
+            let Some(player) = posed(&told[0], &data) else {
+                continue;
+            };
+            let mut one = Life::bare("skeleton", point(&told[1])).creature;
+            one.pos[1] = 64.0;
+            let shot = one.shot(&Mark::of_player(&player), Difficulty::Hard);
+            let mean = point(&told[2]);
+            let speed = normalized(shot.toward).map(|side| side * f64::from(shot.power));
+            for axis in 0..3 {
+                let gap = (speed[axis] - mean[axis]).abs();
+                assert!(gap < 0.003, "{told} {speed:?}");
+            }
+            aimed += 1;
+        }
+        assert_eq!(aimed, 9);
+    }
 
     pub(crate) fn archer(difficulty: Difficulty, held: &[(usize, &'static str)]) -> Life<Stage> {
         let mut life = Life::bare("skeleton", [0.5, 64.0, 0.5]);

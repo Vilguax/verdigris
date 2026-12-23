@@ -1145,8 +1145,14 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   accroupi, et la pointe `sulfur_spike` se comporte comme un bloc ordinaire.
 - Posture : debout, accroupi ou à plat ventre, choisie en fin de tick selon la place.
   Elle fixe la boîte du corps et la hauteur des yeux de la survie. Sans elle, un joueur
-  qui rampe sous un bloc étoufferait. Elle n'est pas diffusée aux observateurs, et la
-  nage au sprint reste traitée comme la station debout.
+  qui rampe sous un bloc étoufferait. La nage au sprint couche aussi le joueur : elle commence
+  un tick après que l'œil est sous l'eau et dure tant qu'il sprinte en touchant l'eau. En vol,
+  ni accroupi ni nage. `Gait` rejoue les 17 situations du jar au tick près (`player-postures.json`).
+- La posture passe dans `Slot::posture`, que lisent les créatures (boîte, œil, portée, tiers du corps
+  visé par un squelette), les coups, les flèches et les explosions. La discrétion, elle, suit la touche :
+  un joueur plié par un plafond bas se voit d'aussi loin que debout.
+- Écarts : la posture à plat ventre n'est pas diffusée aux observateurs, et les élytres ne volent pas
+  (sur le jeu, boîte de 0,6 et œil à 0,4 comme à la nage).
 - Suffocation : un cube plein étouffe, sauf verre, feuilles, grilles de cuivre, racines
   de palétuvier et fleur de chorus ; boue, sable des âmes, chemin et terre labourée
   étouffent aussi. Liste mesurée sur le serveur officiel (glace, slime et barrière

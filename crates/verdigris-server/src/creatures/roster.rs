@@ -273,12 +273,12 @@ impl Store {
                     id: watcher.entity_id,
                     who: watcher.uuid,
                     pos,
-                    eye_height: watcher.eye_height,
+                    posture: watcher.posture,
                     hands: watcher.hands,
                     alive: watcher.alive,
                     solid: watcher.alive,
                     hunted: watcher.hunted,
-                    crouching: watcher.sneaking,
+                    discreet: watcher.sneaking,
                     drift: watcher.drift,
                 });
             }

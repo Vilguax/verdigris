@@ -28,7 +28,7 @@ pub enum Posture {
 }
 
 impl Posture {
-    fn height(self) -> f64 {
+    pub(crate) fn height(self) -> f64 {
         match self {
             Posture::Standing => STANDING_HEIGHT,
             Posture::Crouching => CROUCHING_HEIGHT,
@@ -36,12 +36,36 @@ impl Posture {
         }
     }
 
-    fn eye_height(self) -> f64 {
+    pub(crate) fn eye_height(self) -> f64 {
         match self {
             Posture::Standing => EYE_HEIGHT,
             Posture::Crouching => SNEAKING_EYE_HEIGHT,
             Posture::Crawling => CRAWLING_EYE_HEIGHT,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Gait {
+    pub sneaking: bool,
+    pub flying: bool,
+    pub swimming: bool,
+}
+
+impl Gait {
+    fn posture(self) -> Posture {
+        if self.swimming {
+            Posture::Crawling
+        } else if self.sneaking && !self.flying {
+            Posture::Crouching
+        } else {
+            Posture::Standing
+        }
+    }
+
+    pub fn swims(self, sprinting: bool, before: Immersion, now: Immersion) -> bool {
+        let under = self.swimming || before == Immersion::Submerged;
+        sprinting && !self.flying && under && now != Immersion::Dry
     }
 }
 
@@ -79,12 +103,8 @@ impl Stance {
         !collides(&body, state)
     }
 
-    pub fn settle(&self, sneaking: bool, state: &impl Fn([i32; 3]) -> i32) -> Posture {
-        let wanted = if sneaking {
-            Posture::Crouching
-        } else {
-            Posture::Standing
-        };
+    pub fn settle(&self, gait: Gait, state: &impl Fn([i32; 3]) -> i32) -> Posture {
+        let wanted = gait.posture();
         if !self.is_reachable() || self.fits(wanted, state) {
             wanted
         } else if !self.fits(Posture::Crawling, state) {
@@ -293,9 +313,13 @@ fn supporting(stance: &Stance, state: &impl Fn([i32; 3]) -> i32) -> ([i32; 3], i
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use serde_json::Value;
+    use verdigris_protocol::{default_state_of_name, state_with, with_property};
+
     use super::*;
-    use verdigris_protocol::{default_state_of_name, state_with};
+
+    pub(crate) const POSTURES: &str = include_str!("../../../tests-data/player-postures.json");
 
     fn block(name: &str) -> i32 {
         default_state_of_name(name).expect(name)
@@ -327,7 +351,10 @@ mod tests {
             at(0.0, -1.0e300, 0.0),
         ] {
             assert_eq!(survey(&stance, &|_| water), Surroundings::default());
-            assert_eq!(stance.settle(false, &|_| water), Posture::Standing);
+            assert_eq!(
+                stance.settle(Gait::default(), &|_| water),
+                Posture::Standing
+            );
         }
     }
 
@@ -444,10 +471,65 @@ mod tests {
     }
 
     #[test]
+    fn la_posture_change_aux_memes_ticks_que_sur_le_jar() {
+        let data: Value = serde_json::from_str(POSTURES).unwrap();
+        let [stone, water] = ["stone", "water"].map(|name| block(&format!("minecraft:{name}")));
+        let slab = with_property(block("minecraft:oak_slab"), "type", "top").unwrap();
+        let mut ticks = 0;
+        for case in data["stances"].as_array().unwrap() {
+            let words: Vec<&str> = case[0].as_str().unwrap().split(' ').collect();
+            let is = |word: &str| words.contains(&word);
+            if is("elytres") {
+                continue;
+            }
+            let mut stance = at(0.5, 0.0, 0.5);
+            let mut gait = Gait {
+                sneaking: is("accroupi"),
+                flying: is("vol"),
+                swimming: false,
+            };
+            let mut before = Immersion::Dry;
+            for (tick, told) in case[1].as_str().unwrap().split(' ').enumerate() {
+                let depth = match tick {
+                    2.. if is("baisse") => 1,
+                    2.. if is("vide") => 0,
+                    _ if is("eau") => 4,
+                    _ if is("bassin") => 2,
+                    _ => i32::from(is("mare")),
+                };
+                let state = |[_, y, _]: [i32; 3]| match y {
+                    1 if is("dalle") => slab,
+                    1 if is("plafond") => stone,
+                    -1 => stone,
+                    y if (0..depth).contains(&y) => water,
+                    _ => 0,
+                };
+                let sprinting = is("sprint") && !(is("ralentit") && tick >= 2);
+                let now = survey(&stance, &state).water;
+                gait.swimming = gait.swims(sprinting, before, now);
+                stance.posture = stance.settle(gait, &state);
+                before = now;
+                let wanted = match told {
+                    "swimming" => Posture::Crawling,
+                    "crouching" => Posture::Crouching,
+                    _ => Posture::Standing,
+                };
+                assert_eq!(stance.posture, wanted, "{case} tick {tick}");
+                ticks += 1;
+            }
+        }
+        assert_eq!(ticks, 68);
+    }
+
+    #[test]
     fn posture_reduite_quand_la_tete_ne_passe_pas() {
         let stone = block("minecraft:stone");
         let settled = |stance: Stance, sneaking, height: i32| {
-            stance.settle(sneaking, &move |at: [i32; 3]| {
+            let gait = Gait {
+                sneaking,
+                ..Gait::default()
+            };
+            stance.settle(gait, &move |at: [i32; 3]| {
                 if at[1] == height { stone } else { 0 }
             })
         };
