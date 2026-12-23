@@ -25,8 +25,8 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -34,6 +34,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 public class SpawnProbe {
     static final int REACH = 10;
     static final int LAMP_STEP = 20;
+    static final int POND_STEP = 6;
+    static String kind = "zombie";
     static ServerLevel level;
     static MinecraftServer server;
 
@@ -95,6 +97,15 @@ public class SpawnProbe {
         return found;
     }
 
+    static List<Entity> chosen() {
+        List<Entity> found = new ArrayList<>();
+        for (Entity one : creatures()) {
+            if (EntityType.getKey(one.getType()).getPath().equals(kind)) found.add(one);
+            else one.discard();
+        }
+        return found;
+    }
+
     static void clear() {
         for (Entity one : creatures()) one.discard();
     }
@@ -139,11 +150,7 @@ public class SpawnProbe {
             int mine = 0;
             for (int now = 0; now < ticks; now++) {
                 level.getChunkSource().tick(() -> true, true);
-                List<Entity> born = new ArrayList<>();
-                for (Entity one : creatures()) {
-                    if (one instanceof Zombie) born.add(one);
-                    else one.discard();
-                }
+                List<Entity> born = chosen();
                 perTick.merge(born.size(), 1, Integer::sum);
                 for (Entity one : born) {
                     double nearest = Double.MAX_VALUE;
@@ -162,6 +169,36 @@ public class SpawnProbe {
         return "{\"name\":\"" + name + "\",\"clock\":" + clock + ",\"thunder\":" + thunder + ",\"darkness\":" + level.getSkyDarken() + ",\"seeds\":" + seeds
             + ",\"ticks\":" + ticks + ",\"total\":" + total + ",\"by_seed\":" + shown(bySeed) + ",\"distance\":" + shown(distance) + ",\"block_light\":" + shown(light)
             + ",\"height\":" + shown(depth) + ",\"per_tick\":" + shown(perTick) + "}";
+    }
+
+    static String ponds(int seeds, int ticks) {
+        sky(18000, false);
+        settle();
+        clear();
+        settle();
+        clear();
+        for (int x = -90; x <= 170; x++) for (int z = -122; z <= 138; z++)
+            if (Math.floorMod(x, POND_STEP) == 0 && Math.floorMod(z, POND_STEP) == 0) set(x, -60, z, "water");
+        int[][] around = new int[POND_STEP][POND_STEP];
+        int together = 0;
+        freeze(false);
+        for (int seed = 1; seed <= seeds; seed++) {
+            level.getRandom().setSeed(seed);
+            for (int now = 0; now < ticks; now++) {
+                level.getChunkSource().tick(() -> true, true);
+                List<Entity> born = chosen();
+                for (Entity one : born) {
+                    if (one.blockPosition().getY() == -60)
+                        around[Math.floorMod(one.blockPosition().getZ(), POND_STEP)][Math.floorMod(one.blockPosition().getX(), POND_STEP)]++;
+                    for (Entity other : born) if (other != one && other.getBoundingBox().intersects(one.getBoundingBox())) together++;
+                    one.discard();
+                }
+            }
+        }
+        freeze(true);
+        StringJoiner rows = new StringJoiner(",", "[", "]");
+        for (int[] row : around) rows.add(java.util.Arrays.toString(row));
+        return "{\"overlapping\":" + together + ",\"around\":" + rows + "}";
     }
 
     static String crowd(int seed, int ticks, int every) {
@@ -245,6 +282,12 @@ public class SpawnProbe {
             return null;
         });
         while (!on(() -> loaded(players.get(0)))) Thread.sleep(200);
+        if (!kind.equals("zombie")) {
+            String night = on(() -> births("nuit", 18000, false, players, 20, 200));
+            String wet = on(() -> ponds(20, 200));
+            Files.writeString(out, "{\"scenes\":[\n" + night + "\n],\"ponds\":" + wet + "}\n");
+            return;
+        }
         List<String> perils = on(() -> {
             List<String> lines = new ArrayList<>();
             for (String difficulty : new String[] {"peaceful", "easy", "normal", "hard"})
@@ -317,12 +360,13 @@ public class SpawnProbe {
             char letter = plains.charAt(end++);
             depth += letter == '{' ? 1 : letter == '}' ? -1 : 0;
         } while (depth > 0);
-        String only = "{\"monster\":[{\"type\":\"minecraft:zombie\",\"count\":4,\"weight\":90}]}";
+        String only = "{\"monster\":[{\"type\":\"minecraft:" + kind + "\",\"count\":4,\"weight\":90}]}";
         Files.writeString(biome, plains.substring(0, open) + only + plains.substring(end));
     }
 
     public static void main(String[] args) throws Exception {
         Locale.setDefault(Locale.ROOT);
+        if (args.length > 2) kind = args[2];
         pack(Path.of("world"), Path.of(args[1]));
         Files.writeString(Path.of("eula.txt"), "eula=true\n");
         Files.writeString(Path.of("server.properties"), String.join("\n", "server-ip=127.0.0.1", "server-port=25999", "online-mode=false", "level-type=minecraft\\:flat",

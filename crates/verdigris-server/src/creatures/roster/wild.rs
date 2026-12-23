@@ -8,7 +8,7 @@ use super::super::creature::{Creature, wrap};
 use super::super::habitat::{choose, has_room, head_count, is_dark, is_pasture};
 use super::super::random::Random;
 use super::super::species::{Nature, Species, species_of_name};
-use super::super::terrain::{Ground, Terrain, is_clear, traits, unlit};
+use super::super::terrain::{Ground, Terrain, is_clear, is_dry, traits, unlit};
 use super::lodging::ChunkPos;
 use super::{Creatures, Store};
 use crate::difficulty::Difficulty;
@@ -332,6 +332,9 @@ impl Store {
             return false;
         }
         creature.turn(wrap(self.dice.float() * 360.0));
+        if !is_dry(&site.ground, &bounds) {
+            return false;
+        }
         let mut touched = Vec::new();
         self.herd.around(&bounds, &mut touched);
         if !touched.is_empty() {
@@ -389,7 +392,7 @@ mod tests {
     use verdigris_worldgen::WorldGenerator;
 
     use super::*;
-    use crate::creatures::species::ZOMBIE;
+    use crate::creatures::species::{SPIDER, ZOMBIE};
     use crate::decoration::DecoratedGenerator;
     use crate::generator::{DEFAULT_SEED, GenMetrics};
     use crate::presence::scene::scene;
@@ -398,6 +401,8 @@ mod tests {
 
     const FAR: i32 = 10;
     const NIGHTS: &str = include_str!("../../../../../tests-data/creature-nights.json");
+    const SPIDER_NIGHTS: &str = include_str!("../../../../../tests-data/spider-nights.json");
+    const WATCHER: [f64; 3] = [40.5, -60.0, 8.5];
 
     fn wild(places: &[[f64; 3]]) -> (PlayerRegistry, World) {
         let (mut registry, world, _channels) = scene(places.len() as i32);
@@ -608,15 +613,23 @@ mod tests {
         }
     }
 
-    static ZOMBIES: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| {
+    fn only(species: &Species) -> Vec<SpawnGroup> {
         let spawns = biome_spawns(plains_biome_id().unwrap() as u16).unwrap();
         let mut groups = spawns.monster.clone();
-        groups.retain(|group| group.entity == ZOMBIE.name);
+        groups.retain(|group| group.entity == species.name);
         groups
-    });
+    }
+
+    static ZOMBIES: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| only(&ZOMBIE));
+    static SPIDERS: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| only(&SPIDER));
 
     static ONLY_ZOMBIES: Category = Category {
         groups: |_| &ZOMBIES,
+        ..MONSTERS
+    };
+
+    static ONLY_SPIDERS: Category = Category {
+        groups: |_| &SPIDERS,
         ..MONSTERS
     };
 
@@ -665,12 +678,41 @@ mod tests {
         }
     }
 
-    fn compare_nights(ticks: usize) {
-        const PLAYER: [f64; 3] = [40.5, -60.0, 8.5];
-        let nights: Value = serde_json::from_str(NIGHTS).unwrap();
+    fn broods(
+        registry: &PlayerRegistry,
+        world: &World,
+        category: &'static Category,
+        ticks: usize,
+        mut each: impl FnMut(&[Creature]),
+    ) {
+        let moment = Moment::now(registry);
+        let crowd = Crowd {
+            onlookers: vec![Onlooker {
+                pos: WATCHER,
+                simulation: FAR,
+            }],
+            view: FAR,
+        };
+        let store = &mut *registry.creatures.lock();
+        for _ in 0..ticks {
+            probe(world, |level| {
+                level.sky = moment.sky;
+                store.populate(level, &crowd, &[category], 1, moment);
+            });
+            let born: Vec<Creature> = (0..store.herd.len())
+                .filter_map(|slot| store.herd.get(slot).cloned())
+                .collect();
+            each(&born);
+            store.herd.retain(|_| false);
+            store.links.clear();
+        }
+    }
+
+    fn compare_nights(source: &str, category: &'static Category, ticks: usize) {
+        let nights: Value = serde_json::from_str(source).unwrap();
         for night in nights["scenes"].as_array().unwrap() {
             let name = night["name"].as_str().unwrap();
-            let (registry, world) = wild(&[PLAYER]);
+            let (registry, world) = wild(&[WATCHER]);
             registry.set_overworld_time(night["clock"].as_i64().unwrap());
             if night["thunder"] == true {
                 registry.swap_weather(Weather::Thunder);
@@ -680,32 +722,20 @@ mod tests {
             }
             let moment = Moment::now(&registry);
             assert_eq!(u64::from(moment.sky.darkness), night["darkness"]);
-            let crowd = Crowd {
-                onlookers: vec![Onlooker {
-                    pos: PLAYER,
-                    simulation: FAR,
-                }],
-                view: FAR,
-            };
-            let store = &mut *registry.creatures.lock();
             let [mut distance, mut height, mut crowds] = [(); 3].map(|()| BTreeMap::new());
-            for _ in 0..ticks {
-                probe(&world, |level| {
-                    level.sky = moment.sky;
-                    store.populate(level, &crowd, &[&ONLY_ZOMBIES], 1, moment);
-                });
-                let born = (0..store.herd.len()).filter_map(|slot| store.herd.get(slot));
+            broods(&registry, &world, category, ticks, |born| {
+                let monsters = born
+                    .iter()
+                    .filter(|it| it.species.nature == category.nature);
                 let mut count = 0;
-                for zombie in born.filter(|born| *born.species == ZOMBIE) {
-                    let away = distance_squared(zombie.pos, PLAYER).sqrt() as i32;
+                for monster in monsters {
+                    let away = distance_squared(monster.pos, WATCHER).sqrt() as i32;
                     *distance.entry(away / 8 * 8).or_default() += 1.0;
-                    *height.entry(zombie.feet()[1]).or_default() += 1.0;
+                    *height.entry(monster.feet()[1]).or_default() += 1.0;
                     count += 1;
                 }
                 *crowds.entry(count).or_default() += 1.0;
-                store.herd.retain(|_| false);
-                store.links.clear();
-            }
+            });
             let told = |key: &str| spread(night[key].as_str().unwrap());
             let theirs = told("per_tick");
             let ([mean, wide], [wanted, wanted_wide]) = (moments(&crowds), moments(&theirs));
@@ -722,13 +752,47 @@ mod tests {
 
     #[test]
     fn les_nuits_ressemblent_a_celles_du_jar() {
-        compare_nights(60);
+        compare_nights(NIGHTS, &ONLY_ZOMBIES, 60);
+        compare_nights(SPIDER_NIGHTS, &ONLY_SPIDERS, 60);
     }
 
     #[test]
     #[ignore = "4 000 ticks par nuit comme sur le jar, a lancer en release"]
     fn les_nuits_ressemblent_a_celles_du_jar_sur_4000_ticks() {
-        compare_nights(4000);
+        compare_nights(NIGHTS, &ONLY_ZOMBIES, 4000);
+        compare_nights(SPIDER_NIGHTS, &ONLY_SPIDERS, 4000);
+    }
+
+    #[test]
+    fn une_araignee_ne_nait_ni_contre_l_eau_ni_contre_une_autre() {
+        let told: Value = serde_json::from_str(SPIDER_NIGHTS).unwrap();
+        let ponds = &told["ponds"];
+        let rows: Vec<Vec<u32>> = serde_json::from_value(ponds["around"].clone()).unwrap();
+        let step = rows.len() as i32;
+        let (registry, world) = wild(&[WATCHER]);
+        registry.set_overworld_time(18_000);
+        let water = default_state_of_name("minecraft:water").unwrap() as u16;
+        for (x, z) in (-90..=170_i32).flat_map(|x| (-122..=138_i32).map(move |z| (x, z))) {
+            if x.rem_euclid(step) == 0 && z.rem_euclid(step) == 0 {
+                world.place_state(BlockPos { x, y: -60, z }, water, 0);
+            }
+        }
+        let mut around = vec![vec![0; rows.len()]; rows.len()];
+        let mut together = 0;
+        broods(&registry, &world, &ONLY_SPIDERS, 60, |born| {
+            for one in born {
+                let [x, _, z] = one.feet().map(|side| side.rem_euclid(step) as usize);
+                around[z][x] += 1;
+                let touches = |other: &&Creature| other.bounds().intersects(&one.bounds());
+                together += born.iter().filter(touches).count() - 1;
+            }
+        });
+        assert_eq!(together, ponds["overlapping"]);
+        let bare = |rows: &[Vec<u32>]| -> Vec<Vec<bool>> {
+            let row = |row: &Vec<u32>| row.iter().map(|count| *count == 0).collect();
+            rows.iter().map(row).collect()
+        };
+        assert_eq!(bare(&around), bare(&rows), "{around:?}");
     }
 
     fn measured(world: &World, registry: &PlayerRegistry, sections: &mut TickingSections) {
