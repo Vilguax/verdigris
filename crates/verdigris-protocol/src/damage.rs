@@ -13,6 +13,7 @@ pub const EXPLOSION: i32 = 9;
 pub const FALL: i32 = 10;
 pub const FALLING_ANVIL: i32 = 11;
 pub const FALLING_STALACTITE: i32 = 13;
+pub const FREEZE: i32 = 17;
 pub const GENERIC: i32 = 18;
 pub const GENERIC_KILL: i32 = 19;
 pub const HOT_FLOOR: i32 = 20;

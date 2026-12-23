@@ -10,9 +10,11 @@ use super::creature::{Creature, Leg, Note};
 use super::health::Hit;
 use super::immersion::soak;
 use super::scene::{Scene, Scratch};
-use super::terrain::{EPSILON, Terrain, is_clear, is_dry, obstacles, slide_all, traits};
+use super::terrain::{
+    EPSILON, Obstacle, Terrain, is_clear, is_dry, obstacles, pack_snow, slide_all, traits,
+};
 use crate::fall::{Landing, breaks_fall};
-use crate::item_physics::cell;
+use crate::item_physics::{SNOW_CATCH, cell};
 use crate::raycast::cast_ray;
 
 const GRAVITY: f64 = 0.08;
@@ -209,6 +211,13 @@ fn sunk(vertical: f64, sinking: bool) -> f64 {
     }
 }
 
+fn surround(creature: &Creature, terrain: &impl Terrain, area: &Aabb, found: &mut Vec<Obstacle>) {
+    obstacles(terrain, area, found);
+    if creature.fall > SNOW_CATCH {
+        pack_snow(terrain, area, found);
+    }
+}
+
 fn possible<T: Terrain>(
     creature: &Creature,
     terrain: &T,
@@ -219,7 +228,8 @@ fn possible<T: Terrain>(
     if squared(wanted) == 0.0 {
         return wanted;
     }
-    obstacles(
+    surround(
+        creature,
         terrain,
         &bounds.expand_towards(wanted),
         &mut scratch.obstacles,
@@ -239,7 +249,7 @@ fn possible<T: Terrain>(
     if !landed {
         reach = reach.expand_towards([0.0, -BUMP, 0.0]);
     }
-    obstacles(terrain, &reach, &mut scratch.ledges);
+    surround(creature, terrain, &reach, &mut scratch.ledges);
     let level = plain[1] as f32;
     scratch.heights.clear();
     for ledge in &scratch.ledges {
@@ -267,11 +277,11 @@ fn possible<T: Terrain>(
     plain
 }
 
-fn nearest_support(terrain: &impl Terrain, sole: &Aabb, pos: [f64; 3]) -> Option<[i32; 3]> {
+fn nearest_support(creature: &Creature, terrain: &impl Terrain, sole: &Aabb) -> Option<[i32; 3]> {
     let mut under = Vec::new();
-    obstacles(terrain, sole, &mut under);
+    surround(creature, terrain, sole, &mut under);
     let distance = |at: [i32; 3]| {
-        let gap = |axis: usize| f64::from(at[axis]) + 0.5 - pos[axis];
+        let gap = |axis: usize| f64::from(at[axis]) + 0.5 - creature.pos[axis];
         squared([gap(0), gap(1), gap(2)])
     };
     let rank = |[x, y, z]: [i32; 3]| [y, z, x];
@@ -297,10 +307,10 @@ fn find_support(creature: &mut Creature, terrain: &impl Terrain, moved: [f64; 3]
     let mut sole = creature.bounds();
     sole.max[1] = sole.min[1];
     sole.min[1] -= SOLE;
-    let mut found = nearest_support(terrain, &sole, creature.pos);
+    let mut found = nearest_support(creature, terrain, &sole);
     if found.is_none() && !creature.unsupported {
         let behind = sole.offset([-moved[0], 0.0, -moved[2]]);
-        found = nearest_support(terrain, &behind, creature.pos);
+        found = nearest_support(creature, terrain, &behind);
     }
     creature.unsupported = found.is_none();
     creature.support = found;

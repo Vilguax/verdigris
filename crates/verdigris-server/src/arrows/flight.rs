@@ -513,6 +513,7 @@ impl Arrow {
                 Element::Fire(_) => self.burning.max(CONTACT_FIRE_TICKS),
                 Element::Lava => self.burning.max(LAVA_FIRE_TICKS),
                 Element::Water => 0,
+                Element::Frost | Element::Melt(_) => self.burning,
             };
         }
         if burned && self.burning <= 0 {

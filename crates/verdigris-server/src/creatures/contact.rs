@@ -34,7 +34,7 @@ pub(crate) fn touch_blocks<T: Terrain>(creature: &mut Creature, scene: &mut Scen
     if creature.on_ground {
         step_on(creature, scene);
     }
-    let burned = creature.burning > 0;
+    let (burned, frozen) = (creature.burning > 0, creature.frost > 0);
     let mut trail = std::mem::take(&mut creature.trail);
     if trail.is_empty() {
         trail.push(Leg {
@@ -54,7 +54,7 @@ pub(crate) fn touch_blocks<T: Terrain>(creature: &mut Creature, scene: &mut Scen
     });
     if cells(&swept).any(|at| is_active(scene.state(at))) {
         cross(creature, scene, &trail);
-        if burned && creature.burning <= 0 {
+        if (burned && creature.burning <= 0) || (frozen && creature.frost <= 0) {
             scene.notes.push(Note::Sound {
                 name: "minecraft:entity.generic.extinguish_fire",
                 volume: 0.7,
@@ -154,11 +154,14 @@ fn cross<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, trail: &
 
 fn apply<T: Terrain>(creature: &mut Creature, element: Element, scene: &mut Scene<'_, T>) {
     match element {
+        Element::Frost => creature.frosted(),
         Element::Fire(strength) => {
+            creature.frost = 0;
             creature.burning = creature.burning.max(CONTACT_FIRE_TICKS);
             scene.hurt(creature, &Hit::of(IN_FIRE, strength as f32));
         }
         Element::Lava => {
+            creature.frost = 0;
             creature.burning = creature.burning.max(LAVA_FIRE_TICKS);
             if scene.hurt(creature, &Hit::of(LAVA, LAVA_DAMAGE)) {
                 scene.notes.push(Note::Sound {
@@ -168,6 +171,15 @@ fn apply<T: Terrain>(creature: &mut Creature, element: Element, scene: &mut Scen
                 });
             }
         }
+        Element::Melt(at) if creature.burning > 0 => {
+            scene.notes.push(Note::Event {
+                kind: BREAK_EVENT,
+                at,
+                data: scene.state(at),
+            });
+            scene.terrain.place(at, i32::from(AIR_STATE));
+        }
+        Element::Melt(_) => {}
         Element::Water => creature.burning = 0,
     }
 }
@@ -226,7 +238,11 @@ fn enter<T: Terrain>(
         }
         Touch::PowderSnow => {
             creature.powdered = true;
+            for element in [Element::Frost, Element::Melt(at), Element::Water] {
+                pending.add(step, element);
+            }
             if creature.feet() == at {
+                creature.fall = 0.0;
                 creature.stuck = Some(SNOW_GRIP);
             }
         }

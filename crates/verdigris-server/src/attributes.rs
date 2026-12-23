@@ -7,6 +7,7 @@ use verdigris_protocol::{ATTRIBUTE_REGISTRY, static_registry_id};
 use crate::enchants::{Enchant, Enchants};
 use crate::player::ItemSlot;
 
+const FREEZING: &str = "minecraft:powder_snow";
 const SPRINTING: &str = "minecraft:sprinting";
 const CREATIVE_ENTITY_RANGE: &str = "minecraft:creative_mode_entity_range";
 const CREATIVE_BLOCK_RANGE: &str = "minecraft:creative_mode_block_range";
@@ -324,6 +325,29 @@ impl Attributes {
                 operation: Operation::AddMultipliedTotal,
             },
         );
+    }
+
+    pub(crate) fn numb(&mut self, amount: f64) {
+        let present = self
+            .applied
+            .iter()
+            .find(|(_, given)| given.id == FREEZING)
+            .map_or(0.0, |(_, given)| given.amount);
+        if present == amount {
+            return;
+        }
+        self.remove(|origin, given| origin == Origin::Trait && given.id == FREEZING);
+        if amount != 0.0 {
+            self.add(
+                Origin::Trait,
+                Modifier {
+                    attribute: MovementSpeed,
+                    id: FREEZING.to_owned(),
+                    amount,
+                    operation: Operation::AddValue,
+                },
+            );
+        }
     }
 
     pub(crate) fn extend_reach(&mut self, creative: bool) {

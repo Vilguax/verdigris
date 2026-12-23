@@ -12,6 +12,7 @@ use super::species::Species;
 use crate::vitals::MAX_AIR;
 
 const POSE_INDEX: u8 = 6;
+const FROST_INDEX: u8 = 7;
 const HABIT_INDEX: u8 = 15;
 const YOUNG_INDEX: u8 = 16;
 const CLINGING_INDEX: u8 = 16;
@@ -30,6 +31,7 @@ const UNSET_HEALTH: f32 = 1.0;
 pub(crate) struct Guise {
     alight: bool,
     air: i32,
+    frost: i32,
     dying: bool,
     using: i8,
     health: f32,
@@ -68,6 +70,7 @@ impl Guise {
         Guise {
             alight: false,
             air: MAX_AIR,
+            frost: 0,
             dying: false,
             using: 0,
             health: UNSET_HEALTH,
@@ -89,6 +92,7 @@ impl Guise {
         Guise {
             alight: creature.burning > 0,
             air: creature.air,
+            frost: creature.frost,
             dying: !creature.is_alive(),
             using: creature.using(),
             health: creature.health,
@@ -136,6 +140,11 @@ impl Guise {
                 self.dying != before.dying,
                 POSE_INDEX,
                 EntityDataValue::Pose(pose),
+            ),
+            (
+                self.frost != before.frost,
+                FROST_INDEX,
+                EntityDataValue::VarInt(self.frost),
             ),
             (
                 self.using != before.using,
@@ -242,6 +251,16 @@ mod tests {
                 before = now;
             }
         }
+    }
+
+    #[test]
+    fn le_gel_se_montre_a_l_index_sept() {
+        let mut zombie = Creature::new(&ZOMBIE, [0.5; 3], 0.0, Random::seeded(1));
+        let calm = Guise::of(&zombie);
+        zombie.frost = 97;
+        let numb = Guise::of(&zombie);
+        assert_eq!(numb.changes(&calm), [(7, EntityDataValue::VarInt(97))]);
+        assert_eq!(calm.changes(&numb), [(7, EntityDataValue::VarInt(0))]);
     }
 
     #[test]

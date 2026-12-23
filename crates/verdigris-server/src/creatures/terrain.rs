@@ -15,7 +15,7 @@ use verdigris_protocol::{
 use super::arrival::{Moment, Setting};
 use super::habitat::{has_room, is_dark};
 use super::random::Random;
-use crate::item_physics::cell;
+use crate::item_physics::{SNOW_HEIGHT, cell};
 use crate::simulation::level::Level;
 use crate::simulation::{probe, under};
 use crate::surroundings::suffocates;
@@ -215,30 +215,47 @@ pub(crate) fn traits(state: i32) -> &'static Traits {
         .unwrap_or(&table[0])
 }
 
+static PACKED_SNOW: [Aabb; 1] = [Aabb {
+    min: [0.0; 3],
+    max: [1.0, SNOW_HEIGHT as f64, 1.0],
+}];
+static PACKED_CUTS: [[f64; 2]; 3] = [[0.0, 1.0], [0.0, SNOW_HEIGHT as f64], [0.0, 1.0]];
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Obstacle {
     pub(crate) at: [i32; 3],
     pub(crate) state: i32,
+    packed: bool,
 }
 
 impl Obstacle {
+    fn cuts(&self, axis: usize) -> &'static [f64] {
+        if self.packed {
+            &PACKED_CUTS[axis]
+        } else {
+            &collision_cuts(self.state)[axis]
+        }
+    }
+
     pub(crate) fn parts(&self) -> impl Iterator<Item = Aabb> + '_ {
         let corner = self.at.map(f64::from);
-        collision_boxes(self.state)
-            .iter()
-            .map(move |part| part.offset(corner))
+        let boxes = if self.packed {
+            &PACKED_SNOW
+        } else {
+            collision_boxes(self.state)
+        };
+        boxes.iter().map(move |part| part.offset(corner))
     }
 
     pub(crate) fn heights(&self) -> impl Iterator<Item = f64> + '_ {
         let base = f64::from(self.at[1]);
-        collision_cuts(self.state)[1]
-            .iter()
-            .map(move |cut| base + cut)
+        self.cuts(1).iter().map(move |cut| base + cut)
     }
 
     fn cut_between(&self, axis: usize, low: f64, high: f64, rising: bool) -> Option<f64> {
         let base = f64::from(self.at[axis]);
-        let mut inside = collision_cuts(self.state)[axis]
+        let mut inside = self
+            .cuts(axis)
             .iter()
             .map(|cut| base + cut)
             .filter(|cut| *cut > low && *cut < high);
@@ -310,9 +327,30 @@ pub(crate) fn obstacles(terrain: &impl Terrain, area: &Aabb, found: &mut Vec<Obs
         if state == 0 || !traits(state).shaped {
             continue;
         }
-        let obstacle = Obstacle { at, state };
+        let obstacle = Obstacle {
+            at,
+            state,
+            packed: false,
+        };
         let met = if traits(state).whole { area } else { &core };
         if obstacle.parts().any(|part| part.intersects(met)) {
+            found.push(obstacle);
+        }
+    }
+}
+
+pub(crate) fn pack_snow(terrain: &impl Terrain, area: &Aabb, found: &mut Vec<Obstacle>) {
+    let core = area.inflate([-EPSILON; 3]);
+    for at in cells(area) {
+        let state = terrain.state(at);
+        let obstacle = Obstacle {
+            at,
+            state,
+            packed: true,
+        };
+        if traits(state).touch == Touch::PowderSnow
+            && obstacle.parts().any(|part| part.intersects(&core))
+        {
             found.push(obstacle);
         }
     }

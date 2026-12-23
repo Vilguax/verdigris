@@ -8,8 +8,10 @@ const EDGE: f64 = 1.0e-7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Element {
+    Frost,
     Fire(i32),
     Lava,
+    Melt([i32; 3]),
     Water,
 }
 

@@ -1272,7 +1272,7 @@ tests.
   métadonnées (`Presence::lively`).
 - Une créature vit dès qu'un joueur est à portée de simulation, même si son chunk n'est pas encore
   envoyé : il n'en reçoit alors que les sons.
-- Écarts : ticks de gel, pluie et décalage des bambous ignorés ; un bloc changé par une créature n'alerte les
+- Écarts : pluie et décalage des bambous ignorés ; un bloc changé par une créature n'alerte les
   autres qu'au tick suivant.
 - À vérifier sur un vrai serveur : un joueur pousse ici la créature une fois par tick, au tour de la
   créature. Dans le relevé, les joueurs de la sonde touchent des animaux sans jamais les pousser :
@@ -1287,6 +1287,23 @@ tests.
 - Coût (2026-12-23, release, deux joueurs, monde plat, animaux qui pensent) : 0,2 ms par tick pour 100,
   1,1 ms pour 500, 5,8 ms pour 2000 ; 2,3 ms pour 500 tous attirés par un aliment. `cargo test --release
   -p verdigris-server cout_d_un_tick -- --ignored --nocapture`.
+
+### Gel (`frost.rs`)
+
+- Neige poudreuse : le gel monte d'un par étape du trajet, donc de deux au tick où la créature entre dans un
+  nouveau bloc, jusqu'à 140. Hors de la neige il perd 2 par tick. À 140, un dégât `freeze` de 1 quand l'âge est
+  multiple de 40. Une pièce de cuir ou l'espèce squelette empêche de geler, pas de dégeler.
+- Allure : -0,05 multiplié par la part de gel, sur `movement_speed`, seulement si le bloc 0,2 plus bas n'est
+  pas de l'air. Ce modificateur ne se sauvegarde pas ; `TicksFrozen` oui, s'il est positif. Index 7 des
+  métadonnées.
+- Le feu et la lave chassent le gel d'un coup, l'eau non. Une créature en feu fond les blocs de neige qu'elle
+  touche (événement 2001 par bloc) et s'y éteint. Le son d'extinction accompagne aussi un gel chassé.
+- La neige sous les pieds remet la chute à zéro. Après plus de 2,5 blocs, elle porte une fois à 0,9 de haut,
+  sans dégât (`pack_snow`).
+- Preuves : 34 vies du jar, 4 802 ticks au bit près (`creature-frost.json`, `tools/SenseProbe.java` avec
+  `gel`), une poule morte de froid comprise.
+- Écarts : un joueur ne gèle pas ; une flèche en feu ne fond pas la neige ; des bottes de cuir ne portent pas
+  sur la neige ; `mob_griefing` attend les règles de jeu.
 
 ### Gestes d'un joueur (`touch.rs`, `roster/gestures.rs`, `care.rs`)
 
@@ -1503,8 +1520,7 @@ tests.
   mur, bornes de 13 et 15 blocs, chemin coupé au bord de l'ombre. `tests/creatures.rs` : un squelette né d'un
   œuf tire sur un joueur en survie sans l'approcher à moins de 5 blocs, le tue, et le message le nomme chez les
   deux clients.
-- Écarts : ni le vagabond, ni le loup, ni le golem, ni la tortue n'existent ; aucune créature ne gèle dans la
-  poudreuse.
+- Écarts : ni le vagabond, ni le loup, ni le golem, ni la tortue n'existent.
 
 ### Montures (`saddle.rs`, `carried.rs`, `passengers.rs`)
 

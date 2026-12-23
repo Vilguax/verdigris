@@ -8,7 +8,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 import java.util.StringJoiner;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -22,22 +24,27 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -282,6 +289,191 @@ public class SenseProbe {
             + "\n],\"stances\":[\n" + String.join(",\n", stances) + "\n]}\n");
     }
 
+    record Plunge(String name, String kind, boolean small, int burning, int frozen, String helmet, double x, double height, String blocks, int ticks) {
+        TreeMap<String, List<int[]>> cells() {
+            TreeMap<String, List<int[]>> found = new TreeMap<>();
+            for (String part : blocks.isEmpty() ? new String[0] : blocks.split(";")) {
+                String[] words = part.split(" ");
+                int[] side = new int[6];
+                for (int rank = 0; rank < 6; rank++) side[rank] = Integer.parseInt(words[rank + 1]);
+                for (int x = side[0]; x <= side[3]; x++) for (int y = side[1]; y <= side[4]; y++) for (int z = side[2]; z <= side[5]; z++)
+                    found.computeIfAbsent(words[0], key -> new ArrayList<>()).add(new int[] {x, y, z});
+            }
+            return found;
+        }
+    }
+
+    static final String BANK = "powder_snow -2 64 -2 2 65 2";
+    static final String PATCH = "powder_snow 0 64 0 0 64 0";
+    static final Plunge[] PLUNGES = {
+        new Plunge("vache", "cow", false, 0, 0, null, 0.5, 64.0, BANK, 260),
+        new Plunge("cochon", "pig", false, 0, 0, null, 0.5, 64.0, BANK, 170),
+        new Plunge("mouton", "sheep", false, 0, 0, null, 0.5, 64.0, BANK, 170),
+        new Plunge("poule", "chicken", false, 0, 0, null, 0.5, 64.0, BANK, 310),
+        new Plunge("veau", "cow", true, 0, 0, null, 0.5, 64.0, BANK, 170),
+        new Plunge("zombie", "zombie", false, 0, 0, null, 0.5, 64.0, BANK, 210),
+        new Plunge("petit zombie", "zombie", true, 0, 0, null, 0.5, 64.0, BANK, 170),
+        new Plunge("araignee", "spider", false, 0, 0, null, 0.5, 64.0, BANK, 210),
+        new Plunge("creeper", "creeper", false, 0, 0, null, 0.5, 64.0, BANK, 210),
+        new Plunge("squelette", "skeleton", false, 0, 0, null, 0.5, 64.0, BANK, 200),
+        new Plunge("squelette deja gele", "skeleton", false, 0, 60, null, 0.5, 64.0, BANK, 60),
+        new Plunge("zombie casque de cuir", "zombie", false, 0, 0, "leather_helmet", 0.5, 64.0, BANK, 170),
+        new Plunge("zombie casque de cuir deja gele", "zombie", false, 0, 60, "leather_helmet", 0.5, 64.0, BANK, 60),
+        new Plunge("zombie casque de fer", "zombie", false, 0, 0, "iron_helmet", 0.5, 64.0, BANK, 170),
+        new Plunge("zombie en feu", "zombie", false, 100, 0, null, 0.5, 64.0, BANK, 40),
+        new Plunge("vache en feu", "cow", false, 100, 0, null, 0.5, 64.0, BANK, 40),
+        new Plunge("vache en feu dans la neige au deuxieme bloc", "cow", false, 100, 0, null, 0.5, 66.5, BANK, 60),
+        new Plunge("araignee en feu a cheval sur quatre blocs", "spider", false, 100, 0, null, 1.0, 64.0, "powder_snow 0 64 0 1 64 1", 40),
+        new Plunge("vache gelee en feu hors de la neige", "cow", false, 100, 100, null, 0.5, 64.0, "", 60),
+        new Plunge("vache gelee dans le feu", "cow", false, 0, 100, null, 0.5, 64.0, "fire 0 64 0 0 64 0", 40),
+        new Plunge("vache gelee entre neige et feu", "cow", false, 0, 100, null, 1.0, 64.0, "powder_snow 0 64 0 0 64 0;fire 1 64 0 1 64 0", 40),
+        new Plunge("vache entre feu et neige", "cow", false, 0, 0, null, 1.0, 64.0, "fire 0 64 0 0 64 0;powder_snow 1 64 0 1 64 0", 40),
+        new Plunge("vache gelee dans la lave", "cow", false, 0, 100, null, 0.5, 64.0, "lava 0 64 0 0 64 0", 12),
+        new Plunge("vache gelee dans l'eau", "cow", false, 0, 100, null, 0.5, 64.0, "water -2 64 -2 2 64 2", 60),
+        new Plunge("vache d'un bloc", "cow", false, 0, 0, null, 0.5, 65.0, BANK, 40),
+        new Plunge("vache de deux blocs et demi", "cow", false, 0, 0, null, 0.5, 68.4, BANK, 40),
+        new Plunge("vache de trois blocs", "cow", false, 0, 0, null, 0.5, 69.0, BANK, 40),
+        new Plunge("creeper de six blocs", "creeper", false, 0, 0, null, 0.5, 72.0, BANK, 40),
+        new Plunge("vache qui traverse la neige", "cow", false, 0, 0, null, 0.5, 71.0, "powder_snow -2 68 -2 2 69 2", 80),
+        new Plunge("vache au bord", "cow", false, 0, 0, null, 0.5, 64.0, PATCH, 320),
+        new Plunge("zombie au bord", "zombie", false, 0, 0, null, 0.5, 64.0, PATCH, 320),
+        new Plunge("araignee au bord", "spider", false, 0, 0, null, 0.5, 64.0, PATCH, 320),
+        new Plunge("poule au bord", "chicken", false, 0, 0, null, 0.5, 64.0, PATCH, 320),
+        new Plunge("creeper au bord", "creeper", false, 0, 0, null, 0.5, 64.0, PATCH, 320),
+    };
+    static final int YARD = 14;
+    static final int SKY = 72;
+
+    static String state(RandomSource source) throws Exception {
+        return Long.toHexString(((AtomicLong) hidden(source, LegacyRandomSource.class, "seed")).get());
+    }
+
+    static void furnish(Plunge plunge) {
+        for (int x = -YARD; x <= YARD; x++) for (int y = FLOOR; y < FLOOR + 8; y++) for (int z = -YARD; z <= YARD; z++) fill(x, y, z, "air");
+        plunge.cells().forEach((name, cells) -> cells.forEach(at -> fill(at[0], at[1], at[2], name)));
+    }
+
+    static String gone(Plunge plunge) {
+        StringJoiner gone = new StringJoiner(" ");
+        plunge.cells().forEach((name, cells) -> cells.forEach(at -> {
+            BlockPos cell = new BlockPos(at[0], at[1], at[2]);
+            if (level.getBlockState(cell).isAir()) gone.add(at[0] + " " + at[1] + " " + at[2]);
+        }));
+        return gone.toString();
+    }
+
+    static String lit(LightLayer layer, int top, int usual) {
+        TreeMap<Integer, StringJoiner> levels = new TreeMap<>();
+        for (int x = -YARD; x <= YARD; x++) for (int y = FLOOR; y < top; y++) for (int z = -YARD; z <= YARD; z++) {
+            int light = level.getBrightness(layer, new BlockPos(x, y, z));
+            if (light != usual) levels.computeIfAbsent(light, key -> new StringJoiner(" ")).add(x + " " + y + " " + z);
+        }
+        StringJoiner out = new StringJoiner(",", "{", "}");
+        levels.forEach((light, cells) -> out.add("\"" + light + "\":\"" + cells + "\""));
+        return out.toString();
+    }
+
+    static String cells(Plunge plunge) {
+        StringJoiner kinds = new StringJoiner(",", "{", "}");
+        plunge.cells().forEach((name, cells) -> {
+            StringJoiner listed = new StringJoiner(" ");
+            cells.forEach(at -> listed.add(at[0] + " " + at[1] + " " + at[2]));
+            kinds.add("\"" + name + "\":\"" + listed + "\"");
+        });
+        return kinds.toString();
+    }
+
+    static String words(Object... parts) {
+        StringJoiner words = new StringJoiner(" ");
+        for (Object part : parts) words.add(String.valueOf(part));
+        return words.toString();
+    }
+
+    static String route(Mob one) {
+        net.minecraft.world.level.pathfinder.Path route = one.getNavigation().getPath();
+        if (route == null) return "null";
+        StringJoiner nodes = new StringJoiner(" ");
+        nodes.add((route.canReach() ? "+" : "-") + route.getNextNodeIndex());
+        for (int rank = 0; rank < route.getNodeCount(); rank++) {
+            BlockPos node = route.getNodePos(rank);
+            nodes.add(node.getX() + "," + node.getY() + "," + node.getZ());
+        }
+        return nodes.toString();
+    }
+
+    static String changes(String[] before, String[] row, String route) {
+        StringJoiner shown = new StringJoiner(" ");
+        for (int rank = 0; rank < row.length; rank++) shown.add(rank < before.length && before[rank].equals(row[rank]) ? "." : row[rank]);
+        return shown.add(route).toString().replaceAll("( \\.)+$", "");
+    }
+
+    static String plunged(Plunge plunge, int rank, long seed) throws Exception {
+        Mob one = creature(plunge.kind());
+        one.setId(1000000 + rank);
+        one.snapTo(plunge.x(), plunge.height(), 0.5, 0.0f, 0.0f);
+        one.setYHeadRot(0.0f);
+        one.setYBodyRot(0.0f);
+        one.setOnGround(plunge.height() == FLOOR);
+        if (plunge.small()) one.setBaby(true);
+        if (plunge.helmet() != null) one.setItemSlot(EquipmentSlot.HEAD, new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:" + plunge.helmet()))));
+        one.setRemainingFireTicks(plunge.burning());
+        one.setTicksFrozen(plunge.frozen());
+        one.getRandom().setSeed(seed);
+        level.getRandom().setSeed(~seed);
+        String shade = lit(LightLayer.SKY, SKY, 15);
+        String glow = lit(LightLayer.BLOCK, FLOOR + 2, 0);
+        List<String> rows = new ArrayList<>();
+        String[] before = {};
+        String trail = "";
+        for (int now = 0; now < plunge.ticks() && !one.isRemoved(); now++) {
+            net.minecraft.world.level.storage.ServerLevelData clock = (net.minecraft.world.level.storage.ServerLevelData) level.getLevelData();
+            clock.setGameTime(clock.getGameTime() + 1);
+            one.checkDespawn();
+            one.setOldPosAndRot();
+            one.tickCount++;
+            one.tick();
+            Vec3 speed = one.getDeltaMovement();
+            String touching = (one.onGround() ? "1" : "0") + (one.horizontalCollision ? "1" : "0") + (one.isInWater() ? "1" : "0");
+            String[] row = words(one.getX(), one.getY(), one.getZ(), speed.x, speed.y, speed.z, one.getYRot(), one.getXRot(), one.yHeadRot, one.yBodyRot, touching, one.fallDistance,
+                state(one.getRandom()), one.xxa, one.zza, one.getSpeed(), one.getHealth(), one.getRemainingFireTicks(), state(level.getRandom()), one.getNoActionTime(), "?", "?",
+                one.getTicksFrozen(), one.getAttributeValue(Attributes.MOVEMENT_SPEED)).split(" ");
+            String route = route(one);
+            rows.add("\"" + changes(before, row, route.equals(trail) ? "." : route) + "\"");
+            before = row;
+            trail = route;
+        }
+        StringJoiner permanent = new StringJoiner(" ");
+        one.getAttribute(Attributes.MOVEMENT_SPEED).getModifiers().forEach(given -> permanent.add(given.id() + " " + given.amount() + " " + given.operation() + " " + one.getAttribute(Attributes.MOVEMENT_SPEED).getPermanentModifiers().contains(given)));
+        int age = one instanceof AgeableMob && plunge.small() ? -24000 : 0;
+        String line = "{\"name\":\"" + plunge.name() + "\",\"kind\":\"" + plunge.kind() + "\",\"id\":" + rank + ",\"pos\":\"" + plunge.x() + " " + plunge.height() + " 0.5\",\"yaw\":0,\"on_ground\":" + (plunge.height() == FLOOR)
+            + ",\"seed\":" + seed + ",\"level_seed\":" + ~seed + ",\"small\":" + (plunge.small() && age == 0) + ",\"age\":" + age + ",\"love\":0,\"egg\":6000,\"burning\":" + plunge.burning()
+            + ",\"frozen\":" + plunge.frozen() + ",\"helmet\":" + (plunge.helmet() == null ? "null" : "\"" + plunge.helmet() + "\"") + ",\"held\":null,\"floor\":\"stone\",\"blocks\":" + cells(plunge)
+            + ",\"difficulty\":\"normal\",\"hour\":18000,\"darkness\":" + level.getSkyDarken() + ",\"sky\":" + shade + ",\"glow\":" + glow + ",\"players\":[],\"others\":[],\"hits\":[],\"turns\":null,\"gone\":\"" + gone(plunge) + "\",\"permanent\":\"" + permanent + "\",\"ticks\":[" + String.join(",", rows) + "]}";
+        one.discard();
+        return line;
+    }
+
+    static void frost(Path out) throws Exception {
+        List<String> lives = new ArrayList<>();
+        Random seeds = new Random(28);
+        on(() -> {
+            server.tickRateManager().setFrozen(true);
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 18000");
+            return null;
+        });
+        for (Plunge plunge : PLUNGES) {
+            on(() -> {
+                furnish(plunge);
+                return null;
+            });
+            Thread.sleep(700);
+            long seed = seeds.nextLong() >>> 16;
+            lives.add(on(() -> plunged(plunge, lives.size(), seed)));
+        }
+        Files.writeString(out, "{\"columns\":[\"x\",\"y\",\"z\",\"vx\",\"vy\",\"vz\",\"lacet\",\"tangage\",\"tete\",\"corps\",\"sol/collision/eau\",\"chute\",\"graine_creature\",\"entree_droite\",\"entree_avant\",\"vitesse\",\"sante\",\"feu\",\"graine_niveau\",\"inactivite\",\"objectifs\",\"etat\",\"gel\",\"allure\",\"chemin\"],\"lives\":[\n"
+            + String.join(",\n", lives) + "\n]}\n");
+    }
+
     static <T> T on(java.util.concurrent.Callable<T> work) throws Exception {
         AtomicReference<T> found = new AtomicReference<>();
         AtomicReference<Exception> lost = new AtomicReference<>();
@@ -313,14 +505,17 @@ public class SenseProbe {
             on(() -> {
                 for (int x = -9; x <= 9; x++) for (int z = -3; z <= 3; z++) level.setChunkForced(x, z, true);
                 for (int x = -9; x <= 9; x++) for (int z = -3; z <= 3; z++) level.getChunk(x, z);
-                player = visitor();
+                if (!args[1].equals("gel")) player = visitor();
                 switch (args[1]) {
                     case "rayons" -> rays(Path.of(args[0]), Integer.parseInt(args[2]));
                     case "postures" -> postures(Path.of(args[0]), Integer.parseInt(args[2]));
+                    case "gel" -> {
+                    }
                     default -> throw new IllegalArgumentException(args[1]);
                 }
                 return null;
             });
+            if (args[1].equals("gel")) frost(Path.of(args[0]));
         } catch (Exception error) {
             error.printStackTrace();
         }

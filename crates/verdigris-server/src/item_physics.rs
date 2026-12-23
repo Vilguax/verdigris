@@ -18,8 +18,8 @@ const SLIME_RESTITUTION: f32 = 0.8;
 const BED_RESTITUTION: f32 = 0.6;
 const SMALL_FOOTING: f32 = 0.999_999;
 const EPSILON: f64 = 1.0e-7;
-const SNOW_CATCH: f64 = 2.5;
-const SNOW_HEIGHT: f32 = 0.9;
+pub(crate) const SNOW_CATCH: f64 = 2.5;
+pub(crate) const SNOW_HEIGHT: f32 = 0.9;
 const SLIME_GRIP: f64 = 0.1;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

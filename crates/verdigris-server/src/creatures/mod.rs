@@ -10,6 +10,7 @@ mod creeper_tests;
 mod drives;
 mod fiend;
 mod footing;
+mod frost;
 mod fuse;
 mod gear;
 mod glean;

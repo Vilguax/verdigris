@@ -16,7 +16,7 @@ use super::roster::blasted_replay::{SCRAMBLE, drawn, piles, stage};
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::{SKELETON, ZOMBIE};
 use super::spoils::Toll;
-use super::stage::{Stage, point, read};
+use super::stage::{Stage, cells, point, read};
 use super::steering::Stride;
 use super::step::{Fate, tick};
 use super::strangers::anyone;
@@ -36,6 +36,7 @@ const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
 const HUNTS: &str = include_str!("../../../../tests-data/creature-hunts.json");
 const PROWLS: &str = include_str!("../../../../tests-data/spider-hunts.json");
 const FUSES: &str = include_str!("../../../../tests-data/creeper-hunts.json");
+const CHILLS: &str = include_str!("../../../../tests-data/creature-frost.json");
 const VOLLEYS: &str = include_str!("../../../../tests-data/skeleton-hunts.json");
 const SHARED_COLUMNS: usize = 22;
 const ZOMBIE_RANKS: [usize; 7] = [0, 1, 2, 3, 4, 6, 7];
@@ -200,6 +201,7 @@ impl<T: Terrain> Life<T> {
         creature.id = (FIRST_ID + number("id")) as i32;
         creature.on_ground = life["on_ground"].as_bool().unwrap();
         creature.burning = number("burning") as i32;
+        creature.frost = maybe("frozen");
         creature.egg = maybe("egg");
         creature.fuse.lit = life["lit"] == true;
         let mut herd = Herd::default();
@@ -327,6 +329,8 @@ impl<T: Terrain> Life<T> {
             "monture" => or_dash(one.saddle.mount.map(|slot| slot.to_string())),
             "amour" => one.love.to_string(),
             "oeuf" => one.egg.to_string(),
+            "gel" => one.frost.to_string(),
+            "allure" => format!("{:?}", one.speed()),
             "gonflement" => format!("{}/{}", one.fuse.swelling, one.fuse.trend),
             "cible" => or_dash(one.hunt.quarry.map(|quarry| match quarry {
                 Quarry::Player(who) => format!("J{who}"),
@@ -507,6 +511,14 @@ fn replay(record: &Value, columns: &[String]) -> Outcome {
             };
         }
     }
+    if let Some(gone) = record["gone"].as_str() {
+        let left = |at: [i32; 3]| life.terrain.state(at);
+        let melted = cells(&record["blocks"]).filter(|&(_, at)| left(at) == 0);
+        let melted: Vec<String> = melted
+            .map(|(_, [x, y, z])| format!("{x} {y} {z}"))
+            .collect();
+        assert_eq!(melted.join(" "), gone, "{}", record["name"]);
+    }
     Outcome {
         ticks: rows.len(),
         gap: None,
@@ -556,4 +568,9 @@ fn chaque_tick_d_un_creeper_est_retrouve_au_bit_pres_jusqu_a_son_explosion() {
 #[test]
 fn chaque_tick_d_un_squelette_est_retrouve_au_bit_pres() {
     assert_eq!(replay_all(VOLLEYS), (14, 2_455));
+}
+
+#[test]
+fn chaque_tick_d_une_creature_qui_gele_est_retrouve_au_bit_pres() {
+    assert_eq!(replay_all(CHILLS), (34, 4_802));
 }

@@ -17,6 +17,7 @@ use crate::vitals::{DROWNING_AIR, MAX_AIR, VANISH_TICKS};
 pub(crate) const FARTHEST: f64 = 3.0e7;
 pub(crate) const FASTEST: f64 = 10.0;
 const ATTRIBUTES: &str = "attributes";
+const FROST: &str = "TicksFrozen";
 const MODIFIERS: &str = "modifiers";
 const AGE_STEP: i32 = 1200;
 const LAYING: &str = "EggLayTime";
@@ -263,6 +264,9 @@ pub(crate) fn inscribe(creature: &Creature, uuid: Option<u128>, rest: &Compound)
     root.set("fall_distance", Tag::Double(creature.fall));
     root.set("Fire", short(creature.burning));
     root.set("Air", Tag::Short(creature.air as i16));
+    if creature.frost > 0 {
+        root.set(FROST, Tag::Int(creature.frost));
+    }
     root.set("Health", Tag::Float(creature.health));
     root.set(FLINCH, short(creature.flinch));
     root.set("DeathTime", short(creature.dying));
@@ -336,6 +340,7 @@ pub(crate) fn recognize(mut root: Compound, dice: Random) -> Option<Record> {
     let fall = root.remove("fall_distance").and_then(|tag| tag.as_f64());
     creature.fall = fall.filter(|fall| fall.is_finite()).unwrap_or_default();
     creature.burning = whole(&mut root, "Fire").unwrap_or_default().max(0);
+    creature.frost = whole(&mut root, FROST).unwrap_or_default().max(0);
     creature.air = whole(&mut root, "Air").map_or(MAX_AIR, |air| air.clamp(DROWNING_AIR, MAX_AIR));
     read_attributes(&mut root, &mut creature);
     let most = creature.most_health();
@@ -522,6 +527,17 @@ mod tests {
         let root = decode_nbt(&bytes).unwrap();
         for key in ["FreezingTime", "StrayConversionTime"] {
             assert_eq!(root.get(key), Some(&Tag::Int(-1)), "{key}");
+        }
+    }
+
+    #[test]
+    fn le_gel_n_est_ecrit_que_s_il_existe() {
+        let mut cow = lived(&COW);
+        for (frost, told) in [(0, None), (97, Some(Tag::Int(97)))] {
+            cow.frost = frost;
+            let bytes = write(&cow, UUID, &Compound::new()).unwrap();
+            assert_eq!(decode_nbt(&bytes).unwrap().remove("TicksFrozen"), told);
+            assert_eq!(restored(&bytes).creature.frost, frost);
         }
     }
 

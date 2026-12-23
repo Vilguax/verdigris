@@ -210,6 +210,7 @@ fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     travel(creature, scene);
     creature.powdered = false;
     touch_blocks(creature, scene);
+    creature.chill(scene);
     shove_neighbors(creature, scene);
     creature.sparkle(scene.notes);
     if creature.is_alive() {
