@@ -1635,12 +1635,13 @@ tests.
   contre 72,2 ± 2,2 de nuit, 27,7 contre 28,0 au crépuscule, 69,8 contre 69,7 sous l'orage, 19,6 contre
   19,5 entre des lampes, aucun de jour. Distances et hauteurs concordent. La suite en joue 60 ticks par
   scène ; `les_nuits_ressemblent_a_celles_du_jar_sur_4000_ticks` les joue tous, avec `--ignored`. Même
-  comparaison pour les squelettes et les creepers de nuit (`skeleton-nights.json`, `creeper-nights.json`),
-  qui ne naissent jamais dans l'eau.
+  comparaison pour les araignées, les squelettes et les creepers de nuit (`spider-nights.json`,
+  `skeleton-nights.json`, `creeper-nights.json`), qui ne naissent jamais dans l'eau.
 - Le relevé des creepers a d'abord compté 4 000 ticks du jar, et le test long échouait : écart-type de 2,35
   ici contre 2,08, soit 0,0002 au-delà de la tolérance. Hasard d'échantillonnage : 96 000 ticks d'ici donnent
   2,17, deux relevés du jar de 24 000 ticks 2,23 et 2,18. Le relevé court est remplacé par le dernier long,
-  la tolérance n'a pas bougé.
+  la tolérance n'a pas bougé. Même histoire pour les araignées : 2,72 ici contre 2,40 sur 4 000 ticks, mais 2,59
+  sur douze graines d'ici, montées ou non, et 2,54 et 2,59 sur 24 000 ticks du jar.
 - Temps habité (`inhabit`) : chaque tick, +1 pour les chunks chargés dont le centre est à moins de 128
   blocs d'un joueur non spectateur. Les 796 chunks relevés autour de cinq positions
   (`creature-nights.json`, `tools/SpawnProbe.java`) sont les mêmes. Un chunk que rien d'autre ne modifie
