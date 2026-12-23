@@ -402,7 +402,9 @@ mod tests {
     fn wild(places: &[[f64; 3]]) -> (PlayerRegistry, World) {
         let (mut registry, world, _channels) = scene(places.len() as i32);
         registry.creatures.go_wild();
-        registry.creatures.lock().dice = Random::seeded(5);
+        let mut store = registry.creatures.lock();
+        (store.dice, store.rng) = (Random::seeded(5), 5);
+        drop(store);
         for (index, [x, y, z]) in places.iter().enumerate() {
             registry.set_position(index as u128 + 1, *x, *y, *z, true);
             let middle = chunk_of([*x, *y, *z]);
