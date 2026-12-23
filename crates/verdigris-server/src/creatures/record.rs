@@ -13,7 +13,7 @@ use crate::attributes::{Attribute, Modifier};
 use crate::vitals::{DROWNING_AIR, MAX_AIR, VANISH_TICKS};
 
 pub(crate) const FARTHEST: f64 = 3.0e7;
-const FASTEST: f64 = 10.0;
+pub(crate) const FASTEST: f64 = 10.0;
 const ATTRIBUTES: &str = "attributes";
 const MODIFIERS: &str = "modifiers";
 const AGE_STEP: i32 = 1200;
@@ -36,6 +36,10 @@ pub(crate) struct Stamp {
 }
 
 impl Stamp {
+    pub(crate) fn new(steady: u64, whole: u64) -> Self {
+        Stamp { steady, whole }
+    }
+
     pub(crate) fn of(creature: &Creature) -> Self {
         let mut hasher = DefaultHasher::new();
         let coat = creature.marks.coat;
@@ -70,7 +74,7 @@ impl Stamp {
     }
 }
 
-fn split(uuid: u128) -> Vec<i32> {
+pub(crate) fn split(uuid: u128) -> Vec<i32> {
     (0..4)
         .rev()
         .map(|part| (uuid >> (32 * part)) as i32)
@@ -203,15 +207,15 @@ fn undress(root: &mut Compound, attire: &Attire) -> Coat {
     coat
 }
 
-fn whole(root: &mut Compound, key: &str) -> Option<i32> {
+pub(crate) fn whole(root: &mut Compound, key: &str) -> Option<i32> {
     root.remove(key)?.as_i32()
 }
 
-fn flag(root: &mut Compound, key: &str) -> bool {
+pub(crate) fn flag(root: &mut Compound, key: &str) -> bool {
     whole(root, key).is_some_and(|value| value != 0)
 }
 
-fn numbers<const N: usize>(root: &mut Compound, key: &str) -> Option<[f64; N]> {
+pub(crate) fn numbers<const N: usize>(root: &mut Compound, key: &str) -> Option<[f64; N]> {
     let list = root.remove(key)?;
     let numbers: Vec<f64> = list.as_list()?.iter().filter_map(Tag::as_f64).collect();
     let numbers = <[f64; N]>::try_from(numbers).ok()?;
@@ -221,7 +225,7 @@ fn numbers<const N: usize>(root: &mut Compound, key: &str) -> Option<[f64; N]> {
         .then_some(numbers)
 }
 
-fn identity(root: &mut Compound, key: &str) -> Option<u128> {
+pub(crate) fn identity(root: &mut Compound, key: &str) -> Option<u128> {
     match root.remove(key)? {
         Tag::IntArray(parts) => joined(&parts),
         _ => None,

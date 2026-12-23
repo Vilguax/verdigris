@@ -5,7 +5,8 @@ mod blasted_replay;
 pub(crate) mod egg;
 pub(crate) mod gestures;
 pub(crate) mod lodging;
-mod renown;
+pub(crate) mod renown;
+mod shot;
 mod struck;
 #[cfg(test)]
 mod struck_replay;
@@ -342,7 +343,7 @@ impl Store {
                     &damage_event_payload(
                         presence.id(),
                         source.kind,
-                        source.cause.map(|attacker| attacker.entity_id),
+                        source.culprit(),
                         source.direct,
                         source.position,
                     ),
@@ -490,7 +491,8 @@ impl Creatures {
         world: &World,
         sections: &mut TickingSections,
     ) {
-        self.lock().adopt(world);
+        let strays = self.lock().adopt(world);
+        registry.arrows.adopt(strays);
         let moment = Moment::now(registry);
         let (gifts, raids) = probe_with(world, sections, |level| {
             level.sky = moment.sky;

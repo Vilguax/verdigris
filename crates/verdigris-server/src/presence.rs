@@ -13,6 +13,7 @@ use crate::teleport::next_rand;
 use crate::{compression, frame_arc, push_bundle, push_frame};
 
 const TRACK_RANGE: f64 = 96.0;
+const SHOT_TRACK_RANGE: f64 = 64.0;
 const WIDE_TRACK_RANGE: f64 = 160.0;
 const UPDATE_INTERVAL: i32 = 20;
 const LIVELY_INTERVAL: i32 = 3;
@@ -104,6 +105,16 @@ impl Presence {
             range,
             interval: LIVELY_INTERVAL,
             ..Presence::facing(entity_type, random_uuid(rng), look, body)
+        }
+    }
+
+    pub fn shot(entity_type: i32, owner: i32, look: Look, body: &Body, rng: &mut u64) -> Self {
+        let shot = Presence::facing(entity_type, random_uuid(rng), look, body);
+        Presence {
+            data: owner,
+            range: SHOT_TRACK_RANGE,
+            tracked: shot.tracked.insistent(),
+            ..shot
         }
     }
 

@@ -1,6 +1,4 @@
-use verdigris_protocol::collision::{
-    Aabb, BlockContact, FluidKind, block_contact, collision_boxes,
-};
+use verdigris_protocol::collision::{Aabb, BlockContact, block_contact, collision_boxes};
 use verdigris_protocol::damage::{CACTUS, CAMPFIRE, HOT_FLOOR, IN_FIRE, LAVA, SWEET_BERRY_BUSH};
 use verdigris_protocol::{AIR_STATE, property_of, state_to_block, with_property};
 
@@ -9,13 +7,11 @@ use super::health::Hit;
 use super::scene::Scene;
 use super::terrain::{EPSILON, Terrain, Touch, axis_order, cells, traits};
 use crate::current::rise;
-use crate::item_physics::{cell, fluid_height};
+use crate::passage::{Element, MOST_STEPS, Pending, SHRINK, is_drenched, walk};
 use crate::simulation::BREAK_EVENT;
 use crate::surroundings::is_hot_floor;
 use crate::vitals::{CONTACT_FIRE_TICKS, HOT_FLOOR_DAMAGE, LAVA_DAMAGE, LAVA_FIRE_TICKS};
 
-const SHRINK: f64 = 1.0e-5_f32 as f64;
-const MOST_STEPS: usize = 16;
 const FLOOR_DEPTH: f32 = 0.2;
 const SOFT_WALK: f64 = 0.1;
 const WALKED_ODDS: i32 = 100;
@@ -28,37 +24,6 @@ const PRICKLY_MOVE: f64 = 0.003_f32 as f64;
 const DRAG: f64 = 0.98_f32 as f64;
 const HONEY_TOP: f64 = 0.9375;
 const HONEY_SIDE: f64 = 0.4375;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Element {
-    Fire(i32),
-    Lava,
-    Water,
-}
-
-#[derive(Default)]
-struct Pending {
-    step: usize,
-    current: Vec<Element>,
-    settled: Vec<Element>,
-}
-
-impl Pending {
-    fn add(&mut self, step: usize, element: Element) {
-        if step != self.step {
-            self.flush();
-            self.step = step;
-        }
-        if !self.current.contains(&element) {
-            self.current.push(element);
-        }
-    }
-
-    fn flush(&mut self) {
-        self.current.sort();
-        self.settled.append(&mut self.current);
-    }
-}
 
 fn is_active(state: i32) -> bool {
     let found = traits(state);
@@ -179,8 +144,7 @@ fn cross<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, trail: &
             sweep(creature, scene, &mut pending, (leg.to, leg.to), 1);
         }
     }
-    pending.flush();
-    for element in pending.settled {
+    for element in pending.settled() {
         if !creature.is_alive() {
             return;
         }
@@ -208,62 +172,6 @@ fn apply<T: Terrain>(creature: &mut Creature, element: Element, scene: &mut Scen
     }
 }
 
-fn length_squared(v: [f64; 3]) -> f64 {
-    v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
-}
-
-fn furthest_corner(moved: [f64; 3]) -> [f64; 3] {
-    let [x, y, z] = moved.map(f64::abs);
-    let [sx, sy, sz] = moved.map(|side| if side >= 0.0 { 1.0 } else { -1.0 });
-    if x <= y && x <= z {
-        [-sx, -sz, sy]
-    } else if y <= z {
-        [sz, -sy, -sx]
-    } else {
-        [-sy, sx, -sz]
-    }
-}
-
-fn directed(low: f64, high: f64, moved: f64) -> impl Iterator<Item = i32> + Clone {
-    let (low, high) = (cell(low.min(high)), cell(low.max(high)));
-    let count = high - low;
-    (0..=count).map(move |step| {
-        if moved >= 0.0 {
-            low + step
-        } else {
-            high - step
-        }
-    })
-}
-
-fn block_cells(area: &Aabb, moved: [f64; 3]) -> Vec<[i32; 3]> {
-    let side = |axis: usize| directed(area.min[axis], area.max[axis], moved[axis]);
-    let mut found = Vec::new();
-    for y in side(1) {
-        if moved[0].abs() < moved[2].abs() {
-            for z in side(2) {
-                found.extend(side(0).map(|x| [x, y, z]));
-            }
-        } else {
-            for x in side(0) {
-                found.extend(side(2).map(|z| [x, y, z]));
-            }
-        }
-    }
-    found
-}
-
-fn still_cells(area: &Aabb) -> Vec<[i32; 3]> {
-    let side = |axis: usize| cell(area.min[axis])..=cell(area.max[axis]);
-    let mut found = Vec::new();
-    for z in side(2) {
-        for y in side(1) {
-            found.extend(side(0).map(|x| [x, y, z]));
-        }
-    }
-    found
-}
-
 fn sweep<T: Terrain>(
     creature: &mut Creature,
     scene: &mut Scene<'_, T>,
@@ -278,66 +186,10 @@ fn sweep<T: Terrain>(
     };
     let (start, end) = (place(from), place(to));
     let path = place(from).inflate([SHRINK; 3]).expand_towards(moved);
-    let base = pending.step;
-    if length_squared(moved) < SHRINK * SHRINK {
-        for at in still_cells(&end) {
-            enter(creature, scene, pending, (at, base + 1), &path);
-        }
-        return 1;
-    }
-    for at in block_cells(&start, moved) {
-        enter(creature, scene, pending, (at, base + 1), &path);
-    }
-    let corner = furthest_corner(moved);
-    let size: [f64; 3] = std::array::from_fn(|axis| end.max[axis] - end.min[axis]);
-    let tip: [f64; 3] = std::array::from_fn(|axis| {
-        (end.min[axis] + end.max[axis]) * 0.5 + size[axis] * 0.5 * corner[axis]
-    });
-    let tail: [f64; 3] = std::array::from_fn(|axis| tip[axis] - moved[axis]);
-    let mut at = tail.map(cell);
-    let mut next: [f64; 3] = std::array::from_fn(|axis| {
-        let inside = tail[axis] - f64::from(at[axis]);
-        if moved[axis] > 0.0 {
-            (1.0 - inside) / moved[axis]
-        } else if moved[axis] < 0.0 {
-            inside / -moved[axis]
-        } else {
-            f64::MAX
-        }
-    });
-    let mut steps = 0;
-    while next.iter().any(|&time| time <= 1.0) {
-        let axis = if next[0] < next[1] {
-            if next[0] < next[2] { 0 } else { 2 }
-        } else if next[1] < next[2] {
-            1
-        } else {
-            2
-        };
-        steps += 1;
-        if steps > left {
-            return left;
-        }
-        let time = next[axis];
-        at[axis] += if moved[axis] > 0.0 { 1 } else { -1 };
-        next[axis] += 1.0 / moved[axis].abs();
-        let near: [f64; 3] = std::array::from_fn(|axis| {
-            let low = f64::from(at[axis]);
-            (tail[axis] + moved[axis] * time).clamp(low + SHRINK, low + 1.0 - SHRINK)
-        });
-        let far: [f64; 3] = std::array::from_fn(|axis| near[axis] - size[axis] * corner[axis]);
-        let area = Aabb {
-            min: std::array::from_fn(|axis| near[axis].min(far[axis])),
-            max: std::array::from_fn(|axis| near[axis].max(far[axis])),
-        };
-        for at in block_cells(&area, moved) {
-            enter(creature, scene, pending, (at, base + 1 + steps), &path);
-        }
-    }
-    for at in block_cells(&end, moved) {
-        enter(creature, scene, pending, (at, base + 2 + steps), &path);
-    }
-    steps + 1
+    let base = pending.step();
+    walk((&start, &end), moved, left, |at, step| {
+        enter(creature, scene, pending, (at, base + step), &path);
+    })
 }
 
 fn enter<T: Terrain>(
@@ -388,18 +240,8 @@ fn enter<T: Terrain>(
     }
     if let Some(kind) = found.fluid {
         let read = |at: [i32; 3]| scene.terrain.state(at);
-        let height = fluid_height(at, kind, &read).unwrap_or(0.0);
-        let low = at.map(f64::from);
-        let filled = Aabb {
-            min: low,
-            max: [low[0] + 1.0, low[1] + height, low[2] + 1.0],
-        };
-        if filled.intersects(&path.inflate([-EPSILON; 3])) {
-            let element = match kind {
-                FluidKind::Water => Element::Water,
-                FluidKind::Lava => Element::Lava,
-            };
-            pending.add(step, element);
+        if is_drenched(at, kind, path, &read) {
+            pending.add(step, kind.into());
         }
     }
 }

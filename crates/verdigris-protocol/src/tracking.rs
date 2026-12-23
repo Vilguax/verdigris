@@ -27,6 +27,7 @@ pub struct TrackedState {
     last_xrot: i8,
     last_head: i8,
     was_on_ground: bool,
+    insistent: bool,
     tick_count: i32,
     teleport_delay: i32,
 }
@@ -40,8 +41,16 @@ impl TrackedState {
             last_xrot: pack_degrees(s.pitch) as i8,
             last_head: pack_degrees(s.head_yaw) as i8,
             was_on_ground: s.on_ground,
+            insistent: false,
             tick_count: 0,
             teleport_delay: 0,
+        }
+    }
+
+    pub fn insistent(self) -> Self {
+        TrackedState {
+            insistent: true,
+            ..self
         }
     }
 
@@ -93,7 +102,8 @@ impl TrackedState {
     fn run_pass(&mut self, cur: &EntitySnapshot, out: &mut Vec<u8>) {
         let yrotn = pack_degrees(cur.yaw) as i8;
         let xrotn = pack_degrees(cur.pitch) as i8;
-        let rot_changed = (i32::from(yrotn) - i32::from(self.last_yrot)).abs() >= 1
+        let rot_changed = self.insistent
+            || (i32::from(yrotn) - i32::from(self.last_yrot)).abs() >= 1
             || (i32::from(xrotn) - i32::from(self.last_xrot)).abs() >= 1;
 
         self.teleport_delay += 1;
@@ -107,7 +117,7 @@ impl TrackedState {
         let dz = cur.z - self.base_q[2] as f64 / 4096.0;
         let dist2 = dx * dx + dy * dy + dz * dz;
         let pos_changed = dist2 >= POSITION_EPSILON_SQ;
-        let send_pos = pos_changed || self.tick_count % FORCE_SYNC_TICKS == 0;
+        let send_pos = self.insistent || pos_changed || self.tick_count % FORCE_SYNC_TICKS == 0;
 
         let dqx = qx - self.base_q[0];
         let dqy = qy - self.base_q[1];
@@ -180,7 +190,8 @@ impl TrackedState {
 mod tests {
     use super::*;
     use crate::clientbound::{
-        ENTITY_POSITION_SYNC_ID, MOVE_ENTITY_POS_ID, MOVE_ENTITY_ROT_ID, ROTATE_HEAD_ID,
+        ENTITY_POSITION_SYNC_ID, MOVE_ENTITY_POS_ID, MOVE_ENTITY_POS_ROT_ID, MOVE_ENTITY_ROT_ID,
+        ROTATE_HEAD_ID,
     };
 
     fn base_snapshot() -> EntitySnapshot {
@@ -199,6 +210,36 @@ mod tests {
         let mut out = Vec::new();
         state.on_tick(snap, &mut out);
         out
+    }
+
+    #[test]
+    fn an_insistent_entity_repeats_position_and_angles_at_each_pass() {
+        let mut snap = base_snapshot();
+        let mut state = TrackedState::new(7, &snap).insistent();
+        let still = [
+            MOVE_ENTITY_POS_ROT_ID as u8,
+            0x07,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ];
+        for tick in 0..60 {
+            let mut out = Vec::new();
+            let due = state.is_due(20);
+            state.advance(due, &snap, &mut out);
+            let expected: &[u8] = if tick % 20 == 0 { &still } else { &[] };
+            assert_eq!(out, expected, "tick {tick}");
+        }
+        snap.y += 9.0;
+        let mut out = Vec::new();
+        state.advance(true, &snap, &mut out);
+        assert_eq!(out[0], ENTITY_POSITION_SYNC_ID as u8);
     }
 
     #[test]

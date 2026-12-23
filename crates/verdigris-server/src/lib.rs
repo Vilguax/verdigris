@@ -1,6 +1,7 @@
 mod access;
 mod accounts;
 mod admin;
+mod arrows;
 mod assault;
 mod attributes;
 mod brandish;
@@ -60,6 +61,7 @@ mod mining_gear;
 mod motion;
 mod orb_entity;
 mod orb_physics;
+mod passage;
 mod persistence;
 mod place_recipe;
 mod placement;
@@ -931,6 +933,7 @@ where
                 players.items.tick(&players, &world);
                 furnaces::tick(&players, &world);
                 players.orbs.tick(&players, &world);
+                players.arrows.tick(&players, &world);
                 players.creatures.tick(&players, &world, simulation.sections());
             }
             Some(request) = requests.recv() => match request {
@@ -3602,18 +3605,29 @@ async fn pick_up_items(
     let registry = Arc::clone(&session.registry);
     let area = session.player.reach_box();
     let mut picked = false;
-    for id in registry.items.within_reach(&area, session.entity_id) {
+    let collector = session.entity_id;
+    let items = registry.items.within_reach(&area, collector);
+    let creative = session.player.mode == GameMode::Creative;
+    let arrows = registry.arrows.within_reach(&area, collector, creative);
+    let found = items.into_iter().map(|id| (id, false));
+    for (id, planted) in found.chain(arrows.into_iter().map(|id| (id, true))) {
         let mut updates = Vec::new();
         let player = &mut session.player;
-        let Some(taken) = registry.items.take(id, session.entity_id, |stack| {
+        let keep = |stack| {
             let (left, changed) = player.pick_up(stack);
             updates = changed;
             left
-        }) else {
+        };
+        let taken = if planted {
+            registry.arrows.take(id, collector, keep)
+        } else {
+            registry.items.take(id, collector, keep)
+        };
+        let Some(taken) = taken else {
             continue;
         };
         picked = true;
-        let payload = take_item_entity_payload(id, session.entity_id, taken.amount);
+        let payload = take_item_entity_payload(id, collector, taken.amount);
         if write_packet(stream, framing, state, play_cb::TAKE_ITEM_ENTITY, &payload)
             .await
             .is_err()

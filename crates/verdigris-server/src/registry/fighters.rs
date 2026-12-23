@@ -8,6 +8,7 @@ use verdigris_protocol::{ItemStack, PLAYER_ENTITY_TYPE, Pose};
 use super::{
     ControlMsg, Outbound, OutboundSender, PlayerRegistry, Slot, is_spectator, observer_senders,
 };
+use crate::arrows::{Pickup, Shooter, Shot};
 use crate::assault::Assault;
 use crate::feud::Foe;
 use crate::player::{CROUCHING_HEIGHT, HALF_WIDTH, STANDING_HEIGHT};
@@ -68,12 +69,70 @@ impl PlayerRegistry {
     }
 
     pub(crate) fn targets(&self) -> Vec<Target> {
+        let fighters = self.fighters().into_iter();
+        fighters.map(|(_, fighter)| fighter).collect()
+    }
+
+    pub(crate) fn fighters(&self) -> Vec<(i32, Target)> {
         let slots = self.slots.lock().unwrap();
         slots
             .iter()
             .filter(|(_, slot)| slot.ready)
-            .map(|(&uuid, slot)| sighted(uuid, slot))
+            .map(|(&uuid, slot)| (slot.entity_id, sighted(uuid, slot)))
             .collect()
+    }
+
+    pub(crate) fn shooter(&self, prey: Prey) -> Option<Shooter> {
+        let uuid = match prey {
+            Prey::Player(uuid) => uuid,
+            Prey::Creature(entity_id) => {
+                return Some(Shooter {
+                    uuid: self.creatures.uuid_of(entity_id)?,
+                    entity_id,
+                    drift: [0.0; 3],
+                });
+            }
+        };
+        let slots = self.slots.lock().unwrap();
+        let slot = slots.get(&uuid)?;
+        let [x, y, z] = slot.drift;
+        Some(Shooter {
+            uuid,
+            entity_id: slot.entity_id,
+            drift: [x, if slot.on_ground { 0.0 } else { y }, z],
+        })
+    }
+
+    pub fn loose_arrow(
+        &self,
+        shooter: Option<i32>,
+        from: [f64; 3],
+        toward: [f64; 3],
+        power: f32,
+    ) -> Option<i32> {
+        let shooter = shooter.and_then(|id| self.target(id).or_else(|| self.creatures.target(id)));
+        let prey = shooter.map(|shooter| shooter.prey);
+        let shot = Shot {
+            shooter: prey,
+            pickup: match prey {
+                Some(Prey::Player(_)) => Pickup::Anyone,
+                _ => Pickup::Never,
+            },
+            ..Shot::new(from, toward, power, 0.0)
+        };
+        self.arrows.launch(self, shot)
+    }
+
+    pub fn draw_bow(&self, creature: i32, victim: i32) -> Option<i32> {
+        let target = self.target(victim);
+        let target = target.or_else(|| self.creatures.target(victim))?;
+        let (from, weapon) = self.creatures.draw(creature)?;
+        let difficulty = self.difficulty().value;
+        let shot = Shot {
+            weapon,
+            ..Shot::of_creature(creature, from, &target, difficulty)
+        };
+        self.arrows.launch(self, shot)
     }
 
     pub(crate) fn targets_within(&self, area: &Aabb) -> Vec<Target> {

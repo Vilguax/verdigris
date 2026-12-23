@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use verdigris_protocol::damage::{TAG_NO_IMPACT, TAG_NO_KNOCKBACK, has_damage_tag};
 
+use crate::arrows::Strike;
 use crate::attributes::Attribute;
 use crate::dice::Dice;
 use crate::guard::{Gear, Threat};
@@ -16,9 +17,17 @@ pub(crate) enum Manner {
     Sweep,
     Thrust { lifts: bool, shove: f32 },
     Thorns,
+    Shot(Strike),
 }
 
 impl Manner {
+    fn toward(self, origin: [f64; 3], feet: [f64; 3]) -> [f64; 2] {
+        match self {
+            Manner::Shot(strike) => [0, 2].map(|axis| -strike.course[axis]),
+            _ => [0, 2].map(|axis| origin[axis] - feet[axis]),
+        }
+    }
+
     pub(crate) fn shoves(self, standing: bool, accepted: bool) -> [f32; 2] {
         match self {
             Manner::Strike { shove } if accepted => [shove, 0.0],
@@ -56,8 +65,9 @@ pub struct Assault {
 
 impl Assault {
     pub(crate) fn threat(&self) -> Threat {
+        let piercing = matches!(self.manner, Manner::Shot(strike) if strike.piercing);
         Threat {
-            origin: Some(self.origin),
+            origin: (!piercing).then_some(self.origin),
             breach: self.breach,
             disables_shield: self.disables_shield,
         }
@@ -138,10 +148,7 @@ pub(crate) fn receive(
     };
     let resistance = gear.attributes.value(Attribute::KnockbackResistance);
     if full && !has_damage_tag(source.kind, TAG_NO_KNOCKBACK) {
-        let toward = [
-            assault.origin[0] - gear.feet[0],
-            assault.origin[2] - gear.feet[2],
-        ];
+        let toward = assault.manner.toward(assault.origin, gear.feet);
         reception.pushed |= body.push(BASE_KNOCKBACK, toward, resistance);
         if gear.report.clang.is_none() {
             reception.tilt = Some(tilt(toward, gear.facing));
@@ -159,5 +166,14 @@ pub(crate) fn receive(
         reception.thrown = Some(std::mem::replace(body.velocity, before));
     }
     reception.pushed |= body.push(dragged, behind(assault.yaw), resistance);
+    if let Manner::Shot(strike) = assault.manner
+        && accepted
+        && let Some(shove) = strike.shove(resistance)
+    {
+        for (speed, push) in body.velocity.iter_mut().zip(shove) {
+            *speed += push;
+        }
+        reception.pushed = true;
+    }
     reception
 }

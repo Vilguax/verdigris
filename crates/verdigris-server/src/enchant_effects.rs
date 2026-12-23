@@ -11,6 +11,7 @@ use crate::enchants::{Enchant, Enchants};
 
 const PROTECTION_CAP: f32 = 20.0;
 const TICKS_PER_SECOND: f32 = 20.0;
+const PUNCH: f64 = 0.6;
 
 fn linear(base: f32, step: f32, level: i32) -> f32 {
     base + step * (level - 1) as f32
@@ -75,6 +76,17 @@ impl Enchants {
             0 => 0,
             level => (linear(4.0, 4.0, level) * TICKS_PER_SECOND).floor() as i32,
         }
+    }
+
+    pub(crate) fn arrow_damage(&self, base: f32) -> f32 {
+        match self.level(Enchant::Power) {
+            0 => base,
+            level => base + linear(1.0, 0.5, level),
+        }
+    }
+
+    pub(crate) fn punch(&self) -> f64 {
+        f64::from(self.level(Enchant::Punch)) * PUNCH
     }
 
     pub(crate) fn pricks(&self, dice: &mut dyn Dice) -> bool {

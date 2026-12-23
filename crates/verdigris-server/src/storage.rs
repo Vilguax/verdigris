@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::error;
 use verdigris_protocol::{ChunkColumn, ChunkLoader, ReadChunk, encode_chunk, read_chunk};
 
+use crate::arrows;
 use crate::creatures::is_readable;
 
 pub const WORLD_ENV: &str = "VERDIGRIS_WORLD";
@@ -92,7 +93,8 @@ impl ChunkStore {
             error!(x, z, %cause, "créatures du chunk illisibles, blocs gardés");
         }
         let stored = column.creatures.len();
-        column.creatures.retain(|creature| is_readable(creature));
+        let known = |bytes: &Vec<u8>| is_readable(bytes) || arrows::is_readable(bytes);
+        column.creatures.retain(known);
         let refused = stored - column.creatures.len();
         if refused > 0 {
             error!(x, z, refused, "créatures refusées, les autres gardées");

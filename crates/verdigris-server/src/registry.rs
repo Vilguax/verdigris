@@ -17,6 +17,7 @@ use verdigris_protocol::{
 
 use crate::access::AccessLists;
 use crate::admin::CoreLink;
+use crate::arrows::Arrows;
 use crate::assault::{Assault, Verdict};
 use crate::chunk_view::Distances;
 use crate::creatures::Creatures;
@@ -512,6 +513,7 @@ pub struct PlayerRegistry {
     pub(crate) core: CoreLink,
     pub(crate) orbs: ExperienceOrbs,
     pub(crate) creatures: Creatures,
+    pub(crate) arrows: Arrows,
     pub(crate) login: LoginPolicy,
     pub(crate) primers: Mutex<Vec<Primer>>,
     pub(crate) blasts: Mutex<Vec<Blast>>,
@@ -569,6 +571,7 @@ impl PlayerRegistry {
             core: CoreLink::new(),
             orbs: ExperienceOrbs::new(),
             creatures: Creatures::new(),
+            arrows: Arrows::new(),
             login: LoginPolicy::default(),
             primers: Mutex::default(),
             blasts: Mutex::default(),

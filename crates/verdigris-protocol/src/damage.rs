@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 pub const DAMAGE_TYPE_REGISTRY: &str = "minecraft:damage_type";
 
+pub const ARROW: i32 = 0;
 pub const CACTUS: i32 = 2;
 pub const CAMPFIRE: i32 = 3;
 pub const CRAMMING: i32 = 4;
@@ -225,6 +226,7 @@ mod tests {
     #[test]
     fn ids_nommes() {
         for (name, id) in [
+            ("minecraft:arrow", ARROW),
             ("minecraft:cactus", CACTUS),
             ("minecraft:campfire", CAMPFIRE),
             ("minecraft:cramming", CRAMMING),

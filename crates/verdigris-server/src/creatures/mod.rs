@@ -30,7 +30,7 @@ mod rally;
 #[cfg(test)]
 mod rally_replay;
 mod random;
-mod record;
+pub(crate) mod record;
 #[cfg(test)]
 mod replay;
 mod roster;
@@ -42,7 +42,7 @@ mod sight;
 mod species;
 mod spoils;
 #[cfg(test)]
-mod stage;
+pub(crate) mod stage;
 mod steering;
 mod step;
 #[cfg(test)]
@@ -54,9 +54,13 @@ mod wander;
 mod zombie;
 
 pub(crate) use nursery::populate;
+pub(crate) use random::Random;
 pub(crate) use record::is_readable;
 pub(crate) use roster::Creatures;
 pub(crate) use roster::egg::species_of_egg;
 pub(crate) use roster::gestures::{Answer, Place, Price};
+pub(crate) use roster::lodging;
 pub(crate) use roster::lodging::Muster;
+pub(crate) use roster::renown::title;
 pub(crate) use species::Species;
+pub(crate) use terrain::{Ground, Terrain, Touch, traits, unlit};

@@ -1,6 +1,6 @@
 use verdigris_protocol::damage::{
-    self, DamageType, Scaling, TAG_BYPASSES_COOLDOWN, TAG_BYPASSES_INVULNERABILITY, damage_type,
-    has_damage_tag,
+    self, DamageType, Scaling, TAG_BYPASSES_COOLDOWN, TAG_BYPASSES_INVULNERABILITY,
+    TAG_IS_PROJECTILE, damage_type, has_damage_tag,
 };
 use verdigris_protocol::{GameMode, WORLD_MIN_Y};
 
@@ -64,6 +64,13 @@ impl DamageSource {
             direct: None,
             position: None,
         }
+    }
+
+    pub(crate) fn culprit(&self) -> Option<i32> {
+        let launched = || has_damage_tag(self.kind, TAG_IS_PROJECTILE);
+        self.cause
+            .map(|attacker| attacker.entity_id)
+            .or_else(|| self.direct.filter(|_| launched()))
     }
 
     fn scales_with_difficulty(&self, damage: &DamageType) -> bool {

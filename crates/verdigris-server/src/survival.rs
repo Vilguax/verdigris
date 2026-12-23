@@ -825,11 +825,12 @@ fn remember(session: &mut Session<'_>, source: &DamageSource, blow: Blow) -> boo
     if let Some(foe) = &foe {
         feud.blame(foe.clone());
     }
+    let missile = || registry.arrows.foe(source.culprit()?);
     let fallen = has_damage_tag(source.kind, TAG_IS_FALL);
     let fall = player.survival.fall.accident().filter(|_| fallen);
     let wound = Wound {
         kind: source.kind,
-        foe,
+        foe: foe.or_else(missile),
         fall,
     };
     blow.wounded && feud.record(wound)
@@ -845,7 +846,7 @@ async fn show_wound(
     let payload = damage_event_payload(
         session.entity_id,
         source.kind,
-        source.cause.map(|attacker| attacker.entity_id),
+        source.culprit(),
         source.direct,
         source.position,
     );

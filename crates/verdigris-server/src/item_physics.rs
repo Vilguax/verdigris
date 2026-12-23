@@ -240,7 +240,7 @@ fn bounce(body: &Body, travelled: f64, restitution: f32) -> f64 {
         * f64::from(restitution)
 }
 
-fn slide_on_honey(body: &mut Body, at: [i32; 3]) {
+pub(crate) fn slide_on_honey(body: &mut Body, at: [i32; 3]) {
     let reach = 0.4375 + body.half_width();
     let beside = |axis: usize| (f64::from(at[axis]) + 0.5 - body.pos[axis]).abs() + EPSILON > reach;
     let drag = f64::from(DRAG);

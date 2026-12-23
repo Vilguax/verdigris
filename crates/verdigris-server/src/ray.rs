@@ -38,6 +38,12 @@ fn entered(part: &Aabb, from: [f64; 3], path: [f64; 3], best: f64) -> Option<f64
     found
 }
 
+pub(crate) fn touched(part: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
+    let path = between(from, to);
+    let share = entered(part, from, path, 1.0)?;
+    Some(along(from, path, share))
+}
+
 pub(crate) fn stopped(
     parts: &[Aabb],
     corner: [f64; 3],

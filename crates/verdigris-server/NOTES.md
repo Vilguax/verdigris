@@ -1493,7 +1493,40 @@ tests.
   d'origine et le nouveau partent dans le même lot. Un identifiant déjà présent n'entre pas deux fois.
 - `lot.rs` : le lot est d'abord écrit en entier dans `chunks.lot`, puis réparti. Une coupure avant laisse
   l'ancien état, une coupure après se termine au démarrage. Un lot illisible est mis de côté.
+- Les flèches vont dans la même liste que les créatures, sous leur nom vanilla : le format du chunk ne change
+  pas. `Muster` porte les deux, `adopt` rend les flèches qu'il trouve à `Arrows::adopt`.
 - `saving.rs` : l'écriture périodique sort de la boucle de jeu, seul le relevé y reste (0,1 ms pour 1 000
   créatures sans changement, 2,6 ms si toutes sont à écrire). Un tour encore en cours fait sauter le
   suivant. Position, santé, variante ou minute d'âge salissent un chunk ; l'orientation et le reste
   attendent l'arrêt ou le changement suivant.
+
+## Flèches (`arrows/`)
+
+- Entrée unique : `Arrows::launch(registry, Shot { from, toward, power, spread, weapon, ammo, shooter, .. })`.
+  L'arme donne Puissance, Frappe, Flamme et Perforation. `Shot::of_creature` prépare le tir d'un squelette
+  (visée, dispersion selon la difficulté, dégâts tirés). La vitesse d'un joueur s'ajoute à sa flèche.
+- `flight.rs` est le vol, sans réseau ni monde : il ne parle qu'au trait `Field`. `range.rs` le réalise en
+  jeu, `replay.rs` le rejoue depuis un relevé. `passage.rs` (blocs traversés dans l'ordre du jeu) sert aux
+  flèches et aux créatures.
+- Une créature est frappée aussitôt (`Creatures::shoot`). Un joueur l'est par sa propre tâche : la flèche
+  s'arrête (`Ruling::Awaited`), la réponse est lue au tick suivant et le vol reprend où il en était, y
+  compris pour les victimes suivantes d'une flèche qui perce. Un joueur parti répond « refusé ».
+- Verrous : `slots`, puis `arrows`, puis `creatures`. Jamais l'inverse : une créature qui tire doit le faire
+  une fois le verrou des créatures rendu, par une `Note`.
+- Suivi : 64 blocs, tous les 20 ticks, position et angles à chaque passage même sans mouvement
+  (`TrackedState::insistent`), et aussitôt après un rebond ou un changement de métadonnées.
+- Une flèche sans tireur est sa propre coupable (`DamageSource::culprit`) et se nomme dans le message de mort.
+- Une flèche plantée vit 1 200 ticks et retombe si son bloc change et que rien d'autre ne la tient. Le
+  ramassage suit la même voie que les objets (`pick_up_items`), après les 7 ticks de secousse.
+- `tests-data/arrow-flights.json` : 27 vols relevés sur le jeu, 601 ticks, 378 pas de tirage et 13 coups,
+  position, vitesse, angles et aléa au bit près. `tests-data/skeleton-shots.json` : 40 tirs de squelette,
+  direction au bit près, vitesse et dégâts dans les bornes du tirage.
+- Coût (2026-12-23, release, deux joueurs) : 0,4 ms par tick pour 1 000 flèches plantées, 0,2 ms de plus
+  pour 200 en vol (`cout_de_deux_cents_fleches_en_vol_et_mille_plantees`).
+- Écarts : le son, la note chez le tireur et le retrait d'une flèche qui a touché un joueur partent un tick
+  plus tard que dans vanilla ; le butin ignore l'enchantement Butin de l'objet que tient le tireur ; après
+  un redémarrage, le paquet d'apparition ne nomme plus le tireur.
+- Manquent : le compteur de flèches dans le corps, les blocs qui réagissent à une flèche (cible, cloche, TNT
+  et feu de camp par une flèche en feu), la pluie qui l'éteint, les portails, la poussée d'une explosion.
+- À faire : arc et arbalète du joueur, trident, objets jetés, potions, distributeur, flèches à effet et
+  spectrales.

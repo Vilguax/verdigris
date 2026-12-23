@@ -17,7 +17,7 @@ use tokio::time::{Duration, timeout};
 use verdigris_protocol::combat::packet_ids::clientbound::{HURT_ANIMATION, PLAYER_COMBAT_ENTER};
 use verdigris_protocol::nbtfile::{Tag, decode_nbt_gzip};
 use verdigris_protocol::play::packet_ids::clientbound::{
-    LEVEL_CHUNK_WITH_LIGHT, REMOVE_ENTITIES, SET_TIME,
+    GAME_EVENT, LEVEL_CHUNK_WITH_LIGHT, REMOVE_ENTITIES, SET_TIME,
 };
 use verdigris_protocol::survival::packet_ids::clientbound::{
     ENTITY_EVENT, PLAYER_COMBAT_KILL, SET_HEALTH, SOUND, SOUND_ENTITY,
@@ -72,6 +72,7 @@ const LAST_POINT: i32 = 237;
 
 const ATTACK: i32 = 0x01;
 const CHAT_COMMAND: i32 = 0x07;
+const CLIENT_TICK_END: i32 = 0x0D;
 const CLIENT_INFORMATION: i32 = 0x0E;
 const INTERACT: i32 = 0x1A;
 const MOVE_PLAYER_POS: i32 = 0x1E;
@@ -356,6 +357,13 @@ impl Client {
             body.push(1);
         })
         .await;
+    }
+
+    async fn stop_at(&mut self, spot: [f64; 3]) {
+        self.walk_to(spot).await;
+        for _ in 0..2 {
+            self.send(CLIENT_TICK_END, |_| {}).await;
+        }
     }
 
     async fn command(&mut self, text: &str) {
@@ -648,6 +656,100 @@ async fn une_creature_qui_explose_tue_autour_d_elle_et_se_nomme() {
     bob.watch(&mut seen, over).await;
     assert!(!has_died(&seen, bob.entity_id));
     assert!(!has_died(&seen, source), "la source part sans mourir");
+    world.close().await;
+}
+
+fn removes(packet: &Packet, entity: i32) -> bool {
+    packet.0 == REMOVE_ENTITIES && numbers::<2>(&packet.1) == [1, entity]
+}
+
+fn rank(seen: &[Packet], wanted: impl Fn(&Packet) -> bool) -> usize {
+    seen.iter().position(wanted).expect("paquet attendu")
+}
+
+#[tokio::test]
+async fn une_fleche_vole_frappe_tue_et_une_autre_se_ramasse() {
+    const HIT_PLAYER: [u8; 5] = [6, 0, 0, 0, 0];
+    const PLANTED: [u8; 4] = [10, 8, 1, 0xFF];
+    let world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    alice.stop_at([8.5, -60.0, 12.5]).await;
+    bob.stop_at([8.5, -60.0, 4.5]).await;
+    for client in [&mut alice, &mut bob] {
+        client.give("stone").await;
+    }
+    let (victim, archer) = (alice.entity_id, bob.entity_id);
+    let loose = |shooter: Option<i32>, from, toward, power| {
+        let arrow = world.players.loose_arrow(shooter, from, toward, power);
+        arrow.unwrap()
+    };
+    let south = [0.0, 0.0, 1.0];
+
+    let arrow = loose(Some(archer), [8.5, -58.48, 5.5], south, 1.5);
+    let mut felt = Vec::new();
+    let mut health = 17f32.to_be_bytes().to_vec();
+    health.push(20);
+    let hurt = |packet: &Packet| packet.0 == SET_HEALTH && packet.1.starts_with(&health);
+    let thrown = |packet: &Packet| about(SET_ENTITY_MOTION, victim)(packet).is_some();
+    let gone = |packet: &Packet| removes(packet, arrow);
+    let over =
+        |seen: &[Packet]| seen.iter().any(gone) && seen.iter().any(hurt) && seen.iter().any(thrown);
+    alice.watch(&mut felt, over).await;
+    let mut seen = Vec::new();
+    let over = |seen: &[Packet]| seen.iter().any(gone) && seen.iter().any(thrown);
+    bob.watch(&mut seen, over).await;
+    let thud = plays(SOUND, "minecraft:entity.arrow.hit");
+    for told in [&felt, &seen] {
+        let found = followed(told, arrow);
+        let (kind, _) = read_var_int(&found[0].1[16..]).unwrap().unwrap();
+        assert_eq!(
+            Some(kind),
+            static_registry_id(ENTITY_TYPE_REGISTRY, "minecraft:arrow")
+        );
+        let mut owner = Vec::new();
+        write_var_int(archer, &mut owner);
+        assert!(found[0].1.ends_with(&owner), "son tireur");
+        assert_eq!(place(&found[0].1[17..]), [8.5, -58.48, 5.5]);
+        let blow = told.iter().find_map(about(DAMAGE_EVENT, victim)).unwrap();
+        assert_eq!(numbers(&blow), [0, archer + 1, arrow + 1, 0]);
+        let blow = rank(told, |packet| about(DAMAGE_EVENT, victim)(packet).is_some());
+        assert!(blow < rank(told, &thud) && rank(told, &thud) < rank(told, gone));
+    }
+    let ding = |packet: &Packet| *packet == (GAME_EVENT, HIT_PLAYER.to_vec());
+    assert!(rank(&seen, ding) < rank(&seen, &thud));
+    assert!(!felt.iter().any(ding));
+    let pushed = |told: &[Packet]| told.iter().find_map(about(SET_ENTITY_MOTION, victim));
+    assert_eq!(pushed(&felt), pushed(&seen));
+
+    let arrow = loose(Some(archer), [6.5, -59.0, 4.5], [0.0, -1.0, 0.0], 0.6);
+    let still =
+        |packet: &Packet| about(SET_ENTITY_DATA, arrow)(packet).is_some_and(|data| data == PLANTED);
+    bob.watch(&mut seen, |seen| seen.iter().any(still)).await;
+    bob.stop_at([6.5, -60.0, 4.5]).await;
+    let taken =
+        |packet: &Packet| packet.0 == TAKE_ITEM_ENTITY && numbers(&packet.1) == [arrow, archer, 1];
+    let gone = |packet: &Packet| removes(packet, arrow);
+    let over = |seen: &[Packet]| seen.iter().any(taken) && seen.iter().any(gone);
+    alice.watch(&mut felt, over).await;
+    assert!(felt.iter().any(still));
+    let quiver = ItemStack::new(item_id_of_name("minecraft:arrow").unwrap(), 1);
+    let stored = slot_shows(FIRST_HOTBAR_SLOT + 1, quiver);
+    let over = |seen: &[Packet]| over(seen) && seen.iter().any(&stored);
+    bob.watch(&mut seen, over).await;
+    bob.give("stone").await;
+
+    loose(Some(archer), [8.5, -59.0, 5.5], south, 20.0);
+    let words = ["death.attack.arrow", "Alice", "Bob"];
+    let killed = |packet: &Packet| mentions(packet, PLAYER_COMBAT_KILL, &words);
+    alice.watch(&mut felt, |seen| seen.iter().any(killed)).await;
+    let told = |packet: &Packet| mentions(packet, SYSTEM_CHAT, &words);
+    bob.watch(&mut seen, |seen| seen.iter().any(told)).await;
+
+    loose(None, [6.5, -59.0, 1.5], south, 20.0);
+    let words = ["death.attack.arrow", "Bob", "entity.minecraft.arrow"];
+    let killed = |packet: &Packet| mentions(packet, PLAYER_COMBAT_KILL, &words);
+    bob.watch(&mut seen, |seen| seen.iter().any(killed)).await;
     world.close().await;
 }
 

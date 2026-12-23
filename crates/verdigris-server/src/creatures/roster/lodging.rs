@@ -7,22 +7,82 @@ use verdigris_protocol::{ChunkColumn, World, chunk_coord};
 use super::super::random::Random;
 use super::super::record::{Record, Stamp, read, write};
 use super::{Creatures, Link, Store};
+use crate::arrows;
 use crate::teleport::next_rand;
 
 pub(crate) type ChunkPos = (i32, i32);
 
+pub(crate) type Lodged = HashMap<i32, (ChunkPos, Stamp)>;
+
 #[derive(Debug, Default)]
-pub(super) struct Lodging {
+pub(crate) struct Lodging {
     home: Option<ChunkPos>,
     stamp: Stamp,
-    pub(super) rest: Compound,
+    pub(crate) rest: Compound,
+}
+
+impl Lodging {
+    pub(crate) fn at(home: ChunkPos, stamp: Stamp, rest: Compound) -> Self {
+        Lodging {
+            home: Some(home),
+            stamp,
+            rest,
+        }
+    }
+
+    pub(crate) fn home(&self) -> Option<ChunkPos> {
+        self.home
+    }
+
+    pub(crate) fn claim(
+        &self,
+        world: &World,
+        here: ChunkPos,
+        (stamp, whole): (&Stamp, bool),
+        linked: &mut HashSet<ChunkPos>,
+    ) {
+        if !world.is_chunk_loaded(here.0, here.1) {
+            world.chunk(here.0, here.1);
+        }
+        match self.home {
+            Some(home) if home == here => {
+                if !self.stamp.matches(stamp, whole) {
+                    world.mark_dirty(here.0, here.1);
+                }
+            }
+            Some(home) => {
+                linked.extend([home, here]);
+                world.mark_dirty(home.0, home.1);
+                world.mark_dirty(here.0, here.1);
+            }
+            None => world.mark_dirty(here.0, here.1),
+        }
+    }
+}
+
+pub(crate) fn settle<'a>(
+    guests: impl Iterator<Item = (i32, &'a mut Lodging)>,
+    mut lodged: Lodged,
+    written: &HashSet<ChunkPos>,
+    emptied: &mut HashSet<ChunkPos>,
+) {
+    lodged.retain(|_, (home, _)| written.contains(home));
+    emptied.retain(|chunk| !written.contains(chunk));
+    for (id, lodging) in guests {
+        if let Some((home, stamp)) = lodged.remove(&id) {
+            lodging.home = Some(home);
+            lodging.stamp = stamp;
+        }
+    }
+    emptied.extend(lodged.into_values().map(|(home, _)| home));
 }
 
 #[derive(Default)]
 pub(crate) struct Muster {
     pub(crate) columns: Vec<(i32, i32, ChunkColumn)>,
     pub(crate) linked: HashSet<ChunkPos>,
-    lodged: HashMap<i32, (ChunkPos, Stamp)>,
+    pub(crate) arrows: Lodged,
+    lodged: Lodged,
 }
 
 impl Muster {
@@ -35,17 +95,22 @@ impl Muster {
 }
 
 impl Store {
-    pub(super) fn adopt(&mut self, world: &World) {
+    pub(super) fn adopt(&mut self, world: &World) -> Vec<(ChunkPos, arrows::Record)> {
+        let mut strays = Vec::new();
         let mut arrivals: Vec<(ChunkPos, Vec<Vec<u8>>)> = world.settlers().drain().collect();
         if arrivals.is_empty() {
-            return;
+            return strays;
         }
         arrivals.sort_unstable_by_key(|(home, _)| *home);
         let mut known: HashSet<u128> = self.links.iter().map(|link| link.presence.uuid()).collect();
         for (home, creatures) in arrivals {
             for bytes in creatures {
                 let dice = Random::seeded(next_rand(&mut self.rng) as i64);
-                let Some(record) = read(&bytes, dice) else {
+                let Some(record) = read(&bytes, dice.clone()) else {
+                    if let Some(arrow) = arrows::read(&bytes, dice) {
+                        strays.push((home, arrow));
+                        continue;
+                    }
                     warn!(chunk = ?home, "créature illisible, écartée");
                     self.emptied.insert(home);
                     continue;
@@ -69,14 +134,11 @@ impl Store {
                         link.presence.identify(uuid);
                     }
                     known.insert(link.presence.uuid());
-                    link.lodging = Lodging {
-                        home: Some(home),
-                        stamp,
-                        rest,
-                    };
+                    link.lodging = Lodging::at(home, stamp, rest);
                 }
             }
         }
+        strays
     }
 
     pub(super) fn part_with_the_gone(&mut self) {
@@ -89,32 +151,19 @@ impl Store {
         let mut linked = HashSet::new();
         let mut lodged = HashMap::new();
         let mut residents: HashMap<ChunkPos, Vec<(usize, Stamp)>> = HashMap::new();
-        let mark = |(x, z): ChunkPos| world.mark_dirty(x, z);
         for (slot, link) in self.links.iter().enumerate() {
             let Some(creature) = self.herd.get(slot) else {
                 continue;
             };
             let here = (chunk_coord(creature.pos[0]), chunk_coord(creature.pos[2]));
-            if !world.is_chunk_loaded(here.0, here.1) {
-                world.chunk(here.0, here.1);
-            }
             let stamp = Stamp::of(creature);
             residents.entry(here).or_default().push((slot, stamp));
-            match link.lodging.home {
-                Some(home) if home == here => {
-                    if !link.lodging.stamp.matches(&stamp, whole) {
-                        mark(here);
-                    }
-                }
-                Some(home) => {
-                    linked.extend([home, here]);
-                    mark(home);
-                    mark(here);
-                }
-                None => mark(here),
-            }
+            link.lodging
+                .claim(world, here, (&stamp, whole), &mut linked);
         }
-        self.emptied.iter().copied().for_each(mark);
+        for (x, z) in &self.emptied {
+            world.mark_dirty(*x, *z);
+        }
         let mut columns = world.take_dirty();
         for (x, z, column) in &mut columns {
             for &(slot, stamp) in residents.get(&(*x, *z)).into_iter().flatten() {
@@ -138,20 +187,8 @@ impl Store {
             columns,
             linked,
             lodged,
+            ..Muster::default()
         }
-    }
-
-    fn settle(&mut self, mut lodged: HashMap<i32, (ChunkPos, Stamp)>, written: &HashSet<ChunkPos>) {
-        lodged.retain(|_, (home, _)| written.contains(home));
-        self.emptied.retain(|chunk| !written.contains(chunk));
-        for link in &mut self.links {
-            if let Some((home, stamp)) = lodged.remove(&link.presence.id()) {
-                link.lodging.home = Some(home);
-                link.lodging.stamp = stamp;
-            }
-        }
-        let left = lodged.into_values().map(|(home, _)| home);
-        self.emptied.extend(left);
     }
 }
 
@@ -161,7 +198,12 @@ impl Creatures {
     }
 
     pub(crate) fn settle(&self, muster: Muster, written: &HashSet<ChunkPos>) {
-        self.lock().settle(muster.lodged, written);
+        let mut store = self.lock();
+        let Store { links, emptied, .. } = &mut *store;
+        let guests = links
+            .iter_mut()
+            .map(|link| (link.presence.id(), &mut link.lodging));
+        settle(guests, muster.lodged, written, emptied);
     }
 }
 
@@ -174,6 +216,7 @@ mod tests {
     use verdigris_protocol::FlatGenerator;
 
     use super::*;
+    use crate::arrows::Arrows;
     use crate::saving::write_out;
     use crate::storage::{ChunkStore, DiskLoader};
 
@@ -196,6 +239,7 @@ mod tests {
         store: Arc<ChunkStore>,
         world: World,
         creatures: Creatures,
+        arrows: Arrows,
     }
 
     impl House {
@@ -208,6 +252,7 @@ mod tests {
                 store,
                 world: World::with_loader(Box::new(generator), Box::new(loader)),
                 creatures: Creatures::new(),
+                arrows: Arrows::new(),
             }
         }
 
@@ -233,7 +278,8 @@ mod tests {
 
         fn save(&self, whole: bool) -> (usize, usize) {
             let muster = self.creatures.muster(&self.world, whole);
-            write_out(&self.world, &self.store, Some(&self.creatures), muster)
+            let homes = Some((&self.creatures, &self.arrows));
+            write_out(&self.world, &self.store, homes, muster)
         }
 
         fn drop_all(&self) {
@@ -317,7 +363,8 @@ mod tests {
         house.creatures.spawn("minecraft:cow", EAST_EDGE).unwrap();
         let muster = house.creatures.muster(&house.world, false);
         house.drop_all();
-        let written = write_out(&house.world, &house.store, Some(&house.creatures), muster);
+        let homes = Some((&house.creatures, &house.arrows));
+        let written = write_out(&house.world, &house.store, homes, muster);
         assert_eq!(written, (1, 0));
         assert_eq!(house.save(false), (1, 0));
         assert!(House::open(&dir).wake(&[(0, 0)]).is_empty());

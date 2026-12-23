@@ -163,7 +163,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/BirthProbe.java` | Sonde qui fait naître 1 000 groupes de zombies dans le `server.jar` officiel, clique un œuf sur 80 zombies et essaie l'œuf en paisible, et écrit `zombie-risings.json` (fichier de sortie en argument, mêmes réglages que `PathProbe`) |
 | `tools/SpawnProbe.java` | Sonde qui relève sur le `server.jar` officiel la difficulté locale, les chunks où le temps habité avance et les zombies apparus en 200 ticks sur 20 graines (nuit, crépuscule, jour, orage, lampes), et écrit `creature-nights.json` (fichier de sortie et dossier `worldgen/biome` généré en arguments, mêmes réglages que `PathProbe`) |
 | `tools/creature_vectors.py` | Met en forme les relevés de créatures : vies, chemins, morts, gestes d'un joueur, tontes, chasses, alertes, renforts et ramassages d'un zombie (`creature-lives.json`, `creature-paths.json`, `creature-deaths.json`, `creature-gestures.json`, `creature-shearings.json`, `creature-hunts.json`, `zombie-alarms.json`, `zombie-calls.json`, `zombie-pickups.json`) |
-| `tools/volley_vectors.py` | Met en forme les relevés d'explosions (`creature-blasts.json`) : dossier des relevés et dossier de sortie en arguments |
+| `tools/volley_vectors.py` | Met en forme les relevés d'explosions, de vols de flèches et de tirs de squelette (`creature-blasts.json`, `arrow-flights.json`, `skeleton-shots.json`) : dossier des relevés et dossier de sortie en arguments |
 | `tools/CreatureHitProbe.java` | Sonde qui démarre le serveur officiel, y fait frapper des animaux par un joueur et écrit `creature-hits.json` (fichier de sortie, nombre de coups, graine ; `--add-opens java.base/java.lang=ALL-UNNAMED` à la machine Java, dans un dossier vide). Le fichier versionné vient de `240 20261223` |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
 | `crates/verdigris-protocol/data/26.3/flammability.json` | Chances d'allumage et de combustion des 254 blocs inflammables de la 26.3 |
@@ -175,6 +175,8 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tests-data/creature-deaths.json` | 1 200 morts d'animaux relevées sur le jeu : arme, feu, âge, laine, selle, objets, orbes et état des aléas |
 | `tests-data/creature-hits.json` | 240 coups portés à des animaux par un joueur du serveur officiel, à main nue ou avec six armes et leurs enchantements : état avant et après de chaque animal et de l'attaquant |
 | `tests-data/creature-blasts.json` | 14 explosions de créature relevées sur le jeu : terrain, santé des voisins, blocs retirés, objets et graine du niveau |
+| `tests-data/arrow-flights.json` | 27 vols de flèches relevés tick par tick sur le jeu : position, vitesse, angles, tirages, sons et coups |
+| `tests-data/skeleton-shots.json` | 40 tirs de squelette relevés sur le jeu : positions, difficulté, direction, vitesse et dégâts |
 | `tests-data/creature-gates.json` | 80 recherches de chemin parties d'une barrière, d'un muret ou d'une porte, même format |
 | `tests-data/creature-reaches.json` | 80 recherches de chemin vers des cibles lointaines, portée de naissance comprise, même format |
 | `tests-data/creature-gestures.json` | 96 clics d'un joueur sur un animal relevés sur le jeu : objet tenu, âge et amour, réponse, main, sac et tirages |

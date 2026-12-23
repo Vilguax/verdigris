@@ -6,6 +6,7 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tracing::{error, info, warn};
 use verdigris_protocol::World;
 
+use crate::arrows::Arrows;
 use crate::creatures::{Creatures, Muster};
 use crate::registry::PlayerRegistry;
 use crate::storage::ChunkStore;
@@ -13,7 +14,7 @@ use crate::storage::ChunkStore;
 pub(crate) fn write_out(
     world: &World,
     store: &ChunkStore,
-    creatures: Option<&Creatures>,
+    homes: Option<(&Creatures, &Arrows)>,
     mut muster: Muster,
 ) -> (usize, usize) {
     let mut written = HashSet::new();
@@ -47,7 +48,8 @@ pub(crate) fn write_out(
         let saved = store.save_chunk(x, z, &column);
         settle(&[(x, z, column)], saved);
     }
-    if let Some(creatures) = creatures {
+    if let Some((creatures, arrows)) = homes {
+        arrows.settle(std::mem::take(&mut muster.arrows), &written);
         creatures.settle(muster, &written);
     }
     info!(chunks_ecrits = written.len(), "flush");
@@ -78,9 +80,12 @@ impl Saver {
     fn write(&self, whole: bool) -> JoinHandle<usize> {
         let (world, store) = (Arc::clone(&self.world), Arc::clone(&self.store));
         let players = Arc::clone(&self.players);
-        let muster = players.creatures.muster(&world, whole);
+        let claim = players.arrows.claim(&world, whole);
+        let mut muster = players.creatures.muster(&world, whole);
+        players.arrows.lodge(claim, &mut muster);
         spawn_blocking(move || {
-            let failed = write_out(&world, &store, Some(&players.creatures), muster).1;
+            let homes = Some((&players.creatures, &players.arrows));
+            let failed = write_out(&world, &store, homes, muster).1;
             match players.sequences.save() {
                 Ok(()) => failed,
                 Err(err) => {

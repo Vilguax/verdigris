@@ -2,7 +2,6 @@ use verdigris_protocol::nbtfile::Compound;
 use verdigris_protocol::{Component, HoverEvent, ItemStack};
 
 use super::super::gear::MAIN_HAND;
-use super::super::species::Species;
 use super::{Creatures, Store};
 use crate::feud::Foe;
 use crate::item_slot::stack_of;
@@ -11,16 +10,15 @@ use crate::playerdata::dashed_uuid;
 const CUSTOM_NAME: &str = "CustomName";
 const MOST_DEPARTED: usize = 64;
 
-fn title(species: &Species, uuid: u128, rest: &Compound) -> Component {
+pub(crate) fn title(kind: &str, uuid: u128, rest: &Compound) -> Component {
     let own = rest.get(CUSTOM_NAME).and_then(Component::from_nbt);
-    let mut name = own.unwrap_or_else(|| {
-        Component::translate(format!("entity.{}", species.name.replace(':', ".")))
-    });
+    let mut name =
+        own.unwrap_or_else(|| Component::translate(format!("entity.{}", kind.replace(':', "."))));
     name.style.click = None;
     let shown = Box::new(name.clone());
     name.style.insertion = Some(dashed_uuid(uuid));
     name.style.hover = Some(HoverEvent::ShowEntity {
-        id: species.name.to_owned(),
+        id: kind.to_owned(),
         uuid,
         name: shown,
     });
@@ -35,7 +33,7 @@ impl Store {
         let uuid = link.presence.uuid();
         Some(Foe {
             uuid,
-            title: title(species, uuid, &link.lodging.rest),
+            title: title(species.name, uuid, &link.lodging.rest),
             beast: Some(id),
         })
     }
@@ -68,12 +66,11 @@ mod tests {
     use verdigris_protocol::nbtfile::Tag;
 
     use super::*;
-    use crate::creatures::species::species_of_name;
 
     const UUID: u128 = 0x0df7_7bde_6a03_4cca_83c1_db3d_1443_a3b3;
 
     fn zombie(rest: &Compound) -> Component {
-        title(species_of_name("minecraft:zombie").unwrap(), UUID, rest)
+        title("minecraft:zombie", UUID, rest)
     }
 
     fn seen(mut shown: Component) -> (Component, Option<String>, Component) {
