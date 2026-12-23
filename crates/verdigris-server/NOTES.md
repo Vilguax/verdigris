@@ -1621,7 +1621,12 @@ tests.
   contre 72,2 ± 2,2 de nuit, 27,7 contre 28,0 au crépuscule, 69,8 contre 69,7 sous l'orage, 19,6 contre
   19,5 entre des lampes, aucun de jour. Distances et hauteurs concordent. La suite en joue 60 ticks par
   scène ; `les_nuits_ressemblent_a_celles_du_jar_sur_4000_ticks` les joue tous, avec `--ignored`. Même
-  comparaison pour les squelettes de nuit (`skeleton-nights.json`), qui ne naissent jamais dans l'eau.
+  comparaison pour les squelettes et les creepers de nuit (`skeleton-nights.json`, `creeper-nights.json`),
+  qui ne naissent jamais dans l'eau.
+- Le relevé des creepers a d'abord compté 4 000 ticks du jar, et le test long échouait : écart-type de 2,35
+  ici contre 2,08, soit 0,0002 au-delà de la tolérance. Hasard d'échantillonnage : 96 000 ticks d'ici donnent
+  2,17, deux relevés du jar de 24 000 ticks 2,23 et 2,18. Le relevé court est remplacé par le dernier long,
+  la tolérance n'a pas bougé.
 - Temps habité (`inhabit`) : chaque tick, +1 pour les chunks chargés dont le centre est à moins de 128
   blocs d'un joueur non spectateur. Les 796 chunks relevés autour de cinq positions
   (`creature-nights.json`, `tools/SpawnProbe.java`) sont les mêmes. Un chunk que rien d'autre ne modifie
@@ -1638,7 +1643,7 @@ tests.
 - Un liquide dans la boîte interdit la naissance : la règle ne compte que pour une espèce large d'un bloc ou
   plus. Mesuré avec des araignées autour de cases d'eau (`spider-nights.json`, 4 000 ticks) : jamais sur les
   huit cases voisines, et jamais deux araignées qui se touchent. `un_monstre_ne_nait_ni_dans_l_eau_ni_contre_un_autre`
-  compare les places prises, squelettes compris ; les nuits des trois espèces passent le même test.
+  compare les places prises, squelettes et creepers compris ; les nuits des quatre espèces passent le même test.
 - Coût (2026-12-23, release, vue 10, `cout_des_naissances`), moyenne par tick des naissances puis de toutes
   les créatures. Un joueur, nuit : 0,03 et 0,16 ms sur le plat (81 créatures), 0,03 et 0,49 ms sur le relief
   (118). Un joueur, jour : 0,25 et 0,39 ms, 0,09 et 0,67 ms. Dix joueurs, nuit : 0,26 et 1,2 ms (527), 0,34

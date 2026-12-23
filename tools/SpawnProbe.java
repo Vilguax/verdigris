@@ -36,6 +36,7 @@ public class SpawnProbe {
     static final int LAMP_STEP = 20;
     static final int POND_STEP = 6;
     static String kind = "zombie";
+    static int nights = 20;
     static ServerLevel level;
     static MinecraftServer server;
 
@@ -283,7 +284,7 @@ public class SpawnProbe {
         });
         while (!on(() -> loaded(players.get(0)))) Thread.sleep(200);
         if (!kind.equals("zombie")) {
-            String night = on(() -> births("nuit", 18000, false, players, 20, 200));
+            String night = on(() -> births("nuit", 18000, false, players, nights, 200));
             String wet = on(() -> ponds(20, 200));
             Files.writeString(out, "{\"scenes\":[\n" + night + "\n],\"ponds\":" + wet + "}\n");
             return;
@@ -367,6 +368,7 @@ public class SpawnProbe {
     public static void main(String[] args) throws Exception {
         Locale.setDefault(Locale.ROOT);
         if (args.length > 2) kind = args[2];
+        if (args.length > 3) nights = Integer.parseInt(args[3]);
         pack(Path.of("world"), Path.of(args[1]));
         Files.writeString(Path.of("eula.txt"), "eula=true\n");
         Files.writeString(Path.of("server.properties"), String.join("\n", "server-ip=127.0.0.1", "server-port=25999", "online-mode=false", "level-type=minecraft\\:flat",

@@ -388,7 +388,7 @@ mod tests {
     use verdigris_worldgen::WorldGenerator;
 
     use super::*;
-    use crate::creatures::species::{SKELETON, SPIDER, ZOMBIE};
+    use crate::creatures::species::{CREEPER, SKELETON, SPIDER, ZOMBIE};
     use crate::decoration::DecoratedGenerator;
     use crate::generator::{DEFAULT_SEED, GenMetrics};
     use crate::presence::scene::scene;
@@ -399,6 +399,7 @@ mod tests {
     const NIGHTS: &str = include_str!("../../../../../tests-data/creature-nights.json");
     const SPIDER_NIGHTS: &str = include_str!("../../../../../tests-data/spider-nights.json");
     const SKELETON_NIGHTS: &str = include_str!("../../../../../tests-data/skeleton-nights.json");
+    const CREEPER_NIGHTS: &str = include_str!("../../../../../tests-data/creeper-nights.json");
     const WATCHER: [f64; 3] = [40.5, -60.0, 8.5];
 
     fn wild(places: &[[f64; 3]]) -> (PlayerRegistry, World) {
@@ -620,6 +621,7 @@ mod tests {
     static ZOMBIES: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| only(&ZOMBIE));
     static SPIDERS: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| only(&SPIDER));
     static SKELETONS: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| only(&SKELETON));
+    static CREEPERS: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| only(&CREEPER));
 
     static ONLY_ZOMBIES: Category = Category {
         groups: |_| &ZOMBIES,
@@ -633,6 +635,11 @@ mod tests {
 
     static ONLY_SKELETONS: Category = Category {
         groups: |_| &SKELETONS,
+        ..MONSTERS
+    };
+
+    static ONLY_CREEPERS: Category = Category {
+        groups: |_| &CREEPERS,
         ..MONSTERS
     };
 
@@ -758,6 +765,7 @@ mod tests {
         compare_nights(NIGHTS, &ONLY_ZOMBIES, 60);
         compare_nights(SPIDER_NIGHTS, &ONLY_SPIDERS, 60);
         compare_nights(SKELETON_NIGHTS, &ONLY_SKELETONS, 60);
+        compare_nights(CREEPER_NIGHTS, &ONLY_CREEPERS, 60);
     }
 
     #[test]
@@ -766,6 +774,7 @@ mod tests {
         compare_nights(NIGHTS, &ONLY_ZOMBIES, 4000);
         compare_nights(SPIDER_NIGHTS, &ONLY_SPIDERS, 4000);
         compare_nights(SKELETON_NIGHTS, &ONLY_SKELETONS, 4000);
+        compare_nights(CREEPER_NIGHTS, &ONLY_CREEPERS, 4000);
     }
 
     fn compare_ponds(source: &str, category: &'static Category) {
@@ -803,6 +812,7 @@ mod tests {
     fn un_monstre_ne_nait_ni_dans_l_eau_ni_contre_un_autre() {
         compare_ponds(SPIDER_NIGHTS, &ONLY_SPIDERS);
         compare_ponds(SKELETON_NIGHTS, &ONLY_SKELETONS);
+        compare_ponds(CREEPER_NIGHTS, &ONLY_CREEPERS);
     }
 
     fn measured(world: &World, registry: &PlayerRegistry, sections: &mut TickingSections) {
