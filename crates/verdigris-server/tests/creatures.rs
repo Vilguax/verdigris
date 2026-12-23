@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, timeout};
 
 use verdigris_protocol::combat::packet_ids::clientbound::{HURT_ANIMATION, PLAYER_COMBAT_ENTER};
+use verdigris_protocol::level_packets::SECTION_BLOCKS_UPDATE_ID;
 use verdigris_protocol::nbtfile::{Tag, decode_nbt_gzip};
 use verdigris_protocol::play::packet_ids::clientbound::{
     GAME_EVENT, LEVEL_CHUNK_WITH_LIGHT, REMOVE_ENTITIES, SET_TIME,
@@ -97,6 +98,7 @@ const FALL: i32 = 10;
 const DEATH: u8 = 3;
 const FIERCE: [u8; 3] = [15, 0, 4];
 const CLINGING: [u8; 3] = [16, 0, 1];
+const SWELLING: [u8; 3] = [16, 1, 1];
 const NIGHTLY: &str = "time set 18000";
 const STEPS: f64 = 4096.0;
 
@@ -1146,7 +1148,7 @@ fn distance(one: [f64; 3], other: [f64; 3]) -> f64 {
 
 struct Sight {
     pos: [f64; 3],
-    kinds: [i32; 2],
+    kinds: [i32; 3],
     lands: HashSet<(i32, i32)>,
     monsters: BTreeMap<i32, [f64; 3]>,
     gone: HashSet<i32>,
@@ -1157,7 +1159,7 @@ impl Sight {
     fn from(pos: [f64; 3]) -> Sight {
         Sight {
             pos,
-            kinds: ["minecraft:zombie", "minecraft:spider"]
+            kinds: ["minecraft:zombie", "minecraft:spider", "minecraft:creeper"]
                 .map(|name| static_registry_id(ENTITY_TYPE_REGISTRY, name).unwrap()),
             lands: HashSet::new(),
             monsters: BTreeMap::new(),
@@ -1408,6 +1410,89 @@ async fn une_araignee_grimpe_le_mur_et_frappe_le_joueur_perche() {
         last[1] >= PERCH[1] - 0.1 && distance(last, PERCH) < 3.0,
         "{last:?}"
     );
+    world.close().await;
+}
+
+fn emptied(seen: &[Packet]) -> Vec<[i32; 3]> {
+    let mut found = Vec::new();
+    for (_, body) in seen
+        .iter()
+        .filter(|(id, _)| *id == SECTION_BLOCKS_UPDATE_ID)
+    {
+        let section = i64::from_be_bytes(body[..8].try_into().unwrap());
+        let [x, y, z] = [section >> 42, section << 44 >> 44, section << 22 >> 42];
+        let corner = [x, y, z].map(|side| side as i32 * 16);
+        let (count, mut at) = read_var_int(&body[8..]).unwrap().unwrap();
+        at += 8;
+        for _ in 0..count {
+            let (change, used) = read_var_int(&body[at..]).unwrap().unwrap();
+            at += used;
+            if change >> 12 == 0 {
+                let inside = [change >> 8, change & 15, change >> 4 & 15];
+                found.push(std::array::from_fn(|axis| corner[axis] + inside[axis]));
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn un_creeper_approche_gonfle_et_fait_sauter_le_joueur_et_le_sol() {
+    const HOME: [f64; 3] = [8.5, -60.0, 16.5];
+    let world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    alice.command(NIGHTLY).await;
+    alice.until(SYSTEM_CHAT).await;
+    alice.command("difficulty hard").await;
+    alice.until(SYSTEM_CHAT).await;
+    alice.play_in("creative").await;
+    bob.play_in("creative").await;
+    alice.stop_at([8.5, -60.0, 6.5]).await;
+    bob.stop_at([2.5, -60.0, 14.5]).await;
+    alice.play_in("survival").await;
+    let creeper = world.players.spawn_creature("minecraft:creeper", HOME);
+    let creeper = creeper.unwrap();
+
+    let words = [
+        "death.attack.explosion.player",
+        "Alice",
+        "entity.minecraft.creeper",
+    ];
+    let her = alice.entity_id;
+    let blown = |seen: &[Packet]| seen.iter().any(|(id, _)| *id == EXPLODE);
+    let mut felt = Vec::new();
+    let over = |seen: &[Packet]| blown(seen) && tells(seen, PLAYER_COMBAT_KILL, &words);
+    alice.watch(&mut felt, over).await;
+    let mut seen = Vec::new();
+    let over = |seen: &[Packet]| blown(seen) && tells(seen, SYSTEM_CHAT, &words);
+    bob.watch(&mut seen, over).await;
+
+    let blast = rank(&seen, |(id, _)| *id == EXPLODE);
+    let center = place(&seen[blast].1);
+    let primed = rank(&seen, plays(SOUND, "minecraft:entity.creeper.primed"));
+    let gone = rank(&seen, |packet| removes(packet, creeper));
+    assert!(primed < gone && gone < blast, "{primed} {gone} {blast}");
+    assert!(!has_died(&seen, creeper), "il part sans mourir");
+    let swells = |(_, body): &Packet| body.windows(3).any(|part| part == SWELLING);
+    let looks = followed(&seen, creeper);
+    let looks: Vec<&Packet> = looks
+        .iter()
+        .filter(|(id, _)| *id == SET_ENTITY_DATA)
+        .collect();
+    assert!(looks.iter().any(|look| swells(look)), "{looks:?}");
+    let last = *travelled(&followed(&seen, creeper)).last().unwrap();
+    assert!(distance(last, center) < 0.5, "{last:?} {center:?}");
+    assert!(HOME[2] - center[2] > 5.0, "il s'est approché : {center:?}");
+
+    let hurt = felt.iter().filter_map(about(DAMAGE_EVENT, her)).next();
+    let source = creeper + 1;
+    let wanted = [damage::PLAYER_EXPLOSION, source, source];
+    assert_eq!(numbers(&hurt.unwrap()), wanted);
+    assert!(gauges(&felt).contains(&0.0), "{:?}", gauges(&felt));
+    assert!(gauges(&seen).iter().all(|health| *health == 20.0));
+    let [x, _, z] = center.map(|side| side.floor() as i32);
+    assert!(emptied(&seen).contains(&[x, -61, z]), "le sol est creusé");
     world.close().await;
 }
 

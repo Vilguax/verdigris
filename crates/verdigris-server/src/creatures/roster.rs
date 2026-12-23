@@ -1281,6 +1281,14 @@ mod tests {
                 true,
             ),
             ("araignees et joueur immobile", "minecraft:spider", 0, false),
+            ("creepers sans cible", "minecraft:creeper", 1, true),
+            (
+                "creepers et joueur qui tourne",
+                "minecraft:creeper",
+                0,
+                true,
+            ),
+            ("creepers et joueur immobile", "minecraft:creeper", 0, false),
         ] {
             let (registry, world, mut channels) = scene(1);
             registry.set_overworld_time(NIGHT);
@@ -1290,6 +1298,10 @@ mod tests {
                 let mut side = || dice.double() * 72.0 - 31.0;
                 let pos = [side(), -60.0, side()];
                 registry.spawn_creature(name, pos).unwrap();
+            }
+            for slot in 0..200 {
+                let mut store = registry.creatures.lock();
+                store.herd.get_mut(slot).unwrap().fuse.length = i32::MAX;
             }
             let mut costs = Vec::new();
             let mut chasing = 0;
