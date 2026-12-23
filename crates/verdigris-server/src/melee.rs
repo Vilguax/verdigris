@@ -12,9 +12,7 @@ use verdigris_protocol::combat::{
 use verdigris_protocol::combat_tables::{CombatTraits, combat_traits, is_sword};
 use verdigris_protocol::damage::PLAYER_ATTACK;
 use verdigris_protocol::survival::{entity_event_payload, packet_ids};
-use verdigris_protocol::{
-    Component, GameMode, PLAYER_ENTITY_TYPE, item_id_of_name, set_entity_motion_payload,
-};
+use verdigris_protocol::{Component, GameMode, item_id_of_name, set_entity_motion_payload};
 
 use crate::assault::{Assault, Manner, Reply, Verdict};
 use crate::attributes::Attribute;
@@ -24,12 +22,14 @@ use crate::eating::{Hand, OFFHAND_CASE};
 use crate::enchants::Enchants;
 use crate::knockback::{cosine, sine};
 use crate::player::{ItemSlot, PlayerState, index_to_menu_slot};
-use crate::registry::Target;
+use crate::presence::distance_squared;
+use crate::registry::PlayerRegistry;
 use crate::smash::{self, REBOUND, Wave};
 use crate::spear::{self, Lunge};
 use crate::strike::{Attack, Stroke, charge};
 use crate::surroundings;
 use crate::survival::{self, Noise, play_sound_to_all, rules, send, send_and_show};
+use crate::target::{Prey, Target};
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::{Attacker, DamageSource, Immersion};
 use crate::wear::{Worn, wear};
@@ -48,6 +48,7 @@ const SWEEP_AREA: [f64; 3] = [1.0, 0.25, 1.0];
 const SWEEP_RANGE: f64 = 9.0;
 const EVENT_RANGE: f64 = 64.0;
 const SMASH_DUST: i32 = 750;
+const SMASH_AREA: [f64; 3] = [3.5; 3];
 const UNDERFOOT: f64 = 1.0e-5;
 const FELT_DAMAGE: f32 = 2.0;
 pub(crate) const ATTACK_COST: f32 = 0.1;
@@ -167,7 +168,7 @@ pub(crate) struct Engagement {
 pub(crate) struct Engagements {
     current: Vec<Engagement>,
     pub(crate) lunges: Vec<Lunge>,
-    pub(crate) contacts: Vec<(u128, i32)>,
+    pub(crate) contacts: Vec<(Prey, i32)>,
     last_ticket: u64,
 }
 
@@ -242,10 +243,15 @@ pub(crate) async fn attack(
         debug!(entity_id, "attaque hors de portée ignorée");
         return false;
     }
-    if traits.piercing.is_some() || creature.is_some() {
+    if traits.piercing.is_some() {
         return false;
     }
-    let Some(target) = target.filter(|target| target.uuid != session.uuid) else {
+    let target = target.or_else(|| session.registry.creatures.target(entity_id));
+    if creature.is_some() && target.is_none() {
+        return false;
+    }
+    let myself = Prey::Player(session.uuid);
+    let Some(target) = target.filter(|target| target.prey != myself) else {
         kick(stream, framing, &Component::translate(INVALID_TARGET)).await;
         return true;
     };
@@ -255,7 +261,7 @@ pub(crate) async fn attack(
         return false;
     }
     let mut arms = Arms::of(session, grip, &traits);
-    let stroke = aim(session, &traits, &arms).stroke();
+    let stroke = aim(session, &traits, &arms, target.entity_type).stroke();
     session.player.fighter.strength = 0;
     let Some(stroke) = stroke else {
         return false;
@@ -270,7 +276,12 @@ pub(crate) async fn attack(
     false
 }
 
-fn aim<'a>(session: &Session<'_>, traits: &CombatTraits, arms: &'a Arms) -> Attack<'a> {
+fn aim<'a>(
+    session: &Session<'_>,
+    traits: &CombatTraits,
+    arms: &'a Arms,
+    target: i32,
+) -> Attack<'a> {
     let player = &session.player;
     let attributes = &player.fighter.attributes;
     let stance = survival::stance(session);
@@ -286,7 +297,7 @@ fn aim<'a>(session: &Session<'_>, traits: &CombatTraits, arms: &'a Arms) -> Atta
         ),
         kind: traits.damage_type,
         enchants: &arms.enchants,
-        target: PLAYER_ENTITY_TYPE,
+        target,
         sprinting: player.survival.sprinting,
         on_ground: on_ground_flag(session.view.flags),
         hindered: around.climbing.is_some()
@@ -320,7 +331,7 @@ fn engage(session: &mut Session<'_>, target: Target, stroke: Stroke, arms: Arms)
     let ticket = launch(
         session,
         &engagement.arms,
-        engagement.target.uuid,
+        engagement.target.prey,
         stroke.total(),
         manner,
     );
@@ -331,14 +342,14 @@ fn engage(session: &mut Session<'_>, target: Target, stroke: Stroke, arms: Arms)
 pub(crate) fn launch(
     session: &mut Session<'_>,
     arms: &Arms,
-    target: u128,
+    target: Prey,
     amount: f32,
     manner: Manner,
 ) -> Option<u64> {
     let (_, sender) = session.registry.session_of(session.uuid)?;
     let ticket = session.player.fighter.engagements.ticket();
     let (x, y, z) = session.player.pos;
-    let assault = Arc::new(Assault {
+    let assault = Assault {
         author: session.uuid,
         origin: [x, y, z],
         yaw: session.player.yaw,
@@ -348,11 +359,24 @@ pub(crate) fn launch(
         ignition: arms.enchants.ignition_ticks(),
         reply: Some(Reply { sender, ticket }),
         answered: AtomicBool::new(false),
-    });
-    session
-        .registry
-        .assault(target, arms.source, amount, assault);
+    };
+    deliver(&session.registry, arms, target, amount, assault);
     Some(ticket)
+}
+
+pub(crate) fn deliver(
+    registry: &PlayerRegistry,
+    arms: &Arms,
+    target: Prey,
+    amount: f32,
+    assault: Assault,
+) {
+    match target {
+        Prey::Player(uuid) => registry.assault(uuid, arms.source, amount, Arc::new(assault)),
+        Prey::Creature(id) => registry
+            .creatures
+            .assault(registry, id, arms, amount, &assault),
+    }
 }
 
 pub(crate) async fn settle(
@@ -401,35 +425,27 @@ pub(crate) fn set_sprinting(session: &mut Session<'_>, sprinting: bool) {
 
 fn sweep(session: &mut Session<'_>, engagement: &mut Engagement) {
     let stroke = engagement.stroke;
-    let amount = stroke.swept(
-        engagement.sweep_ratio,
-        &engagement.arms.enchants,
-        PLAYER_ENTITY_TYPE,
-    );
-    let area = engagement.target.bounds().inflate(SWEEP_AREA);
     let (x, y, z) = session.player.pos;
-    let near = |target: &Target| {
-        let gap = [target.feet[0] - x, target.feet[1] - y, target.feet[2] - z];
-        gap.iter().map(|value| value * value).sum::<f64>() < SWEEP_RANGE
-    };
-    let mut others = session.registry.targets();
-    others.retain(|target| {
-        target.uuid != session.uuid
-            && target.uuid != engagement.target.uuid
-            && !target.is_spectator()
-            && near(target)
-            && area.intersects(&target.bounds())
-    });
-    for target in &others {
-        let ticket = launch(
-            session,
-            &engagement.arms,
-            target.uuid,
-            amount,
-            Manner::Sweep,
-        );
+    let struck = &engagement.target;
+    let (ratio, arms) = (engagement.sweep_ratio, &engagement.arms);
+    for target in brushed(&session.registry, session.uuid, [x, y, z], struck) {
+        let amount = stroke.swept(ratio, &arms.enchants, target.entity_type);
+        let ticket = launch(session, arms, target.prey, amount, Manner::Sweep);
         engagement.awaited.extend(ticket);
     }
+}
+
+pub(crate) fn brushed(
+    registry: &PlayerRegistry,
+    author: u128,
+    from: [f64; 3],
+    struck: &Target,
+) -> Vec<Target> {
+    let spared = [Prey::Player(author), struck.prey];
+    let near = |target: &Target| distance_squared(target.feet, from) < SWEEP_RANGE;
+    let mut others = registry.targets_within(&struck.bounds().inflate(SWEEP_AREA));
+    others.retain(|target| !spared.contains(&target.prey) && !target.spectator && near(target));
+    others
 }
 
 async fn finish(
@@ -521,14 +537,18 @@ async fn smash(
     if send(stream, framing, ids::LEVEL_EVENT, &dust).await {
         return true;
     }
-    let wave = Wave::of(target.feet, fall);
-    for other in session.registry.targets() {
-        let spared = other.uuid == session.uuid || other.uuid == target.uuid;
-        if !spared && wave.push(other.feet, 0.0).is_some() {
-            session.registry.shove(other.uuid, wave);
+    heave(&session.registry, session.uuid, target, fall);
+    false
+}
+
+pub(crate) fn heave(registry: &PlayerRegistry, author: u128, struck: &Target, fall: f64) {
+    let wave = Wave::of(struck.feet, fall);
+    let spared = [Prey::Player(author), struck.prey];
+    for other in registry.targets_within(&struck.bounds().inflate(SMASH_AREA)) {
+        if !spared.contains(&other.prey) && wave.push(other.feet, 0.0).is_some() {
+            registry.shove(other.prey, wave);
         }
     }
-    false
 }
 
 pub(crate) async fn shoved(

@@ -4,19 +4,22 @@ use verdigris_protocol::collision::{Aabb, collision_boxes};
 use verdigris_protocol::combat::ANIMATE_MAGIC_CRITICAL;
 use verdigris_protocol::combat_tables::{ChargeCondition, CombatTraits, combat_traits};
 use verdigris_protocol::survival::{entity_event_payload, packet_ids};
-use verdigris_protocol::{BlockPos, GameMode, PLAYER_ENTITY_TYPE};
+use verdigris_protocol::{BlockPos, GameMode};
 
 use crate::assault::{Manner, Verdict};
 use crate::attributes::Attribute;
 use crate::brandish::Raised;
 use crate::eating::Hand;
+use crate::enchants::Enchants;
 use crate::knockback::{cosine, sine};
 use crate::melee::{self, Arms, Grip, PATIENCE, Span};
+use crate::motion::Motion;
 use crate::raycast::cast_ray;
-use crate::registry::Target;
+use crate::registry::PlayerRegistry;
 use crate::strike::{charge, tempered};
 use crate::surroundings;
 use crate::survival::{self, Noise, play_sound_to_all, play_sound_to_others, rules, send_and_show};
+use crate::target::{Prey, Target};
 use crate::transport::ClientStream as TcpStream;
 use crate::{Framing, Session, broadcast_swing};
 
@@ -24,6 +27,7 @@ pub(crate) const STAB: i32 = 8;
 
 const ENTITY_EVENT_LANCED: i8 = 2;
 const TICKS_PER_SECOND: f64 = 20.0;
+const SEARCH_SLACK: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Ray {
@@ -37,6 +41,15 @@ impl Ray {
         Ray {
             from: at(near),
             to: at(far),
+        }
+    }
+
+    fn bounds(&self) -> Aabb {
+        let ends =
+            |pick: fn(f64, f64) -> f64| [0, 1, 2].map(|axis| pick(self.from[axis], self.to[axis]));
+        Aabb {
+            min: ends(f64::min),
+            max: ends(f64::max),
         }
     }
 
@@ -58,9 +71,14 @@ impl Ray {
         }
         (enter <= leave).then_some(enter)
     }
+
+    fn pierces(&self, body: &Aabb, margin: f64) -> bool {
+        let brushed = || self.entry(&body.inflate([margin; 3]));
+        self.entry(body).is_some() || brushed().is_some_and(|enter| enter > 0.0)
+    }
 }
 
-fn gaze(yaw: f32, pitch: f32) -> [f64; 3] {
+pub(crate) fn gaze(yaw: f32, pitch: f32) -> [f64; 3] {
     let [sin_yaw, cos_yaw, sin_pitch, cos_pitch] =
         [sine(yaw), cosine(yaw), sine(pitch), cosine(pitch)].map(|value| value as f32);
     [-sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch].map(f64::from)
@@ -88,7 +106,7 @@ fn open_length(eye: [f64; 3], gaze: [f64; 3], far: f64, state: &impl Fn([i32; 3]
 
 fn crossed(ray: &Ray, margin: f64, mut targets: Vec<Target>) -> Vec<Target> {
     let entry = |target: &Target| ray.entry(&target.bounds().inflate([margin; 3]));
-    targets.retain(|target| entry(target).is_some());
+    targets.retain(|target| ray.pierces(&target.bounds(), margin));
     targets.sort_by(|a, b| {
         entry(a)
             .unwrap_or_default()
@@ -99,31 +117,92 @@ fn crossed(ray: &Ray, margin: f64, mut targets: Vec<Target>) -> Vec<Target> {
 
 fn skewered(session: &Session<'_>, traits: &CombatTraits, gaze: [f64; 3]) -> Vec<Target> {
     let stance = survival::stance(session);
-    if !session.registry.pvp() || !stance.is_reachable() {
+    if !stance.is_reachable() {
         return Vec::new();
     }
     let player = &session.player;
-    let span = Span::of(player, traits);
-    let far = span.max + along(player.fighter.motion.known(), gaze).max(0.0);
-    let eye = stance.eye();
+    let mut span = Span::of(player, traits);
+    span.max += along(player.fighter.motion.known(), gaze).max(0.0);
     let states = surroundings::loaded_states(session.world);
-    let far = open_length(eye, gaze, far, &states);
+    let author = (session.uuid, stance.eye());
+    pierced(&session.registry, author, gaze, &span, &states)
+}
+
+pub(crate) fn pierced(
+    registry: &PlayerRegistry,
+    (author, eye): (u128, [f64; 3]),
+    gaze: [f64; 3],
+    span: &Span,
+    state: &impl Fn([i32; 3]) -> i32,
+) -> Vec<Target> {
+    let far = open_length(eye, gaze, span.max, state);
     if far < span.min {
         return Vec::new();
     }
-    let mut targets = session.registry.targets();
+    let ray = Ray::along(eye, gaze, span.min, far);
+    let area = ray.bounds().inflate([span.margin + SEARCH_SLACK; 3]);
+    let mut targets = registry.targets_within(&area);
+    let pvp = registry.pvp();
     targets.retain(|target| {
-        target.uuid != session.uuid && target.is_alive() && !target.is_spectator()
+        let open = match target.prey {
+            Prey::Player(uuid) => pvp && uuid != author,
+            Prey::Creature(_) => true,
+        };
+        open && target.alive && !target.spectator
     });
-    crossed(&Ray::along(eye, gaze, span.min, far), span.margin, targets)
+    crossed(&ray, span.margin, targets)
 }
 
 #[derive(Debug, Clone)]
-struct Jab {
+pub(crate) struct Jab {
     target: Target,
     base: f32,
     bonus: f32,
     lifts: bool,
+    shove: f32,
+}
+
+impl Jab {
+    pub(crate) fn thrust(
+        target: Target,
+        damage: f32,
+        share: f32,
+        enchants: &Enchants,
+        lifts: bool,
+    ) -> Self {
+        Jab {
+            base: damage * tempered(share),
+            bonus: share * (enchants.sharpen(damage, target.entity_type) - damage),
+            lifts,
+            shove: 0.0,
+            target,
+        }
+    }
+
+    pub(crate) fn pushing(self, knockback: f32) -> Self {
+        let shove = knockback / 2.0;
+        Jab { shove, ..self }
+    }
+
+    pub(crate) fn amount(&self) -> f32 {
+        self.base + self.bonus
+    }
+
+    pub(crate) fn manner(&self) -> Manner {
+        Manner::Thrust {
+            lifts: self.lifts,
+            shove: self.shove,
+        }
+    }
+
+    pub(crate) fn recoil(&self, motion: &mut Motion) {
+        if self.lifts {
+            motion.brake();
+        }
+        if self.lifts && self.shove > 0.0 {
+            motion.brake();
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -185,12 +264,8 @@ pub(crate) async fn thrust(
     let share = charge(ticks, melee::HALF_TICK, speed);
     let damage = attributes.value(Attribute::AttackDamage) as f32;
     let arms = Arms::of(session, Some(grip), &traits);
-    let jab = |target| Jab {
-        target,
-        base: damage * tempered(share),
-        bonus: share * (arms.enchants.sharpen(damage, PLAYER_ENTITY_TYPE) - damage),
-        lifts: piercing.knocks_back,
-    };
+    let lifts = piercing.knocks_back;
+    let jab = |target| Jab::thrust(target, damage, share, &arms.enchants, lifts);
     let gaze = gaze(player.yaw, player.pitch);
     let queue = skewered(session, &traits, gaze).into_iter().map(jab);
     let queue = queue.collect();
@@ -238,7 +313,7 @@ pub(crate) async fn ram(
     contacts.retain(|&(_, since)| raised.ticks - since < kinetic.contact_cooldown);
     let mut queue = VecDeque::new();
     for target in targets {
-        if contacts.iter().any(|&(uuid, _)| uuid == target.uuid) {
+        if contacts.iter().any(|&(prey, _)| prey == target.prey) {
             continue;
         }
         let relative = (speed - pace(target.drift)).max(0.0);
@@ -247,11 +322,11 @@ pub(crate) async fn ram(
         if !lifts && !hurts {
             continue;
         }
-        contacts.push((target.uuid, raised.ticks));
+        contacts.push((target.prey, raised.ticks));
         let (base, bonus) = if hurts {
             let base = Attribute::AttackDamage.base() as f32
                 + (relative * f64::from(kinetic.multiplier)).floor() as f32;
-            (base, arms.enchants.sharpen(base, PLAYER_ENTITY_TYPE) - base)
+            (base, arms.enchants.sharpen(base, target.entity_type) - base)
         } else {
             (0.0, 0.0)
         };
@@ -260,6 +335,7 @@ pub(crate) async fn ram(
             base,
             bonus,
             lifts,
+            shove: 0.0,
         });
     }
     if queue.is_empty() {
@@ -289,12 +365,9 @@ async fn press_on(
         .attributes
         .value(Attribute::AttackKnockback) as f32
         + lunge.arms.enchants.knockback();
-    let manner = Manner::Thrust {
-        lifts: jab.lifts,
-        shove: knockback / 2.0,
-    };
-    let amount = jab.base + jab.bonus;
-    let Some(ticket) = melee::launch(session, &lunge.arms, jab.target.uuid, amount, manner) else {
+    let jab = jab.pushing(knockback);
+    let (amount, manner) = (jab.amount(), jab.manner());
+    let Some(ticket) = melee::launch(session, &lunge.arms, jab.target.prey, amount, manner) else {
         return false;
     };
     lunge.ticket = ticket;
@@ -315,7 +388,7 @@ pub(crate) async fn settle(
         return false;
     };
     if jab.lifts {
-        session.player.fighter.motion.brake();
+        jab.recoil(&mut session.player.fighter.motion);
         melee::set_sprinting(session, false);
     }
     lunge.touched |= verdict.accepted || jab.lifts;
@@ -386,14 +459,12 @@ mod tests {
     #[test]
     fn segment_entre_deux_et_quatre_blocs_et_demi() {
         let ray = Ray::along(EYE, [0.0, 0.0, 1.0], 2.0, 4.5);
-        let touches = |z: f64| {
-            ray.entry(&body([0.5, 0.0, z]).inflate([0.125; 3]))
-                .is_some()
-        };
-        assert!(touches(0.5 + 4.5 + 0.42) && !touches(0.5 + 4.5 + 0.43));
-        assert!(touches(0.5 + 2.0 - 0.42) && !touches(0.5 + 2.0 - 0.43));
-        assert_eq!(ray.entry(&body([0.5, 0.0, 2.5])), Some(0.0), "déjà dedans");
-        assert_eq!(ray.entry(&body([1.5, 0.0, 3.5])), None, "à côté");
+        let touches = |x: f64, z: f64| ray.pierces(&body([x, 0.0, z]), 0.125);
+        assert!(touches(0.5, 0.5 + 4.5 + 0.42) && !touches(0.5, 0.5 + 4.5 + 0.43));
+        assert!(touches(0.5, 0.5 + 2.0 - 0.29) && !touches(0.5, 0.5 + 2.0 - 0.31));
+        assert!(touches(0.5, 2.5), "départ dans la boîte");
+        assert!(touches(0.92, 3.5) && !touches(0.93, 3.5), "à côté");
+        assert!(!touches(0.92, 2.5), "départ dans la seule marge");
     }
 
     #[test]

@@ -4,8 +4,9 @@ use verdigris_protocol::damage::{
 
 use super::creature::{Creature, Credit, Note};
 use super::spoils::{Toll, perish};
+use crate::assault::{Assault, Verdict};
 use crate::enchants::Enchants;
-use crate::knockback::{BASE_KNOCKBACK, Push, pushed};
+use crate::knockback::{BASE_KNOCKBACK, Push, behind, pushed};
 use crate::vitals::{DamageSource, HURT_COOLDOWN, HURT_COOLDOWN_GUARD};
 
 pub(crate) const SILENCE: i32 = -120;
@@ -41,6 +42,26 @@ impl Creature {
         if let Some(velocity) = pushed(self.velocity, self.on_ground, &push, 0.0, &mut self.dice) {
             self.velocity = velocity;
         }
+    }
+}
+
+pub(crate) fn withstand(
+    creature: &mut Creature,
+    hit: &Hit<'_>,
+    assault: &Assault,
+    toll: &mut Toll<'_>,
+) -> Verdict {
+    let (health, standing) = (creature.health, creature.is_alive());
+    let accepted = hurt(creature, hit, toll);
+    for force in assault.manner.shoves(standing, accepted) {
+        creature.knock(force, behind(assault.yaw));
+    }
+    if accepted {
+        creature.burning = creature.burning.max(assault.ignition);
+    }
+    Verdict {
+        accepted,
+        lost: health - creature.health,
     }
 }
 

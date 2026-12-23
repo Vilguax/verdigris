@@ -84,6 +84,7 @@ mod storage;
 mod strike;
 mod surroundings;
 mod survival;
+mod target;
 mod teleport;
 mod tending;
 mod tick_clock;

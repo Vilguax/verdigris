@@ -2,6 +2,9 @@ mod aim;
 pub(crate) mod egg;
 pub(crate) mod gestures;
 pub(crate) mod lodging;
+mod struck;
+#[cfg(test)]
+mod struck_replay;
 mod wild;
 
 use std::collections::HashSet;

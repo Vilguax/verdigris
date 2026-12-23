@@ -1,0 +1,251 @@
+use verdigris_protocol::collision::Aabb;
+use verdigris_protocol::{ENTITY_TYPE_REGISTRY, static_registry_id};
+
+use super::super::creature::Creature;
+use super::super::health::{Hit, withstand};
+use super::super::spoils::Toll;
+use super::{Creatures, hand_over};
+use crate::assault::Assault;
+use crate::melee::Arms;
+use crate::registry::PlayerRegistry;
+use crate::smash::Wave;
+use crate::target::{Prey, Target};
+
+fn sighted(creature: &Creature) -> Target {
+    let build = creature.build();
+    let kind = static_registry_id(ENTITY_TYPE_REGISTRY, creature.species.name);
+    Target {
+        prey: Prey::Creature(creature.id),
+        entity_type: kind.unwrap_or_default(),
+        feet: creature.pos,
+        half: f64::from(build.width / 2.0),
+        height: f64::from(build.height),
+        on_ground: creature.on_ground,
+        drift: [0, 1, 2].map(|axis| creature.pos[axis] - creature.earlier[axis]),
+        alive: creature.is_alive(),
+        spectator: false,
+    }
+}
+
+impl Creatures {
+    pub(crate) fn target(&self, id: i32) -> Option<Target> {
+        let store = self.lock();
+        store.herd.get(store.slot_of(id)?).map(sighted)
+    }
+
+    pub(crate) fn within(&self, area: &Aabb) -> Vec<Target> {
+        let store = self.lock();
+        let mut slots = Vec::new();
+        store.herd.around(area, &mut slots);
+        let near = slots.iter().filter_map(|&slot| store.herd.get(slot));
+        near.map(sighted).collect()
+    }
+
+    pub(crate) fn assault(
+        &self,
+        registry: &PlayerRegistry,
+        id: i32,
+        arms: &Arms,
+        amount: f32,
+        assault: &Assault,
+    ) {
+        let now = registry.time_snapshot().0;
+        let mut guard = self.lock();
+        let store = &mut *guard;
+        let Some(slot) = store.slot_of(id) else {
+            return;
+        };
+        let Some(victim) = store.herd.get_mut(slot) else {
+            return;
+        };
+        victim.now = now;
+        let hit = Hit {
+            source: arms.source,
+            amount,
+            origin: Some(assault.origin),
+            by: Some(assault.author),
+            weapon: Some(&arms.enchants),
+        };
+        let mut toll = Toll {
+            notes: &mut store.notes,
+            dice: &mut store.dice,
+            sequences: &registry.sequences,
+        };
+        let verdict = withstand(victim, &hit, assault, &mut toll);
+        let at = victim.pos;
+        store.tell(slot, at);
+        let gifts = std::mem::take(&mut store.gifts);
+        drop(guard);
+        for gift in gifts {
+            hand_over(registry, gift);
+        }
+        assault.answer(verdict);
+    }
+
+    pub(crate) fn shove(&self, id: i32, wave: Wave) {
+        let mut store = self.lock();
+        let slot = store.slot_of(id);
+        if let Some(creature) = slot.and_then(|slot| store.herd.get_mut(slot))
+            && let Some([x, y, z]) = wave.push(creature.pos, 0.0)
+        {
+            creature.pushed(x, z);
+            creature.velocity[1] += y;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use verdigris_protocol::damage::{GENERIC, PLAYER_ATTACK};
+    use verdigris_protocol::{ItemStack, World, item_id_of_name, item_name_of_id};
+
+    use super::super::super::creature::Note;
+    use super::super::super::health::hurt;
+    use super::super::super::random::Random;
+    use super::super::super::record;
+    use super::*;
+    use crate::assault::Manner;
+    use crate::enchants::Enchants;
+    use crate::melee::deliver;
+    use crate::presence::scene::scene;
+    use crate::vitals::{Attacker, DamageSource};
+
+    fn run(registry: &PlayerRegistry, world: &World, ticks: usize) {
+        for _ in 0..ticks {
+            registry.tick_time();
+            registry.creatures.tick(registry, world);
+        }
+    }
+
+    fn strike(registry: &PlayerRegistry, id: i32, amount: f32) {
+        let cause = Attacker {
+            entity_id: 1,
+            is_player: true,
+        };
+        let arms = Arms {
+            source: DamageSource {
+                kind: PLAYER_ATTACK,
+                cause: Some(cause),
+                direct: Some(1),
+                position: None,
+            },
+            enchants: Enchants::default(),
+            disables_shield: 0.0,
+            grip: None,
+        };
+        let assault = Assault {
+            author: 1,
+            origin: [0.5, -60.0, 0.5],
+            yaw: 0.0,
+            manner: Manner::Strike { shove: 0.0 },
+            breach: 0.0,
+            disables_shield: 0.0,
+            ignition: 0,
+            reply: None,
+            answered: Default::default(),
+        };
+        deliver(registry, &arms, Prey::Creature(id), amount, assault);
+    }
+
+    #[test]
+    fn l_experience_demande_un_coup_de_joueur_de_moins_de_cent_ticks() {
+        for (ticks, paid) in [(1, true), (99, true), (100, false)] {
+            let (registry, world, _channels) = scene(1);
+            let pos = [4.5, -60.0, 0.5];
+            let cow = registry.spawn_creature("minecraft:cow", pos).unwrap();
+            strike(&registry, cow, 1.0);
+            run(&registry, &world, ticks);
+            let mut store = registry.creatures.lock();
+            let store = &mut *store;
+            let mut toll = Toll {
+                notes: &mut store.notes,
+                dice: &mut store.dice,
+                sequences: &registry.sequences,
+            };
+            let victim = store.herd.get_mut(0).unwrap();
+            assert_eq!(victim.flinch, (10 - ticks as i32).max(0));
+            assert!(hurt(victim, &Hit::of(GENERIC, 50.0), &mut toll));
+            let orbs = toll.notes.iter();
+            let orbs = orbs.filter(|note| matches!(note, Note::Orb { .. }));
+            assert_eq!(orbs.count() > 0, paid, "{ticks}");
+        }
+    }
+
+    fn raise(registry: &PlayerRegistry, name: &str, gesture: &str) -> i32 {
+        let pos = [4.5, -60.0, 0.5];
+        let id = registry.spawn_creature(name, pos).unwrap();
+        let held = item_id_of_name(gesture).unwrap();
+        assert!(registry.creatures.touch(registry, id, held).is_some());
+        id
+    }
+
+    #[test]
+    fn la_mort_tient_compte_des_gestes_recus() {
+        for (name, gesture, fallen, spared) in [
+            ("pig", "saddle", "saddle", "leather"),
+            ("sheep", "blue_dye", "blue_wool", "white_wool"),
+            ("sheep", "shears", "mutton", "white_wool"),
+        ] {
+            let [name, gesture] = [name, gesture].map(|name| format!("minecraft:{name}"));
+            let (registry, _world, _channels) = scene(1);
+            let id = raise(&registry, &name, &gesture);
+            let before = registry.items.stacks().len();
+            strike(&registry, id, 1.0);
+            assert_eq!(registry.items.stacks().len(), before);
+            strike(&registry, id, 50.0);
+            assert!(!registry.creatures.target(id).unwrap().alive);
+            let stacks = registry.items.stacks();
+            let left: Vec<&str> = stacks[before..]
+                .iter()
+                .filter_map(|stack| match stack {
+                    ItemStack::Item { item, .. } => item_name_of_id(*item),
+                    ItemStack::Empty => None,
+                })
+                .collect();
+            let falls = |name: &str| left.contains(&format!("minecraft:{name}").as_str());
+            assert!(falls(fallen) && !falls(spared), "{gesture} : {left:?}");
+            assert_eq!(registry.creatures.lock().herd.get(0).unwrap().saddle, None);
+        }
+    }
+
+    #[test]
+    fn un_petit_fige_et_garde_le_reste_apres_un_coup() {
+        let (registry, world, _channels) = scene(1);
+        let pos = [4.5, -60.0, 0.5];
+        let cow = registry.spawn_creature("minecraft:cow", pos).unwrap();
+        registry.creatures.lock().herd.get_mut(0).unwrap().age = -100;
+        let dandelion = item_id_of_name("minecraft:golden_dandelion").unwrap();
+        let touched = registry.creatures.touch(&registry, cow, dandelion);
+        assert!(touched.is_some());
+        strike(&registry, cow, 1.0);
+        run(&registry, &world, 5);
+        let store = registry.creatures.lock();
+        let calf = store.herd.get(0).unwrap();
+        assert!(calf.health < calf.species.health && calf.credit.is_some());
+        let bytes = record::write(calf, None, &Default::default()).unwrap();
+        let back = record::read(&bytes, Random::seeded(0)).unwrap().creature;
+        for calf in [calf, &back] {
+            assert!(calf.care.locked && calf.care.kept);
+            assert_eq!((calf.age, calf.flinch), (-24_000, 5));
+        }
+        assert_eq!(back.credit, calf.credit);
+    }
+
+    #[test]
+    fn une_bete_morte_ou_partie_ne_rend_rien_de_plus() {
+        let (registry, _world, _channels) = scene(1);
+        let pos = [4.5, -60.0, 0.5];
+        let pig = registry.spawn_creature("minecraft:pig", pos).unwrap();
+        strike(&registry, pig, 50.0);
+        let left: Vec<ItemStack> = registry.items.stacks();
+        let points = registry.orbs.points();
+        assert_eq!(left.len(), 1);
+        assert!((1..=3).contains(&points));
+        assert!(!registry.creatures.target(pig).unwrap().alive);
+        strike(&registry, pig, 50.0);
+        registry.creatures.lock().links[0].gone = true;
+        strike(&registry, pig, 50.0);
+        assert_eq!(registry.items.stacks(), left);
+        assert_eq!(registry.orbs.points(), points);
+    }
+}

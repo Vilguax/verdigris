@@ -42,8 +42,6 @@ use crate::weather::Weather;
 
 mod fighters;
 
-pub(crate) use fighters::Target;
-
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
 
 struct ClockState {

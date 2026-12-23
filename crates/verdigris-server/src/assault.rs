@@ -17,6 +17,17 @@ pub(crate) enum Manner {
     Thorns,
 }
 
+impl Manner {
+    pub(crate) fn shoves(self, standing: bool, accepted: bool) -> [f32; 2] {
+        match self {
+            Manner::Strike { shove } if accepted => [shove, 0.0],
+            Manner::Sweep if accepted => [BASE_KNOCKBACK, 0.0],
+            Manner::Thrust { lifts: true, shove } if standing => [BASE_KNOCKBACK, shove],
+            _ => [0.0; 2],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Verdict {
     pub(crate) accepted: bool,
@@ -135,24 +146,14 @@ pub(crate) fn receive(
             reception.tilt = Some(tilt(toward, gear.facing));
         }
     }
-    let shove = match assault.manner {
-        Manner::Strike { shove } => shove,
-        Manner::Sweep => BASE_KNOCKBACK,
-        Manner::Thrust { .. } | Manner::Thorns => 0.0,
-    };
-    let (lifted, dragged) = match assault.manner {
-        Manner::Thrust { lifts: true, shove } if standing => (BASE_KNOCKBACK, shove),
-        _ => (0.0, 0.0),
-    };
-    reception.pushed |= body.push(lifted, behind(assault.yaw), resistance);
-    if reception.verdict.accepted && shove > 0.0 {
-        reception.pushed |= body.push(shove, behind(assault.yaw), resistance);
-    }
+    let accepted = reception.verdict.accepted;
+    let [shoved, dragged] = assault.manner.shoves(standing, accepted);
+    reception.pushed |= body.push(shoved, behind(assault.yaw), resistance);
     let struck = matches!(
         assault.manner,
         Manner::Strike { .. } | Manner::Thrust { lifts: true, .. }
     );
-    if struck && reception.verdict.accepted && reception.bumped && !body.keeps_push {
+    if struck && accepted && reception.bumped && !body.keeps_push {
         reception.bumped = false;
         reception.thrown = Some(std::mem::replace(body.velocity, before));
     }

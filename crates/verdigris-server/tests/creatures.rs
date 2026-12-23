@@ -12,10 +12,11 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, timeout};
 
+use verdigris_protocol::nbtfile::{Tag, decode_nbt_gzip};
 use verdigris_protocol::survival::packet_ids::clientbound::{ENTITY_EVENT, SOUND, SOUND_ENTITY};
 use verdigris_protocol::{
     ENTITY_TYPE_REGISTRY, FlatGenerator, GameMode, ItemComponents, ItemStack, SOUND_EVENT_REGISTRY,
-    World, decode_compressed_frame, decode_frame, encode_compressed_frame, encode_frame,
+    World, damage, decode_compressed_frame, decode_frame, encode_compressed_frame, encode_frame,
     item_id_of_name, read_var_int, static_registry_id, write_item_stack, write_string, write_u16,
     write_var_int,
 };
@@ -28,6 +29,8 @@ use arrival::whole_view;
 const THRESHOLD: usize = 256;
 const PATIENCE: Duration = Duration::from_secs(60);
 
+const RECHARGED: Duration = Duration::from_millis(1500);
+
 const ADD_ENTITY: i32 = 0x01;
 const DAMAGE_EVENT: i32 = 0x19;
 const ENTITY_POSITION_SYNC: i32 = 0x23;
@@ -36,8 +39,11 @@ const MOVE_ENTITY_POS: i32 = 0x36;
 const MOVE_ENTITY_POS_ROT: i32 = 0x37;
 const SET_ENTITY_DATA: i32 = 0x65;
 const SET_ENTITY_MOTION: i32 = 0x67;
+const SET_EXPERIENCE: i32 = 0x69;
 const SYSTEM_CHAT: i32 = 0x7C;
 const TAB_LIST: i32 = 0x7D;
+const TAKE_ITEM_ENTITY: i32 = 0x7F;
+const MOVES: [i32; 3] = [ENTITY_POSITION_SYNC, MOVE_ENTITY_POS, MOVE_ENTITY_POS_ROT];
 const FOLLOWED: [i32; 7] = [
     ADD_ENTITY,
     DAMAGE_EVENT,
@@ -53,20 +59,25 @@ const SWING_ANIMATION: i32 = 0x7B;
 const MAIN_HAND_BROKEN: u8 = 47;
 const LAST_POINT: i32 = 237;
 
+const ATTACK: i32 = 0x01;
 const CHAT_COMMAND: i32 = 0x07;
 const INTERACT: i32 = 0x1A;
 const MOVE_PLAYER_POS: i32 = 0x1E;
+const PLAYER_ACTION: i32 = 0x29;
 const PLAYER_LOADED: i32 = 0x2C;
 const SET_CARRIED_ITEM: i32 = 0x36;
+const STAB: u8 = 8;
 const SET_CREATIVE_MODE_SLOT: i32 = 0x39;
 const FIRST_HOTBAR_SLOT: u16 = 36;
 
+const ITEM: i32 = 72;
 const PIG: i32 = 101;
 const LOVE_HEARTS: u8 = 18;
 const YOUNG: [u8; 3] = [16, 8, 1];
 const SHORN: [u8; 3] = [18, 0, 16];
 const CROUCHED: [u8; 3] = [0, 0, 2];
 const FALL: i32 = 10;
+const DEATH: u8 = 3;
 const STEPS: f64 = 4096.0;
 
 static WORLDS: AtomicU64 = AtomicU64::new(0);
@@ -82,6 +93,10 @@ struct TestWorld {
 
 impl TestWorld {
     async fn flat() -> TestWorld {
+        TestWorld::ruled(true).await
+    }
+
+    async fn ruled(pvp: bool) -> TestWorld {
         let sequence = WORLDS.fetch_add(1, Ordering::Relaxed);
         let name = format!("verdigris-creatures-{}-{sequence}", std::process::id());
         let base = std::env::temp_dir().join(name);
@@ -92,6 +107,7 @@ impl TestWorld {
         let addr = listener.local_addr().unwrap();
         let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
             .with_gamemode(GameMode::Survival)
+            .with_pvp(pvp)
             .with_player_store(PlayerStore::new(&base));
         let players = Arc::new(players);
         let (stop, stopped) = oneshot::channel();
@@ -113,6 +129,10 @@ impl TestWorld {
     }
 
     async fn close(mut self) {
+        self.stop().await;
+    }
+
+    async fn stop(&mut self) {
         let (stop, running) = self.running.take().unwrap();
         stop.send(()).unwrap();
         timeout(PATIENCE, running).await.unwrap().unwrap().unwrap();
@@ -135,6 +155,7 @@ fn packet(id: i32, write: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
 struct Client {
     stream: TcpStream,
     buf: Vec<u8>,
+    entity_id: i32,
 }
 
 impl Client {
@@ -142,6 +163,7 @@ impl Client {
         let mut client = Client {
             stream: TcpStream::connect(world.addr).await.unwrap(),
             buf: Vec::new(),
+            entity_id: 0,
         };
         let handshake = packet(0x00, |body| {
             write_var_int(777, body);
@@ -170,9 +192,11 @@ impl Client {
             .await;
         client.until(0x03).await;
         client.send(0x03, |_| {}).await;
-        client.until(LOGIN).await;
+        let login = client.until(LOGIN).await;
+        client.entity_id = i32::from_be_bytes(login[..4].try_into().unwrap());
         client.until(TAB_LIST).await;
         whole_view(&mut client.stream, &mut client.buf, THRESHOLD).await;
+        client.send(PLAYER_LOADED, |_| {}).await;
         client
     }
 
@@ -250,6 +274,44 @@ impl Client {
         .await;
     }
 
+    async fn fight_with(&mut self, name: &str) {
+        self.hold(name, &ItemComponents::EMPTY).await;
+        self.play_in("survival").await;
+    }
+
+    async fn attack(&mut self, creature: i32) {
+        self.send(ATTACK, |body| write_var_int(creature, body))
+            .await;
+    }
+
+    async fn stab(&mut self) {
+        self.send(PLAYER_ACTION, |body| {
+            body.push(STAB);
+            body.extend([0; 10]);
+        })
+        .await;
+    }
+
+    async fn watch(&mut self, seen: &mut Vec<Packet>, done: impl Fn(&[Packet]) -> bool) {
+        let gather = async {
+            while !done(seen) {
+                seen.push(self.next().await);
+            }
+        };
+        let finished = timeout(PATIENCE, gather).await.is_ok();
+        let ids: Vec<i32> = seen.iter().map(|(id, _)| *id).collect();
+        assert!(finished, "{ids:?}");
+    }
+
+    async fn linger(&mut self, seen: &mut Vec<Packet>, time: Duration) {
+        let gather = async {
+            loop {
+                seen.push(self.next().await);
+            }
+        };
+        let _: Result<(), _> = timeout(time, gather).await;
+    }
+
     async fn walk_to(&mut self, [x, y, z]: [f64; 3]) {
         self.send(MOVE_PLAYER_POS, |body| {
             for side in [x, y, z] {
@@ -312,6 +374,68 @@ impl Client {
     }
 }
 
+fn followed(seen: &[Packet], creature: i32) -> Vec<Packet> {
+    let kept = seen.iter().filter_map(|(id, body)| {
+        let (entity, used) = read_var_int(body).ok()??;
+        let kept = FOLLOWED.contains(id) && entity == creature;
+        kept.then(|| (*id, body[used..].to_vec()))
+    });
+    kept.collect()
+}
+
+fn stands(found: &[Packet]) -> bool {
+    let last = found.iter().rfind(|(id, _)| MOVES.contains(id));
+    last.is_some_and(|(_, body)| body.last() == Some(&1))
+}
+
+fn has_died(seen: &[Packet], creature: i32) -> bool {
+    let mut wanted = creature.to_be_bytes().to_vec();
+    wanted.push(DEATH);
+    seen.contains(&(ENTITY_EVENT, wanted))
+}
+
+fn numbers<const COUNT: usize>(mut body: &[u8]) -> [i32; COUNT] {
+    std::array::from_fn(|_| {
+        let (value, used) = read_var_int(body).unwrap().unwrap();
+        body = &body[used..];
+        value
+    })
+}
+
+fn gathered(seen: &[Packet], player: i32) -> Vec<(i32, i32)> {
+    let taken = seen.iter().filter(|(id, _)| *id == TAKE_ITEM_ENTITY);
+    let taken = taken.map(|(_, body)| numbers::<3>(body));
+    let mut stacks: Vec<(i32, i32)> = taken
+        .filter(|[_, collector, _]| *collector == player)
+        .filter_map(|[entity, _, amount]| {
+            let found = followed(seen, entity);
+            let shown = found
+                .iter()
+                .find(|(id, body)| *id == SET_ENTITY_DATA && body.starts_with(&[8, 7]))?;
+            let [count, item] = numbers(&shown.1[2..]);
+            assert_eq!(count, amount);
+            Some((item, count))
+        })
+        .collect();
+    stacks.sort_unstable();
+    stacks
+}
+
+fn heaps(seen: &[Packet]) -> Vec<[f64; 3]> {
+    let dropped = seen.iter().filter_map(|(id, body)| {
+        let (entity, used) = read_var_int(body).ok()??;
+        let kind = body.get(used + 16..).map(read_var_int);
+        let heap = *id == ADD_ENTITY && matches!(kind, Some(Ok(Some((ITEM, _)))));
+        heap.then(|| travelled(&followed(seen, entity)).pop())?
+    });
+    dropped.collect()
+}
+
+fn points(seen: &[Packet]) -> i32 {
+    let bar = seen.iter().rfind(|(id, _)| *id == SET_EXPERIENCE);
+    bar.map_or(0, |(_, body)| numbers::<2>(&body[4..])[1])
+}
+
 fn double(bytes: &[u8]) -> f64 {
     f64::from_be_bytes(bytes[..8].try_into().unwrap())
 }
@@ -342,6 +466,15 @@ fn travelled(found: &[Packet]) -> Vec<[f64; 3]> {
         }
     }
     path
+}
+
+fn last_health(found: &[Packet]) -> Option<f32> {
+    let looks = found.iter().filter(|(id, _)| *id == SET_ENTITY_DATA);
+    let mut entries = looks.filter_map(|(_, body)| {
+        let entry = body.windows(6).find(|part| part.starts_with(&[9, 3]))?;
+        Some(f32::from_be_bytes(entry[2..].try_into().unwrap()))
+    });
+    entries.next_back()
 }
 
 fn shows_health(found: &[Packet], health: f32) -> bool {
@@ -489,7 +622,6 @@ async fn un_joueur_nourrit_deux_vaches_les_trait_et_tond_un_mouton() {
     let mut bob = Client::join(&world, "Bob").await;
     let stand = [8.5, -60.0, 8.5];
     for client in [&mut alice, &mut bob] {
-        client.send(PLAYER_LOADED, |_| {}).await;
         client.walk_to(stand).await;
     }
     for item in ["wheat 3", "bucket", "shears"] {
@@ -600,5 +732,176 @@ async fn un_joueur_nourrit_deux_vaches_les_trait_et_tond_un_mouton() {
             .gather("les cisailles cassées", |found| found.iter().any(broken))
             .await;
     }
+    world.close().await;
+}
+
+#[tokio::test]
+async fn un_joueur_tue_une_vache_a_l_epee_et_ramasse_ce_qu_elle_laisse() {
+    const PANICKED: f64 = 0.45;
+    let mut world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    let mut spot = [8.5, -60.0, 8.5];
+    bob.walk_to([12.5, -60.0, 4.5]).await;
+    alice.walk_to(spot).await;
+    alice.fight_with("minecraft:diamond_sword").await;
+    let mut seen = Vec::new();
+    alice.linger(&mut seen, RECHARGED).await;
+    let start = [8.5, -60.0, 10.5];
+    let cow = world.players.spawn_creature("minecraft:cow", start);
+    let cow = cow.unwrap();
+    alice
+        .watch(&mut seen, |seen| stands(&followed(seen, cow)))
+        .await;
+    alice.attack(cow).await;
+
+    let wounded = |found: &[Packet]| shows_health(found, 3.0);
+    let witnessed = bob.follow(cow, wounded).await;
+    drop(bob);
+    let hasty = |seen: &[Packet]| {
+        let path = travelled(&followed(seen, cow));
+        let grounded = |pair: &&[[f64; 3]]| pair.iter().all(|pos| pos[1] == start[1]);
+        let steps = path.windows(2).filter(grounded);
+        let steps = steps.map(|pair| (pair[1][0] - pair[0][0]).hypot(pair[1][2] - pair[0][2]));
+        steps.filter(|step| *step > PANICKED).count()
+    };
+    alice.watch(&mut seen, |seen| hasty(seen) >= 3).await;
+    let found = followed(&seen, cow);
+    assert!(wounded(&found));
+    for shown in [&witnessed, &found] {
+        let blow = shown.iter().find(|(id, _)| *id == DAMAGE_EVENT).unwrap();
+        let author = alice.entity_id + 1;
+        let [kind, cause, direct, place] = numbers(&blow.1);
+        let wanted = [damage::PLAYER_ATTACK, author, author, 0];
+        assert_eq!([kind, cause, direct, place], wanted);
+        assert!(shown.iter().any(|(id, _)| *id == SET_ENTITY_MOTION));
+    }
+    let path = travelled(&found);
+    let flight = path.iter().position(|pos| pos[1] > start[1]).unwrap();
+    assert!(path[flight][2] > path[flight - 1][2] + 0.2, "{path:?}");
+
+    for _ in 0..20 {
+        if has_died(&seen, cow) {
+            break;
+        }
+        alice.linger(&mut seen, RECHARGED).await;
+        let prey = *travelled(&followed(&seen, cow)).last().unwrap();
+        while (prey[0] - spot[0]).hypot(prey[2] - spot[2]) > 1.0 {
+            for axis in [0, 2] {
+                spot[axis] += (prey[axis] - spot[axis]).clamp(-3.0, 3.0);
+            }
+            alice.walk_to(spot).await;
+        }
+        alice.attack(cow).await;
+        alice.linger(&mut seen, RECHARGED).await;
+    }
+    assert!(has_died(&seen, cow));
+    let me = alice.entity_id;
+    let complete = |seen: &[Packet]| gathered(seen, me).len() == 2 && points(seen) > 0;
+    for _ in 0..20 {
+        for heap in heaps(&seen) {
+            alice.walk_to(heap).await;
+            alice.linger(&mut seen, RECHARGED).await;
+        }
+        if complete(&seen) {
+            break;
+        }
+    }
+    let item = |name: &str| item_id_of_name(name).unwrap();
+    let mut wanted = [(item("minecraft:leather"), 1), (item("minecraft:beef"), 2)];
+    wanted.sort_unstable();
+    assert_eq!(gathered(&seen, me), wanted);
+
+    world.stop().await;
+    let file = world.base.join("data/minecraft/random_sequences.dat");
+    let mut saved = decode_nbt_gzip(&std::fs::read(file).unwrap()).unwrap();
+    for name in ["data", "sequences", "minecraft:entities/cow"] {
+        let Some(Tag::Compound(inner)) = saved.get(name) else {
+            panic!("{name} absent des séquences sauvegardées");
+        };
+        saved = inner.clone();
+    }
+}
+
+#[tokio::test]
+async fn sans_combat_entre_joueurs_l_epee_balaie_encore_les_betes_voisines() {
+    let world = TestWorld::ruled(false).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.walk_to([8.5, -60.0, 8.5]).await;
+    alice.fight_with("minecraft:diamond_sword").await;
+    let mut seen = Vec::new();
+    alice.linger(&mut seen, RECHARGED).await;
+    let spawn = |x: f64| {
+        let pos = [x, -60.0, 10.0];
+        world.players.spawn_creature("minecraft:cow", pos).unwrap()
+    };
+    let (struck, brushed) = (spawn(8.5), spawn(9.5));
+    let shown = |seen: &[Packet]| !followed(seen, brushed).is_empty();
+    alice.watch(&mut seen, shown).await;
+    alice.attack(struck).await;
+    let hurt = |seen: &[Packet]| {
+        let wounds = [(struck, 3.0), (brushed, 9.0)];
+        wounds
+            .iter()
+            .all(|&(cow, health)| shows_health(&followed(seen, cow), health))
+    };
+    alice.watch(&mut seen, hurt).await;
+    world.close().await;
+}
+
+#[tokio::test]
+async fn un_geste_accepte_vide_la_charge_du_coup_suivant() {
+    const FULL: f32 = 10.0;
+    let world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.walk_to([8.5, -60.0, 8.5]).await;
+    alice.fight_with("minecraft:wheat").await;
+    let mut seen = Vec::new();
+    let spawn = |x: f64| {
+        let pos = [x, -60.0, 10.5];
+        world.players.spawn_creature("minecraft:cow", pos).unwrap()
+    };
+    let (ignored, fed) = (spawn(7.0), spawn(10.0));
+    alice.linger(&mut seen, RECHARGED).await;
+    alice.attack(ignored).await;
+    let hurt = |seen: &[Packet]| shows_health(&followed(seen, ignored), FULL - 1.0);
+    alice.watch(&mut seen, hurt).await;
+    alice.linger(&mut seen, RECHARGED).await;
+    let feed = packet(INTERACT, |body| {
+        write_var_int(fed, body);
+        body.extend([0; 3]);
+    });
+    let strike = packet(ATTACK, |body| write_var_int(fed, body));
+    let burst = [feed, strike].map(|body| encode_compressed_frame(&body, THRESHOLD));
+    alice.stream.write_all(&burst.concat()).await.unwrap();
+    let health = |seen: &[Packet]| last_health(&followed(seen, fed));
+    let hurt = |seen: &[Packet]| health(seen).is_some_and(|health| health < FULL);
+    alice.watch(&mut seen, hurt).await;
+    let left = health(&seen).unwrap();
+    assert!(left > FULL - 1.0, "{left}");
+    world.close().await;
+}
+
+#[tokio::test]
+async fn la_lance_traverse_deux_betes() {
+    let world = TestWorld::ruled(false).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.walk_to([8.5, -60.0, 8.5]).await;
+    alice.fight_with("minecraft:iron_spear").await;
+    let mut seen = Vec::new();
+    alice.linger(&mut seen, RECHARGED).await;
+    let spawn = |name: &str, z: f64| {
+        let pos = [8.5, -58.8, z];
+        world.players.spawn_creature(name, pos).unwrap()
+    };
+    let (near, far) = (spawn("minecraft:cow", 11.0), spawn("minecraft:pig", 12.2));
+    let shown = |seen: &[Packet]| !followed(seen, far).is_empty();
+    alice.watch(&mut seen, shown).await;
+    alice.stab().await;
+    let hurt = |seen: &[Packet]| {
+        let blows = |id| followed(seen, id).iter().any(|(id, _)| *id == DAMAGE_EVENT);
+        blows(near) && blows(far)
+    };
+    alice.watch(&mut seen, hurt).await;
     world.close().await;
 }
