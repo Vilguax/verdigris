@@ -1464,14 +1464,17 @@ tests.
 - Lumière 12 ou plus à l'œil : elle ne cherche plus de cible, sans tirage, et abandonne une mêlée une fois sur
   cent par cycle. `Avenge` garde l'agresseur : la cible revient au cycle suivant, la mêlée 20 ticks plus tard.
 - `Brawl::dogged` : la poursuite ne demande ni vue ni chemin, seul le coup demande la vue.
+- Une araignée sur cent naît sous un squelette (`weave`), à toute difficulté : place et lacet de l'araignée, tête
+  tournée au hasard, arc, armure et enchantements tirés comme pour un squelette seul, entre la main gauche de
+  l'araignée et l'effet du groupe. Œuf et nuit passent par là. Sa conduite est dans Montures.
 - Preuves : 12 vies du jar, 2 490 ticks au bit près (`spider-hunts.json`), l'abandon au jour d'après l'exemple
-  de la fiche (`spider_tests.rs`), 300 morts, 60 groupes d'apparition. `tests/creatures.rs` : une araignée
-  grimpe un mur de trois blocs et mord le joueur perché dessus.
-- Écarts : pas de cavalière ; la monture est prête (voir Montures), mais les tirages de son squelette restent à
-  faire, donc la suite du groupe diffère alors du jeu quand le tirage d'une sur cent sort. Les effets
-  d'apparition en difficile (vitesse, force, régénération, invisibilité) sont tirés sans être appliqués : une
-  créature n'a pas d'effets de potion ici, le refus du poison non plus n'a donc rien à refuser. Le tatou
-  n'existe pas, sa fuite ne sert qu'aux tests.
+  de la fiche (`spider_tests.rs`), 300 morts, 60 groupes d'apparition jusqu'au dernier tirage, puis les
+  299 cavalières de 12 000 groupes de `tools/BirthProbe.java`, 37 en armure, 63 enchantées, état final des deux
+  aléas compris (`spider-risings.json`). `tests/creatures.rs` : une araignée grimpe un mur de trois blocs et
+  mord le joueur perché dessus.
+- Écarts : les effets d'apparition en difficile (vitesse, force, régénération, invisibilité) sont tirés sans
+  être appliqués : une créature n'a pas d'effets de potion ici, le refus du poison non plus n'a donc rien à
+  refuser. Le tatou n'existe pas, sa fuite ne sert qu'aux tests.
 
 ### Creeper (`fuse.rs`, `drives/swell.rs`)
 
@@ -1506,8 +1509,10 @@ tests.
   à moins de 15 blocs, la créature s'arrête et tourne autour de la cible (`Steering::sidle`), recule sous
   7,5 blocs et avance au-delà de 13. Sans arc en main, `Brawl::steady` prend la suite : la mêlée du zombie,
   bras toujours levés.
-- `wear` compte comme un changement d'équipement et coupe le tir en cours ; `refit`, l'usure d'un casque au
-  soleil, non. La mort relâche l'arc et la lance. L'index 8 garde le bit de la main gauche une fois l'arc
+- Pas de côté : le type de la case visée se lit sur elle seule, sans l'emprise de la créature, contrairement à la
+  fiche du socle (mesuré sur une araignée le long d'une barrière et un squelette sous des poutres).
+- `wear` compte comme un changement d'équipement et coupe le tir en cours dans le même tick ; `refit`, l'usure
+  d'un casque au soleil, non. La mort relâche l'arc et la lance. L'index 8 garde le bit de la main gauche une fois l'arc
   relâché (les trois mesurés sur le jar).
 - La flèche part dans `Strife::shots`, puis vers `Arrows::launch` une fois le verrou des créatures rendu, après
   les coups du tick. Munition : la flèche tenue dans l'autre main, sinon une flèche ordinaire ; ni elle ni
@@ -1529,8 +1534,8 @@ tests.
 ### Montures (`saddle.rs`, `carried.rs`, `passengers.rs`)
 
 - `Saddle` porte les deux bouts du lien, monture et cavalier, et l'espèce de la monture pour le butin. Un seul
-  cavalier par monture. `Herd::enter` fait naître un couple, la monture d'abord ; `seat` et `unseat` lient et
-  délient des deux côtés.
+  cavalier par monture. `Herd::enter` fait naître un couple, la monture d'abord, que la créature qui entre soit le
+  cavalier ou la monture (`Partner`) ; `seat` et `unseat` lient et délient des deux côtés.
 - Ordre : la monture fait son tick entier, puis son cavalier fait le sien depuis son ancienne place, vitesse
   nulle, et se pose sur elle. À sa propre place dans la liste, il ne regarde que s'il doit disparaître (`Gait`).
 - Siège : une table par espèce, vérifiée sur 216 couples du jar (`mount-seats.json`). Le corps suit la monture
@@ -1538,6 +1543,10 @@ tests.
 - Conduite : pendant ses objectifs, le cavalier échange son chemin et son contrôle de déplacement avec ceux de
   sa monture. Ce qu'il demande est donc suivi au tick d'après, à la vitesse de la monture. Regard et saut
   restent les siens. Un chemin commencé avant de monter continue et guide la monture.
+- Un squelette sur une araignée la mène à 0,3 en approche, 0,075 en pas de côté et 0,36 en mêlée sans arc. Vers
+  une cible, l'araignée vise la case même du joueur, là où les autres s'arrêtent une case avant ; un suivi sans
+  chemin garde quand même l'allure demandée, pour la marche tout droit. Pendant le pas de côté, l'araignée et le
+  squelette se tournent chacun vers le joueur. Changer d'arme arrête la mêlée, donc le chemin de l'araignée.
 - Une monture montée n'a plus que ses objectifs de cible, au plus tard cinq ticks après. Elle ne nage donc pas :
   une poule montée coule (mesuré). Elle n'est plus poussée, et le couple ne se pousse pas entre lui.
 - Un attaquant monté frappe depuis la boîte de sa monture en largeur et la sienne en hauteur ; une lance montée
@@ -1553,9 +1562,11 @@ tests.
 - Sauvegarde : le cavalier est écrit dans `Passengers` de sa monture, à la place de celle-ci en x et z, et suit son
   chunk. Un passager d'une espèce inconnue, ou en trop, reste tel quel dans les données de la monture.
 - Tous les paquets de position partent désormais avant le premier tick de créature, comme sur le jeu.
-- Preuves : 17 vies du jar, 3 410 ticks au bit près (`mount-rides.json`, `tools/RideProbe.java`), dont chasse, morts,
-  mare, chute, tunnel, bousculade, lance, araignée et cochon montés ; 13 montures dans les 1 000 groupes de
-  zombies, dont 5 poules déjà là.
+- Preuves : 28 vies du jar, 6 070 ticks au bit près (`mount-rides.json`, `tools/RideProbe.java`), dont chasse, morts,
+  mare, chute, tunnel, bousculade, lance, araignée et cochon montés ; dix sont des cavalières : tirs au bon tick,
+  épée, mur, soleil, joueur qui marche, arme changée en route, mort de l'une ou de l'autre. 13 montures dans les
+  1 000 groupes de zombies, dont 5 poules déjà là. `roster/cavalry_tests.rs` : une cavalière sortie d'un œuf
+  s'annonce dans l'ordre du jar, approche un joueur et lui tire dessus.
 - Écarts : un joueur contre un couple est poussé après les créatures, alors que le jeu suit l'ordre d'arrivée
   dans la section : dernier bit de la vitesse. Un cavalier dont le chunk n'est plus simulé suit quand même sa
   monture (non mesuré). Un joueur ne monte rien, la laisse n'existe pas.
@@ -1576,6 +1587,9 @@ tests.
 - Montures : rien de mesurable à population égale, sur les treize cas de cette mesure. Nuit remplie à dix joueurs,
   six passages avant et six après : 1,71 et 1,74 ms à plat, 3,2 et 3,6 ms sur le relief, où la population tirée au
   hasard fait varier un passage de 3,0 à 4,0 ms.
+- Cent cavalières, araignée et squelette comptés, même terrain resserré que les squelettes : 1,0 et 2,0 ms, 0,8 et
+  1,4 ms sans cible. Rien de mesurable sur les autres espèces ni sur la nuit remplie : machine partagée, médiane
+  de huit passages alternés avant et après, dix joueurs, 2,41 et 2,40 ms à plat, 4,8 et 4,5 ms sur le relief.
 
 ### Séquences aléatoires nommées (`sequences.rs`)
 
