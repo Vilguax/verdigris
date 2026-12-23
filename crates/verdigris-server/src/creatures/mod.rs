@@ -24,6 +24,8 @@ mod nursery;
 mod outfit;
 mod peril;
 mod quarry;
+#[cfg(test)]
+mod rally_replay;
 mod random;
 mod record;
 #[cfg(test)]

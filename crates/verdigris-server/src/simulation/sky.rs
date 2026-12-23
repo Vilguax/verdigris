@@ -11,12 +11,14 @@ const DUSK: i64 = 11_867;
 const NIGHTFALL: i64 = 13_670;
 const NIGHT_END: i64 = 22_330;
 const BLOSSOMS_OPEN: std::ops::Range<i64> = 12_600..23_401;
+const MONSTERS_SAFE: std::ops::Range<i64> = 12_542..23_460;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Sky {
     pub(crate) darkness: u8,
     pub(crate) rain: bool,
     pub(crate) blossoms_open: bool,
+    pub(crate) scorching: bool,
 }
 
 fn slide(time: i64, from: (i64, f32), to: (i64, f32)) -> f32 {
@@ -48,6 +50,7 @@ impl Sky {
             darkness: (FULL - left) as u8,
             rain: weather != Weather::Clear,
             blossoms_open: BLOSSOMS_OPEN.contains(&time),
+            scorching: !MONSTERS_SAFE.contains(&time),
         }
     }
 }

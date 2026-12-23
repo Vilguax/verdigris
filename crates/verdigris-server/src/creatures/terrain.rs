@@ -29,6 +29,7 @@ pub(crate) trait Terrain {
     fn state(&self, at: [i32; 3]) -> i32;
     fn place(&self, at: [i32; 3], state: i32);
     fn light(&self, at: [i32; 3]) -> u8;
+    fn is_exposed(&self, moment: &Moment, at: [i32; 3]) -> bool;
     fn setting(&self, moment: &Moment, at: [i32; 3]) -> Setting;
 
     fn is_lit(&self, at: [i32; 3], least: u8) -> bool {
@@ -97,6 +98,13 @@ impl Terrain for Ground<'_> {
 
     fn is_lit(&self, at: [i32; 3], least: u8) -> bool {
         (self.lamp)(at, least) >= least
+    }
+
+    fn is_exposed(&self, moment: &Moment, [x, y, z]: [i32; 3]) -> bool {
+        let pos = BlockPos { x, y, z };
+        under(self.world, moment.sky, |level| {
+            level.is_open(pos) && !level.rains_on(pos)
+        })
     }
 
     fn setting(&self, moment: &Moment, at @ [x, y, z]: [i32; 3]) -> Setting {

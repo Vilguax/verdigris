@@ -52,6 +52,9 @@ pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
         act(creature, scene);
     }
     creature.turn_trunk();
+    if fate == Fate::Stays && creature.drowns(scene) {
+        return Fate::Leaves;
+    }
     fate
 }
 
@@ -187,6 +190,7 @@ fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     shove_neighbors(creature, scene);
     creature.sparkle(scene.notes);
     if creature.is_alive() {
+        creature.bask(scene);
         grow(creature, scene);
     }
     if creature.age != 0 {

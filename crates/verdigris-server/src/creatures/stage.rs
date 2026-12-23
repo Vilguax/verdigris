@@ -54,6 +54,10 @@ impl Terrain for Stage {
         self.skylight(at).saturating_sub(self.darkness).max(glow)
     }
 
+    fn is_exposed(&self, _moment: &Moment, at: [i32; 3]) -> bool {
+        self.skylight(at) == FULL_LIGHT
+    }
+
     fn setting(&self, moment: &Moment, _at: [i32; 3]) -> Setting {
         let difficulty = moment.difficulty;
         Setting {

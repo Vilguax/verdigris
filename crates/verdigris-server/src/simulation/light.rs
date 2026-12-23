@@ -79,9 +79,13 @@ impl Level<'_> {
         self.column(x, z).dry_below
     }
 
+    pub(crate) fn is_open(&mut self, pos: BlockPos) -> bool {
+        self.column(pos.x, pos.z).lit_from <= pos.y
+    }
+
     pub(crate) fn rains_on(&mut self, pos: BlockPos) -> bool {
         self.sky.rain
-            && self.column(pos.x, pos.z).lit_from <= pos.y
+            && self.is_open(pos)
             && self.rain_floor(pos.x, pos.z) <= pos.y
             && self.precipitation(pos) == Precipitation::Rain
     }
@@ -140,7 +144,7 @@ impl Level<'_> {
                 let state = self.state(at);
                 let glow = light_emission(i32::from(state)).saturating_sub(spent);
                 let daylight = (FULL_LIGHT - shade).saturating_sub(spent);
-                let daylight = if daylight > best && self.column(at.x, at.z).lit_from <= at.y {
+                let daylight = if daylight > best && self.is_open(at) {
                     daylight
                 } else {
                     0

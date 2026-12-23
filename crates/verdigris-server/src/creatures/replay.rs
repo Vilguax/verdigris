@@ -470,5 +470,5 @@ fn chaque_tick_releve_sur_le_jeu_est_retrouve_au_bit_pres() {
 
 #[test]
 fn chaque_tick_d_un_zombie_en_chasse_est_retrouve_au_bit_pres() {
-    assert_eq!(replay_all(HUNTS), (3, 660));
+    assert_eq!(replay_all(HUNTS), (11, 1_814));
 }
