@@ -4,7 +4,7 @@ use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::{ItemStack, default_state_of_name};
 
 use super::flight::{Arrow, BASE_DAMAGE, Field, Pickup, Ruling, Sound, Strike};
-use super::{Shot, plain_ammo};
+use super::shot::{Shot, plain_ammo};
 use crate::creatures::Random;
 use crate::difficulty::Difficulty;
 use crate::target::{Prey, Target};

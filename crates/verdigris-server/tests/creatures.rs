@@ -38,6 +38,9 @@ use verdigris_server::{
 use arrival::whole_view;
 use common::{NEAR, client_information};
 
+#[path = "creatures/archery.rs"]
+mod archery;
+
 const THRESHOLD: usize = 256;
 const PATIENCE: Duration = Duration::from_secs(60);
 

@@ -370,7 +370,7 @@ pub(crate) async fn play_sound_to_all(
     send(stream, framing, id, &sound).await
 }
 
-fn sound_of(session: &mut Session<'_>, noise: Noise<'_>) -> Option<Vec<u8>> {
+pub(crate) fn sound_of(session: &mut Session<'_>, noise: Noise<'_>) -> Option<Vec<u8>> {
     let event_id = static_registry_id(SOUND_EVENT_REGISTRY, noise.event)?;
     let (x, y, z) = session.player.pos;
     let sound = SoundAt {
@@ -384,7 +384,7 @@ fn sound_of(session: &mut Session<'_>, noise: Noise<'_>) -> Option<Vec<u8>> {
     Some(sound_payload(&sound))
 }
 
-fn neighbours(session: &Session<'_>) -> Vec<OutboundSender> {
+pub(crate) fn neighbours(session: &Session<'_>) -> Vec<OutboundSender> {
     session
         .registry
         .players_within(session.player.pos, SOUND_RANGE, session.uuid)

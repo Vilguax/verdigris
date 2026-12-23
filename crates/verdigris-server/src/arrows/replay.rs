@@ -3,13 +3,14 @@ use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::{ItemStack, item_id_of_name};
 
 use super::Shot;
+use super::aim::glance;
 use super::flight::{Arrow, Field, Ruling, SCORCH_TICKS, Sound, Strike};
 use crate::creatures::stage::{Stage, numbers, point, read};
 use crate::creatures::{Random, Terrain};
 use crate::difficulty::Difficulty;
 use crate::enchants::Enchants;
 use crate::enchants::tests::enchanted;
-use crate::knockback::{cosine, normalized, sine};
+use crate::knockback::normalized;
 use crate::target::{Prey, Target};
 
 const FLIGHTS: &str = include_str!("../../../../tests-data/arrow-flights.json");
@@ -98,21 +99,15 @@ impl Field for Range {
     fn drop(&mut self, _at: [f64; 3], _stack: ItemStack) {}
 }
 
-fn glance(yaw: f32, pitch: f32, lift: f32) -> [f64; 3] {
-    [
-        f64::from(-(sine(yaw) as f32) * cosine(pitch) as f32),
-        f64::from(-(sine(pitch + lift) as f32)),
-        f64::from(cosine(yaw) as f32 * cosine(pitch) as f32),
-    ]
-}
-
 fn launch(case: &Value, arrow: &mut Arrow) {
     let thrown = &case["thrown"];
     let words: Vec<&str> = thrown[1].as_str().unwrap().split(' ').collect();
     match thrown[0].as_str().unwrap() {
         "look" => {
             let [yaw, pitch, lift, power, spread] = numbers::<f32, 5>(&words.join(" "));
-            arrow.throw(glance(yaw, pitch, lift), power, spread);
+            let [x, _, z] = glance(yaw, pitch);
+            let [_, y, _] = glance(yaw, pitch + lift);
+            arrow.throw([x, y, z], power, spread);
             let [x, y, z] = point(&thrown[2]);
             let y = if thrown[3] == true { 0.0 } else { y };
             for (speed, drift) in arrow.body.velocity.iter_mut().zip([x, y, z]) {

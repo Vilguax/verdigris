@@ -1686,7 +1686,7 @@ async fn pomme_doree_en_main_secondaire() {
     alice.give("golden_apple 2").await;
     alice.player_action(7).await;
     alice.collect_for(Duration::from_millis(300)).await;
-    let apple = alice.own("01 02 cc08 00 00");
+    let apple = alice.own("80 00 01 02 cc08 00 00");
     let seen = bob.collect_for(Duration::ZERO).await;
     assert_eq!(of(&seen, SET_EQUIPMENT).last(), Some(&apple));
 

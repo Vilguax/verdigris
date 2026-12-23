@@ -4,6 +4,7 @@ mod admin;
 mod arrows;
 mod assault;
 mod attributes;
+mod bow;
 mod brandish;
 mod buckets;
 #[cfg(test)]
@@ -70,7 +71,6 @@ mod playerdata;
 mod portal;
 mod presence;
 mod properties;
-#[cfg(test)]
 mod quiver;
 mod ray;
 mod raycast;
@@ -98,6 +98,7 @@ mod tool_wear;
 mod touch;
 mod transport;
 mod vitals;
+mod volley;
 mod wear;
 mod weather;
 
@@ -2315,7 +2316,9 @@ async fn pump_inbound(
                         {
                             return true;
                         }
-                        sync_equipment(session);
+                        if !session.player.fighter.is_scuffed() {
+                            sync_equipment(session);
+                        }
                     }
                     Err(err) => {
                         let reason = format!("{REASON_PROTOCOL_ERROR_PREFIX}{err}");
@@ -3989,25 +3992,27 @@ fn crouch(session: &mut Session<'_>, sneaking: bool) {
 
 fn sync_equipment(session: &Session<'_>) {
     let main = mainhand_stack(&session.player);
-    let shown = session.registry.update_mainhand(session.uuid, main.clone());
-    show_held(shown, 0, main);
     let off = session.player.window_slot(45);
-    let shown = session.registry.update_offhand(session.uuid, off.clone());
-    show_held(shown, 1, off);
-}
-
-fn show_held(shown: Option<(i32, Vec<OutboundSender>)>, hand: i8, item: ItemStack) {
-    let Some((entity_id, senders)) = shown else {
-        return;
-    };
-    if senders.is_empty() {
-        return;
+    let registry = &session.registry;
+    let shown = [
+        registry.update_mainhand(session.uuid, main.clone()),
+        registry.update_offhand(session.uuid, off.clone()),
+    ];
+    let mut pieces = Vec::new();
+    let mut observers = Vec::new();
+    for (shown, piece) in shown.into_iter().zip([(0, main), (1, off)]) {
+        if let Some((_, senders)) = shown {
+            pieces.push(piece);
+            observers = senders;
+        }
     }
-    if let Some(frame) = frame_arc(
-        play_cb::SET_EQUIPMENT,
-        &set_equipment_payload(entity_id, &[(hand, item)]),
-    ) {
-        push_frame(&senders, &frame);
+    if !observers.is_empty()
+        && let Some(frame) = frame_arc(
+            play_cb::SET_EQUIPMENT,
+            &set_equipment_payload(session.entity_id, &pieces),
+        )
+    {
+        push_frame(&observers, &frame);
     }
 }
 
@@ -4141,9 +4146,12 @@ async fn handle_play_packet(
                 throw_losses(&session.registry, &session.player, &losses);
                 false
             }
-            RELEASE_USE_ITEM => eating::stop(stream, framing, session).await,
+            RELEASE_USE_ITEM => brandish::release(stream, framing, session).await,
             spear::STAB => spear::thrust(stream, framing, session).await,
             7 => {
+                if session.player.mode != GameMode::Spectator {
+                    session.player.survival.let_go();
+                }
                 let writes = session.player.swap_offhand();
                 emit_slot_writes(stream, framing, state, &writes).await
             }
@@ -4183,6 +4191,7 @@ async fn handle_play_packet(
             closed
         }
         Serverbound::PlayUseItem(use_item) => {
+            brandish::face(session, &use_item);
             if eating::start(stream, framing, session, &use_item).await
                 || brandish::start(stream, framing, session, &use_item).await
             {

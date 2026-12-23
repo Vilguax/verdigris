@@ -5,8 +5,9 @@ use verdigris_protocol::{
     block_of_state, default_state_of_name, property_of, state_to_block, state_with,
 };
 
+use super::Link;
 use super::flight::{Arrow, BASE_DAMAGE, Pickup, QUIVER};
-use super::{ARROW, Link, plain_ammo};
+use super::shot::{ARROW, SPECTRAL_ARROW, ammo_of, kind_of};
 use crate::creatures::Random;
 use crate::creatures::record::{FARTHEST, FASTEST, Stamp, flag, identity, numbers, split, whole};
 use crate::enchants::Enchants;
@@ -20,6 +21,8 @@ const PIERCING: &str = "PierceLevel";
 const FREED: &str = "LeftOwner";
 const FLOWN: &str = "HasBeenShot";
 const SOUND: &str = "SoundEvent";
+const GLOW: &str = "Duration";
+const GLOW_TICKS: i32 = 200;
 const HIT_SOUND: &str = "minecraft:entity.arrow.hit";
 const PICKUPS: [Pickup; 3] = [Pickup::Never, Pickup::Anyone, Pickup::Creative];
 
@@ -79,7 +82,8 @@ pub(super) fn write(link: &Link) -> Option<Vec<u8>> {
     let truth = |value: bool| Tag::Byte(i8::from(value));
     let short = |value: i32| Tag::Short(value.clamp(0, i32::from(i16::MAX)) as i16);
     let mut root = Compound::new();
-    root.set("id", Tag::text(ARROW));
+    let kind = kind_of(&arrow.ammo);
+    root.set("id", Tag::text(kind));
     let uuid = split(link.presence.uuid());
     root.set("UUID", Tag::IntArray(uuid));
     root.set("Pos", Tag::List(TagList::doubles(&arrow.body.pos)));
@@ -116,6 +120,9 @@ pub(super) fn write(link: &Link) -> Option<Vec<u8>> {
         }
     }
     root.fill_from(link.lodging.rest.clone());
+    if kind == SPECTRAL_ARROW && root.get(GLOW).is_none() {
+        root.set(GLOW, Tag::Int(GLOW_TICKS));
+    }
     if root.get(SOUND).is_none() {
         root.set(SOUND, Tag::text(HIT_SOUND));
     }
@@ -133,9 +140,10 @@ fn stack(root: &mut Compound, key: &str) -> Option<ItemSlot> {
 
 pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
     let mut root = decode_nbt(bytes).ok()?;
-    if root.remove("id")?.as_text()? != ARROW {
-        return None;
-    }
+    let id = root.remove("id")?.as_text()?;
+    let kind = [ARROW, SPECTRAL_ARROW]
+        .into_iter()
+        .find(|kind| id == *kind)?;
     let pos = numbers::<3>(&mut root, "Pos")?;
     if pos.iter().any(|side| side.abs() > FARTHEST) {
         return None;
@@ -144,7 +152,7 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
         .unwrap_or_default()
         .map(|speed| if speed.abs() > FASTEST { 0.0 } else { speed });
     let weapon = stack(&mut root, "weapon");
-    let ammo = stack(&mut root, "item").map_or_else(plain_ammo, |item| stack_of(Some(item)));
+    let ammo = stack(&mut root, "item").map_or_else(|| ammo_of(kind), |item| stack_of(Some(item)));
     let arms = Enchants::of(weapon.as_ref());
     let mut arrow = Arrow::new(pos, velocity, ammo, dice).armed(arms);
     let look = numbers::<2>(&mut root, "Rotation").unwrap_or_default();

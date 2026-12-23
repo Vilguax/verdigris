@@ -9,22 +9,26 @@ use verdigris_protocol::nbtfile::{Compound, Tag, TagList, decode_nbt, encode_nbt
 use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
 use verdigris_protocol::{
     Component, ENTITY_POSITION_SYNC_ID, FlatGenerator, GameMode, MOVE_ENTITY_POS_ROT_ID,
-    block_of_state, default_state_of_name, item_name_of_id, read_var_int, state_with,
+    block_of_state, default_state_of_name, item_id_of_name, item_name_of_id, read_var_int,
+    state_with,
 };
 
 use super::flight::QUIVER;
 use super::record::write;
+use super::shot::plain_ammo;
 use super::*;
 use crate::assault::{Assault, Body, Manner, Reception, Verdict, receive};
 use crate::attributes::tests::raise;
 use crate::attributes::{Attribute, Attributes};
 use crate::creatures::Creatures;
 use crate::dice::tests::{Draw, Script};
+use crate::difficulty::Difficulty;
 use crate::enchants::tests::enchanted;
 use crate::guard::{Effects, Gear, Report, Shield};
 use crate::presence::scene::{ids, packets, scene as set_scene};
 use crate::saving::write_out;
 use crate::storage::{ChunkStore, DiskLoader};
+use crate::target::Prey;
 use crate::vitals::tests::primed;
 use crate::vitals::{Attacker, DamageSource, Rules, Vitals};
 

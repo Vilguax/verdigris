@@ -100,6 +100,10 @@ impl Fighter {
         }
     }
 
+    pub(crate) fn is_scuffed(&self) -> bool {
+        !self.scuffed.is_empty()
+    }
+
     fn recharge(&mut self, held: Option<i32>) {
         self.strength = self.strength.saturating_add(1);
         if self.held != held {
@@ -157,7 +161,8 @@ pub(crate) async fn tick(
     if publish_motion(stream, framing, session).await {
         return true;
     }
-    let scuffed = std::mem::take(&mut session.player.fighter.scuffed);
+    let mut scuffed = std::mem::take(&mut session.player.fighter.scuffed);
+    scuffed.sort_unstable();
     let updates = scuffed.iter().map(|&case| SlotUpdate {
         menu_slot: case,
         stack: session.player.window_slot(case),
@@ -181,6 +186,9 @@ pub(crate) async fn tick(
                 return true;
             }
         }
+    }
+    if !scuffed.is_empty() || changed.iter().any(|worn| worn.is_hand()) {
+        sync_equipment(session);
     }
     show_worn(session, &changed);
     let held = item_in(
@@ -236,9 +244,6 @@ fn fitting_sounds(player: &PlayerState, changed: &[WornSlot], scuffed: &[i16]) -
 }
 
 fn show_worn(session: &Session<'_>, changed: &[WornSlot]) {
-    if changed.iter().any(|worn| worn.is_hand()) {
-        sync_equipment(session);
-    }
     let player = &session.player;
     let pieces: Vec<(i8, ItemStack)> = changed
         .iter()

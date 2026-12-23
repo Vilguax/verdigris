@@ -4,12 +4,12 @@ use verdigris_protocol::combat::{cooldown_payload, packet_ids::clientbound as co
 use verdigris_protocol::combat_tables::combat_traits;
 use verdigris_protocol::{GameMode, UseItem, item_name_of_id};
 
-use crate::eating::Hand;
+use crate::eating::{self, Hand};
 use crate::player::PlayerState;
-use crate::spear;
 use crate::survival::{self, Noise, play_sound_to_others, send};
 use crate::transport::ClientStream as TcpStream;
-use crate::{Framing, Session};
+use crate::{Framing, Session, publish_orientation};
+use crate::{bow, quiver, spear};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Raised {
@@ -23,7 +23,9 @@ impl Raised {
         let held = hand.held(player)?;
         let traits = combat_traits(held.item, &held.components);
         let ready = player.mode != GameMode::Spectator
-            && (traits.blocking.is_some() || traits.kinetic.is_some())
+            && (traits.blocking.is_some()
+                || traits.kinetic.is_some()
+                || bow::is_bow(held.item) && quiver::is_supplied(player))
             && !player.fighter.cooldowns.holds(held.item);
         ready.then_some(Raised {
             hand,
@@ -67,6 +69,32 @@ impl Cooldowns {
 fn war_cry(player: &PlayerState, hand: Hand) -> Option<String> {
     let held = hand.held(player)?;
     combat_traits(held.item, &held.components).kinetic?.sound
+}
+
+pub(crate) fn face(session: &mut Session<'_>, packet: &UseItem) {
+    let aimed = packet.yaw.is_finite() && packet.pitch.is_finite();
+    let hand = Hand::from_id(packet.hand).filter(|_| aimed && packet.sequence >= 0);
+    if hand.is_some_and(|hand| hand.held(&session.player).is_some()) {
+        session.player.yaw = packet.yaw;
+        session.player.pitch = packet.pitch;
+        publish_orientation(session);
+    }
+}
+
+pub(crate) async fn release(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+) -> bool {
+    let raised = session.player.survival.raised;
+    let Some(raised) = raised.filter(|raised| bow::is_bow(raised.item)) else {
+        return eating::stop(stream, framing, session).await;
+    };
+    if raised.is_held(&session.player) {
+        bow::release(session, raised);
+    }
+    session.player.survival.let_go();
+    false
 }
 
 pub(crate) async fn start(
@@ -170,6 +198,18 @@ mod tests {
         assert_eq!(Raised::begin(&player, Hand::Main), None);
         player.set_window_slot(45, ItemStack::new(id("shield"), 1));
         assert!(!raised.is_held(&player));
+    }
+
+    #[test]
+    fn arc_leve_seulement_avec_une_munition() {
+        let mut player = PlayerState::with_mode("Alice", GameMode::Survival);
+        player.set_window_slot(36, ItemStack::new(id("bow"), 1));
+        assert_eq!(Raised::begin(&player, Hand::Main), None);
+        player.set_window_slot(20, ItemStack::new(id("tipped_arrow"), 1));
+        assert!(Raised::begin(&player, Hand::Main).is_some());
+        player.set_window_slot(20, ItemStack::Empty);
+        player.mode = GameMode::Creative;
+        assert!(Raised::begin(&player, Hand::Main).is_some());
     }
 
     #[test]

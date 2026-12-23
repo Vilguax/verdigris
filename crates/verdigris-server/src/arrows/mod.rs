@@ -5,6 +5,7 @@ mod range;
 mod record;
 #[cfg(test)]
 mod replay;
+mod shot;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -18,91 +19,31 @@ use tracing::debug;
 use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::{
-    ENTITY_TYPE_REGISTRY, EntityDataValue, ItemStack, World, item_id_of_name,
-    set_entity_data_payload, static_registry_id, take_item_entity_payload,
+    ENTITY_TYPE_REGISTRY, EntityDataValue, ItemStack, World, set_entity_data_payload,
+    static_registry_id, take_item_entity_payload,
 };
 
-use self::flight::Arrow;
-pub(crate) use self::flight::{Pickup, Ruling, SCORCH_TICKS, Strike};
+pub(crate) use self::aim::{fan, glance};
+pub(crate) use self::flight::{Arrow, Pickup, Ruling, SCORCH_TICKS, Strike};
 use self::range::{Order, Range};
 pub(crate) use self::record::{Record, is_readable, read};
+use self::shot::kind_of;
+pub(crate) use self::shot::{ARROW, Shooter, Shot};
 use crate::creatures::lodging::{ChunkPos, Lodging};
 use crate::creatures::{Ground, Random, title, unlit};
-use crate::difficulty::Difficulty;
-use crate::enchants::Enchants;
 use crate::feud::Foe;
 use crate::frame_arc;
 use crate::item_entity::Taken;
 use crate::player::ItemSlot;
 use crate::presence::{Look, Presence, surroundings_loaded};
 use crate::registry::{ControlMsg, Outbound, OutboundSender, PlayerRegistry, Watcher};
-use crate::target::{Prey, Target};
+use crate::target::Target;
 use crate::teleport::{next_rand, seed_rng};
 
-pub(crate) const ARROW: &str = "minecraft:arrow";
 const FIRE_INDEX: u8 = 0;
 const CRITICAL_INDEX: u8 = 8;
 const PIERCING_INDEX: u8 = 9;
 const PLANTED_INDEX: u8 = 10;
-const CREATURE_POWER: f32 = 1.6;
-const CLUMSINESS: i32 = 14;
-const PRACTICE: i32 = 4;
-
-fn plain_ammo() -> ItemStack {
-    item_id_of_name(ARROW).map_or(ItemStack::Empty, |item| ItemStack::new(item, 1))
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Shot {
-    pub(crate) from: [f64; 3],
-    pub(crate) toward: [f64; 3],
-    pub(crate) power: f32,
-    pub(crate) spread: f32,
-    pub(crate) shooter: Option<Prey>,
-    pub(crate) weapon: Option<ItemSlot>,
-    pub(crate) ammo: ItemStack,
-    pub(crate) critical: bool,
-    pub(crate) pickup: Pickup,
-    pub(crate) rage: Option<Difficulty>,
-}
-
-impl Shot {
-    pub(crate) fn new(from: [f64; 3], toward: [f64; 3], power: f32, spread: f32) -> Self {
-        Shot {
-            from,
-            toward,
-            power,
-            spread,
-            shooter: None,
-            weapon: None,
-            ammo: plain_ammo(),
-            critical: false,
-            pickup: Pickup::Never,
-            rage: None,
-        }
-    }
-
-    pub(crate) fn of_creature(
-        id: i32,
-        from: [f64; 3],
-        target: ([f64; 3], f64),
-        difficulty: Difficulty,
-    ) -> Self {
-        let spread = (CLUMSINESS - PRACTICE * difficulty.id()) as f32;
-        Shot {
-            shooter: Some(Prey::Creature(id)),
-            rage: Some(difficulty),
-            ..Shot::new(from, aim::toward(from, target), CREATURE_POWER, spread)
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Shooter {
-    pub(crate) uuid: u128,
-    pub(crate) entity_id: i32,
-    pub(crate) drift: [f64; 3],
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct Guise {
@@ -169,6 +110,14 @@ struct Link {
 }
 
 impl Link {
+    fn meet(&mut self, watchers: &[Watcher<'_>], tick: u64) {
+        let guise = Guise::of(&self.arrow).changes(&Guise::default());
+        let show = |id| data_frame(id, &guise);
+        self.active = self
+            .presence
+            .update_viewers(&self.arrow.body, watchers, tick, show);
+    }
+
     fn show(&mut self) {
         let arrow = &mut self.arrow;
         let guise = Guise::of(arrow);
@@ -211,7 +160,7 @@ impl Store {
         owner: Option<u128>,
         owner_id: i32,
     ) -> Option<&mut Link> {
-        let kind = static_registry_id(ENTITY_TYPE_REGISTRY, ARROW)?;
+        let kind = static_registry_id(ENTITY_TYPE_REGISTRY, kind_of(&arrow.ammo))?;
         let look = look_of(&arrow);
         let presence = Presence::shot(kind, owner_id, look, &arrow.body, &mut self.rng);
         let id = presence.id();
@@ -237,12 +186,7 @@ impl Store {
         });
         self.listeners = listeners.collect();
         for link in self.arrows.values_mut() {
-            let guise = Guise::of(&link.arrow).changes(&Guise::default());
-            let show = |id| data_frame(id, &guise);
-            let body = &link.arrow.body;
-            link.active = link
-                .presence
-                .update_viewers(body, watchers, self.tick, show);
+            link.meet(watchers, self.tick);
             if link.arrow.awaited().is_none() {
                 link.show();
             }
@@ -341,25 +285,18 @@ impl Arrows {
 
     pub(crate) fn launch(&self, registry: &PlayerRegistry, shot: Shot) -> Option<i32> {
         let shooter = shot.shooter.and_then(|prey| registry.shooter(prey));
-        let mut store = self.lock();
-        let dice = Random::seeded(next_rand(&mut store.rng) as i64);
-        let arms = Enchants::of(shot.weapon.as_ref());
-        let mut arrow = Arrow::new(shot.from, [0.0; 3], shot.ammo, dice).armed(arms);
-        arrow.shooter = shot.shooter;
-        arrow.critical = shot.critical;
-        arrow.pickup = shot.pickup;
-        if let Some(difficulty) = shot.rage {
-            arrow.rage(difficulty.id());
-        }
-        arrow.throw(shot.toward, shot.power, shot.spread);
         let drift = shooter.map_or([0.0; 3], |shooter| shooter.drift);
-        for (speed, drift) in arrow.body.velocity.iter_mut().zip(drift) {
-            *speed += drift;
-        }
         let uuid = shooter.map(|shooter| shooter.uuid);
         let entity_id = shooter.map_or(0, |shooter| shooter.entity_id);
-        let link = store.add(arrow, shot.weapon, uuid, entity_id)?;
-        Some(link.presence.id())
+        registry.with_watchers(|watchers| {
+            let mut store = self.lock();
+            let dice = Random::seeded(next_rand(&mut store.rng) as i64);
+            let arrow = shot.loosed(drift, dice);
+            let tick = store.tick;
+            let link = store.add(arrow, shot.weapon, uuid, entity_id)?;
+            link.meet(watchers, tick);
+            Some(link.presence.id())
+        })
     }
 
     pub(crate) fn tick(&self, registry: &PlayerRegistry, world: &World) {
@@ -380,7 +317,7 @@ impl Arrows {
         let uuid = link.presence.uuid();
         Some(Foe {
             uuid,
-            title: title(ARROW, uuid, &link.lodging.rest),
+            title: title(kind_of(&link.arrow.ammo), uuid, &link.lodging.rest),
             beast: Some(id),
         })
     }
