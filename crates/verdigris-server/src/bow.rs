@@ -10,6 +10,7 @@ use crate::player::ItemSlot;
 use crate::quiver;
 use crate::survival::Noise;
 use crate::volley::{Archer, Force, Round, fire, put_back, resound, squared};
+use crate::wear::Worn;
 
 const FULL_DRAW: f32 = 20.0;
 const WEAKEST: f32 = 0.1;
@@ -39,6 +40,7 @@ fn shoot(
     let force = Force {
         power: drawn * SWIFTNESS,
         critical: drawn >= 1.0,
+        bolt: false,
     };
     let toward = |angle| glance(yaw + angle, pitch);
     let round = fire(archer, weapon, ammo, force, toward, dice);
@@ -64,6 +66,10 @@ pub(crate) fn release(session: &mut Session<'_>, raised: Raised) {
         session.registry.arrows.launch(&session.registry, shot);
     }
     if let Some(case) = volley.emptied {
+        session.player.fighter.scuff(case);
+    }
+    if round.worn != Worn::Untouched {
+        let case = raised.hand.case(&session.player);
         session.player.fighter.scuff(case);
     }
     put_back(session, raised.hand, weapon, round.worn);

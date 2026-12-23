@@ -20,6 +20,7 @@ mod console;
 mod container_menu;
 mod craft_menu;
 mod creatures;
+mod crossbow;
 mod current;
 mod dates;
 mod death;
@@ -3419,20 +3420,21 @@ struct CloseResponse {
     losses: Vec<Loss>,
 }
 
+fn whole_inventory(player: &mut PlayerState) -> ClickFrame {
+    ClickFrame::Content {
+        state_id: player.next_container_state_id(),
+        stacks: Box::new(player.window_contents()),
+        cursor: player.cursor(),
+    }
+}
+
 fn click_response(player: &mut PlayerState, packet: &ContainerClick) -> ClickResponse {
     if packet.container_id != 0 {
         return ClickResponse::default();
     }
     if player.mode == GameMode::Spectator {
-        let state_id = player.next_container_state_id();
-        let stacks = Box::new(player.window_contents());
-        let cursor = player.cursor();
         return ClickResponse {
-            frames: vec![ClickFrame::Content {
-                state_id,
-                stacks,
-                cursor,
-            }],
+            frames: vec![whole_inventory(player)],
             losses: Vec::new(),
         };
     }
@@ -3453,12 +3455,7 @@ fn click_response(player: &mut PlayerState, packet: &ContainerClick) -> ClickRes
     if state_match {
         frames.extend(plan_applied_click(player, packet, &outcome));
     } else {
-        let state_id = player.next_container_state_id();
-        frames.push(ClickFrame::Content {
-            state_id,
-            stacks: Box::new(player.window_contents()),
-            cursor: player.cursor(),
-        });
+        frames.push(whole_inventory(player));
     }
     ClickResponse { frames, losses }
 }
@@ -4192,6 +4189,9 @@ async fn handle_play_packet(
         }
         Serverbound::PlayUseItem(use_item) => {
             brandish::face(session, &use_item);
+            if crossbow::shoot(session, &use_item) {
+                return false;
+            }
             if eating::start(stream, framing, session, &use_item).await
                 || brandish::start(stream, framing, session, &use_item).await
             {

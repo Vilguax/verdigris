@@ -23,7 +23,7 @@ use verdigris_protocol::{
     static_registry_id, take_item_entity_payload,
 };
 
-pub(crate) use self::aim::{fan, glance};
+pub(crate) use self::aim::{fan, glance, swung};
 pub(crate) use self::flight::{Arrow, Pickup, Ruling, SCORCH_TICKS, Strike};
 use self::range::{Order, Range};
 pub(crate) use self::record::{Record, is_readable, read};

@@ -1,7 +1,10 @@
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
 use verdigris_protocol::mth::atan2_degrees;
 
 use crate::creatures::Random;
-use crate::knockback::{cosine, normalized, sine};
+use crate::knockback::{cosine, normalized, radians, sine};
+use crate::spear::gaze;
 
 const SPREAD: f64 = 0.0172275;
 const STEEPEST: f32 = 90.0;
@@ -9,6 +12,7 @@ const TURN: f32 = 0.2;
 const HEART: f64 = 0.3333333333333333;
 const ARC: f64 = 0.2_f32 as f64;
 const FAN: f32 = 10.0;
+const QUARTER_TURN: f32 = 90.0;
 
 pub(crate) fn toward(from: [f64; 3], ([x, y, z], height): ([f64; 3], f64)) -> [f64; 3] {
     let (dx, dz) = (x - from[0], z - from[2]);
@@ -38,6 +42,33 @@ pub(crate) fn fan(count: usize, level: i32) -> Vec<f32> {
         shift + side * rank.div_ceil(2) as f32 * step
     };
     (0..count).map(angle).collect()
+}
+
+fn spun(axis: [f64; 3], degrees: f32) -> [f32; 4] {
+    let half = f64::from(radians(degrees)) * 0.5;
+    let sine = half.sin();
+    let cosine = (1.0 - sine * sine).sqrt();
+    let behind = (half + FRAC_PI_2).rem_euclid(TAU) > PI;
+    let [x, y, z] = axis.map(|side| (side * sine) as f32);
+    [x, y, z, if behind { -cosine } else { cosine } as f32]
+}
+
+fn rotated([rx, ry, rz]: [f32; 3], [x, y, z, w]: [f32; 4]) -> [f32; 3] {
+    let (xx, yy, zz, ww) = (x * x, y * y, z * z, w * w);
+    let (xy, xz, yz) = (x * y, x * z, y * z);
+    let (xw, yw, zw) = (x * w, y * w, z * w);
+    let k = 1.0 / (xx + yy + zz + ww);
+    [
+        ((xx - yy - zz + ww) * k) * rx + ((2.0 * (xy - zw) * k) * ry + (2.0 * (xz + yw) * k) * rz),
+        (2.0 * (xy + zw) * k) * rx + (((yy - xx - zz + ww) * k) * ry + (2.0 * (yz - xw) * k) * rz),
+        (2.0 * (xz - yw) * k) * rx + ((2.0 * (yz + xw) * k) * ry + ((zz - xx - yy + ww) * k) * rz),
+    ]
+}
+
+pub(crate) fn swung(yaw: f32, pitch: f32, degrees: f32) -> [f64; 3] {
+    let ahead = gaze(yaw, pitch).map(|side| side as f32);
+    let above = gaze(yaw, pitch - QUARTER_TURN);
+    rotated(ahead, spun(above, degrees)).map(f64::from)
 }
 
 pub(crate) fn thrown(toward: [f64; 3], power: f32, spread: f32, dice: &mut Random) -> [f64; 3] {

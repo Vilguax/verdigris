@@ -6,7 +6,7 @@ use verdigris_protocol::{
 };
 
 use super::Link;
-use super::flight::{Arrow, BASE_DAMAGE, Pickup, QUIVER};
+use super::flight::{ARROW_HIT, Arrow, BASE_DAMAGE, BOLT_HIT, Pickup, QUIVER};
 use super::shot::{ARROW, SPECTRAL_ARROW, ammo_of, kind_of};
 use crate::creatures::Random;
 use crate::creatures::record::{FARTHEST, FASTEST, Stamp, flag, identity, numbers, split, whole};
@@ -23,7 +23,6 @@ const FLOWN: &str = "HasBeenShot";
 const SOUND: &str = "SoundEvent";
 const GLOW: &str = "Duration";
 const GLOW_TICKS: i32 = 200;
-const HIT_SOUND: &str = "minecraft:entity.arrow.hit";
 const PICKUPS: [Pickup; 3] = [Pickup::Never, Pickup::Anyone, Pickup::Creative];
 
 pub(crate) struct Record {
@@ -124,7 +123,8 @@ pub(super) fn write(link: &Link) -> Option<Vec<u8>> {
         root.set(GLOW, Tag::Int(GLOW_TICKS));
     }
     if root.get(SOUND).is_none() {
-        root.set(SOUND, Tag::text(HIT_SOUND));
+        let sound = if arrow.bolt { BOLT_HIT } else { ARROW_HIT };
+        root.set(SOUND, Tag::text(sound));
     }
     encode_nbt(&root).ok()
 }
@@ -170,6 +170,11 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
     arrow.damage = damage
         .filter(|damage| damage.is_finite())
         .unwrap_or(BASE_DAMAGE);
+    let sound = root.get(SOUND).and_then(Tag::as_text);
+    arrow.bolt = sound.is_some_and(|sound| sound == BOLT_HIT);
+    if arrow.bolt {
+        root.remove(SOUND);
+    }
     let wall = root.remove(BLOCK);
     arrow.wall = wall
         .as_ref()

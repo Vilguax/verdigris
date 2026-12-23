@@ -40,6 +40,8 @@ const SPLASH_SPREAD: f32 = 0.4;
 const SPLASH_DRAWS: usize = 55;
 const RAGE: f64 = 0.11;
 const RAGE_SPREAD: f64 = 0.57425;
+pub(super) const ARROW_HIT: &str = "minecraft:entity.arrow.hit";
+pub(super) const BOLT_HIT: &str = "minecraft:item.crossbow.hit";
 pub(crate) const BASE_DAMAGE: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +130,7 @@ pub(crate) struct Arrow {
     pub(crate) life: i32,
     pub(crate) gone: bool,
     pub(crate) jolted: bool,
+    pub(crate) bolt: bool,
     pierced: Vec<Prey>,
     halt: Option<(Strike, Chase)>,
 }
@@ -184,6 +187,7 @@ impl Arrow {
             life: 0,
             gone: false,
             jolted: false,
+            bolt: false,
             pierced: Vec::new(),
             halt: None,
         }
@@ -382,7 +386,7 @@ impl Arrow {
 
     fn thud(&mut self, field: &mut impl Field) {
         let sound = Sound {
-            name: "minecraft:entity.arrow.hit",
+            name: if self.bolt { BOLT_HIT } else { ARROW_HIT },
             volume: 1.0,
             pitch: 1.2 / (self.dice.float() * 0.2 + 0.9),
         };
@@ -398,6 +402,7 @@ impl Arrow {
         }
         self.body.velocity = [0.0; 3];
         self.thud(field);
+        self.bolt = false;
         self.planted = true;
         self.shake = QUIVER;
         self.critical = false;

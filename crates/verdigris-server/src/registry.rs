@@ -21,6 +21,7 @@ use crate::arrows::Arrows;
 use crate::assault::{Assault, Verdict};
 use crate::chunk_view::Distances;
 use crate::creatures::Creatures;
+use crate::crossbow::Cues;
 use crate::difficulty::{Difficulty, DifficultyState};
 use crate::experience::Experience;
 use crate::item_entity::ItemEntities;
@@ -514,6 +515,7 @@ pub struct PlayerRegistry {
     pub(crate) orbs: ExperienceOrbs,
     pub(crate) creatures: Creatures,
     pub(crate) arrows: Arrows,
+    pub(crate) cues: Cues,
     pub(crate) login: LoginPolicy,
     pub(crate) primers: Mutex<Vec<Primer>>,
     pub(crate) blasts: Mutex<Vec<Blast>>,
@@ -572,6 +574,7 @@ impl PlayerRegistry {
             orbs: ExperienceOrbs::new(),
             creatures: Creatures::new(),
             arrows: Arrows::new(),
+            cues: Cues::default(),
             login: LoginPolicy::default(),
             primers: Mutex::default(),
             blasts: Mutex::default(),

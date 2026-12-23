@@ -488,7 +488,29 @@ public class ShootProbe {
             }
             loads.add("[" + level + "," + sounds + "," + first + "]");
         }
-        Files.writeString(out, "{\"kinds\":" + rows + ",\n\"places\":" + places + ",\n\"loads\":" + loads + "}\n");
+        StringJoiner saved = new StringJoiner(",\n", "[\n", "\n]");
+        for (String mode : new String[] {"survival", "creative"}) for (String kind : kinds) for (int multishot = 0; multishot < 2; multishot++) {
+            dress(mode, "weapon.mainhand with crossbow" + (multishot > 0 ? "[enchantments={multishot:1}]" : ""), "inventory.0 with " + kind + (kind.equals("tipped_arrow") ? "[potion_contents={potion:\"minecraft:swiftness\"}]" : "") + " 5");
+            alice.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 7, 0, 0));
+            ticks(25);
+            release(alice);
+            net.minecraft.world.level.storage.TagValueOutput kept = net.minecraft.world.level.storage.TagValueOutput.createWithContext(net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess());
+            kept.store("stack", ItemStack.CODEC, alice.player.getMainHandItem());
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            net.minecraft.nbt.NbtIo.write(kept.buildResult(), new java.io.DataOutputStream(bytes));
+            saved.add("[\"" + mode + "\",\"" + kind + "\"," + multishot + ",\"" + java.util.HexFormat.of().formatHex(bytes.toByteArray()) + "\"]");
+            ticks(1);
+        }
+        StringJoiner sizes = new StringJoiner(",", "[", "]");
+        for (int size : new int[] {1, 1023, 1024, 1025, 4000}) {
+            dress("creative", "weapon.mainhand with crossbow[charged_projectiles=[" + String.join(",", java.util.Collections.nCopies(size, "{id:\"arrow\"}")) + "]]");
+            sweep();
+            alice.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 7, 0, 0));
+            sizes.add("[" + size + "," + arrows().size() + "]");
+            sweep();
+            ticks(1);
+        }
+        Files.writeString(out, "{\"kinds\":" + rows + ",\n\"places\":" + places + ",\n\"loads\":" + loads + ",\n\"saved\":" + saved + ",\n\"sizes\":" + sizes + "}\n");
     }
 
     static final List<String> named = new ArrayList<>();

@@ -22,6 +22,7 @@ use crate::static_registries::{
 const MAX_COMPONENT_DEPTH: usize = 512;
 const STORED_COMPONENT_DEPTH: usize = 64;
 const MAX_NESTED_COUNT: i32 = 99;
+const MAX_CHARGE: i32 = 1024;
 
 const MAX_TEXT: usize = 32767;
 pub(crate) const ITEM: &str = "minecraft:item";
@@ -280,7 +281,7 @@ static COMPONENTS: [(&str, Shape); 122] = [
     ("map_id", VarInt),
     ("map_decorations", Content(is_map_decorations)),
     ("map_post_processing", VarInt),
-    ("charged_projectiles", List(&Stack, 0, ANY)),
+    ("charged_projectiles", List(&Stack, 0, MAX_CHARGE)),
     ("bundle_contents", List(&Stack, 0, ANY)),
     (
         "potion_contents",

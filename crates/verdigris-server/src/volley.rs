@@ -53,6 +53,7 @@ impl Archer {
 pub(crate) struct Force {
     pub(crate) power: f32,
     pub(crate) critical: bool,
+    pub(crate) bolt: bool,
 }
 
 pub(crate) struct Round {
@@ -79,6 +80,7 @@ pub(crate) fn fire(
             shooter: Some(archer.prey),
             weapon: weapon.clone(),
             critical: force.critical,
+            bolt: force.bolt,
             pickup: match is_intangible(&ammo) {
                 true => Pickup::Creative,
                 false => Pickup::Anyone,
@@ -106,12 +108,8 @@ pub(crate) fn put_back(
     weapon: Option<ItemSlot>,
     worn: Worn,
 ) {
-    if worn == Worn::Untouched {
-        return;
-    }
     let case = hand.case(&session.player);
     session.player.set_window_slot(case, stack_of(weapon));
-    session.player.fighter.scuff(case);
     if worn == Worn::Broken {
         let payload = entity_event_payload(session.entity_id, hand.worn().break_event());
         let observers = session.registry.observers_of(session.uuid);

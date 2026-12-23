@@ -43,6 +43,7 @@ pub(crate) struct Shot {
     pub(crate) critical: bool,
     pub(crate) pickup: Pickup,
     pub(crate) rage: Option<Difficulty>,
+    pub(crate) bolt: bool,
 }
 
 impl Shot {
@@ -58,6 +59,7 @@ impl Shot {
             critical: false,
             pickup: Pickup::Never,
             rage: None,
+            bolt: false,
         }
     }
 
@@ -81,10 +83,14 @@ impl Shot {
         arrow.shooter = self.shooter;
         arrow.critical = self.critical;
         arrow.pickup = self.pickup;
+        arrow.bolt = self.bolt;
         if let Some(difficulty) = self.rage {
             arrow.rage(difficulty.id());
         }
         arrow.throw(self.toward, self.power, self.spread);
+        if self.bolt {
+            return arrow;
+        }
         for (speed, drift) in arrow.body.velocity.iter_mut().zip(drift) {
             *speed += drift;
         }

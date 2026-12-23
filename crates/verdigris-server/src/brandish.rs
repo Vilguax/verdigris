@@ -5,11 +5,11 @@ use verdigris_protocol::combat_tables::combat_traits;
 use verdigris_protocol::{GameMode, UseItem, item_name_of_id};
 
 use crate::eating::{self, Hand};
-use crate::player::PlayerState;
+use crate::player::{ItemSlot, PlayerState};
 use crate::survival::{self, Noise, play_sound_to_others, send};
 use crate::transport::ClientStream as TcpStream;
 use crate::{Framing, Session, publish_orientation};
-use crate::{bow, quiver, spear};
+use crate::{bow, crossbow, quiver, spear};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Raised {
@@ -25,7 +25,7 @@ impl Raised {
         let ready = player.mode != GameMode::Spectator
             && (traits.blocking.is_some()
                 || traits.kinetic.is_some()
-                || bow::is_bow(held.item) && quiver::is_supplied(player))
+                || is_loadable(&held) && quiver::is_supplied(player))
             && !player.fighter.cooldowns.holds(held.item);
         ready.then_some(Raised {
             hand,
@@ -38,6 +38,11 @@ impl Raised {
         let held = self.hand.held(player);
         player.mode != GameMode::Spectator && held.is_some_and(|held| held.item == self.item)
     }
+}
+
+fn is_loadable(held: &ItemSlot) -> bool {
+    bow::is_bow(held.item)
+        || crossbow::is_crossbow(held.item) && crossbow::charge_of(held).is_empty()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -87,11 +92,10 @@ pub(crate) async fn release(
     session: &mut Session<'_>,
 ) -> bool {
     let raised = session.player.survival.raised;
-    let Some(raised) = raised.filter(|raised| bow::is_bow(raised.item)) else {
-        return eating::stop(stream, framing, session).await;
-    };
-    if raised.is_held(&session.player) {
-        bow::release(session, raised);
+    match raised.filter(|raised| raised.is_held(&session.player)) {
+        Some(raised) if bow::is_bow(raised.item) => bow::release(session, raised),
+        Some(raised) if crossbow::is_crossbow(raised.item) => crossbow::release(session, raised),
+        _ => return eating::stop(stream, framing, session).await,
     }
     session.player.survival.let_go();
     false
@@ -115,6 +119,9 @@ pub(crate) async fn start(
     session.player.survival.using_item = raised.hand.flags();
     session.player.survival.raised = Some(raised);
     session.player.fighter.engagements.contacts.clear();
+    if crossbow::is_crossbow(raised.item) {
+        session.registry.cues.rearm();
+    }
     if let Some(event) = war_cry(&session.player, raised.hand) {
         play_sound_to_others(session, Noise::of_player(&event));
     }
@@ -130,6 +137,9 @@ pub(crate) async fn advance(
         if raised.is_held(&session.player) {
             if spear::ram(stream, framing, session, raised).await {
                 return true;
+            }
+            if crossbow::is_crossbow(raised.item) {
+                crossbow::advance(session, raised);
             }
             session.player.survival.raised = Some(Raised {
                 ticks: raised.ticks.saturating_add(1),

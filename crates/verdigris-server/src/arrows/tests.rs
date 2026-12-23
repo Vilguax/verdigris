@@ -879,6 +879,27 @@ fn une_fleche_ecrite_a_les_champs_du_jeu() {
 }
 
 #[test]
+fn un_trait_d_arbalete_garde_son_bruit_jusqu_au_mur() {
+    let (registry, world, _channels) = scene(1);
+    let bolt = Shot {
+        bolt: true,
+        ..Shot::new([1.5, -59.6, 0.5], [0.0, -1.0, 0.0], 0.6, 0.0)
+    };
+    let id = registry.arrows.launch(&registry, bolt).unwrap();
+    let heard = |link: &mut Link| {
+        let bytes = write(link).unwrap();
+        let back = read(&bytes, Random::seeded(1)).unwrap();
+        assert_eq!(back.arrow.bolt, link.arrow.bolt);
+        let root = decode_nbt(&bytes).unwrap();
+        root.get("SoundEvent").and_then(Tag::as_text).unwrap()
+    };
+    assert_eq!(look_at(&registry, id, heard), "minecraft:item.crossbow.hit");
+    run(&registry, &world, 2);
+    assert!(look_at(&registry, id, |link| link.arrow.planted));
+    assert_eq!(look_at(&registry, id, heard), "minecraft:entity.arrow.hit");
+}
+
+#[test]
 fn une_fleche_abimee_se_lit_sans_danger() {
     let bytes = |change: &dyn Fn(&mut Compound)| {
         let mut root = Compound::new();

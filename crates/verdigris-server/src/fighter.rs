@@ -1,6 +1,9 @@
 use verdigris_protocol::combat::{packet_ids, update_attributes_payload};
 use verdigris_protocol::combat_tables::{SwingStyle, WornSlot, combat_traits};
-use verdigris_protocol::{GameMode, ItemStack, set_entity_motion_payload, set_equipment_payload};
+use verdigris_protocol::{
+    GameMode, ItemStack, block_changed_ack_payload, set_entity_motion_payload,
+    set_equipment_payload,
+};
 
 use crate::attributes::Attributes;
 use crate::brandish::Cooldowns;
@@ -11,13 +14,13 @@ use crate::melee::Engagements;
 use crate::menu::MenuSlots;
 use crate::motion::{Audience, Medium, Motion};
 use crate::player::{Inventory, ItemSlot, PlayerState, SlotUpdate, index_to_menu_slot};
-use crate::survival::{Noise, play_sound_to_all, send_and_show, show};
+use crate::survival::{Noise, play_sound_to_all, send, send_and_show, show};
 use crate::teleport::seed_rng;
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::Immersion;
 use crate::{
-    Framing, Session, State, emit_slot_updates, frame_arc, on_ground_flag, play_cb, push_frame,
-    sync_equipment,
+    Framing, Session, State, emit_click_frames, emit_slot_updates, frame_arc, on_ground_flag,
+    play_cb, push_frame, sync_equipment, whole_inventory,
 };
 
 const EVERY_SLOT: [WornSlot; 6] = [
@@ -58,11 +61,15 @@ pub(crate) struct Fighter {
     pub(crate) strength: i32,
     pub(crate) engagements: Engagements,
     pub(crate) own_rng: u64,
+    pub(crate) head: f32,
     pub(crate) cooldowns: Cooldowns,
     pub(crate) feud: Feud,
     held: Option<i32>,
     worn: [Option<ItemSlot>; 6],
     scuffed: Vec<i16>,
+    scuffed_next: Vec<i16>,
+    outdated: bool,
+    owed: Option<i32>,
     settled: bool,
 }
 
@@ -75,11 +82,15 @@ impl Fighter {
             strength: 0,
             engagements: Engagements::default(),
             own_rng: seed_rng(),
+            head: 0.0,
             cooldowns: Cooldowns::default(),
             feud: Feud::default(),
             held: None,
             worn: [const { None }; 6],
             scuffed: Vec::new(),
+            scuffed_next: Vec::new(),
+            outdated: false,
+            owed: None,
             settled: false,
         }
     }
@@ -101,7 +112,19 @@ impl Fighter {
     }
 
     pub(crate) fn is_scuffed(&self) -> bool {
-        !self.scuffed.is_empty()
+        self.outdated || !self.scuffed.is_empty()
+    }
+
+    pub(crate) fn scuff_next(&mut self, case: i16) {
+        self.scuffed_next.push(case);
+    }
+
+    pub(crate) fn outdate(&mut self) {
+        self.outdated = true;
+    }
+
+    pub(crate) fn owe(&mut self, sequence: i32) {
+        self.owed = self.owed.max(Some(sequence));
     }
 
     fn recharge(&mut self, held: Option<i32>) {
@@ -161,16 +184,32 @@ pub(crate) async fn tick(
     if publish_motion(stream, framing, session).await {
         return true;
     }
-    let mut scuffed = std::mem::take(&mut session.player.fighter.scuffed);
+    let fighter = &mut session.player.fighter;
+    fighter.head = session.player.yaw;
+    let outdated = std::mem::take(&mut fighter.outdated);
+    let next = std::mem::take(&mut fighter.scuffed_next);
+    let mut scuffed = std::mem::replace(&mut fighter.scuffed, next);
     scuffed.sort_unstable();
-    let updates = scuffed.iter().map(|&case| SlotUpdate {
-        menu_slot: case,
-        stack: session.player.window_slot(case),
-    });
-    let updates = updates.collect();
     let player = &mut session.player;
-    if emit_slot_updates(stream, framing, State::Play, player, updates).await {
+    let closed = if outdated {
+        let whole = [whole_inventory(player)];
+        emit_click_frames(stream, framing, State::Play, &whole).await
+    } else {
+        let updates = scuffed.iter().map(|&case| SlotUpdate {
+            menu_slot: case,
+            stack: player.window_slot(case),
+        });
+        let updates = updates.collect();
+        emit_slot_updates(stream, framing, State::Play, player, updates).await
+    };
+    if closed {
         return true;
+    }
+    if let Some(sequence) = player.fighter.owed.take() {
+        let ack = block_changed_ack_payload(sequence);
+        if send(stream, framing, play_cb::BLOCK_CHANGED_ACK, &ack).await {
+            return true;
+        }
     }
     let fighter = &mut player.fighter;
     let settled = fighter.settled;
@@ -187,7 +226,7 @@ pub(crate) async fn tick(
             }
         }
     }
-    if !scuffed.is_empty() || changed.iter().any(|worn| worn.is_hand()) {
+    if outdated || !scuffed.is_empty() || changed.iter().any(|worn| worn.is_hand()) {
         sync_equipment(session);
     }
     show_worn(session, &changed);
