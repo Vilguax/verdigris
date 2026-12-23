@@ -40,7 +40,8 @@ use common::{NEAR, client_information};
 const THRESHOLD: usize = 256;
 const PATIENCE: Duration = Duration::from_secs(60);
 
-const RECHARGED: Duration = Duration::from_millis(1500);
+const RECHARGED: i64 = 30;
+const TICK: Duration = Duration::from_millis(50);
 
 const ADD_ENTITY: i32 = 0x01;
 const DAMAGE_EVENT: i32 = 0x19;
@@ -102,6 +103,10 @@ const FIERCE: [u8; 3] = [15, 0, 4];
 const CLINGING: [u8; 3] = [16, 0, 1];
 const SWELLING: [u8; 3] = [16, 1, 1];
 const NIGHTLY: &str = "time set 18000";
+const TIME_SET: &str = "commands.time.set";
+const DIFFICULTY_SET: &str = "commands.difficulty.success";
+const MODE_SET: &str = "commands.gamemode.success.self";
+const GIVEN: &str = "commands.give.success";
 const STEPS: f64 = 4096.0;
 
 static WORLDS: AtomicU64 = AtomicU64::new(0);
@@ -185,6 +190,7 @@ fn packet(id: i32, write: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
 
 struct Client {
     stream: TcpStream,
+    players: Arc<PlayerRegistry>,
     buf: Vec<u8>,
     entity_id: i32,
 }
@@ -193,6 +199,7 @@ impl Client {
     async fn join(world: &TestWorld, name: &str) -> Client {
         let mut client = Client {
             stream: TcpStream::connect(world.addr).await.unwrap(),
+            players: Arc::clone(&world.players),
             buf: Vec::new(),
             entity_id: 0,
         };
@@ -290,10 +297,7 @@ impl Client {
     }
 
     async fn play_in(&mut self, mode: &str) {
-        let text = format!("gamemode {mode}");
-        self.send(CHAT_COMMAND, |body| write_string(&text, body))
-            .await;
-        self.until(SYSTEM_CHAT).await;
+        self.order(&format!("gamemode {mode}"), MODE_SET).await;
     }
 
     async fn hold(&mut self, name: &str, components: &ItemComponents) {
@@ -345,13 +349,11 @@ impl Client {
         assert!(finished, "{ids:?}");
     }
 
-    async fn linger(&mut self, seen: &mut Vec<Packet>, time: Duration) {
-        let gather = async {
-            loop {
-                seen.push(self.next().await);
-            }
-        };
-        let _: Result<(), _> = timeout(time, gather).await;
+    async fn linger(&mut self, seen: &mut Vec<Packet>, ticks: i64) {
+        let over = self.players.time_snapshot().0 + ticks;
+        while self.players.time_snapshot().0 < over {
+            seen.extend(timeout(TICK, self.next()).await);
+        }
     }
 
     async fn walk_to(&mut self, [x, y, z]: [f64; 3]) {
@@ -374,6 +376,13 @@ impl Client {
     async fn command(&mut self, text: &str) {
         self.send(CHAT_COMMAND, |body| write_string(text, body))
             .await;
+    }
+
+    async fn order(&mut self, text: &str, answer: &str) {
+        self.command(text).await;
+        let search = async { while !mentions(&self.next().await, SYSTEM_CHAT, &[answer]) {} };
+        let answered = timeout(PATIENCE, search).await;
+        answered.unwrap_or_else(|_| panic!("{text} sans reponse"));
     }
 
     async fn look_far(&mut self) {
@@ -400,9 +409,7 @@ impl Client {
 
     async fn give(&mut self, item: &str) {
         let text = format!("give @s minecraft:{item}");
-        self.send(CHAT_COMMAND, |body| write_string(&text, body))
-            .await;
-        self.until(SYSTEM_CHAT).await;
+        self.order(&text, GIVEN).await;
     }
 
     async fn use_on(&mut self, below: BlockPos) {
@@ -1076,10 +1083,26 @@ async fn sans_combat_entre_joueurs_l_epee_balaie_encore_les_betes_voisines() {
     world.close().await;
 }
 
+fn build(world: &World, cells: impl IntoIterator<Item = (i32, i32)>, height: i32) {
+    let stone = default_state_of_name("minecraft:stone").unwrap() as u16;
+    for (x, z) in cells {
+        for y in -60..-60 + height {
+            world.place_state(BlockPos { x, y, z }, stone, 0);
+        }
+    }
+}
+
 #[tokio::test]
 async fn un_geste_accepte_vide_la_charge_du_coup_suivant() {
     const FULL: f32 = 10.0;
-    let world = TestWorld::flat().await;
+    let pens = |world: &World| {
+        let around = [6, 10].map(|x| (x - 1..=x + 1).map(move |side| (x, side)));
+        let sides = around.into_iter().flatten();
+        let cells = sides.flat_map(|(x, side)| (9..=11).map(move |z| (x, side, z)));
+        let walls = cells.filter(|&(x, side, z)| (side, z) != (x, 10));
+        build(world, walls.map(|(_, side, z)| (side, z)), 2);
+    };
+    let world = TestWorld::prepared(pens, |players| players).await;
     let mut alice = Client::join(&world, "Alice").await;
     alice.walk_to([8.5, -60.0, 8.5]).await;
     alice.fight_with("minecraft:wheat").await;
@@ -1088,7 +1111,7 @@ async fn un_geste_accepte_vide_la_charge_du_coup_suivant() {
         let pos = [x, -60.0, 10.5];
         world.players.spawn_creature("minecraft:cow", pos).unwrap()
     };
-    let (ignored, fed) = (spawn(7.0), spawn(10.0));
+    let (ignored, fed) = (spawn(6.5), spawn(10.5));
     alice.linger(&mut seen, RECHARGED).await;
     alice.attack(ignored).await;
     let hurt = |seen: &[Packet]| shows_health(&followed(seen, ignored), FULL - 1.0);
@@ -1111,14 +1134,21 @@ async fn un_geste_accepte_vide_la_charge_du_coup_suivant() {
 
 #[tokio::test]
 async fn la_lance_traverse_deux_betes() {
-    let world = TestWorld::ruled(false).await;
+    let lane = |world: &World| {
+        let line = 10..=13;
+        build(world, line.clone().map(|z| (8, z)), 1);
+        let sides = [7, 9].into_iter();
+        let sides = sides.flat_map(|x| line.clone().map(move |z| (x, z)));
+        build(world, sides.chain([(8, 14)]), 3);
+    };
+    let world = TestWorld::prepared(lane, |players| players.with_pvp(false)).await;
     let mut alice = Client::join(&world, "Alice").await;
     alice.walk_to([8.5, -60.0, 8.5]).await;
     alice.fight_with("minecraft:iron_spear").await;
     let mut seen = Vec::new();
     alice.linger(&mut seen, RECHARGED).await;
     let spawn = |name: &str, z: f64| {
-        let pos = [8.5, -58.8, z];
+        let pos = [8.5, -59.0, z];
         world.players.spawn_creature(name, pos).unwrap()
     };
     let (near, far) = (spawn("minecraft:cow", 11.0), spawn("minecraft:pig", 12.2));
@@ -1300,10 +1330,7 @@ async fn un_zombie_poursuit_le_joueur_en_survie_et_le_tue() {
     let mut alice = Client::join(&world, "Alice").await;
     let mut bob = Client::join(&world, "Bob").await;
     bob.play_in("creative").await;
-    alice
-        .send(CHAT_COMMAND, |body| write_string(NIGHTLY, body))
-        .await;
-    alice.until(SYSTEM_CHAT).await;
+    alice.order(NIGHTLY, TIME_SET).await;
     alice.walk_to([8.5, -60.0, 2.5]).await;
     bob.walk_to([5.5, -60.0, 8.5]).await;
     let home = [8.5, -60.0, 14.5];
@@ -1379,17 +1406,17 @@ async fn un_zombie_poursuit_le_joueur_en_survie_et_le_tue() {
 async fn une_araignee_grimpe_le_mur_et_frappe_le_joueur_perche() {
     const PERCH: [f64; 3] = [8.5, -57.0, 2.5];
     let tower = |world: &World| {
-        let stone = default_state_of_name("minecraft:stone").unwrap() as u16;
-        for (x, z) in (6..=10).flat_map(|x| (0..=4).map(move |z| (x, z))) {
-            for y in -60..=-58 {
-                world.place_state(BlockPos { x, y, z }, stone, 0);
-            }
-        }
+        let block = (6..=10).flat_map(|x| (0..=4).map(move |z| (x, z)));
+        build(world, block, 3);
+        let sides = [3, 13].into_iter();
+        let sides = sides.flat_map(|x| (4..=16).map(move |z| (x, z)));
+        let ends = (3..=13).map(|x| (x, 16));
+        let corners = [4, 5, 11, 12].map(|x| (x, 4));
+        build(world, sides.chain(ends).chain(corners), 3);
     };
     let world = TestWorld::prepared(tower, |players| players).await;
     let mut alice = Client::join(&world, "Alice").await;
-    alice.command(NIGHTLY).await;
-    alice.until(SYSTEM_CHAT).await;
+    alice.order(NIGHTLY, TIME_SET).await;
     alice.play_in("creative").await;
     alice.walk_to([8.5, -57.0, -3.5]).await;
     alice.walk_to(PERCH).await;
@@ -1463,10 +1490,8 @@ async fn un_creeper_approche_gonfle_et_fait_sauter_le_joueur_et_le_sol() {
     let world = TestWorld::flat().await;
     let mut alice = Client::join(&world, "Alice").await;
     let mut bob = Client::join(&world, "Bob").await;
-    alice.command(NIGHTLY).await;
-    alice.until(SYSTEM_CHAT).await;
-    alice.command("difficulty hard").await;
-    alice.until(SYSTEM_CHAT).await;
+    alice.order(NIGHTLY, TIME_SET).await;
+    alice.order("difficulty hard", DIFFICULTY_SET).await;
     alice.play_in("creative").await;
     bob.play_in("creative").await;
     alice.stop_at([8.5, -60.0, 6.5]).await;
@@ -1527,10 +1552,8 @@ async fn un_squelette_garde_ses_distances_et_tue_le_joueur_a_l_arc() {
     let world = TestWorld::flat().await;
     let mut alice = Client::join(&world, "Alice").await;
     let mut bob = Client::join(&world, "Bob").await;
-    for order in ["difficulty hard", NIGHTLY] {
-        bob.command(order).await;
-        bob.until(SYSTEM_CHAT).await;
-    }
+    bob.order("difficulty hard", DIFFICULTY_SET).await;
+    bob.order(NIGHTLY, TIME_SET).await;
     alice.walk_to(TARGET).await;
     bob.walk_to([5.5, -60.0, 13.5]).await;
     let bare = ItemComponents::EMPTY;
@@ -1628,8 +1651,7 @@ fn spiked() -> ItemComponents {
 async fn le_bouclier_arrete_le_zombie_puis_les_epines_le_piquent() {
     let world = TestWorld::flat().await;
     let mut alice = Client::join(&world, "Alice").await;
-    alice.command(NIGHTLY).await;
-    alice.until(SYSTEM_CHAT).await;
+    alice.order(NIGHTLY, TIME_SET).await;
     alice.play_in("creative").await;
     let chest = "minecraft:diamond_chestplate";
     alice.wear(CHEST_SLOT, chest, &spiked()).await;
