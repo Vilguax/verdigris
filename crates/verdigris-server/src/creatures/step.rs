@@ -37,6 +37,7 @@ const EGG_SPREAD: f32 = 0.2;
 pub(crate) enum Fate {
     Stays,
     Leaves,
+    Bursts,
 }
 
 pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
@@ -49,6 +50,10 @@ pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
     creature.lived = creature.lived.wrapping_add(1);
     creature.now = scene.now;
     creature.difficulty = scene.difficulty;
+    if creature.smoulder(scene.notes) {
+        creature.turn_trunk();
+        return Fate::Bursts;
+    }
     let fate = live(creature, scene);
     if fate == Fate::Stays {
         scene.ram(creature, drift);
@@ -129,8 +134,10 @@ fn live<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
     let drawn = creature.dice.bounded(VOICE_ODDS);
     if drawn < creature.silence {
         creature.silence = creature.species.nature.silence();
-        let note = creature.cry(creature.voice().idle);
-        scene.notes.push(note);
+        if let Some(name) = creature.voice().idle {
+            let note = creature.cry(name);
+            scene.notes.push(note);
+        }
     } else {
         creature.silence += 1;
     }

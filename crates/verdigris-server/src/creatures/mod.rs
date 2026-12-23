@@ -4,9 +4,12 @@ mod care;
 mod coat;
 mod contact;
 mod creature;
+#[cfg(test)]
+mod creeper_tests;
 mod drives;
 mod fiend;
 mod footing;
+mod fuse;
 mod gear;
 mod glean;
 mod guise;

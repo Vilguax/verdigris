@@ -6,6 +6,7 @@ use verdigris_protocol::nbtfile::{Compound, Tag, TagList, decode_nbt, encode_nbt
 use super::coat::{Attire, Coat, SKINS};
 use super::creature::{Creature, Credit};
 use super::fiend::{Fiend, STEADY};
+use super::fuse::Fuse;
 use super::health::{MOST_CREDIT, MOST_FLINCH};
 use super::random::Random;
 use super::species::{Nature, species_of_name};
@@ -53,6 +54,8 @@ impl Stamp {
         creature.gear.revision().hash(&mut hasher);
         (creature.is_small(), creature.marks.loots).hash(&mut hasher);
         creature.fiend.breaks_doors.hash(&mut hasher);
+        let fuse = &creature.fuse;
+        (fuse.length, fuse.radius, fuse.charged, fuse.lit).hash(&mut hasher);
         let steady = hasher.finish();
         [creature.yaw, creature.pitch]
             .map(f32::to_bits)
@@ -275,6 +278,13 @@ pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) ->
         root.set("InWaterTime", Tag::Int(fiend.wet));
         root.set("DrownedConversionTime", Tag::Int(fiend.turning));
     }
+    if creature.species.habits.swells {
+        let fuse = &creature.fuse;
+        root.set("Fuse", Tag::Short(fuse.length as i16));
+        root.set("ExplosionRadius", Tag::Byte(fuse.radius as i8));
+        root.set("powered", truth(fuse.charged));
+        root.set("ignited", truth(fuse.lit));
+    }
     root.set("PersistenceRequired", truth(creature.care.kept));
     root.set("LeftHanded", truth(creature.marks.left_handed));
     root.set("CanPickUpLoot", truth(creature.marks.loots));
@@ -336,6 +346,18 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
             turning: whole(&mut root, "DrownedConversionTime").unwrap_or(STEADY),
         };
     }
+    if species.habits.swells {
+        let usual = Fuse::default();
+        let length = whole(&mut root, "Fuse").map(|ticks| i32::from(ticks as i16));
+        let radius = whole(&mut root, "ExplosionRadius").map(|blocks| i32::from(blocks as i8));
+        creature.fuse = Fuse {
+            length: length.unwrap_or(usual.length),
+            radius: radius.unwrap_or(usual.radius),
+            charged: flag(&mut root, "powered"),
+            lit: flag(&mut root, "ignited"),
+            ..usual
+        };
+    }
     creature.care.kept = flag(&mut root, "PersistenceRequired");
     if species.habits.lays {
         creature.egg = whole(&mut root, LAYING).unwrap_or(creature.egg);
@@ -355,7 +377,7 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
 #[cfg(test)]
 mod tests {
     use super::super::gear::{Piece, SADDLE_PLACE};
-    use super::super::species::{CHICKEN, COW, PIG, SHEEP, SPIDER, Species, ZOMBIE};
+    use super::super::species::{CHICKEN, COW, CREEPER, PIG, SHEEP, SPIDER, Species, ZOMBIE};
     use super::*;
     use crate::player::ItemSlot;
     use verdigris_protocol::item_id_of_name;
@@ -399,6 +421,15 @@ mod tests {
             };
             creature.wear(3, Some(Piece::usual(item("leather_leggings"))));
         }
+        if species.habits.swells {
+            creature.fuse = Fuse {
+                length: 12,
+                radius: 5,
+                charged: true,
+                lit: true,
+                ..Fuse::default()
+            };
+        }
         creature.care.kept = true;
         creature.egg = if species.habits.lays { 8127 } else { 0 };
         creature.lasting = species.nature == Nature::Animal && !species.habits.lays;
@@ -420,7 +451,7 @@ mod tests {
 
     #[test]
     fn une_creature_revient_telle_quelle() {
-        for species in [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER] {
+        for species in [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER, &CREEPER] {
             let before = lived(species);
             let bytes = write(&before, UUID, &Compound::new()).unwrap();
             let Record {
@@ -439,6 +470,7 @@ mod tests {
             assert_eq!(after.speed(), before.speed());
             assert_eq!(after.gear, before.gear);
             assert_eq!(after.fiend, before.fiend);
+            assert_eq!(after.fuse, before.fuse);
             assert_eq!(after.care, before.care);
             assert_eq!(after.lasting, before.lasting);
             assert_eq!((after.flinch, after.credit), (before.flinch, before.credit));
@@ -616,5 +648,20 @@ mod tests {
         assert!(!old.matches(&new, true));
         after.pos[0] += 1.0e-9;
         assert!(!old.matches(&Stamp::of(&after), false));
+    }
+
+    #[test]
+    fn toucher_a_la_meche_fait_reecrire_le_creeper() {
+        let before = lived(&CREEPER);
+        let known = |change: fn(&mut Fuse)| {
+            let mut after = before.clone();
+            change(&mut after.fuse);
+            Stamp::of(&before).matches(&Stamp::of(&after), false)
+        };
+        assert!(known(|fuse| fuse.swelling = 9), "jamais sauvé");
+        assert!(!known(|fuse| fuse.length += 1));
+        assert!(!known(|fuse| fuse.radius += 1));
+        assert!(!known(|fuse| fuse.charged = false));
+        assert!(!known(|fuse| fuse.lit = false));
     }
 }

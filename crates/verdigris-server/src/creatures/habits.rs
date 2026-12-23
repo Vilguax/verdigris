@@ -1,6 +1,6 @@
 use super::drives::{
     Avenge, Batter, Brawl, Court, Crave, Flee, Game, Gape, Graze, Joust, Lure, PATIENCE, Panic,
-    Pounce, Stalk, Stomp, Stroll, Swim, Trail, Watch,
+    Pounce, Stalk, Stomp, Stroll, Swell, Swim, Trail, Watch,
 };
 use super::footing::{Footing, Reluctance};
 use super::urges::Urge;
@@ -21,6 +21,8 @@ const HATCHLINGS: Game = Game::Beasts(&["minecraft:turtle"], |turtle| {
     turtle.is_young() && turtle.water <= 0.0
 });
 const ARMADILLOS: &[&str] = &["minecraft:armadillo"];
+const OCELOTS: &[&str] = &["minecraft:ocelot"];
+const CATS: &[&str] = &["minecraft:cat"];
 const CHICKEN_FOOD: Lure = Lure::Tag("minecraft:chicken_food");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +31,7 @@ pub(crate) enum Boon {
     Milk,
     Fleece,
     Ride,
+    Spark,
 }
 
 #[derive(Debug)]
@@ -44,6 +47,7 @@ pub(crate) struct Habits {
     pub(crate) spares_eggs: bool,
     pub(crate) spreads_fire: bool,
     pub(crate) arachnid: bool,
+    pub(crate) swells: bool,
     pub(crate) shuns: Option<&'static str>,
     pub(crate) hunts: fn() -> Vec<(i32, Urge)>,
     pub(crate) urges: fn() -> Vec<(i32, Urge)>,
@@ -61,6 +65,7 @@ const ANIMAL: Habits = Habits {
     spares_eggs: false,
     spreads_fire: false,
     arachnid: false,
+    swells: false,
     shuns: None,
     hunts: Vec::new,
     urges: Vec::new,
@@ -190,6 +195,32 @@ pub(crate) static SPIDER: Habits = Habits {
             (2, Flee::new(ARMADILLOS).into()),
             (3, Pounce.into()),
             (4, Brawl::dogged(1.0).into()),
+            (5, Stroll::new(0.8).into()),
+            (6, Watch::new(FAR_WATCH_RANGE).into()),
+            (6, Gape::default().into()),
+        ]
+    },
+    ..ANIMAL
+};
+
+pub(crate) static CREEPER: Habits = Habits {
+    reluctance: Reluctance::COMMON,
+    food: None,
+    boon: Boon::Spark,
+    swells: true,
+    hunts: || {
+        vec![
+            (1, Stalk::new(Game::Players, Some(PATIENCE)).into()),
+            (2, Avenge::new(&[]).into()),
+        ]
+    },
+    urges: || {
+        vec![
+            (1, Swim.into()),
+            (2, Swell::default().into()),
+            (3, Flee::new(OCELOTS).into()),
+            (3, Flee::new(CATS).into()),
+            (4, Brawl::feigned(1.0).into()),
             (5, Stroll::new(0.8).into()),
             (6, Watch::new(FAR_WATCH_RANGE).into()),
             (6, Gape::default().into()),

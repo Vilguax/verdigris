@@ -8,13 +8,14 @@ PLAIN = ["x", "y", "z", "vx", "vy", "vz", "lacet", "tangage", "tete", "corps", "
          "graine_creature", "entree_droite", "entree_avant", "vitesse", "sante", "feu", "graine_niveau",
          "inactivite", "objectifs", "etat"]
 KINDS = {"creature-vache": "cow", "creature-cochon": "pig", "creature-mouton": "sheep", "creature-poule": "chicken",
-         "creature-zombie": "zombie", "creature-araignee": "spider"}
-MONSTERS = ["creature-zombie", "creature-araignee"]
+         "creature-zombie": "zombie", "creature-araignee": "spider", "creature-creeper": "creeper"}
+MONSTERS = ["creature-zombie", "creature-araignee", "creature-creeper"]
 USUAL_BOUND = "3"
 DEATH_FLAGS = {"joueur": "p", "feu": "f", "bebe": "y", "selle": "s", "tondu": "t"}
 OWN = {"age": 0, "amour": 0, "oeuf": 0}
 HUNTING = {"cible": "-", "agressif": 0, "tire": "-", "voisins": "-", "converti": 0}
 PROWLING = {"cible": "-", "agressif": 0, "voisins": "-"}
+SWELLING = {"gonflement": "0/-1", "cible": "-", "agressif": 0}
 LOWEST_LIGHT = 63
 PLACES = ["mainhand", "offhand", "feet", "legs", "chest", "head"]
 BIRTH_FLAGS = {"petit": "b", "portes": "d", "gaucher": "l", "ramasse": "p"}
@@ -114,6 +115,7 @@ def hunt_record(name, life, columns, own=HUNTING):
         "sky": lights(life.get("lumieres") or [], 0, lambda y: 15 if y > LOWEST_LIGHT else 0),
         "glow": lights(life.get("lumieres") or [], 1, lambda y: 0),
         "players": [[text([one["x"], one["y"], one["z"]]), text(one.get("d") or [0, 0, 0]), one.get("quitte")]
+                    + (["creative"] if one.get("mode") == "creative" else [])
                     for one in given.get("joueurs") or [] if one.get("mode") != "spectator"],
         "others": [[one["type"], text([one["x"], one["y"], one["z"]]), one.get("age") or 0, one.get("sante")]
                    for one in given.get("autres") or []],
@@ -121,6 +123,15 @@ def hunt_record(name, life, columns, own=HUNTING):
         "turns": [life["conversion_commencee_au_tick"], life["retire_au_tick"]] if "retire_au_tick" in life else None,
         "ticks": list(rows({"ticks": told}, columns, own)),
     } | ({"idle": given["inact"]} if "inact" in given else {})
+
+
+def fuse_record(name, life, columns):
+    given = life["entree"]
+    burst = life["fin"] == "retire"
+    return hunt_record(name, life, columns, SWELLING) | {
+        "lit": bool(given.get("allume")),
+        "left": [item.removeprefix("item ") for item in life["reste"]] if burst else None,
+    }
 
 
 def allies(record, columns):
@@ -173,8 +184,9 @@ def death_record(death):
              for source in ["Rc", "Rn"]}
     chances = how.get("chances") or {}
     gear = {place: [item, chances.get(place)] for place, item in (how.get("porte") or {}).items()}
+    slayer = [gear, how["par"]] if "par" in how else [gear] if gear else []
     return [how["graine"], flags, int(levels.get("looting", 0)), int(levels.get("fire_aspect", 0)),
-            how.get("couleur", ""), ",".join(death["sorti"]), drawn["Rc"], drawn["Rn"]] + ([gear] if gear else [])
+            how.get("couleur", ""), ",".join(death["sorti"]), drawn["Rc"], drawn["Rn"]] + slayer
 
 
 def drawn_floats(record):
@@ -194,12 +206,12 @@ def gesture_record(kind, gesture):
         "answer": found["resultat"],
         "hand": found["main"],
         "bag": found["sac"].strip(),
-        "after": [found["age"], found["force"], found["amour"], found.get("couleur", "white"),
+        "after": [found.get("age", 0), found.get("force", 0), found.get("amour", 0), found.get("couleur", "white"),
                   found.get("tondu", False), found["selle"]],
         "ridden": found["monte"],
         "dropped": found["sorti"],
         "draws": drawn_floats(found),
-    }
+    } | ({"lit": found["allume"]} if "allume" in found else {})
 
 
 def shearing_record(shearing):
@@ -241,6 +253,13 @@ def brood_record(group):
             text([given["lune"]]), born, draws]
 
 
+def flock_record(group):
+    given = group["entree"]
+    born = [["l" if one["gaucher"] else "", str(one["attributs"]["follow_range"]["total"])] for one in group["creatures"]]
+    draws = [draw[3:] for draw in group["tirages"] if not draw.startswith("--")]
+    return [given["graineN"], given["diff"], group["difficulte_locale"], born, draws]
+
+
 def heading(names):
     columns = json.dumps(PLAIN + list(names) + ["chemin"], separators=(",", ":"))
     return f'"columns":{columns},'
@@ -279,7 +298,7 @@ def main():
               for source, record in {**records, **monsters}.items() for group in record.get("butin", [])]
     write(out / "creature-deaths.json", "", "species", deaths)
     gestures = [gesture_record(KINDS[source], gesture)
-                for source, record in records.items() for gesture in record.get("gestes", [])]
+                for source, record in {**records, **monsters}.items() for gesture in record.get("gestes", [])]
     write(out / "creature-gestures.json", "", "gestures", gestures)
     shearings = [{"salt": group["graine_sequence"], "shearings": [shearing_record(one) for one in group["morts"]]}
                  for group in records["creature-mouton"]["tonte"]]
@@ -290,6 +309,10 @@ def main():
     prowls = [hunt_record(f"vie {rank}", life, spider["format_ticks"], PROWLING) for rank, life in enumerate(spider["vies"])]
     write(out / "spider-hunts.json", heading(PROWLING), "lives", prowls)
     write(out / "spider-births.json", "", "births", [brood_record(group) for group in spider["naissances"]])
+    creeper = monsters["creature-creeper"]
+    fuses = [fuse_record(f"vie {rank}", life, creeper["format_ticks"]) for rank, life in enumerate(creeper["vies"])]
+    write(out / "creeper-hunts.json", heading(SWELLING), "lives", fuses)
+    write(out / "creeper-births.json", "", "births", [flock_record(group) for group in creeper["naissances"]])
 
 
 main()

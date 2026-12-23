@@ -20,10 +20,17 @@ const BLOW_PERIOD: i32 = 20;
 const RAISE: i32 = 5;
 const WEARY_ODDS: i32 = 100;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Temper {
+    Armed,
+    Dogged,
+    Feigned,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Brawl {
     pace: f64,
-    dogged: bool,
+    temper: Temper,
     route: Option<Route>,
     judged: i64,
     replot: i32,
@@ -36,7 +43,7 @@ impl Brawl {
     pub(crate) fn new(pace: f64) -> Self {
         Brawl {
             pace,
-            dogged: false,
+            temper: Temper::Armed,
             route: None,
             judged: 0,
             replot: 0,
@@ -48,7 +55,14 @@ impl Brawl {
 
     pub(crate) fn dogged(pace: f64) -> Self {
         Brawl {
-            dogged: true,
+            temper: Temper::Dogged,
+            ..Brawl::new(pace)
+        }
+    }
+
+    pub(crate) fn feigned(pace: f64) -> Self {
+        Brawl {
+            temper: Temper::Feigned,
             ..Brawl::new(pace)
         }
     }
@@ -57,7 +71,7 @@ impl Brawl {
         self.replot = (self.replot - 1).max(0);
         let moved =
             |from: [f64; 3]| from == [0.0; 3] || distance_squared(from, mark.pos) >= MOVED_SQUARED;
-        if !(seen || self.dogged)
+        if !(seen || self.temper == Temper::Dogged)
             || self.replot > 0
             || !(moved(self.seen_at) || being.body.dice.float() < DOUBT)
         {
@@ -95,7 +109,7 @@ impl Drive for Brawl {
     }
 
     fn lasts<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) -> bool {
-        if !self.dogged {
+        if self.temper != Temper::Dogged {
             return being.quarry().is_some() && !being.limbs.navigator.is_done();
         }
         let dazzled = being.body.is_dazzled(being.scene.terrain);
@@ -129,11 +143,14 @@ impl Drive for Brawl {
             if self.rest == 0 && seen && being.reaches(&mark) {
                 self.rest = BLOW_PERIOD;
                 being.swing();
-                being.strike(quarry);
+                if self.temper != Temper::Feigned {
+                    being.strike(quarry);
+                }
             }
         }
         self.raised += 1;
-        being.body.hunt.fierce = self.dogged || self.raised >= RAISE && self.rest < BLOW_PERIOD / 2;
+        being.body.hunt.fierce =
+            self.temper != Temper::Armed || self.raised >= RAISE && self.rest < BLOW_PERIOD / 2;
     }
 }
 
@@ -144,6 +161,7 @@ mod tests {
     use crate::creatures::arrival::Moment;
     use crate::creatures::creature::Note;
     use crate::creatures::mind::Limbs;
+    use crate::creatures::quarry::Quarry;
     use crate::creatures::quarry::tests::{hunter, visitor};
     use crate::creatures::random::Random;
     use crate::difficulty::Difficulty;
@@ -168,6 +186,26 @@ mod tests {
                 .collect();
             delays.sort_unstable();
             assert_eq!((delays[0], delays[59]), (least, least + 6), "{away}");
+        }
+    }
+
+    #[test]
+    fn une_melee_feinte_balance_le_bras_sans_toucher() {
+        for (mut brawl, blows) in [(Brawl::new(1.0), 2), (Brawl::feigned(1.0), 0)] {
+            let mut life = hunter(vec![visitor(0, 1.0)]);
+            life.creature.hunt.quarry = Some(Quarry::Player(0));
+            life.notes.clear();
+            life.strife.raids.clear();
+            for _ in 0..=2 * BLOW_PERIOD / 2 {
+                life.on_scene(|body, scene| {
+                    let limbs = &mut Limbs::default();
+                    brawl.act(&mut Being { body, limbs, scene });
+                });
+            }
+            let swings = life.notes.iter();
+            let swings = swings.filter(|note| matches!(note, Note::Swing(_)));
+            assert_eq!(swings.count(), 2);
+            assert_eq!(life.strife.raids.len(), blows);
         }
     }
 

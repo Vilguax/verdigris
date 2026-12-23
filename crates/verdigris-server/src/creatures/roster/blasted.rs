@@ -5,7 +5,7 @@ use super::super::health::{Hit, hurt};
 use super::super::quarry::Quarry;
 use super::super::species::Species;
 use super::super::spoils::Toll;
-use super::{Creatures, hand_over};
+use super::{Creatures, Store, hand_over};
 use crate::attributes::Attribute;
 use crate::registry::PlayerRegistry;
 use crate::simulation::explosion::{Blast, Shock, Target, Who};
@@ -117,13 +117,22 @@ impl Creatures {
     pub(crate) fn detonate(&self, id: i32, charged: bool) -> Option<Blast> {
         let mut store = self.lock();
         let slot = store.slot_of(id)?;
-        store.keep_name_of(id);
-        let center = store.herd.get(slot)?.pos;
+        store.herd.get_mut(slot)?.fuse.charged = charged;
+        let blast = store.burst(slot);
         let link = &mut store.links[slot];
         link.presence.broadcast(link.presence.removal_frame());
         link.gone = true;
         store.sweep();
-        Some(Blast::of_creature(id, center, charged))
+        blast
+    }
+}
+
+impl Store {
+    pub(super) fn burst(&mut self, slot: usize) -> Option<Blast> {
+        let id = self.links.get(slot)?.presence.id();
+        self.keep_name_of(id);
+        let Creature { pos, fuse, .. } = self.herd.get(slot)?;
+        Some(Blast::of_creature(id, *pos, fuse.power(), fuse.charged))
     }
 }
 

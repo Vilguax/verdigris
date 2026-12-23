@@ -93,7 +93,7 @@ async fn resound(
     let (packet, payload, from) = match echo.place {
         Place::Touched => (
             packet_ids::clientbound::SOUND_ENTITY,
-            sound_entity_payload(event_id, echo.source, id, [1.0; 2], seed),
+            sound_entity_payload(event_id, echo.source, id, [1.0, echo.pitch], seed),
             answer.at,
         ),
         Place::Toucher | Place::Spot(_) => {
@@ -106,7 +106,7 @@ async fn resound(
                 source: echo.source,
                 pos,
                 volume: 1.0,
-                pitch: 1.0,
+                pitch: echo.pitch,
                 seed,
             };
             let packet = packet_ids::clientbound::SOUND;

@@ -66,10 +66,10 @@ pub(crate) struct Build {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Voice {
-    pub(crate) idle: &'static str,
+    pub(crate) idle: Option<&'static str>,
     pub(crate) hurt: &'static str,
     pub(crate) death: &'static str,
-    pub(crate) step: &'static str,
+    pub(crate) step: Option<&'static str>,
     pub(crate) meal: Option<&'static str>,
 }
 
@@ -122,66 +122,66 @@ impl Species {
 
 const COW_VOICES: [Voice; 2] = [
     Voice {
-        idle: "minecraft:entity.cow.ambient",
+        idle: Some("minecraft:entity.cow.ambient"),
         hurt: "minecraft:entity.cow.hurt",
         death: "minecraft:entity.cow.death",
-        step: "minecraft:entity.cow.step",
+        step: Some("minecraft:entity.cow.step"),
         meal: None,
     },
     Voice {
-        idle: "minecraft:entity.cow_moody.ambient",
+        idle: Some("minecraft:entity.cow_moody.ambient"),
         hurt: "minecraft:entity.cow_moody.hurt",
         death: "minecraft:entity.cow_moody.death",
-        step: "minecraft:entity.cow_moody.step",
+        step: Some("minecraft:entity.cow_moody.step"),
         meal: None,
     },
 ];
 
 const PIG_VOICES: [Voice; 3] = [
     Voice {
-        idle: "minecraft:entity.pig_big.ambient",
+        idle: Some("minecraft:entity.pig_big.ambient"),
         hurt: "minecraft:entity.pig_big.hurt",
         death: "minecraft:entity.pig_big.death",
-        step: "minecraft:entity.pig.step",
+        step: Some("minecraft:entity.pig.step"),
         meal: Some("minecraft:entity.pig_big.eat"),
     },
     Voice {
-        idle: "minecraft:entity.pig.ambient",
+        idle: Some("minecraft:entity.pig.ambient"),
         hurt: "minecraft:entity.pig.hurt",
         death: "minecraft:entity.pig.death",
-        step: "minecraft:entity.pig.step",
+        step: Some("minecraft:entity.pig.step"),
         meal: Some("minecraft:entity.pig.eat"),
     },
     Voice {
-        idle: "minecraft:entity.pig_mini.ambient",
+        idle: Some("minecraft:entity.pig_mini.ambient"),
         hurt: "minecraft:entity.pig_mini.hurt",
         death: "minecraft:entity.pig_mini.death",
-        step: "minecraft:entity.pig.step",
+        step: Some("minecraft:entity.pig.step"),
         meal: Some("minecraft:entity.pig_mini.eat"),
     },
 ];
 
 const SHEEP_VOICES: [Voice; 1] = [Voice {
-    idle: "minecraft:entity.sheep.ambient",
+    idle: Some("minecraft:entity.sheep.ambient"),
     hurt: "minecraft:entity.sheep.hurt",
     death: "minecraft:entity.sheep.death",
-    step: "minecraft:entity.sheep.step",
+    step: Some("minecraft:entity.sheep.step"),
     meal: None,
 }];
 
 const CHICKEN_VOICES: [Voice; 2] = [
     Voice {
-        idle: "minecraft:entity.chicken.ambient",
+        idle: Some("minecraft:entity.chicken.ambient"),
         hurt: "minecraft:entity.chicken.hurt",
         death: "minecraft:entity.chicken.death",
-        step: "minecraft:entity.chicken.step",
+        step: Some("minecraft:entity.chicken.step"),
         meal: None,
     },
     Voice {
-        idle: "minecraft:entity.chicken_picky.ambient",
+        idle: Some("minecraft:entity.chicken_picky.ambient"),
         hurt: "minecraft:entity.chicken_picky.hurt",
         death: "minecraft:entity.chicken_picky.death",
-        step: "minecraft:entity.chicken.step",
+        step: Some("minecraft:entity.chicken.step"),
         meal: None,
     },
 ];
@@ -246,10 +246,10 @@ pub(crate) static PIG: Species = Species {
     volume: 1.0,
     voices: &PIG_VOICES,
     young_voice: Some(Voice {
-        idle: "minecraft:entity.baby_pig.ambient",
+        idle: Some("minecraft:entity.baby_pig.ambient"),
         hurt: "minecraft:entity.baby_pig.hurt",
         death: "minecraft:entity.baby_pig.death",
-        step: "minecraft:entity.baby_pig.step",
+        step: Some("minecraft:entity.baby_pig.step"),
         meal: Some("minecraft:entity.baby_pig.eat"),
     }),
     flutters: false,
@@ -317,10 +317,10 @@ pub(crate) static CHICKEN: Species = Species {
     volume: 1.0,
     voices: &CHICKEN_VOICES,
     young_voice: Some(Voice {
-        idle: "minecraft:entity.baby_chicken.ambient",
+        idle: Some("minecraft:entity.baby_chicken.ambient"),
         hurt: "minecraft:entity.baby_chicken.hurt",
         death: "minecraft:entity.baby_chicken.death",
-        step: "minecraft:entity.baby_chicken.step",
+        step: Some("minecraft:entity.baby_chicken.step"),
         meal: None,
     }),
     flutters: true,
@@ -340,10 +340,10 @@ pub(crate) static CHICKEN: Species = Species {
 };
 
 const ZOMBIE_VOICES: [Voice; 1] = [Voice {
-    idle: "minecraft:entity.zombie.ambient",
+    idle: Some("minecraft:entity.zombie.ambient"),
     hurt: "minecraft:entity.zombie.hurt",
     death: "minecraft:entity.zombie.death",
-    step: "minecraft:entity.zombie.step",
+    step: Some("minecraft:entity.zombie.step"),
     meal: None,
 }];
 
@@ -377,10 +377,10 @@ pub(crate) static ZOMBIE: Species = Species {
 };
 
 const SPIDER_VOICES: [Voice; 1] = [Voice {
-    idle: "minecraft:entity.spider.ambient",
+    idle: Some("minecraft:entity.spider.ambient"),
     hurt: "minecraft:entity.spider.hurt",
     death: "minecraft:entity.spider.death",
-    step: "minecraft:entity.spider.step",
+    step: Some("minecraft:entity.spider.step"),
     meal: None,
 }];
 
@@ -410,7 +410,40 @@ pub(crate) static SPIDER: Species = Species {
     attire: Attire::Bare,
 };
 
-static ALL: [&Species; 6] = [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER];
+const CREEPER_VOICES: [Voice; 1] = [Voice {
+    idle: None,
+    hurt: "minecraft:entity.creeper.hurt",
+    death: "minecraft:entity.creeper.death",
+    step: None,
+    meal: None,
+}];
+
+const CREEPER_BUILD: Build = Build {
+    width: 0.6,
+    height: 1.7,
+    eye: 1.7 * 0.85,
+};
+
+pub(crate) static CREEPER: Species = Species {
+    name: "minecraft:creeper",
+    adult: CREEPER_BUILD,
+    young: CREEPER_BUILD,
+    nature: Nature::Monster,
+    undead: false,
+    bases: &[
+        (MaxHealth, 20.0),
+        (MovementSpeed, 0.25),
+        (FollowRange, RANGE),
+    ],
+    volume: 1.0,
+    voices: &CREEPER_VOICES,
+    young_voice: None,
+    flutters: false,
+    habits: &habits::CREEPER,
+    attire: Attire::Bare,
+};
+
+static ALL: [&Species; 7] = [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER, &CREEPER];
 
 pub(crate) fn species_of_name(name: &str) -> Option<&'static Species> {
     ALL.into_iter().find(|species| species.name == name)
@@ -426,9 +459,10 @@ mod tests {
     fn chaque_son_existe() {
         for species in ALL {
             for voice in species.voices.iter().chain(&species.young_voice) {
-                let sounds = [voice.idle, voice.hurt, voice.death, voice.step];
-                let nature = [species.nature.swim(), species.nature.splash()];
-                for name in sounds.into_iter().chain(voice.meal).chain(nature) {
+                let sounds = [voice.hurt, voice.death, species.nature.swim()];
+                let sounds = sounds.into_iter().chain([species.nature.splash()]);
+                let own = [voice.idle, voice.step, voice.meal].into_iter().flatten();
+                for name in sounds.chain(own) {
                     assert!(
                         static_registry_id(SOUND_EVENT_REGISTRY, name).is_some(),
                         "{name}"

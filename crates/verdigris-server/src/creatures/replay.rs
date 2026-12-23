@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 use verdigris_protocol::damage::{GENERIC, PLAYER_ATTACK};
 use verdigris_protocol::item_id_of_name;
+use verdigris_worldgen::lcg::Lcg;
+use verdigris_worldgen::xoroshiro::Xoroshiro;
 
 use super::arrival::Moment;
 use super::blow::Strife;
@@ -10,6 +12,7 @@ use super::health::{Hit, hurt};
 use super::herd::Herd;
 use super::quarry::Quarry;
 use super::random::Random;
+use super::roster::blasted_replay::{SCRAMBLE, drawn, piles, stage};
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::ZOMBIE;
 use super::spoils::Toll;
@@ -22,11 +25,16 @@ use crate::attributes::Attribute;
 use crate::difficulty::Difficulty;
 use crate::item_entity::ItemEntities;
 use crate::player::ItemSlot;
+use crate::presence::scene::scene;
 use crate::sequences::Sequences;
+use crate::simulation::explosion::Blast;
+use crate::simulation::level::Effect;
+use crate::simulation::rehearse;
 
 const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
 const HUNTS: &str = include_str!("../../../../tests-data/creature-hunts.json");
 const PROWLS: &str = include_str!("../../../../tests-data/spider-hunts.json");
+const FUSES: &str = include_str!("../../../../tests-data/creeper-hunts.json");
 const SHARED_COLUMNS: usize = 22;
 const ZOMBIE_RANKS: [usize; 7] = [0, 1, 2, 3, 4, 6, 7];
 const FIRST_ID: i64 = 1_000_000;
@@ -35,6 +43,7 @@ const EYE_HEIGHT: f32 = 1.62;
 const SAME: [&str; 2] = [".", ""];
 const SOAKED: i32 = 600;
 const UNKNOWN: &str = "?";
+const LEVEL_SEED: usize = 18;
 
 fn item(name: &str) -> i32 {
     item_id_of_name(&format!("minecraft:{name}")).unwrap()
@@ -189,6 +198,7 @@ impl<T: Terrain> Life<T> {
         creature.on_ground = life["on_ground"].as_bool().unwrap();
         creature.burning = number("burning") as i32;
         creature.egg = maybe("egg");
+        creature.fuse.lit = life["lit"] == true;
         let mut herd = Herd::default();
         for (rank, other) in life["others"].as_array().unwrap().iter().enumerate() {
             let mut one = someone(&other[0], point(&other[1]), 0.0);
@@ -223,7 +233,7 @@ impl<T: Terrain> Life<T> {
                     hands: [player[2].as_str().map_or(0, item), 0],
                     alive: true,
                     solid: false,
-                    hunted: true,
+                    hunted: player[3] != "creative",
                     crouching: false,
                     drift: [0.0; 3],
                 })
@@ -313,6 +323,7 @@ impl<T: Terrain> Life<T> {
             "age" => one.age.to_string(),
             "amour" => one.love.to_string(),
             "oeuf" => one.egg.to_string(),
+            "gonflement" => format!("{}/{}", one.fuse.swelling, one.fuse.trend),
             "cible" => or_dash(one.hunt.quarry.map(|quarry| match quarry {
                 Quarry::Player(who) => format!("J{who}"),
                 Quarry::Beast(kin) => (kin.id - 1).to_string(),
@@ -334,6 +345,25 @@ impl<T: Terrain> Life<T> {
             }
             other => panic!("{other}"),
         }
+    }
+
+    fn burst(&self, record: &Value, left: &str) {
+        let (_, world, _channels) = scene(0);
+        stage(&world, record["floor"].as_str().unwrap(), &record["blocks"]);
+        let Creature { id, pos, fuse, .. } = self.creature;
+        let blast = Blast::of_creature(id, pos, fuse.power(), fuse.charged);
+        let before = self.level.state() as i64;
+        let mut dice = Lcg::from_seed(before ^ SCRAMBLE);
+        let mut loot = Xoroshiro::from_seed(before);
+        let effects = rehearse(&world, Vec::new(), &mut dice, &mut loot, |level| {
+            blast.go_off(level, &[]);
+        });
+        let cells = effects.iter().find_map(|effect| match effect {
+            Effect::Shock(shock) => Some(shock.cells),
+            _ => None,
+        });
+        let left = u64::from_str_radix(left, 16).unwrap();
+        piles(drawn(before, cells.unwrap()), &record["left"], left);
     }
 
     fn row(&self, columns: &[String]) -> Vec<String> {
@@ -429,7 +459,13 @@ fn replay(record: &Value, columns: &[String]) -> Outcome {
         wanted.follow(row.as_str().unwrap());
         let fate = life.advance(record, now);
         assert!(turns.is_none() || fate == Fate::Leaves, "tick {now}");
-        let expected = wanted.normal();
+        let bursts = index + 1 == rows.len() && record["left"].is_array();
+        assert_eq!(fate == Fate::Bursts, bursts, "tick {now}");
+        let mut expected = wanted.normal();
+        if bursts {
+            let left = std::mem::replace(&mut expected[LEVEL_SEED], UNKNOWN.to_owned());
+            life.burst(record, &left);
+        }
         let found = life.row(columns);
         let told = expected.iter().zip(&found);
         if told
@@ -496,4 +532,9 @@ fn chaque_tick_d_un_zombie_en_chasse_est_retrouve_au_bit_pres() {
 #[test]
 fn chaque_tick_d_une_araignee_est_retrouve_au_bit_pres() {
     assert_eq!(replay_all(PROWLS), (12, 2_490));
+}
+
+#[test]
+fn chaque_tick_d_un_creeper_est_retrouve_au_bit_pres_jusqu_a_son_explosion() {
+    assert_eq!(replay_all(FUSES), (12, 1_441));
 }

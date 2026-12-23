@@ -67,10 +67,10 @@ impl Creatures {
         let setting = moment.setting(world, feet, biome);
         let (band, rng) = (&mut Band::default(), &mut store.rng);
         let mount = join(&mut creature, band, &setting, rng, &mut store.dice);
-        let note = creature.cry(creature.voice().idle);
+        let note = creature.voice().idle.map(|name| creature.cry(name));
         let pos = creature.pos;
         let id = store.add(creature)?;
-        store.notes.push(note);
+        store.notes.extend(note);
         store.tell(store.links.len() - 1, pos);
         if let Some(mount) = mount {
             store.add(mount);
@@ -95,7 +95,9 @@ mod tests {
 
     #[test]
     fn chaque_espece_a_son_oeuf() {
-        for name in ["cow", "pig", "sheep", "chicken", "zombie", "spider"] {
+        for name in [
+            "cow", "pig", "sheep", "chicken", "zombie", "spider", "creeper",
+        ] {
             let item = item_id_of_name(&format!("minecraft:{name}_spawn_egg")).unwrap();
             let species = species_of_egg(item).unwrap();
             assert_eq!(species.name, format!("minecraft:{name}"));
@@ -123,6 +125,17 @@ mod tests {
         assert_eq!(creature.age, 0);
         assert!(creature.stretched().is_some());
         Some(creature.pos)
+    }
+
+    #[test]
+    fn un_creeper_sort_de_son_oeuf_sans_un_bruit() {
+        let (registry, world, mut channels) = scene(1);
+        let creeper = species_of_name("minecraft:creeper").unwrap();
+        let creatures = &registry.creatures;
+        let born = creatures.hatch(&registry, &world, creeper, FLOOR, Direction::Up);
+        assert!(born.is_some());
+        let shown = ids(&packets(&mut channels[0]));
+        assert!(!shown.contains(&survival_cb::SOUND));
     }
 
     #[test]

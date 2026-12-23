@@ -6,12 +6,10 @@ use verdigris_protocol::{AIR_STATE, ItemStack, World, item_id_of_name};
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
-use super::super::coat::Attire;
 use super::super::creature::Creature;
 use super::super::random::Random;
-use super::super::species::{Build, COW, Nature, Species, species_of_name};
 use super::super::stage::{cells, numbers, point, read, state_of};
-use crate::attributes::Attribute::{self, MaxHealth};
+use super::super::strangers::anyone;
 use crate::presence::scene::scene;
 use crate::registry::PlayerRegistry;
 use crate::simulation::explosion::Blast;
@@ -19,41 +17,12 @@ use crate::simulation::level::Effect;
 use crate::simulation::{deliver, rehearse};
 
 const BLASTS: &str = include_str!("../../../../../tests-data/creature-blasts.json");
-const SCRAMBLE: i64 = 0x5_DEEC_E66D;
+pub(crate) const SCRAMBLE: i64 = 0x5_DEEC_E66D;
 const CREEPER: i32 = -1;
 const RAYS: usize = 1352;
 const UNSUPPORTED: (usize, [i32; 3]) = (9, [-3, 65, 7]);
 
-fn stranger(name: &str) -> &'static Species {
-    let (name, [width, height], health) = match name {
-        "cat" => ("minecraft:cat", [0.6, 0.7], 10.0),
-        "ocelot" => ("minecraft:ocelot", [0.6, 0.7], 10.0),
-        "iron_golem" => ("minecraft:iron_golem", [1.4, 2.7], 100.0),
-        _ => panic!("espèce inconnue : {name}"),
-    };
-    let bases: &'static [(Attribute, f64)] = Box::leak(Box::new([(MaxHealth, health)]));
-    let build = || Build {
-        width,
-        height,
-        eye: height * 0.85,
-    };
-    Box::leak(Box::new(Species {
-        name,
-        adult: build(),
-        young: build(),
-        nature: Nature::Animal,
-        undead: false,
-        bases,
-        volume: 1.0,
-        voices: COW.voices,
-        young_voice: None,
-        flutters: false,
-        habits: COW.habits,
-        attire: Attire::Bare,
-    }))
-}
-
-fn stage(world: &World, floor: &str, blocks: &Value) {
+pub(crate) fn stage(world: &World, floor: &str, blocks: &Value) {
     let [stone, floor] = ["stone", floor].map(state_of);
     for x in -32..=47 {
         for z in -32..=47 {
@@ -74,9 +43,7 @@ fn standing(world: &World) -> BTreeSet<[i32; 3]> {
 }
 
 fn settle(registry: &PlayerRegistry, kind: &str, pos: &Value) -> i32 {
-    let known = species_of_name(&format!("minecraft:{kind}"));
-    let species = known.unwrap_or_else(|| stranger(kind));
-    let creature = Creature::new(species, point(pos), 0.0, Random::seeded(0));
+    let creature = Creature::new(anyone(kind), point(pos), 0.0, Random::seeded(0));
     registry.creatures.lock().add(creature).unwrap()
 }
 
@@ -86,7 +53,7 @@ fn healths(registry: &PlayerRegistry) -> Vec<f32> {
     herd.map(|creature| creature.health).collect()
 }
 
-fn drawn(before: i64, cells: i32) -> Lcg {
+pub(crate) fn drawn(before: i64, cells: i32) -> Lcg {
     let mut dice = Lcg::from_seed(before ^ SCRAMBLE);
     for _ in 0..RAYS {
         dice.next_float();
@@ -97,7 +64,7 @@ fn drawn(before: i64, cells: i32) -> Lcg {
     dice
 }
 
-fn piles(mut dice: Lcg, items: &Value, left: u64) -> usize {
+pub(crate) fn piles(mut dice: Lcg, items: &Value, left: u64) -> usize {
     let place = |item: &Value| -> [f64; 3] {
         let words: Vec<&str> = item.as_str().unwrap().split(' ').skip(2).take(3).collect();
         numbers(&words.join(" "))
@@ -140,7 +107,12 @@ fn quatorze_explosions_laissent_les_voisins_et_le_cratere_du_jeu() {
         let calm = healths(&registry);
         let standing_before = standing(&world);
         let charged = case[3].as_bool().unwrap();
-        let blast = Blast::of_creature(CREEPER, point(&case[4]), charged);
+        let blast = Blast::of_creature(
+            CREEPER,
+            point(&case[4]),
+            if charged { 6.0 } else { 3.0 },
+            charged,
+        );
         let seed = |index: usize| i64::from_str_radix(case[5][index].as_str().unwrap(), 16);
         let [before, after] = [0, 1].map(|index| seed(index).unwrap());
         let mut dice = Lcg::from_seed(before ^ SCRAMBLE);

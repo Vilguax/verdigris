@@ -5,6 +5,7 @@ use verdigris_protocol::combat_tables::{Operation, SwingStyle};
 use super::care::Care;
 use super::coat::Coat;
 use super::fiend::Fiend;
+use super::fuse::Fuse;
 use super::gear::Gear;
 use super::mind::{Limbs, Mind};
 use super::quarry::Hunt;
@@ -153,6 +154,7 @@ pub(crate) struct Creature {
     pub(crate) attributes: Attributes,
     pub(crate) gear: Gear,
     pub(crate) fiend: Fiend,
+    pub(crate) fuse: Fuse,
     pub(crate) hunt: Hunt,
     pub(crate) marks: Marks,
 }
@@ -266,6 +268,7 @@ impl Creature {
             attributes,
             gear: Gear::default(),
             fiend: Fiend::default(),
+            fuse: Fuse::default(),
             hunt: Hunt::default(),
             marks: Marks {
                 coat: species.attire.plain(),

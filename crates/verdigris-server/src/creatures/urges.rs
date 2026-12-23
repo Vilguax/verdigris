@@ -1,6 +1,6 @@
 use super::drives::{
     Avenge, Batter, Brawl, Court, Crave, Flee, Gape, Graze, Joust, Panic, Pounce, Stalk, Stomp,
-    Stroll, Swim, Trail, Watch,
+    Stroll, Swell, Swim, Trail, Watch,
 };
 use super::mind::Being;
 use super::terrain::Terrain;
@@ -89,7 +89,7 @@ macro_rules! urges {
 
 urges!(
     Swim, Panic, Court, Crave, Trail, Graze, Stroll, Watch, Gape, Stalk, Avenge, Brawl, Stomp,
-    Batter, Joust, Flee, Pounce
+    Batter, Joust, Flee, Pounce, Swell
 );
 
 #[derive(Debug, Clone)]

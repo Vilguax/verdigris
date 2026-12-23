@@ -24,7 +24,7 @@ const fn stranger(name: &'static str, [width, height, eye]: [f32; 3]) -> Species
     }
 }
 
-static STRANGERS: [Species; 6] = [
+static STRANGERS: [Species; 8] = [
     stranger("minecraft:villager", [0.6, 1.95, 1.62]),
     Species {
         bases: &[(MaxHealth, 100.0), (KnockbackResistance, 1.0)],
@@ -52,6 +52,14 @@ static STRANGERS: [Species; 6] = [
     Species {
         bases: &[(MaxHealth, 12.0)],
         ..stranger("minecraft:armadillo", [0.7, 0.65, 0.26])
+    },
+    Species {
+        bases: &[(MaxHealth, 10.0)],
+        ..stranger("minecraft:cat", [0.6, 0.7, 0.35])
+    },
+    Species {
+        bases: &[(MaxHealth, 10.0)],
+        ..stranger("minecraft:ocelot", [0.6, 0.7, 0.595])
     },
 ];
 

@@ -241,7 +241,7 @@ fn a_creature_blast_spares_its_source_and_waits_one_tick() {
     scene.conditions.targets = registry.creatures.exposed();
     assert_eq!(scene.conditions.targets.len(), 2);
     let effects = scene.act(|level| {
-        Blast::of_creature(first, at, false).go_off(level, &[]);
+        Blast::of_creature(first, at, 3.0, false).go_off(level, &[]);
     });
     let hits = &shock(&effects).hits;
     assert_eq!(hits.len(), 1);

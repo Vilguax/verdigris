@@ -1,7 +1,7 @@
 mod aim;
 mod blasted;
 #[cfg(test)]
-mod blasted_replay;
+pub(super) mod blasted_replay;
 pub(crate) mod egg;
 pub(crate) mod gestures;
 pub(crate) mod lodging;
@@ -51,6 +51,7 @@ use crate::melee;
 use crate::presence::{Look, Presence, distance_squared, surroundings_loaded};
 use crate::registry::{OutboundSender, PlayerRegistry, Watcher};
 use crate::sequences::Sequences;
+use crate::simulation::explosion::Blast;
 use crate::simulation::level::Level;
 use crate::simulation::light::Reading;
 use crate::simulation::{Effect, TickingSections, deliver, probe_with};
@@ -91,6 +92,7 @@ struct Store {
     scratch: Scratch,
     emptied: HashSet<ChunkPos>,
     departed: Vec<Foe>,
+    blasts: Vec<Blast>,
     wild: bool,
 }
 
@@ -417,7 +419,11 @@ impl Store {
             }
             self.herd.put_back(slot, creature);
             self.welcome();
-            if fate == Fate::Leaves {
+            if fate == Fate::Bursts {
+                let blast = self.burst(slot);
+                self.blasts.extend(blast);
+            }
+            if fate != Fate::Stays {
                 let link = &mut self.links[slot];
                 link.presence.broadcast(link.presence.removal_frame());
                 link.gone = true;
@@ -456,6 +462,7 @@ impl Creatures {
                 scratch: Scratch::default(),
                 emptied: HashSet::new(),
                 departed: Vec::new(),
+                blasts: Vec::new(),
                 wild: false,
             }),
         }
@@ -494,7 +501,7 @@ impl Creatures {
         let strays = self.lock().adopt(world);
         registry.arrows.adopt(strays);
         let moment = Moment::now(registry);
-        let (gifts, raids) = probe_with(world, sections, |level| {
+        let (gifts, raids, blasts) = probe_with(world, sections, |level| {
             level.sky = moment.sky;
             self.populate(registry, level, moment);
             let mut store = registry.with_watchers(|watchers| {
@@ -505,8 +512,10 @@ impl Creatures {
             let now = registry.time_snapshot().0;
             store.live(level, moment, now, &registry.sequences, &registry.items);
             let raids = std::mem::take(&mut store.strife.raids);
-            (std::mem::take(&mut store.gifts), raids)
+            let blasts = std::mem::take(&mut store.blasts);
+            (std::mem::take(&mut store.gifts), raids, blasts)
         });
+        registry.blasts.lock().unwrap().extend(blasts);
         for raid in raids {
             melee::deliver(registry, &raid.arms, raid.victim, raid.amount, raid.assault);
         }
@@ -1207,6 +1216,36 @@ mod tests {
             });
             assert_eq!(orbs.sum::<i32>(), 10);
         });
+    }
+
+    #[test]
+    fn un_creeper_part_au_tick_ou_il_explose_et_son_souffle_attend_le_suivant() {
+        for (charged, power) in [(false, 3.0), (true, 6.0)] {
+            let (registry, world, mut channels) = scene(1);
+            let creeper = registry.spawn_creature("minecraft:creeper", GROUND);
+            let creeper = creeper.unwrap();
+            change(&registry, |creature| {
+                creature.fuse.lit = true;
+                creature.fuse.charged = charged;
+            });
+            run(&registry, &world, 29);
+            assert!(registry.blasts.lock().unwrap().is_empty());
+            assert_eq!(registry.creatures.lock().herd.len(), 1);
+            packets(&mut channels[0]);
+            run(&registry, &world, 1);
+            let last = ids(&packets(&mut channels[0]));
+            assert_eq!(last, [play_cb::REMOVE_ENTITIES], "il part sans mourir");
+            assert_eq!(registry.creatures.lock().herd.len(), 0);
+            assert!(registry.creatures.foe(creeper).is_some());
+            let [blast] = std::mem::take(&mut *registry.blasts.lock().unwrap())
+                .try_into()
+                .ok()
+                .unwrap();
+            assert_eq!((blast.center, blast.power), (GROUND, power));
+            assert_eq!((blast.by, blast.beheads), (Some(creeper), charged));
+            run(&registry, &world, 1);
+            assert!(registry.blasts.lock().unwrap().is_empty());
+        }
     }
 
     #[test]

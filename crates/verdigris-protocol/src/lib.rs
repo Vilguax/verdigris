@@ -28,6 +28,7 @@ pub mod enchantment_tables;
 pub mod entitydata;
 pub mod error;
 pub mod food;
+pub mod footsteps;
 pub mod framing;
 pub mod furnace;
 pub mod gamemode;

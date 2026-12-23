@@ -80,6 +80,9 @@ impl Creature {
         if self.hunt.quarry.is_none() {
             return usual;
         }
+        if self.species.habits.swells {
+            return (self.health - 1.0 + usual as f32).floor() as i32;
+        }
         let spare = (self.health - self.most_health() * LAST_THIRD) as i32;
         let caution = (Difficulty::Hard.id() - self.difficulty.id()) * CAUTION;
         usual + (spare - caution).max(0)
@@ -376,6 +379,7 @@ pub(crate) mod tests {
 
     #[test]
     fn la_chute_permise_depend_de_la_sante_et_de_la_difficulte() {
+        let prey = Some(Quarry::Player(0));
         for (difficulty, health, drop) in [
             (Difficulty::Easy, 20.0, 8),
             (Difficulty::Normal, 20.0, 12),
@@ -386,8 +390,15 @@ pub(crate) mod tests {
             let mut zombie = hunter(Vec::new()).creature;
             (zombie.difficulty, zombie.health) = (difficulty, health);
             assert_eq!(zombie.longest_drop(), 3);
-            zombie.hunt.quarry = Some(Quarry::Player(0));
+            zombie.hunt.quarry = prey;
             assert_eq!(zombie.longest_drop(), drop, "{difficulty:?} {health}");
+        }
+        for (health, drop) in [(20.0, 22), (7.5, 9), (1.0, 3)] {
+            let mut creeper = Life::bare("creeper", [0.5, 64.0, 0.5]).creature;
+            (creeper.difficulty, creeper.health) = (Difficulty::Easy, health);
+            assert_eq!(creeper.longest_drop(), 3);
+            creeper.hunt.quarry = prey;
+            assert_eq!(creeper.longest_drop(), drop, "creeper {health}");
         }
     }
 }

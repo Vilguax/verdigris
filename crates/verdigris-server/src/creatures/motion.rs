@@ -1,6 +1,7 @@
 use verdigris_protocol::collision::{
     Aabb, BlockContact, FluidKind, block_contact, block_friction, block_speed_factor,
 };
+use verdigris_protocol::footsteps::footstep;
 use verdigris_protocol::is_air;
 use verdigris_protocol::mth::{cos_wide, sin_wide};
 
@@ -392,11 +393,15 @@ fn stride<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, moved: 
     }
     creature.next_stride = (creature.stride as i32 + 1) as f32;
     if creature.on_ground || climbing {
-        scene.notes.push(Note::Sound {
-            name: creature.voice().step,
-            volume: STEP_VOLUME,
-            pitch: 1.0,
-        });
+        let own = creature.voice().step.map(|name| (name, 1.0, 1.0));
+        let heard = || footstep(underfoot).map(|on| (on.sound.as_str(), on.volume, on.pitch));
+        if let Some((name, volume, pitch)) = own.or_else(heard) {
+            scene.notes.push(Note::Sound {
+                name,
+                volume: volume * STEP_VOLUME,
+                pitch,
+            });
+        }
     } else if creature.water > 0.0 {
         let [vx, vy, vz] = creature.velocity;
         let effort = (vx * vx * 0.2 + vy * vy + vz * vz * 0.2).sqrt() as f32;
@@ -439,6 +444,9 @@ fn measure_fall<T: Terrain>(
     if damage > 0.0 && !creature.species.flutters {
         let hit = Hit::of(landed.kind, damage as f32);
         scene.hurt(creature, &hit);
+    }
+    if creature.species.habits.swells {
+        creature.fuse.jolt(height);
     }
 }
 

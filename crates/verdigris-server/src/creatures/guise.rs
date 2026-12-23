@@ -6,6 +6,7 @@ use verdigris_protocol::{EntityDataValue, Pose};
 
 use super::coat::{Attire, Coat};
 use super::creature::Creature;
+use super::fuse::Fuse;
 use super::gear::Gear;
 use super::species::Species;
 use crate::vitals::MAX_AIR;
@@ -14,6 +15,9 @@ const POSE_INDEX: u8 = 6;
 const HABIT_INDEX: u8 = 15;
 const YOUNG_INDEX: u8 = 16;
 const CLINGING_INDEX: u8 = 16;
+const TREND_INDEX: u8 = 16;
+const CHARGED_INDEX: u8 = 17;
+const LIT_INDEX: u8 = 18;
 const LOCKED_INDEX: u8 = 17;
 const TURNING_INDEX: u8 = 18;
 const LEFT_HANDED: i8 = 2;
@@ -32,6 +36,7 @@ pub(crate) struct Guise {
     clings: bool,
     locked: bool,
     turning: bool,
+    fuse: Fuse,
     pub(crate) gear: Gear,
     left_handed: bool,
     fierce: bool,
@@ -51,6 +56,7 @@ impl Guise {
             clings: false,
             locked: false,
             turning: false,
+            fuse: Fuse::default(),
             gear: Gear::default(),
             left_handed: false,
             fierce: false,
@@ -70,6 +76,10 @@ impl Guise {
             clings: creature.clings,
             locked: creature.care.locked,
             turning: creature.fiend.is_turning(),
+            fuse: Fuse {
+                swelling: 0,
+                ..creature.fuse
+            },
             gear: creature.gear.clone(),
             left_handed: creature.marks.left_handed,
             fierce: creature.hunt.fierce,
@@ -145,6 +155,21 @@ impl Guise {
                 self.turning != before.turning,
                 TURNING_INDEX,
                 EntityDataValue::Bool(self.turning),
+            ),
+            (
+                self.fuse.trend != before.fuse.trend,
+                TREND_INDEX,
+                EntityDataValue::VarInt(self.fuse.trend),
+            ),
+            (
+                self.fuse.charged != before.fuse.charged,
+                CHARGED_INDEX,
+                EntityDataValue::Bool(self.fuse.charged),
+            ),
+            (
+                self.fuse.lit != before.fuse.lit,
+                LIT_INDEX,
+                EntityDataValue::Bool(self.fuse.lit),
             ),
         ]
         .into_iter()

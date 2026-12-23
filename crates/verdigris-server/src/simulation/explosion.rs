@@ -26,7 +26,6 @@ const FAINTEST: f32 = 1.0e-5;
 const LARGEST_HEAP: i32 = 16;
 const AUDIENCE: f64 = 64.0;
 const ITEM_EYES: f64 = 0.2125;
-const CREATURE_POWER: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Breaks {
@@ -136,10 +135,10 @@ impl Shock {
 }
 
 impl Blast {
-    pub(crate) fn of_creature(id: i32, center: [f64; 3], charged: bool) -> Self {
+    pub(crate) fn of_creature(id: i32, center: [f64; 3], power: f32, beheads: bool) -> Self {
         Blast {
             center,
-            power: CREATURE_POWER * if charged { 2.0 } else { 1.0 },
+            power,
             fire: false,
             breaks: Breaks::Worn,
             by: Some(id),
@@ -147,7 +146,7 @@ impl Blast {
                 entity_id: id,
                 is_player: false,
             }),
-            beheads: charged,
+            beheads,
         }
     }
 

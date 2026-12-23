@@ -5,6 +5,7 @@ use super::super::arrival::{Moment, offspring};
 use super::super::care::Meal;
 use super::super::coat::{wool_item, wool_of_dye};
 use super::super::creature::{Creature, Note};
+use super::super::drives::Lure;
 use super::super::gear::{Piece, SADDLE, SADDLE_PLACE};
 use super::super::habits::Boon;
 use super::super::peril::Peril;
@@ -19,6 +20,10 @@ use crate::sequences::Sequences;
 const DANDELION: &str = "minecraft:golden_dandelion";
 const BUCKET: &str = "minecraft:bucket";
 const SHEARS: &str = "minecraft:shears";
+const IGNITERS: Lure = Lure::Tag("minecraft:creeper_igniters");
+const FIRE_CHARGE: &str = "minecraft:fire_charge";
+const SPARK_PITCH: f32 = 0.8;
+const SPARK_SPREAD: f32 = 0.4;
 const FLEECES: &str = "minecraft:shearing/sheep";
 const MOST_EXTRA_WOOL: i32 = 3;
 const WOOL_LIFT: f64 = 1.0;
@@ -45,6 +50,7 @@ pub(crate) struct Echo {
     pub(crate) source: i32,
     pub(crate) place: Place,
     pub(crate) for_toucher: bool,
+    pub(crate) pitch: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,6 +68,7 @@ impl Echo {
             source: SOUND_SOURCE_PLAYERS,
             place,
             for_toucher: true,
+            pitch: 1.0,
         }
     }
 
@@ -146,6 +153,21 @@ impl Creature {
         Some(self.answer(Price::One, false, Some(echo)))
     }
 
+    fn sparked(&mut self, held: i32) -> Answer {
+        self.fuse.lit = true;
+        let (name, price) = if item_id_of_name(FIRE_CHARGE) == Some(held) {
+            ("minecraft:item.firecharge.use", Price::One)
+        } else {
+            ("minecraft:item.flintandsteel.use", Price::Wear)
+        };
+        let echo = Echo {
+            source: self.species.nature.source(),
+            pitch: self.dice.float() * SPARK_SPREAD + SPARK_PITCH,
+            ..Echo::of(name, Place::Spot(self.pos)).for_others()
+        };
+        self.answer(price, false, Some(echo))
+    }
+
     fn favoured(
         &mut self,
         held: i32,
@@ -161,7 +183,8 @@ impl Creature {
             Boon::Fleece if is(SHEARS) => self.sheared(sequences, notes),
             Boon::Fleece => self.dyed(wool_of_dye(held)?),
             Boon::Ride if is(SADDLE) => self.saddled(held),
-            Boon::Nothing | Boon::Milk | Boon::Ride => None,
+            Boon::Spark if IGNITERS.tempts(held) => Some(self.sparked(held)),
+            Boon::Nothing | Boon::Milk | Boon::Ride | Boon::Spark => None,
         }
     }
 }
@@ -249,6 +272,7 @@ mod tests {
     use verdigris_protocol::combat::{
         PARTICLE_GROWTH, PARTICLE_GROWTH_HALTED, PARTICLE_GROWTH_RESUMED,
     };
+    use verdigris_protocol::survival::SOUND_SOURCE_HOSTILE;
     use verdigris_protocol::{GameMode, item_name_of_id};
 
     use super::super::super::coat::Attire;
@@ -406,6 +430,7 @@ mod tests {
             creature.is_saddled(),
         ]);
         assert_eq!(gesture["after"], after, "{gesture}");
+        assert_eq!(creature.fuse.lit, gesture["lit"] == true, "{gesture}");
         let dice = drawn(GESTURE_SEED, &gesture["draws"]);
         assert_eq!(creature.dice.state(), dice.state(), "{gesture}");
         assert_eq!(gesture["dropped"], serde_json::json!(wool_left(store)));
@@ -417,7 +442,7 @@ mod tests {
         let data: Value = serde_json::from_str(GESTURES).unwrap();
         let gestures = records(&data, "gestures");
         let ridden = gestures.iter().filter(|gesture| touched(gesture)).count();
-        assert_eq!((gestures.len(), ridden), (96, 12));
+        assert_eq!((gestures.len(), ridden), (102, 12));
     }
 
     fn particle_of(name: &str) -> i32 {
@@ -585,13 +610,38 @@ mod tests {
     }
 
     #[test]
+    fn allumer_un_creeper_ne_s_entend_que_des_autres() {
+        for (item, name) in [
+            (
+                "minecraft:flint_and_steel",
+                "minecraft:item.flintandsteel.use",
+            ),
+            ("minecraft:fire_charge", "minecraft:item.firecharge.use"),
+        ] {
+            let (creatures, id) = housed("creeper");
+            let store = &mut *creatures.lock();
+            let mut dice = store.herd.get(0).unwrap().dice.clone();
+            let held = item_id_of_name(item).unwrap();
+            for _ in 0..2 {
+                let answer = store.touch(id, held, &Sequences::default(), calm);
+                let echo = answer.unwrap().echo.unwrap();
+                assert_eq!((echo.name, echo.source), (name, SOUND_SOURCE_HOSTILE));
+                assert_eq!(echo.pitch, dice.float() * 0.4 + 0.8);
+                assert!(!echo.for_toucher, "un creeper allumé accepte encore");
+            }
+        }
+    }
+
+    #[test]
     fn une_espece_sans_petit_refuse_son_oeuf() {
-        let (creatures, id) = housed("spider");
-        let store = &mut *creatures.lock();
-        let egg = item_id_of_name("minecraft:spider_spawn_egg").unwrap();
-        let before = store.dice.state();
-        assert_eq!(store.touch(id, egg, &Sequences::default(), calm), None);
-        assert_eq!((store.herd.len(), store.dice.state()), (1, before));
+        for name in ["spider", "creeper"] {
+            let (creatures, id) = housed(name);
+            let store = &mut *creatures.lock();
+            let egg = item_id_of_name(&format!("minecraft:{name}_spawn_egg")).unwrap();
+            let before = store.dice.state();
+            assert_eq!(store.touch(id, egg, &Sequences::default(), calm), None);
+            assert_eq!((store.herd.len(), store.dice.state()), (1, before));
+        }
     }
 
     #[test]
