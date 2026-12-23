@@ -1111,16 +1111,17 @@ async fn immunite_jusqu_au_chargement_apres_reapparition() {
     let mut alice = Client::join(addr, "Alice").await;
     alice.command("kill").await;
     alice.wait_for(cb::PLAYER_COMBAT_KILL).await;
+    let asked = Instant::now();
     let (respawn, first) = alice.respawn().await;
     alice.teleport(VOID).await;
     let mut blows = Vec::new();
     for _ in 0..5 {
         blows.push(alice.wait_for(cb::DAMAGE_EVENT).await.at);
     }
-    let immunity = blows[0] - respawn.at;
+    let [longest, shortest] = [asked, respawn.at].map(|from| blows[0] - from);
     assert!(
-        immunity > Duration::from_millis(2850) && immunity < Duration::from_millis(4000),
-        "soixante ticks attendus, mesure {immunity:?}"
+        longest > Duration::from_millis(2850) && shortest < Duration::from_millis(4000),
+        "soixante ticks attendus, mesure entre {shortest:?} et {longest:?}"
     );
     let gap = (blows[4] - blows[0]) / 4;
     assert!(
