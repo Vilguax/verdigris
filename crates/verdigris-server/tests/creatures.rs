@@ -18,7 +18,7 @@ use verdigris_protocol::combat::packet_ids::clientbound::{HURT_ANIMATION, PLAYER
 use verdigris_protocol::level_packets::SECTION_BLOCKS_UPDATE_ID;
 use verdigris_protocol::nbtfile::{Tag, decode_nbt_gzip};
 use verdigris_protocol::play::packet_ids::clientbound::{
-    GAME_EVENT, LEVEL_CHUNK_WITH_LIGHT, REMOVE_ENTITIES, SET_TIME,
+    GAME_EVENT, LEVEL_CHUNK_WITH_LIGHT, REMOVE_ENTITIES, SET_EQUIPMENT, SET_TIME,
 };
 use verdigris_protocol::survival::packet_ids::clientbound::{
     ENTITY_EVENT, PLAYER_COMBAT_KILL, SET_HEALTH, SOUND, SOUND_ENTITY,
@@ -86,7 +86,9 @@ const FIRST_HOTBAR_SLOT: u16 = 36;
 const CHEST_SLOT: u16 = 6;
 const OFFHAND_SLOT: u16 = 45;
 const RELEASE: u8 = 6;
+const USE_ITEM_ON: i32 = 0x42;
 const USE_ITEM: i32 = 0x43;
+const TOP: i32 = 1;
 
 const ITEM: i32 = 72;
 const PIG: i32 = 101;
@@ -401,6 +403,20 @@ impl Client {
         self.send(CHAT_COMMAND, |body| write_string(&text, body))
             .await;
         self.until(SYSTEM_CHAT).await;
+    }
+
+    async fn use_on(&mut self, below: BlockPos) {
+        self.send(USE_ITEM_ON, |body| {
+            body.push(0);
+            body.extend(below.to_long().to_be_bytes());
+            write_var_int(TOP, body);
+            for side in [0.5_f32, 1.0, 0.5] {
+                body.extend(side.to_be_bytes());
+            }
+            body.extend([0, 0]);
+            write_var_int(1, body);
+        })
+        .await;
     }
 
     async fn select(&mut self, slot: u16) {
@@ -1498,6 +1514,102 @@ async fn un_creeper_approche_gonfle_et_fait_sauter_le_joueur_et_le_sol() {
     assert!(gauges(&seen).iter().all(|health| *health == 20.0));
     let [x, _, z] = center.map(|side| side.floor() as i32);
     assert!(emptied(&seen).contains(&[x, -61, z]), "le sol est creusé");
+    world.close().await;
+}
+
+#[tokio::test]
+async fn un_squelette_garde_ses_distances_et_tue_le_joueur_a_l_arc() {
+    const TARGET: [f64; 3] = [8.5, -60.0, 2.5];
+    const HOME: [f64; 3] = [8.5, -60.0, 14.5];
+    const TENSE: [u8; 3] = [8, 0, 1];
+    const MORE: u8 = 0x80;
+    let kind = |name: &str| static_registry_id(ENTITY_TYPE_REGISTRY, name).unwrap();
+    let world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    for order in ["difficulty hard", NIGHTLY] {
+        bob.command(order).await;
+        bob.until(SYSTEM_CHAT).await;
+    }
+    alice.walk_to(TARGET).await;
+    bob.walk_to([5.5, -60.0, 13.5]).await;
+    let bare = ItemComponents::EMPTY;
+    bob.hold("minecraft:skeleton_spawn_egg", &bare).await;
+    let below = [8, -61, 14];
+    let [x, y, z] = below;
+    bob.use_on(BlockPos { x, y, z }).await;
+
+    let mut felt = Vec::new();
+    let killed = |seen: &[Packet]| seen.iter().any(|(id, _)| *id == PLAYER_COMBAT_KILL);
+    alice.watch(&mut felt, killed).await;
+    let mut seen = Vec::new();
+    let fallen = |seen: &[Packet]| has_died(seen, alice.entity_id);
+    bob.watch(&mut seen, fallen).await;
+
+    let arrivals = |seen: &[Packet], wanted: i32| -> Vec<(i32, Vec<u8>)> {
+        let added = seen.iter().filter(|(id, _)| *id == ADD_ENTITY);
+        let kinds = added.map(|(_, body)| (kind_of(body), body.clone()));
+        kinds
+            .filter(|((_, kind), _)| *kind == wanted)
+            .map(|((entity, _), body)| (entity, body))
+            .collect()
+    };
+    let born = arrivals(&seen, kind("minecraft:skeleton"));
+    let [(skeleton, _)] = born[..] else {
+        panic!("un seul squelette attendu : {born:?}");
+    };
+    let mut bow = vec![1];
+    write_var_int(item_id_of_name("minecraft:bow").unwrap(), &mut bow);
+    let mut owner = Vec::new();
+    write_var_int(skeleton, &mut owner);
+    for told in [&felt, &seen] {
+        let mut gear = told.iter().filter_map(about(SET_EQUIPMENT, skeleton));
+        assert!(gear.any(|worn| worn[0] & !MORE == 0 && worn[1..].starts_with(&bow)));
+        let shows = |[index, kind, bit]: [u8; 3]| {
+            let mut looks = told.iter().filter_map(about(SET_ENTITY_DATA, skeleton));
+            let lit = |part: &[u8]| part[..2] == [index, kind] && part[2] & bit != 0;
+            looks.any(|data| data.windows(3).any(lit))
+        };
+        assert!(shows(TENSE), "l'arc se tend");
+        assert!(shows(FIERCE), "gaucher ou non");
+        let arrows = arrivals(told, kind("minecraft:arrow"));
+        assert!(arrows.iter().all(|(_, body)| body.ends_with(&owner)));
+        let twang = plays(SOUND, "minecraft:entity.skeleton.shoot");
+        let twangs = told.iter().filter(|heard| twang(heard)).count();
+        assert!(twangs >= 3 && twangs.abs_diff(arrows.len()) <= 1);
+        let blows: Vec<[i32; 3]> = told
+            .iter()
+            .filter_map(about(DAMAGE_EVENT, alice.entity_id))
+            .map(|body| numbers(&body))
+            .collect();
+        assert!(blows.len() >= 3, "{blows:?}");
+        for [kind, author, direct] in blows {
+            assert_eq!((kind, author), (damage::ARROW, skeleton + 1));
+            assert!(arrows.iter().any(|(arrow, _)| arrow + 1 == direct));
+        }
+    }
+    let gauge = gauges(&felt);
+    assert!(gauge.iter().any(|health| (0.1..20.0).contains(health)));
+    assert!(gauges(&seen).iter().all(|health| *health == 20.0));
+
+    let path = travelled(&followed(&seen, skeleton));
+    assert_eq!(path[0], HOME);
+    let nearest = path.iter().map(|at| distance(*at, TARGET));
+    let nearest = nearest.fold(f64::MAX, f64::min);
+    assert!((5.0..12.0).contains(&nearest), "{nearest}");
+    let aside = path.iter().map(|[x, _, _]| (x - HOME[0]).abs());
+    assert!(aside.fold(0.0, f64::max) > 0.5, "{path:?}");
+
+    let words = [
+        "death.attack.arrow",
+        "Alice",
+        "entity.minecraft.skeleton",
+        "minecraft:skeleton",
+    ];
+    assert!(tells(&felt, PLAYER_COMBAT_KILL, &words));
+    let told = |seen: &[Packet]| tells(seen, SYSTEM_CHAT, &words);
+    alice.watch(&mut felt, told).await;
+    bob.watch(&mut seen, told).await;
     world.close().await;
 }
 
