@@ -14,7 +14,7 @@ use tokio::time::{Duration, timeout};
 
 use verdigris_protocol::{
     FlatGenerator, GameMode, World, decode_compressed_frame, decode_frame, encode_compressed_frame,
-    encode_frame, read_var_int, write_string, write_u16, write_var_int,
+    encode_frame, item_id_of_name, read_var_int, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty, run_with_registry,
@@ -30,17 +30,25 @@ const DAMAGE_EVENT: i32 = 0x19;
 const ENTITY_POSITION_SYNC: i32 = 0x23;
 const LOGIN: i32 = 0x32;
 const MOVE_ENTITY_POS: i32 = 0x36;
+const MOVE_ENTITY_POS_ROT: i32 = 0x37;
 const SET_ENTITY_DATA: i32 = 0x65;
 const SET_ENTITY_MOTION: i32 = 0x67;
+const SYSTEM_CHAT: i32 = 0x7C;
 const TAB_LIST: i32 = 0x7D;
-const FOLLOWED: [i32; 6] = [
+const FOLLOWED: [i32; 7] = [
     ADD_ENTITY,
     DAMAGE_EVENT,
     ENTITY_POSITION_SYNC,
     MOVE_ENTITY_POS,
+    MOVE_ENTITY_POS_ROT,
     SET_ENTITY_DATA,
     SET_ENTITY_MOTION,
 ];
+
+const CHAT_COMMAND: i32 = 0x07;
+const MOVE_PLAYER_POS: i32 = 0x1E;
+const SET_CREATIVE_MODE_SLOT: i32 = 0x39;
+const FIRST_HOTBAR_SLOT: u16 = 36;
 
 const PIG: i32 = 101;
 const FALL: i32 = 10;
@@ -67,7 +75,7 @@ impl TestWorld {
         flush_dirty(&world, &store);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 0)
+        let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
             .with_gamemode(GameMode::Survival)
             .with_player_store(PlayerStore::new(&base));
         let players = Arc::new(players);
@@ -208,6 +216,30 @@ impl Client {
         self.stream.write_all(&frame).await.unwrap();
     }
 
+    async fn hold(&mut self, name: &str) {
+        self.send(CHAT_COMMAND, |body| write_string("gamemode creative", body))
+            .await;
+        self.until(SYSTEM_CHAT).await;
+        let item = item_id_of_name(name).unwrap();
+        self.send(SET_CREATIVE_MODE_SLOT, |body| {
+            write_u16(FIRST_HOTBAR_SLOT, body);
+            for part in [1, item, 0, 0] {
+                write_var_int(part, body);
+            }
+        })
+        .await;
+    }
+
+    async fn walk_to(&mut self, [x, y, z]: [f64; 3]) {
+        self.send(MOVE_PLAYER_POS, |body| {
+            for side in [x, y, z] {
+                body.extend(side.to_be_bytes());
+            }
+            body.push(1);
+        })
+        .await;
+    }
+
     async fn follow(&mut self, creature: i32, done: impl Fn(&[Packet]) -> bool) -> Vec<Packet> {
         let mut found = Vec::new();
         let watch = async {
@@ -245,7 +277,7 @@ fn travelled(found: &[Packet]) -> Vec<[f64; 3]> {
                 let (_, used) = read_var_int(body).unwrap().unwrap();
                 path.push(place(&body[used..]));
             }
-            MOVE_ENTITY_POS => {
+            MOVE_ENTITY_POS | MOVE_ENTITY_POS_ROT => {
                 let (_, used) = read_var_int(body).unwrap().unwrap();
                 let last = *path.last().unwrap();
                 path.push(std::array::from_fn(|axis| {
@@ -325,5 +357,36 @@ async fn deux_creatures_superposees_s_ecartent_sous_les_yeux_des_joueurs() {
         let path = travelled(&found);
         assert!(path.iter().all(|pos| pos[1] > -60.0 && pos[2] == 9.5));
     }
+    world.close().await;
+}
+
+#[tokio::test]
+async fn une_vache_rejoint_le_joueur_qui_tient_du_ble() {
+    const NEAR: f64 = 3.0;
+    let world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let stops = [[8.5, -60.0, 8.5], [8.5, -60.0, 1.5]];
+    alice.hold("minecraft:wheat").await;
+    let start = [16.5, -60.0, 8.5];
+    let cow = world.players.spawn_creature("minecraft:cow", start);
+    let mut seen: Vec<Packet> = Vec::new();
+    for stop in stops {
+        alice.walk_to(stop).await;
+        let before = seen.clone();
+        let joined = |found: &[Packet]| {
+            let path = travelled(&[&before, found].concat());
+            let gap = |pos: &[f64; 3]| (pos[0] - stop[0]).hypot(pos[2] - stop[2]);
+            path.last().is_some_and(|pos| gap(pos) < NEAR)
+        };
+        seen.extend(alice.follow(cow.unwrap(), joined).await);
+    }
+    let path = travelled(&seen);
+    assert_eq!(path[0], start);
+    let longest = path
+        .windows(2)
+        .map(|pair| (pair[1][0] - pair[0][0]).hypot(pair[1][2] - pair[0][2]))
+        .fold(0.0, f64::max);
+    assert!(longest < 1.0, "{path:?}");
+    assert!(path.len() > 20, "{path:?}");
     world.close().await;
 }

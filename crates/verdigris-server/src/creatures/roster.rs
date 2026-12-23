@@ -588,6 +588,99 @@ mod tests {
         assert_eq!(store.herd.get(0).unwrap().pos, GROUND);
     }
 
+    fn settle_grid(registry: &PlayerRegistry, name: &str) -> Vec<[f64; 3]> {
+        let grid = (0..16).map(|rank| [f64::from(rank % 4), f64::from(rank / 4)]);
+        let places = grid.map(|[x, z]| [x * 4.0 - 7.5, -60.0, z * 4.0 - 7.5]);
+        let places: Vec<[f64; 3]> = places.collect();
+        for &pos in &places {
+            registry.spawn_creature(name, pos).unwrap();
+        }
+        places
+    }
+
+    #[test]
+    fn des_vaches_laissees_seules_se_promenent() {
+        let (registry, world, _channels) = scene(1);
+        let places = settle_grid(&registry, "minecraft:cow");
+        run(&registry, &world, 300);
+        let store = registry.creatures.lock();
+        let gone = |(slot, from): &(usize, &[f64; 3])| {
+            distance_squared(store.herd.get(*slot).unwrap().pos, **from) > 4.0
+        };
+        assert!(places.iter().enumerate().filter(gone).count() > 4);
+    }
+
+    #[test]
+    fn un_agneau_broute_l_herbe_et_grandit() {
+        let (registry, world, mut channels) = scene(1);
+        settle_grid(&registry, "minecraft:sheep");
+        for slot in 0..16 {
+            let mut store = registry.creatures.lock();
+            store.herd.get_mut(slot).unwrap().age = -24_000;
+        }
+        run(&registry, &world, 400);
+        let broken = ids(&seen(&mut channels));
+        assert!(broken.contains(&verdigris_protocol::level_packets::LEVEL_EVENT_ID));
+        let store = registry.creatures.lock();
+        let grew = |slot| store.herd.get(slot).unwrap().age > -24_000 + 400;
+        assert!((0..16).any(grew));
+        let dirt = verdigris_protocol::default_state_of_name("minecraft:dirt");
+        let ground = Ground::new(&world, Sky::default());
+        let bare = |rank: i32| [rank % 48 - 24, -61, rank / 48 - 24];
+        let state = |rank| crate::creatures::terrain::Terrain::state(&ground, bare(rank));
+        assert!((0..48 * 48).any(|rank| Some(state(rank)) == dirt));
+    }
+
+    #[test]
+    fn deux_vaches_en_amour_donnent_un_petit_visible_et_des_points() {
+        let (registry, world, mut channels) = scene(2);
+        for x in [4.5, 7.5] {
+            let pos = [x, -60.0, 4.5];
+            registry.spawn_creature("minecraft:cow", pos).unwrap();
+        }
+        for slot in 0..2 {
+            let mut store = registry.creatures.lock();
+            store.herd.get_mut(slot).unwrap().love = 600;
+        }
+        let born = (0..300).any(|_| {
+            run(&registry, &world, 1);
+            registry.creatures.lock().herd.len() == 3
+        });
+        assert!(born);
+        seen(&mut channels);
+        run(&registry, &world, 1);
+        let shown = seen(&mut channels);
+        assert!(ids(&shown).contains(&play_cb::ADD_ENTITY));
+        assert!((1..=7).contains(&registry.orbs.points()));
+        let store = registry.creatures.lock();
+        let of = |slot| store.herd.get(slot).unwrap();
+        assert!(
+            [0, 1]
+                .iter()
+                .all(|&slot| of(slot).age > 5_990 && of(slot).love == 0)
+        );
+        assert_eq!(of(2).age, -23_999);
+        for (slot, link) in store.links.iter().enumerate() {
+            assert_eq!(of(slot).id, link.presence.id());
+        }
+    }
+
+    #[test]
+    fn une_poule_pond_un_oeuf_a_l_heure_dite() {
+        let (registry, world, _channels) = scene(1);
+        registry
+            .spawn_creature("minecraft:chicken", GROUND)
+            .unwrap();
+        change(&registry, |creature| creature.egg = 3);
+        run(&registry, &world, 2);
+        assert_eq!(registry.items.stacks(), []);
+        run(&registry, &world, 1);
+        let egg = item_id_of_name("minecraft:egg").unwrap();
+        assert_eq!(registry.items.stacks(), [ItemStack::new(egg, 1)]);
+        let store = registry.creatures.lock();
+        assert!((6_000..12_000).contains(&store.herd.get(0).unwrap().egg));
+    }
+
     #[test]
     #[ignore = "mesure de cout, a lancer en release avec --ignored --nocapture"]
     fn cout_d_un_tick() {
