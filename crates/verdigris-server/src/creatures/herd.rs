@@ -13,6 +13,12 @@ struct Place {
     bounds: Aabb,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Kin {
+    pub(crate) slot: usize,
+    pub(crate) id: i32,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Herd {
     slots: Vec<Option<Box<Creature>>>,
@@ -57,6 +63,15 @@ impl Herd {
 
     pub(crate) fn get_mut(&mut self, slot: usize) -> Option<&mut Creature> {
         self.slots.get_mut(slot)?.as_deref_mut()
+    }
+
+    pub(crate) fn find(&self, kin: &mut Kin) -> Option<&Creature> {
+        if self.get(kin.slot).is_none_or(|one| one.id != kin.id) {
+            let same =
+                |one: &Option<Box<Creature>>| one.as_ref().is_some_and(|one| one.id == kin.id);
+            kin.slot = self.slots.iter().position(same)?;
+        }
+        self.get(kin.slot)
     }
 
     pub(crate) fn take(&mut self, slot: usize) -> Option<Box<Creature>> {

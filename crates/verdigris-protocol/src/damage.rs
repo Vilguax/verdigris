@@ -43,6 +43,7 @@ pub const TAG_IS_FIRE: &str = "minecraft:is_fire";
 pub const TAG_IS_PROJECTILE: &str = "minecraft:is_projectile";
 pub const TAG_NO_IMPACT: &str = "minecraft:no_impact";
 pub const TAG_NO_KNOCKBACK: &str = "minecraft:no_knockback";
+pub const TAG_PANIC_CAUSES: &str = "minecraft:panic_causes";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]

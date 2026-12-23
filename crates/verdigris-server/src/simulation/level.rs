@@ -40,7 +40,7 @@ pub(crate) const PLACE: u16 = NEIGHBORS | CLIENTS;
 const SHAPE_DEPTH: i32 = 512;
 const CHAINED_UPDATES: usize = 1_000_000;
 
-const BREAK_EVENT: i32 = 2001;
+pub(crate) const BREAK_EVENT: i32 = 2001;
 
 pub(crate) const NEIGHBOR_ORDER: [Direction; 6] = [
     Direction::West,

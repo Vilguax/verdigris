@@ -1,0 +1,86 @@
+use verdigris_protocol::collision::FluidKind;
+use verdigris_protocol::physics_tables::{is_legacy_solid, is_solid_render};
+use verdigris_protocol::{WORLD_MAX_Y, WORLD_MIN_Y, state_to_block};
+
+use super::creature::Creature;
+use super::footing::{above, below, footing_at};
+use super::random::Random;
+use super::terrain::{Terrain, traits};
+use crate::item_physics::cell;
+
+const TRIES: usize = 10;
+const GRASS_WORTH: f32 = 10.0;
+const FULL_LIGHT: f32 = 15.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Aim {
+    Land,
+    Anywhere,
+}
+
+pub(crate) fn brightness(light: u8) -> f32 {
+    let part = f32::from(light) / FULL_LIGHT;
+    part / (4.0 - 3.0 * part)
+}
+
+fn stray(dice: &mut Random, reach: i32) -> i32 {
+    dice.bounded(2 * reach + 1) - reach
+}
+
+fn worth(terrain: &impl Terrain, at: [i32; 3]) -> f32 {
+    if state_to_block(terrain.state(below(at))).name == "minecraft:grass_block" {
+        GRASS_WORTH
+    } else {
+        brightness(terrain.light(at)) - 0.5
+    }
+}
+
+fn settle(creature: &Creature, terrain: &impl Terrain, aim: Aim, at: [i32; 3]) -> Option<[i32; 3]> {
+    let within = (WORLD_MIN_Y..=WORLD_MAX_Y).contains(&at[1]);
+    if !within || !is_solid_render(terrain.state(below(at))) {
+        return None;
+    }
+    let mut at = at;
+    if aim == Aim::Land {
+        while at[1] <= WORLD_MAX_Y && is_legacy_solid(terrain.state(at)) {
+            at = above(at);
+        }
+        if traits(terrain.state(at)).fluid == Some(FluidKind::Water) {
+            return None;
+        }
+    }
+    let malus = creature
+        .species
+        .habits
+        .reluctance
+        .of(footing_at(terrain, at));
+    (malus == 0.0).then_some(at)
+}
+
+pub(crate) fn random_spot(
+    creature: &mut Creature,
+    terrain: &impl Terrain,
+    aim: Aim,
+    reach: i32,
+    rise: i32,
+) -> Option<[f64; 3]> {
+    let mut best: Option<(f32, [i32; 3])> = None;
+    for _ in 0..TRIES {
+        let away = [reach, rise, reach].map(|most| stray(&mut creature.dice, most));
+        let at = std::array::from_fn(|axis| cell(creature.pos[axis] + f64::from(away[axis])));
+        let Some(at) = settle(creature, terrain, aim, at) else {
+            continue;
+        };
+        if best.is_some_and(|(most, _)| most >= GRASS_WORTH) {
+            continue;
+        }
+        let worth = worth(terrain, at);
+        if best.is_none_or(|(most, _)| worth > most) {
+            best = Some((worth, at));
+        }
+    }
+    best.map(|(_, at)| {
+        let [x, y, z] = at.map(f64::from);
+        [x + 0.5, y, z + 0.5]
+    })
+}

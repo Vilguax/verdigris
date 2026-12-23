@@ -1,0 +1,110 @@
+import json
+import sys
+from pathlib import Path
+
+SOURCES = ["creatures-socle", "creature-vache", "creature-cochon", "creature-mouton", "creature-poule"]
+PLAIN = ["x", "y", "z", "vx", "vy", "vz", "lacet", "tangage", "tete", "corps", "sol/collision/eau", "chute",
+         "graine_creature", "entree_droite", "entree_avant", "vitesse", "sante", "feu", "graine_niveau",
+         "inactivite", "objectifs", "etat"]
+OWN = ["age", "amour", "oeuf"]
+LOWEST_LIGHT = 63
+
+
+def text(values):
+    return " ".join(str(value) for value in values)
+
+
+def grouped(cells):
+    last = {(x, y, z): value for x, y, z, value in cells}
+    groups = {}
+    for cell, value in last.items():
+        groups.setdefault(str(value), []).extend(cell)
+    return {value: text(cells) for value, cells in groups.items()}
+
+
+def rows(life, columns):
+    before, nodes = None, None
+    for tick in life["ticks"]:
+        own = tick[columns.index("propres")]
+        row = [str(tick[columns.index(name)]) for name in PLAIN] + [own.get(name, "0") for name in OWN]
+        route = tick[columns.index("chemin")]
+        shown = [value if before is None or value != before[rank] else "." for rank, value in enumerate(row)]
+        if route is None:
+            shown.append(".")
+        else:
+            head, _, rest = route.partition(" ")
+            shown.append(head if rest == nodes or not rest else f"{head} {rest}")
+            nodes = rest
+        before = row
+        while shown and shown[-1] == ".":
+            shown.pop()
+        yield " ".join(shown)
+
+
+def life_record(source, rank, life, columns):
+    given = life["entree"]
+    return {
+        "name": f"{source} {rank}",
+        "kind": given["type"],
+        "id": given["id"],
+        "pos": text([given["x"], given["y"], given["z"]]),
+        "yaw": given["yaw"],
+        "on_ground": bool(given.get("sol")),
+        "seed": given["graine"],
+        "level_seed": given["graineN"],
+        "age": given.get("bebe") or 0,
+        "love": given.get("amour") or 0,
+        "burning": given.get("feu") or 0,
+        "egg": given.get("oeuf") or 0,
+        "floor": given["nappe"],
+        "blocks": grouped(given["b"]),
+        "darkness": life["assombrissement"],
+        "light": grouped(cell for cell in life["lumiere"] if cell[1] >= LOWEST_LIGHT),
+        "players": [[text([one["x"], one["y"], one["z"]]), text(one.get("d") or [0, 0, 0]), one.get("tient")]
+                    for one in given.get("joueurs") or []],
+        "others": [[one["type"], text([one["x"], one["y"], one["z"]]), one.get("age") or 0, one.get("amour") or 0]
+                   for one in given.get("autres") or []],
+        "hits": [[hit[0], hit[1], hit[2] if len(hit) > 2 else None] for hit in given.get("coups") or []],
+        "removed": life["fin"].startswith("retire"),
+        "ticks": list(rows(life, columns)),
+    }
+
+
+def path_record(case):
+    given, found = case["entree"], case["resultat"]
+    return {
+        "kind": given["type"],
+        "pos": text([given["x"], given["y"], given["z"]]),
+        "on_ground": bool(given.get("sol")),
+        "floats": given.get("flotte"),
+        "doors": bool(given.get("portes")),
+        "target": given["cible"],
+        "reach": given["portee"],
+        "blocks": grouped(given["b"]),
+        "found": found and {
+            "reached": found["atteint"],
+            "goal": found["cible"],
+            "nodes": [text(node) for node in found["noeuds"]],
+        },
+    }
+
+
+def write(path, head, name, records):
+    lines = ",\n".join(json.dumps(record, separators=(",", ":")) for record in records)
+    path.write_text(f'{{{head}"{name}":[\n{lines}\n]}}\n', encoding="utf-8", newline="\n")
+    print(path.name, len(records), path.stat().st_size)
+
+
+def main():
+    prose, out = Path(sys.argv[1]), Path(sys.argv[2])
+    records = {name: json.loads((prose / f"{name}.json").read_text(encoding="utf-8")) for name in SOURCES}
+    base = records[SOURCES[0]]
+    lives = [life_record(source, rank, life, base["format_ticks"])
+             for source, record in records.items() for rank, life in enumerate(record["vies"])]
+    columns = json.dumps(PLAIN + OWN + ["chemin"], separators=(",", ":"))
+    write(out / "creature-lives.json", f'"columns":{columns},', "lives", lives)
+    malus = json.dumps(base["malus"], separators=(",", ":"))
+    write(out / "creature-paths.json", f'"malus":{malus},', "paths", [path_record(case) for case in base["chemins"]])
+
+
+main()

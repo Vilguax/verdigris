@@ -18,6 +18,10 @@ impl Random {
         self.source.next_int_bounded(bound)
     }
 
+    pub(crate) fn boolean(&mut self) -> bool {
+        self.source.next_boolean()
+    }
+
     pub(crate) fn float(&mut self) -> f32 {
         self.source.next_float()
     }
@@ -51,10 +55,6 @@ impl Random {
 impl Random {
     pub(crate) fn state(&self) -> u64 {
         self.source.state()
-    }
-
-    pub(crate) fn skip(&mut self, draws: u32) {
-        self.source.consume(draws);
     }
 }
 

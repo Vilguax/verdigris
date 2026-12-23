@@ -34,6 +34,7 @@ pub(crate) fn hurt(
         amount
     };
     creature.last_blow = amount;
+    creature.wound = Some((source.kind, creature.now));
     creature.love = 0;
     creature.health = (creature.health - felt).max(0.0);
     if !guarded {

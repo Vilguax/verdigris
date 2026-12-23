@@ -1,3 +1,5 @@
+use super::habits::{self, Habits};
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Build {
     pub(crate) width: f32,
@@ -23,6 +25,7 @@ pub(crate) struct Species {
     pub(crate) voice: Voice,
     pub(crate) young_voice: Voice,
     pub(crate) flutters: bool,
+    pub(crate) habits: &'static Habits,
 }
 
 const COW_VOICE: Voice = Voice {
@@ -39,7 +42,7 @@ const SHEEP_VOICE: Voice = Voice {
     step: "minecraft:entity.sheep.step",
 };
 
-pub(crate) const COW: Species = Species {
+pub(crate) static COW: Species = Species {
     name: "minecraft:cow",
     adult: Build {
         width: 0.9,
@@ -56,9 +59,10 @@ pub(crate) const COW: Species = Species {
     voice: COW_VOICE,
     young_voice: COW_VOICE,
     flutters: false,
+    habits: &habits::COW,
 };
 
-pub(crate) const PIG: Species = Species {
+pub(crate) static PIG: Species = Species {
     name: "minecraft:pig",
     adult: Build {
         width: 0.9,
@@ -85,9 +89,10 @@ pub(crate) const PIG: Species = Species {
         step: "minecraft:entity.baby_pig.step",
     },
     flutters: false,
+    habits: &habits::PIG,
 };
 
-pub(crate) const SHEEP: Species = Species {
+pub(crate) static SHEEP: Species = Species {
     name: "minecraft:sheep",
     adult: Build {
         width: 0.9,
@@ -104,9 +109,10 @@ pub(crate) const SHEEP: Species = Species {
     voice: SHEEP_VOICE,
     young_voice: SHEEP_VOICE,
     flutters: false,
+    habits: &habits::SHEEP,
 };
 
-pub(crate) const CHICKEN: Species = Species {
+pub(crate) static CHICKEN: Species = Species {
     name: "minecraft:chicken",
     adult: Build {
         width: 0.4,
@@ -133,6 +139,7 @@ pub(crate) const CHICKEN: Species = Species {
         step: "minecraft:entity.baby_chicken.step",
     },
     flutters: true,
+    habits: &habits::CHICKEN,
 };
 
 static ALL: [&Species; 4] = [&COW, &PIG, &SHEEP, &CHICKEN];

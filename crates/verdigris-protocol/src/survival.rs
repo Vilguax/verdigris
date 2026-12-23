@@ -42,6 +42,8 @@ pub const LIVING_FLAG_OFF_HAND: u8 = 0x02;
 
 pub const ENTITY_EVENT_DEATH: i8 = 3;
 pub const ENTITY_EVENT_USE_ITEM_COMPLETE: i8 = 9;
+pub const ENTITY_EVENT_GRAZE: i8 = 10;
+pub const ENTITY_EVENT_LOVE_HEARTS: i8 = 18;
 pub const ENTITY_EVENT_POOF: i8 = 60;
 pub const ENTITY_EVENT_DROWN_PARTICLES: i8 = 67;
 

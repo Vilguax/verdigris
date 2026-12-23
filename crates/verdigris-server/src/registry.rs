@@ -467,10 +467,18 @@ pub struct Watcher<'a> {
     pub eye_height: f32,
     pub attracts_orbs: bool,
     pub alive: bool,
+    pub hands: [i32; 2],
     pub simulation_distance: i32,
     pub sent_chunks: &'a HashSet<(i32, i32)>,
     pub coming_chunks: &'a HashSet<(i32, i32)>,
     pub sender: &'a OutboundSender,
+}
+
+fn item_in(hand: &ItemStack) -> i32 {
+    match hand {
+        ItemStack::Item { item, .. } => *item,
+        ItemStack::Empty => 0,
+    }
 }
 
 impl Watcher<'_> {
@@ -1562,6 +1570,7 @@ impl PlayerRegistry {
                 },
                 attracts_orbs: !is_spectator(slot.game_mode),
                 alive: slot.meta.vitals.health > 0.0,
+                hands: [&slot.mainhand, &slot.offhand].map(item_in),
                 simulation_distance: self.distances.simulation,
                 sent_chunks: &slot.sent_chunks,
                 coming_chunks: &slot.coming_chunks,

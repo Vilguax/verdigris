@@ -1,183 +1,82 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::fmt::Debug;
-use std::str::FromStr;
-
 use serde_json::Value;
-use verdigris_protocol::{block_of_state, default_state_of_name, state_with};
+use verdigris_protocol::damage::{GENERIC, PLAYER_ATTACK};
+use verdigris_protocol::item_id_of_name;
 
-use super::creature::{Creature, Note};
+use super::creature::Creature;
 use super::health::hurt;
 use super::herd::Herd;
 use super::random::Random;
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
+use super::stage::{Stage, point, read};
+use super::steering::Stride;
 use super::step::{Fate, tick};
-use super::terrain::Terrain;
 use crate::vitals::{Attacker, DamageSource};
 
 const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
-const LONGEST_THOUGHT: u32 = 4000;
-const PARENT_AGE: i32 = 6000;
-const NEWBORN_AGE: i32 = -24000;
-const PLAYER_ATTACK: i32 = 34;
+const COLUMNS: usize = 26;
 const EXPERIENCE_SPREAD: i32 = 3;
 const CREDIT: i64 = 100;
-const LAYING: u32 = 3;
-const HEART_PERIOD: i64 = 10;
-const LONGEST_COURTSHIP: u32 = 400;
+const FIRST_ID: i64 = 1_000_000;
+const EPOCH: i64 = 100_000;
+const EYE_HEIGHT: f32 = 1.62;
+const SAME: [&str; 2] = [".", ""];
 
-#[derive(Clone)]
-struct Stage {
-    floor: i32,
-    stone: i32,
-    blocks: HashMap<[i32; 3], i32>,
-    changed: RefCell<HashMap<[i32; 3], i32>>,
+struct Row {
+    words: Vec<String>,
+    nodes: String,
 }
 
-impl Terrain for Stage {
-    fn state(&self, at: [i32; 3]) -> i32 {
-        if let Some(&state) = self.changed.borrow().get(&at) {
-            return state;
+impl Row {
+    fn new() -> Self {
+        Row {
+            words: vec![String::new(); COLUMNS],
+            nodes: String::new(),
         }
-        if let Some(&state) = self.blocks.get(&at) {
-            return state;
+    }
+
+    fn follow(&mut self, text: &str) {
+        let mut parts = text.splitn(COLUMNS, ' ');
+        for word in &mut self.words[..COLUMNS - 1] {
+            match parts.next() {
+                None => {}
+                Some(same) if SAME.contains(&same) => {}
+                Some(changed) => changed.clone_into(word),
+            }
         }
-        let [x, y, z] = at;
-        let within = |side: i32, low: i32, high: i32| (low..=high).contains(&side);
-        if y != 63 || !within(x, -40, 55) || !within(z, -40, 55) {
-            0
-        } else if within(x, -14, 14) && within(z, -14, 14) {
-            self.floor
+        let route = parts.next().unwrap_or_default();
+        if SAME.contains(&route) {
+            return;
+        }
+        let (progress, nodes) = route.split_once(' ').unwrap_or((route, ""));
+        if !nodes.is_empty() {
+            nodes.clone_into(&mut self.nodes);
+        }
+        self.words[COLUMNS - 1] = if progress == "null" {
+            progress.to_owned()
         } else {
-            self.stone
-        }
+            format!("{progress} {}", self.nodes)
+        };
     }
 
-    fn place(&self, at: [i32; 3], state: i32) {
-        self.changed.borrow_mut().insert(at, state);
-    }
-}
-
-fn state_of(text: &str) -> i32 {
-    let (name, properties) = text.split_once('[').unwrap_or((text, "]"));
-    let state = default_state_of_name(&format!("minecraft:{name}")).expect(text);
-    let properties: Vec<(&str, &str)> = properties
-        .trim_end_matches(']')
-        .split(',')
-        .filter_map(|property| property.split_once('='))
-        .collect();
-    if properties.is_empty() {
-        state
-    } else {
-        state_with(block_of_state(state), &properties).expect(text)
+    fn normal(&self) -> Vec<String> {
+        let wide = |rank: usize| matches!(rank, 0..=5 | 11);
+        let narrow = |rank: usize| matches!(rank, 6..=9 | 13..=16);
+        let ranked = self.words.iter().enumerate();
+        ranked
+            .map(|(rank, word)| {
+                if wide(rank) {
+                    format!("{:?}", read::<f64>(word))
+                } else if narrow(rank) {
+                    format!("{:?}", read::<f32>(word))
+                } else {
+                    word.clone()
+                }
+            })
+            .collect()
     }
 }
 
-fn words(value: &Value) -> Vec<&str> {
-    value.as_str().unwrap().split(' ').collect()
-}
-
-fn read<T: FromStr<Err: Debug>>(word: &str) -> T {
-    word.parse().unwrap()
-}
-
-fn point(value: &Value) -> [f64; 3] {
-    let words = words(value);
-    std::array::from_fn(|axis| read(words[axis]))
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct Snapshot {
-    pos: [f64; 3],
-    velocity: [f64; 3],
-    trunk: f32,
-    contact: String,
-    fall: f64,
-    seed: u64,
-    health: f32,
-    burning: i64,
-    level_seed: u64,
-    idle: i64,
-    age: i64,
-    love: i64,
-}
-
-struct Orders {
-    yaw: f32,
-    pitch: f32,
-    head: f32,
-    sideways: f32,
-    forward: f32,
-    pace: f32,
-    age: i32,
-    last: bool,
-}
-
-fn seed(word: &str) -> u64 {
-    u64::from_str_radix(word, 16).unwrap()
-}
-
-fn float(value: &Value) -> f32 {
-    value.as_f64().unwrap() as f32
-}
-
-impl Snapshot {
-    fn read(row: &[&str]) -> Self {
-        Snapshot {
-            pos: std::array::from_fn(|axis| read(row[axis])),
-            velocity: std::array::from_fn(|axis| read(row[3 + axis])),
-            trunk: read(row[9]),
-            contact: row[10].to_owned(),
-            fall: read(row[11]),
-            seed: seed(row[12]),
-            health: read(row[16]),
-            burning: read(row[17]),
-            level_seed: seed(row[18]),
-            idle: read(row[19]),
-            age: read(row[20]),
-            love: read(row[21]),
-        }
-    }
-
-    fn of(creature: &Creature, level: &Random) -> Self {
-        let flag = |on: bool| if on { '1' } else { '0' };
-        Snapshot {
-            pos: creature.pos,
-            velocity: creature.velocity,
-            trunk: creature.trunk,
-            contact: [creature.on_ground, creature.bumped, creature.water > 0.0]
-                .map(flag)
-                .iter()
-                .collect(),
-            fall: creature.fall,
-            seed: creature.dice.state(),
-            health: creature.health,
-            burning: i64::from(creature.burning),
-            level_seed: level.state(),
-            idle: i64::from(creature.idle),
-            age: i64::from(creature.age),
-            love: i64::from(creature.love),
-        }
-    }
-}
-
-impl Orders {
-    fn read(row: &[&str]) -> Self {
-        Orders {
-            yaw: read(row[6]),
-            pitch: read(row[7]),
-            head: read(row[8]),
-            sideways: read(row[13]),
-            forward: read(row[14]),
-            pace: read(row[15]),
-            age: read(row[20]),
-            last: read::<f32>(row[16]) <= 0.0,
-        }
-    }
-}
-
-#[derive(Clone)]
 struct Life {
     creature: Creature,
     level: Random,
@@ -185,75 +84,65 @@ struct Life {
     herd: Herd,
     players: Vec<Passerby>,
     credit: i64,
-}
-
-fn birth(creature: &mut Creature, herd: &mut Herd) {
-    if let Some(mut partner) = herd.take(0) {
-        partner.age = PARENT_AGE;
-        herd.put_back(0, partner);
-    }
-    let mut newborn = Creature::new(creature.species, creature.pos, 0.0, Random::seeded(0));
-    newborn.age = NEWBORN_AGE;
-    herd.add(newborn);
-    creature.age = PARENT_AGE;
-    creature.love = 0;
+    seeds: u64,
 }
 
 impl Life {
     fn new(life: &Value) -> Self {
         let number = |key: &str| life[key].as_i64().unwrap();
-        let stone = state_of("stone");
-        let palette: Vec<i32> = life["palette"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|state| state_of(state.as_str().unwrap()))
-            .collect();
-        let blocks = life["blocks"].as_array().unwrap().iter().map(|block| {
-            let side = |axis: usize| block[axis].as_i64().unwrap() as i32;
-            ([side(0), side(1), side(2)], palette[side(3) as usize])
-        });
-        let animal = |kind: &Value, pos: [f64; 3], yaw: f32, seed: i64, age: i64| {
+        let animal = |kind: &Value, pos: [f64; 3], yaw: f32, age: i64, love: i64| {
             let species = species_of_name(&format!("minecraft:{}", kind.as_str().unwrap()));
-            let mut animal = Creature::new(species.unwrap(), pos, yaw, Random::seeded(seed));
+            let mut animal = Creature::new(species.unwrap(), pos, yaw, Random::seeded(0));
             animal.age = age as i32;
+            animal.love = love as i32;
             animal
         };
         let mut creature = animal(
             &life["kind"],
             point(&life["pos"]),
-            float(&life["yaw"]),
-            number("seed"),
+            life["yaw"].as_f64().unwrap() as f32,
             number("age"),
+            number("love"),
         );
+        creature.dice = Random::seeded(number("seed"));
+        creature.id = (FIRST_ID + number("id")) as i32;
         creature.on_ground = life["on_ground"].as_bool().unwrap();
-        creature.love = number("love") as i32;
         creature.burning = number("burning") as i32;
+        creature.egg = number("egg") as i32;
         let mut herd = Herd::default();
-        for other in life["others"].as_array().unwrap() {
-            let age = other[2].as_i64().unwrap();
-            herd.add(animal(&other[0], point(&other[1]), 0.0, 0, age));
+        for (rank, other) in life["others"].as_array().unwrap().iter().enumerate() {
+            let [age, love] = [2, 3].map(|column| other[column].as_i64().unwrap());
+            let mut other = animal(&other[0], point(&other[1]), 0.0, age, love);
+            other.id = rank as i32 + 1;
+            herd.add(other);
         }
+        let terrain = Stage::new(life["floor"].as_str().unwrap(), &life["blocks"]);
         Life {
             creature,
             level: Random::seeded(number("level_seed")),
-            terrain: Stage {
-                floor: life["floor"].as_str().map_or(stone, state_of),
-                stone,
-                blocks: blocks.collect(),
-                changed: RefCell::default(),
-            },
+            terrain: terrain.lit(&life["light"], number("darkness") as u8),
             herd,
             players: life["players"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|player| Passerby {
+                .enumerate()
+                .map(|(rank, player)| Passerby {
+                    id: rank as i32,
                     pos: point(&player[0]),
+                    eye_height: EYE_HEIGHT,
+                    hands: [
+                        player[2].as_str().map_or(0, |item| {
+                            item_id_of_name(&format!("minecraft:{item}")).unwrap()
+                        }),
+                        0,
+                    ],
+                    alive: true,
                     solid: false,
                 })
                 .collect(),
             credit: 0,
+            seeds: 1,
         }
     }
 
@@ -265,7 +154,31 @@ impl Life {
         }
     }
 
-    fn step(&mut self, orders: &Orders, thought: u32, jumping: bool) -> (Fate, Vec<Note>) {
+    fn strike(&mut self, hit: &Value, now: i64) {
+        self.creature.now = EPOCH + now;
+        let amount = hit[1].as_f64().unwrap() as f32;
+        let source = match hit[2].as_u64() {
+            Some(player) => DamageSource {
+                kind: PLAYER_ATTACK,
+                cause: Some(Attacker {
+                    entity_id: 0,
+                    is_player: true,
+                }),
+                direct: Some(0),
+                position: Some(self.players[player as usize].pos),
+            },
+            None => DamageSource::environment(GENERIC),
+        };
+        if source.cause.is_some() {
+            self.credit = CREDIT + 1;
+        }
+        let was_alive = self.creature.is_alive();
+        hurt(&mut self.creature, &source, amount, &mut Vec::new());
+        self.reward(was_alive);
+    }
+
+    fn step(&mut self, now: i64) -> Fate {
+        let was_alive = self.creature.is_alive();
         let mut notes = Vec::new();
         let mut scene = Scene {
             terrain: &self.terrain,
@@ -274,60 +187,67 @@ impl Life {
             herd: &mut self.herd,
             notes: &mut notes,
             scratch: &mut Scratch::default(),
+            seeds: &mut self.seeds,
+            now: EPOCH + now,
         };
-        let fate = tick(&mut self.creature, &mut scene, |creature, scene| {
-            creature.idle += 1;
-            creature.dice.skip(thought);
-            creature.yaw = orders.yaw;
-            creature.pitch = orders.pitch;
-            creature.head = orders.head;
-            creature.sideways = orders.sideways;
-            creature.forward = orders.forward;
-            creature.pace = orders.pace;
-            creature.jumping = jumping;
-            let natural = creature.age - creature.age.signum();
-            if creature.age == 0 && orders.age >= PARENT_AGE - 1 {
-                birth(creature, scene.herd);
-            } else if natural != orders.age && !orders.last {
-                creature.set_age(creature.age + orders.age - natural, scene.terrain);
-            }
-        });
-        (fate, notes)
+        let fate = tick(&mut self.creature, &mut scene);
+        self.reward(was_alive);
+        fate
     }
-}
 
-fn thought_between(from: u64, to: u64) -> Option<u32> {
-    let mut dice = Random::seeded((from ^ 0x5_DEEC_E66D) as i64);
-    (0..LONGEST_THOUGHT).find(|&count| {
-        if count > 0 {
-            dice.skip(1);
-        }
-        dice.state() == to
-    })
-}
-
-fn attempt(life: &Life, orders: &Orders, wanted: &Snapshot, jumping: bool) -> (Life, Snapshot) {
-    let after = |thought: u32, laid: u32| {
-        let mut next = life.clone();
-        next.step(orders, thought, jumping);
-        next.creature.dice.skip(laid);
-        next.reward(life.creature.is_alive());
-        next
-    };
-    let first = after(0, 0);
-    let courting = wanted.love > 0 && wanted.love % HEART_PERIOD == 0;
-    let thoughts = if courting {
-        0..=LONGEST_COURTSHIP
-    } else {
-        let thought = thought_between(first.creature.dice.state(), wanted.seed).unwrap_or(0);
-        thought..=thought
-    };
-    let next = thoughts
-        .flat_map(|thought| [0, LAYING].map(|laid| after(thought, laid)))
-        .find(|next| next.creature.dice.state() == wanted.seed)
-        .unwrap_or(first);
-    let found = Snapshot::of(&next.creature, &next.level);
-    (next, found)
+    fn row(&self) -> Vec<String> {
+        let one = &self.creature;
+        let flag = |on: bool| if on { '1' } else { '0' };
+        let mind = one.mind.as_ref().unwrap();
+        let active: Vec<String> = mind.urges.active().map(|rank| format!("o{rank}")).collect();
+        let route = mind.limbs.navigator.route().map(|route| {
+            let nodes: Vec<String> = route
+                .steps
+                .iter()
+                .map(|step| step.at.map(|side| side.to_string()).join(","))
+                .collect();
+            let sign = if route.reached { '+' } else { '-' };
+            format!("{sign}{} {}", route.next, nodes.join(" "))
+        });
+        let mut row: Vec<String> = Vec::new();
+        row.extend(
+            [one.pos, one.velocity]
+                .concat()
+                .iter()
+                .map(|side| format!("{side:?}")),
+        );
+        row.extend([one.yaw, one.pitch, one.head, one.trunk].map(|angle| format!("{angle:?}")));
+        row.push(
+            [one.on_ground, one.bumped, one.water > 0.0]
+                .map(flag)
+                .iter()
+                .collect(),
+        );
+        row.push(format!("{:?}", one.fall));
+        row.push(format!("{:x}", one.dice.state()));
+        row.extend(
+            [one.sideways, one.forward, one.pace, one.health].map(|part| format!("{part:?}")),
+        );
+        row.push(one.burning.to_string());
+        row.push(format!("{:x}", self.level.state()));
+        row.push(one.idle.to_string());
+        row.push(if active.is_empty() {
+            "-".to_owned()
+        } else {
+            active.join(",")
+        });
+        row.push(
+            match mind.limbs.steering.stride {
+                Stride::Rest => "attente",
+                Stride::Seek => "aller",
+                Stride::Leap => "saut",
+            }
+            .to_owned(),
+        );
+        row.extend([one.age, one.love, one.egg].map(|count| count.to_string()));
+        row.push(route.unwrap_or_else(|| "null".to_owned()));
+        row
+    }
 }
 
 struct Outcome {
@@ -335,70 +255,49 @@ struct Outcome {
     gap: Option<String>,
 }
 
-fn replay(record: &Value) -> Outcome {
+fn replay(record: &Value, columns: &[String]) -> Outcome {
     let mut life = Life::new(record);
+    let mut wanted = Row::new();
     let rows = record["ticks"].as_array().unwrap();
     for (index, row) in rows.iter().enumerate() {
-        let was_alive = life.creature.is_alive();
         let now = index as i64 + 1;
-        let row = words(row);
-        let wanted = Snapshot::read(&row);
-        let orders = Orders::read(&row);
-        for (player, moved) in life
-            .players
-            .iter_mut()
-            .zip(record["players"].as_array().unwrap())
-        {
-            let by = point(&moved[1]);
-            let from = point(&moved[0]);
+        wanted.follow(row.as_str().unwrap());
+        let moves = record["players"].as_array().unwrap();
+        for (player, moved) in life.players.iter_mut().zip(moves) {
+            let (from, by) = (point(&moved[0]), point(&moved[1]));
             player.pos = std::array::from_fn(|axis| from[axis] + by[axis] * now as f64);
         }
+        let was_alive = life.creature.is_alive();
         for hit in record["hits"].as_array().unwrap() {
             if hit[0].as_i64() == Some(now) {
-                let amount = float(&hit[1]);
-                let source = match hit[2].as_u64() {
-                    Some(player) => DamageSource {
-                        kind: PLAYER_ATTACK,
-                        cause: Some(Attacker {
-                            entity_id: 0,
-                            is_player: true,
-                        }),
-                        direct: Some(0),
-                        position: Some(life.players[player as usize].pos),
-                    },
-                    None => DamageSource::environment(verdigris_protocol::damage::GENERIC),
-                };
-                if source.cause.is_some() {
-                    life.credit = CREDIT + 1;
-                }
-                let was_alive = life.creature.is_alive();
-                hurt(&mut life.creature, &source, amount, &mut Vec::new());
-                life.reward(was_alive);
+                life.strike(hit, now);
             }
         }
-        let mut closest = None;
-        for jumping in [false, true] {
-            let (next, mut found) = attempt(&life, &orders, &wanted, jumping);
-            let dies = was_alive && wanted.health <= 0.0;
-            if dies || wanted.age == i64::from(PARENT_AGE) - 1 {
-                found.level_seed = wanted.level_seed;
-            }
-            if found == wanted {
-                closest = None;
-                life = next;
-                if found.level_seed != life.level.state() {
-                    life.level = Random::seeded((wanted.level_seed ^ 0x5_DEEC_E66D) as i64);
-                }
-                break;
-            }
-            closest.get_or_insert(found);
+        life.step(now);
+        let expected = wanted.normal();
+        if was_alive && !life.creature.is_alive() {
+            let seed = u64::from_str_radix(&expected[18], 16).unwrap();
+            life.level = Random::seeded((seed ^ 0x5_DEEC_E66D) as i64);
         }
-        if let Some(found) = closest {
+        let found = life.row();
+        if found != expected {
+            let gaps: Vec<String> = (0..COLUMNS)
+                .filter(|&rank| found[rank] != expected[rank])
+                .map(|rank| {
+                    let name = &columns[rank];
+                    format!(
+                        "   {name} : attendu {}, obtenu {}",
+                        expected[rank], found[rank]
+                    )
+                })
+                .collect();
+            let name = record["name"].as_str().unwrap();
             return Outcome {
                 ticks: index,
                 gap: Some(format!(
-                    "{} tick {now}\n   attendu {wanted:?}\n   obtenu  {found:?}",
-                    record["name"].as_str().unwrap()
+                    "{name} tick {now} sur {}\n{}",
+                    rows.len(),
+                    gaps.join("\n")
                 )),
             };
         }
@@ -412,8 +311,10 @@ fn replay(record: &Value) -> Outcome {
 #[test]
 fn chaque_tick_releve_sur_le_jeu_est_retrouve_au_bit_pres() {
     let data: Value = serde_json::from_str(LIVES).unwrap();
+    let columns: Vec<String> = serde_json::from_value(data["columns"].clone()).unwrap();
+    assert_eq!(columns.len(), COLUMNS);
     let lives = data["lives"].as_array().unwrap();
-    let outcomes: Vec<Outcome> = lives.iter().map(replay).collect();
+    let outcomes: Vec<Outcome> = lives.iter().map(|life| replay(life, &columns)).collect();
     let ticks: usize = outcomes.iter().map(|outcome| outcome.ticks).sum();
     let gaps: Vec<&str> = outcomes
         .iter()
@@ -426,4 +327,5 @@ fn chaque_tick_releve_sur_le_jeu_est_retrouve_au_bit_pres() {
         lives.len(),
         gaps.join("\n")
     );
+    assert_eq!((lives.len(), ticks), (72, 11_089));
 }

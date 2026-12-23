@@ -13,6 +13,8 @@ use verdigris_protocol::{
 };
 
 use crate::item_physics::cell;
+use crate::simulation::light_at;
+use crate::simulation::sky::Sky;
 use crate::surroundings::suffocates;
 
 pub(crate) const EPSILON: f64 = 1.0e-7;
@@ -21,6 +23,7 @@ const NOBODY: i32 = 0;
 pub(crate) trait Terrain {
     fn state(&self, at: [i32; 3]) -> i32;
     fn place(&self, at: [i32; 3], state: i32);
+    fn light(&self, at: [i32; 3]) -> u8;
 }
 
 type CachedChunk = Option<((i32, i32), Option<SharedChunk>)>;
@@ -29,12 +32,14 @@ pub(crate) struct Ground<'a> {
     world: &'a World,
     chunks: RefCell<HashMap<(i32, i32), Option<SharedChunk>>>,
     last: RefCell<CachedChunk>,
+    sky: Sky,
 }
 
 impl<'a> Ground<'a> {
-    pub(crate) fn new(world: &'a World) -> Self {
+    pub(crate) fn new(world: &'a World, sky: Sky) -> Self {
         Ground {
             world,
+            sky,
             chunks: RefCell::new(HashMap::new()),
             last: RefCell::new(None),
         }
@@ -68,6 +73,10 @@ impl Terrain for Ground<'_> {
     fn place(&self, [x, y, z]: [i32; 3], state: i32) {
         self.world
             .place_state(BlockPos { x, y, z }, state as u16, NOBODY);
+    }
+
+    fn light(&self, [x, y, z]: [i32; 3]) -> u8 {
+        light_at(self.world, self.sky, BlockPos { x, y, z })
     }
 }
 

@@ -41,7 +41,8 @@ use verdigris_worldgen::xoroshiro::Xoroshiro;
 use self::bodies::Bodies;
 use self::conditions::Conditions;
 use self::explosion::Target;
-use self::level::{Effect, Level, Place, SectionChanges};
+pub(crate) use self::level::{BREAK_EVENT, Effect};
+use self::level::{Level, Place, SectionChanges};
 use self::sky::Sky;
 use self::ticking::{TickingSections, Walk};
 use crate::chunk_view::DEFAULT_SIMULATION_DISTANCE;
@@ -88,6 +89,13 @@ pub(crate) fn probe<T>(world: &World, look: impl FnOnce(&mut Level<'_>) -> T) ->
         &mut rng,
         &mut loot,
     ))
+}
+
+pub(crate) fn light_at(world: &World, sky: Sky, pos: BlockPos) -> u8 {
+    probe(world, |level| {
+        level.sky = sky;
+        level.light(pos, light::Reading::Local, 0)
+    })
 }
 
 impl Simulation {
@@ -365,7 +373,7 @@ fn broadcast_changes(registry: &PlayerRegistry, world: &World, changes: &Section
     });
 }
 
-fn deliver(registry: &PlayerRegistry, effect: Effect) {
+pub(crate) fn deliver(registry: &PlayerRegistry, effect: Effect) {
     match effect {
         Effect::Event { kind, pos, data } => {
             let corner = (f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));

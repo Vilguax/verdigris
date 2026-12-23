@@ -1,8 +1,10 @@
 use verdigris_protocol::collision::Aabb;
 
+use super::mind::{Limbs, Mind};
 use super::random::Random;
 use super::species::{Build, Species, Voice};
 use super::terrain::{EPSILON, Obstacle, Terrain, obstacles};
+use super::urges::Urges;
 use crate::item_physics::{Body, cell};
 use crate::vitals::{DamageSource, MAX_AIR};
 
@@ -13,10 +15,10 @@ const SWIM_LEVEL: f64 = 0.4;
 const FIRST_STRIDE: f32 = 1.0;
 const GROWTH_SLACK: f64 = 1.0e-6;
 const TRUNK_TWIST: f32 = 75.0;
-const HEAD_TURN: f32 = 10.0;
 const GLANCE: f32 = 15.0;
 const STILL_TICKS: i32 = 10;
 const MOVED_SQUARED: f32 = 2.500_000_3e-7;
+const LAYING_PERIOD: i32 = 6000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Note {
@@ -27,6 +29,12 @@ pub(crate) enum Note {
     },
     Status(i8),
     Hurt(DamageSource),
+    Broken {
+        at: [i32; 3],
+        state: i32,
+    },
+    Drop(&'static str),
+    Experience(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,7 +46,10 @@ pub(crate) struct Leg {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Creature {
+    pub(crate) id: i32,
     pub(crate) species: &'static Species,
+    pub(crate) mind: Option<Box<Mind>>,
+    pub(crate) lived: i32,
     pub(crate) pos: [f64; 3],
     pub(crate) earlier: [f64; 3],
     pub(crate) velocity: [f64; 3],
@@ -64,11 +75,15 @@ pub(crate) struct Creature {
     pub(crate) fresh: bool,
     pub(crate) age: i32,
     pub(crate) love: i32,
+    pub(crate) egg: i32,
+    pub(crate) sheared: bool,
     pub(crate) health: f32,
     pub(crate) burning: i32,
     pub(crate) air: i32,
     pub(crate) guard: i32,
     pub(crate) last_blow: f32,
+    pub(crate) wound: Option<(i32, i64)>,
+    pub(crate) now: i64,
     pub(crate) dying: i32,
     pub(crate) silence: i32,
     pub(crate) jumping: bool,
@@ -96,7 +111,7 @@ pub(crate) fn toward(from: f32, to: f32, most: f32) -> f32 {
     from + wrap(to - from).clamp(-most, most)
 }
 
-fn held(value: f32, around: f32, most: f32) -> f32 {
+pub(crate) fn held(value: f32, around: f32, most: f32) -> f32 {
     around - wrap(around - value).clamp(-most, most)
 }
 
@@ -108,10 +123,27 @@ fn bounds_of(build: &Build, [x, y, z]: [f64; 3]) -> Aabb {
     }
 }
 
+pub(crate) fn laying_time(dice: &mut Random) -> i32 {
+    dice.bounded(LAYING_PERIOD) + LAYING_PERIOD
+}
+
 impl Creature {
     pub(crate) fn new(species: &'static Species, pos: [f64; 3], yaw: f32, dice: Random) -> Self {
+        let mut dice = dice;
+        let egg = if species.habits.lays {
+            laying_time(&mut dice)
+        } else {
+            0
+        };
+        let mind = Mind {
+            urges: Urges::new((species.habits.urges)()),
+            limbs: Limbs::default(),
+        };
         Creature {
+            id: 0,
             species,
+            mind: Some(Box::new(mind)),
+            lived: 0,
             pos,
             earlier: pos,
             velocity: [0.0; 3],
@@ -137,11 +169,15 @@ impl Creature {
             fresh: true,
             age: 0,
             love: 0,
+            egg,
+            sheared: false,
             health: species.health,
             burning: 0,
             air: MAX_AIR,
             guard: 0,
             last_blow: 0.0,
+            wound: None,
+            now: 0,
             dying: 0,
             silence: 0,
             jumping: false,
@@ -219,12 +255,8 @@ impl Creature {
         }
     }
 
-    pub(crate) fn rest(&mut self) {
-        self.idle += 1;
-        self.forward = 0.0;
-        self.jumping = false;
-        self.pitch = 0.0;
-        self.head = toward(self.head, self.trunk, HEAD_TURN);
+    pub(crate) fn is_in_liquid(&self) -> bool {
+        self.water > 0.0 || self.lava > 0.0
     }
 
     pub(crate) fn pushed(&mut self, x: f64, z: f64) {

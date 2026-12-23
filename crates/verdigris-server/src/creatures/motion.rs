@@ -340,7 +340,7 @@ fn advance<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     measure_fall(creature, scene, moved[1], landing);
     for axis in [0, 2] {
         if stopped(axis) {
-            creature.velocity[axis] = 0.0;
+            creature.velocity[axis] = 0.0_f64.copysign(-creature.velocity[axis]);
         }
     }
     if halted {

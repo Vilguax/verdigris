@@ -3,9 +3,10 @@ use verdigris_protocol::damage::{CRAMMING, DROWN, IN_WALL, ON_FIRE, OUT_OF_WORLD
 use verdigris_protocol::survival::{ENTITY_EVENT_DROWN_PARTICLES, ENTITY_EVENT_POOF};
 
 use super::contact::touch_blocks;
-use super::creature::{Creature, Note};
+use super::creature::{Creature, Note, laying_time};
 use super::health::{SILENCE, hurt};
 use super::immersion::soak;
+use super::mind::think;
 use super::motion::travel;
 use super::scene::Scene;
 use super::terrain::{Terrain, cells, traits};
@@ -29,6 +30,7 @@ const CROWD: usize = 24;
 const CROWD_DAMAGE: f32 = 6.0;
 const FLUTTER: f64 = 0.6;
 const HEART_PERIOD: i32 = 10;
+const EGG_SPREAD: f32 = 0.2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fate {
@@ -36,18 +38,16 @@ pub(crate) enum Fate {
     Leaves,
 }
 
-pub(crate) fn tick<T: Terrain>(
-    creature: &mut Creature,
-    scene: &mut Scene<'_, T>,
-    mind: impl FnOnce(&mut Creature, &mut Scene<'_, T>),
-) -> Fate {
+pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
     if is_forgotten(creature, scene) {
         return Fate::Leaves;
     }
     creature.earlier = creature.pos;
+    creature.lived = creature.lived.wrapping_add(1);
+    creature.now = scene.now;
     let fate = live(creature, scene);
     if fate == Fate::Stays {
-        act(creature, scene, mind);
+        act(creature, scene);
     }
     creature.turn_trunk();
     fate
@@ -151,11 +151,7 @@ fn breathe<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     }
 }
 
-fn act<T: Terrain>(
-    creature: &mut Creature,
-    scene: &mut Scene<'_, T>,
-    mind: impl FnOnce(&mut Creature, &mut Scene<'_, T>),
-) {
+fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     creature.jump_delay = (creature.jump_delay - 1).max(0);
     for speed in &mut creature.velocity {
         if speed.abs() < SLOWEST {
@@ -165,7 +161,7 @@ fn act<T: Terrain>(
     creature.sideways *= INPUT_DRAG;
     creature.forward *= INPUT_DRAG;
     if creature.is_alive() {
-        mind(creature, scene);
+        think(creature, scene);
     } else {
         creature.jumping = false;
         creature.sideways = 0.0;
@@ -199,6 +195,23 @@ fn act<T: Terrain>(
     if creature.species.flutters && !creature.on_ground && creature.velocity[1] < 0.0 {
         creature.velocity[1] *= FLUTTER;
     }
+    if creature.species.habits.lays && creature.is_alive() && !creature.is_young() {
+        lay(creature, scene);
+    }
+}
+
+fn lay<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
+    creature.egg -= 1;
+    if creature.egg > 0 {
+        return;
+    }
+    scene.notes.push(Note::Drop("minecraft:egg"));
+    scene.notes.push(Note::Sound {
+        name: "minecraft:entity.chicken.egg",
+        volume: 1.0,
+        pitch: creature.dice.pitch(1.0, EGG_SPREAD),
+    });
+    creature.egg = laying_time(&mut creature.dice);
 }
 
 fn grow<T: Terrain>(creature: &mut Creature, scene: &Scene<'_, T>) {

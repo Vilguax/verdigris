@@ -1,20 +1,30 @@
 use verdigris_protocol::collision::Aabb;
 
-use super::creature::Note;
-use super::herd::Herd;
+use super::creature::{Creature, Note};
+use super::herd::{Herd, Kin};
 use super::random::Random;
 use super::terrain::{Obstacle, Terrain};
+use crate::presence::distance_squared;
 
 const WIDTH: f32 = 0.6;
 const HEIGHT: f32 = 1.8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Passerby {
+    pub(crate) id: i32,
     pub(crate) pos: [f64; 3],
+    pub(crate) eye_height: f32,
+    pub(crate) hands: [i32; 2],
+    pub(crate) alive: bool,
     pub(crate) solid: bool,
 }
 
 impl Passerby {
+    pub(crate) fn eye(&self) -> [f64; 3] {
+        let [x, y, z] = self.pos;
+        [x, y + f64::from(self.eye_height), z]
+    }
+
     pub(crate) fn bounds(&self) -> Aabb {
         let [x, y, z] = self.pos;
         let half = f64::from(WIDTH / 2.0);
@@ -41,10 +51,38 @@ pub(crate) struct Scene<'a, T> {
     pub(crate) herd: &'a mut Herd,
     pub(crate) notes: &'a mut Vec<Note>,
     pub(crate) scratch: &'a mut Scratch,
+    pub(crate) seeds: &'a mut u64,
+    pub(crate) now: i64,
 }
 
 impl<T: Terrain> Scene<'_, T> {
     pub(crate) fn state(&self, at: [i32; 3]) -> i32 {
         self.terrain.state(at)
+    }
+
+    pub(crate) fn nearest_kin(
+        &mut self,
+        body: &Creature,
+        area: &Aabb,
+        suits: impl Fn(&Creature) -> bool,
+        nearer: impl Fn(f64, f64) -> bool,
+    ) -> Option<Kin> {
+        let mut near = std::mem::take(&mut self.scratch.neighbors);
+        self.herd.around(area, &mut near);
+        let mut best: Option<(f64, Kin)> = None;
+        for &slot in &near {
+            let Some(other) = self.herd.get(slot) else {
+                continue;
+            };
+            if other.species.name != body.species.name || !other.is_alive() || !suits(other) {
+                continue;
+            }
+            let distance = distance_squared(body.pos, other.pos);
+            if nearer(best.map_or(f64::INFINITY, |(closest, _)| closest), distance) {
+                best = Some((distance, Kin { slot, id: other.id }));
+            }
+        }
+        self.scratch.neighbors = near;
+        best.map(|(_, kin)| kin)
     }
 }

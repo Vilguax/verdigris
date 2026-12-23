@@ -1,17 +1,33 @@
 mod contact;
 mod creature;
+mod drives;
+mod footing;
 mod guise;
+mod habits;
 mod health;
 mod herd;
 mod immersion;
+mod mind;
 mod motion;
+mod navigator;
+mod node;
 mod random;
 #[cfg(test)]
 mod replay;
 mod roster;
+mod route;
+#[cfg(test)]
+mod route_replay;
 mod scene;
+mod sight;
 mod species;
+#[cfg(test)]
+mod stage;
+mod steering;
 mod step;
 mod terrain;
+mod urges;
+mod walker;
+mod wander;
 
 pub(crate) use roster::Creatures;

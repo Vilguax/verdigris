@@ -62,6 +62,7 @@ pub mod tracking;
 pub mod varint;
 pub mod velocity;
 pub mod view;
+pub mod walkable;
 pub mod world;
 
 pub const GAME_VERSION: &str = "26.3";

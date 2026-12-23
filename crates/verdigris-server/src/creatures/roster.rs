@@ -7,7 +7,8 @@ use verdigris_protocol::survival::{
     sound_payload,
 };
 use verdigris_protocol::{
-    ENTITY_TYPE_REGISTRY, SOUND_EVENT_REGISTRY, World, set_entity_data_payload, static_registry_id,
+    BlockPos, ENTITY_TYPE_REGISTRY, ItemStack, SOUND_EVENT_REGISTRY, World, item_id_of_name,
+    set_entity_data_payload, static_registry_id,
 };
 
 use super::creature::{Creature, Note};
@@ -20,6 +21,8 @@ use super::step::{Fate, tick};
 use super::terrain::Ground;
 use crate::presence::{Look, Presence, distance_squared, surroundings_loaded};
 use crate::registry::{OutboundSender, PlayerRegistry, Watcher};
+use crate::simulation::sky::Sky;
+use crate::simulation::{BREAK_EVENT, Effect, deliver};
 use crate::teleport::{next_rand, seed_rng};
 use crate::{frame_arc, push_frame};
 
@@ -38,6 +41,11 @@ struct Link {
     gone: bool,
 }
 
+struct Gift {
+    from: [f64; 3],
+    note: Note,
+}
+
 struct Store {
     herd: Herd,
     links: Vec<Link>,
@@ -47,6 +55,7 @@ struct Store {
     listeners: Vec<Listener>,
     players: Vec<Passerby>,
     notes: Vec<Note>,
+    gifts: Vec<Gift>,
     scratch: Scratch,
 }
 
@@ -70,21 +79,55 @@ fn guise_frame(id: i32, guise: &Guise, before: &Guise) -> Option<Arc<[u8]>> {
     )
 }
 
+fn hand_over(registry: &PlayerRegistry, Gift { from, note }: Gift) {
+    match note {
+        Note::Experience(points) => registry.orbs.award(from, points),
+        Note::Drop(name) => {
+            if let Some(item) = item_id_of_name(name) {
+                registry.items.pop(from, ItemStack::new(item, 1));
+            }
+        }
+        Note::Broken {
+            at: [x, y, z],
+            state,
+        } => deliver(
+            registry,
+            Effect::Event {
+                kind: BREAK_EVENT,
+                pos: BlockPos { x, y, z },
+                data: state,
+            },
+        ),
+        Note::Sound { .. } | Note::Status(_) | Note::Hurt(_) => {}
+    }
+}
+
 impl Store {
     fn add(&mut self, creature: Creature) -> Option<i32> {
-        let entity_type = static_registry_id(ENTITY_TYPE_REGISTRY, creature.species.name)?;
-        let body = creature.shown();
-        let presence = Presence::lively(entity_type, look_of(&creature), &body, &mut self.rng);
-        let id = presence.id();
-        debug!(entity = id, kind = creature.species.name, "creature");
-        self.links.push(Link {
-            presence,
-            guise: Guise::of(&creature),
-            active: false,
-            gone: false,
-        });
+        static_registry_id(ENTITY_TYPE_REGISTRY, creature.species.name)?;
         self.herd.add(creature);
-        Some(id)
+        self.welcome();
+        self.links.last().map(|link| link.presence.id())
+    }
+
+    fn welcome(&mut self) {
+        for slot in self.links.len()..self.herd.len() {
+            let Some(creature) = self.herd.get_mut(slot) else {
+                continue;
+            };
+            let kind = creature.species.name;
+            let entity_type = static_registry_id(ENTITY_TYPE_REGISTRY, kind).unwrap_or_default();
+            let body = creature.shown();
+            let presence = Presence::lively(entity_type, look_of(creature), &body, &mut self.rng);
+            creature.id = presence.id();
+            debug!(entity = creature.id, kind, "creature");
+            self.links.push(Link {
+                presence,
+                guise: Guise::of(creature),
+                active: false,
+                gone: false,
+            });
+        }
     }
 
     fn meet(&mut self, watchers: &[Watcher<'_>]) {
@@ -99,7 +142,11 @@ impl Store {
             });
             if watcher.attracts_orbs {
                 self.players.push(Passerby {
+                    id: watcher.entity_id,
                     pos,
+                    eye_height: watcher.eye_height,
+                    hands: watcher.hands,
+                    alive: watcher.alive,
                     solid: watcher.alive,
                 });
             }
@@ -182,12 +229,13 @@ impl Store {
                         source.position,
                     ),
                 )),
+                note => self.gifts.push(Gift { from: pos, note }),
             }
         }
     }
 
-    fn live(&mut self, world: &World) {
-        let ground = Ground::new(world);
+    fn live(&mut self, world: &World, sky: Sky, now: i64) {
+        let ground = Ground::new(world, sky);
         let mut left = false;
         for slot in 0..self.herd.len() {
             let Some(mut creature) = self.herd.take(slot) else {
@@ -203,11 +251,14 @@ impl Store {
                     herd: &mut self.herd,
                     notes: &mut self.notes,
                     scratch: &mut self.scratch,
+                    seeds: &mut self.rng,
+                    now,
                 };
-                fate = tick(&mut creature, &mut scene, |creature, _| creature.rest());
+                fate = tick(&mut creature, &mut scene);
                 self.tell(slot, creature.pos);
             }
             self.herd.put_back(slot, creature);
+            self.welcome();
             if fate == Fate::Leaves {
                 let link = &mut self.links[slot];
                 link.presence.broadcast(link.presence.removal_frame());
@@ -236,6 +287,7 @@ impl Creatures {
                 listeners: Vec::new(),
                 players: Vec::new(),
                 notes: Vec::new(),
+                gifts: Vec::new(),
                 scratch: Scratch::default(),
             }),
         }
@@ -261,7 +313,13 @@ impl Creatures {
             store.meet(watchers);
             store
         });
-        store.live(world);
+        let (now, clock, _) = registry.time_snapshot();
+        store.live(world, Sky::at(clock - 1, registry.weather()), now);
+        let gifts = std::mem::take(&mut store.gifts);
+        drop(store);
+        for gift in gifts {
+            hand_over(registry, gift);
+        }
     }
 }
 
@@ -286,6 +344,7 @@ mod tests {
 
     fn run(registry: &PlayerRegistry, world: &World, ticks: usize) {
         for _ in 0..ticks {
+            registry.tick_time();
             registry.creatures.tick(registry, world);
         }
     }
@@ -294,7 +353,15 @@ mod tests {
         act(registry.creatures.lock().herd.get_mut(0).unwrap());
     }
 
+    fn dull(registry: &PlayerRegistry) {
+        let mut store = registry.creatures.lock();
+        for slot in 0..store.herd.len() {
+            store.herd.get_mut(slot).unwrap().mind = Some(Box::default());
+        }
+    }
+
     fn quiet(registry: &PlayerRegistry) {
+        dull(registry);
         change(registry, |creature| creature.silence = -100_000);
     }
 
@@ -416,6 +483,7 @@ mod tests {
             let pos = [x, -60.0, 6.5];
             registry.spawn_creature("minecraft:cow", pos).unwrap();
         }
+        dull(&registry);
         run(&registry, &world, 60);
         let store = registry.creatures.lock();
         let [left, right] = [0, 1].map(|slot| store.herd.get(slot).unwrap().pos);
@@ -431,6 +499,7 @@ mod tests {
             registry.set_gamemode(1, mode);
             let near = [0.9, -60.0, 0.5];
             registry.spawn_creature("minecraft:cow", near).unwrap();
+            dull(&registry);
             run(&registry, &world, 30);
             let store = registry.creatures.lock();
             assert_eq!(store.herd.get(0).unwrap().pos[0] > 0.9, moved);
@@ -444,6 +513,7 @@ mod tests {
         let kept = registry
             .spawn_creature("minecraft:chicken", [9.5, -60.0, 9.5])
             .unwrap();
+        dull(&registry);
         run(&registry, &world, 2);
         change(&registry, |creature| {
             let fatal = crate::vitals::DamageSource::environment(damage::GENERIC);
@@ -506,6 +576,7 @@ mod tests {
     fn une_creature_dans_un_chunk_pas_encore_envoye_vit_sans_se_montrer() {
         let (registry, world, mut channels) = scene(1);
         registry.spawn_creature("minecraft:cow", SIX_UP).unwrap();
+        dull(&registry);
         registry.update_sent_chunks(1, &HashSet::new());
         run(&registry, &world, 20);
         let heard = ids(&seen(&mut channels));
