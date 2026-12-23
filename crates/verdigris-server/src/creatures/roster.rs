@@ -1,5 +1,6 @@
 pub(crate) mod egg;
 pub(crate) mod lodging;
+mod wild;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -70,6 +71,7 @@ struct Store {
 
 pub(crate) struct Creatures {
     store: Mutex<Store>,
+    wild: bool,
 }
 
 fn look_of(creature: &Creature) -> Look {
@@ -313,7 +315,12 @@ impl Creatures {
                 scratch: Scratch::default(),
                 emptied: HashSet::new(),
             }),
+            wild: false,
         }
+    }
+
+    pub(crate) fn go_wild(&mut self) {
+        self.wild = true;
     }
 
     fn lock(&self) -> MutexGuard<'_, Store> {
@@ -338,6 +345,7 @@ impl Creatures {
 
     pub(crate) fn tick(&self, registry: &PlayerRegistry, world: &World) {
         self.lock().adopt(world);
+        self.populate(registry, world);
         let mut store = registry.with_watchers(|watchers| {
             let mut store = self.lock();
             store.meet(watchers);
@@ -587,6 +595,47 @@ mod tests {
             let removed = ids(&seen(&mut channels)).contains(&play_cb::REMOVE_ENTITIES);
             assert_eq!(removed, !lasting);
         }
+    }
+
+    #[test]
+    fn a_plus_de_32_blocs_une_creature_passagere_finit_par_etre_oubliee() {
+        const LONG: usize = 6000;
+        for (lasting, away, left) in [(false, 40.0, 0), (true, 40.0, 1), (false, 30.0, 1)] {
+            let (registry, world, _channels) = scene(1);
+            registry.spawn_creature("minecraft:cow", GROUND).unwrap();
+            change(&registry, |creature| {
+                creature.lasting = lasting;
+                creature.idle = 601;
+                creature.dice = Random::seeded(3);
+            });
+            registry.set_position(1, GROUND[0] + away, -60.0, 0.5, true);
+            run(&registry, &world, LONG);
+            let store = registry.creatures.lock();
+            assert_eq!(store.herd.len(), left, "{lasting} {away}");
+            if let Some(creature) = store.herd.get(0) {
+                let idle = if away < 32.0 { 1 } else { 601 + LONG as i32 };
+                assert_eq!(creature.idle, idle);
+            }
+        }
+    }
+
+    #[test]
+    fn un_animal_inactif_tire_l_oubli_dans_son_propre_alea() {
+        let after = |idle: i32| {
+            let (registry, world, _channels) = scene(1);
+            registry.spawn_creature("minecraft:cow", GROUND).unwrap();
+            change(&registry, |creature| {
+                creature.idle = idle;
+                creature.dice = Random::seeded(3);
+            });
+            registry.set_position(1, 44.5, -60.0, 0.5, true);
+            run(&registry, &world, 1);
+            let store = registry.creatures.lock();
+            store.herd.get(0).unwrap().dice.clone()
+        };
+        let mut attentive = after(600);
+        attentive.skip(1);
+        assert_eq!(attentive.state(), after(601).state());
     }
 
     #[test]

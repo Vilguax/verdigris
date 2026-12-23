@@ -609,6 +609,11 @@ impl PlayerRegistry {
         self.random_tick_speed
     }
 
+    pub fn with_natural_spawning(mut self) -> Self {
+        self.creatures.go_wild();
+        self
+    }
+
     pub fn with_level_dir(mut self, world: &Path, locked: bool) -> Self {
         self.level_dir = Some(world.to_owned());
         self.difficulty.lock().unwrap().locked = locked;

@@ -759,6 +759,7 @@ where
         .with_level_dir(store.base(), locked)
         .with_op_level(config.op_permission_level)
         .with_distances(config.view_distance, config.simulation_distance)
+        .with_natural_spawning()
         .with_access(access)
         .with_player_store(player_store)
         .with_login(LoginPolicy::from_config(&config)?);
