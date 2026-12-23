@@ -1,17 +1,19 @@
 use verdigris_protocol::ItemStack;
 use verdigris_protocol::collision::Aabb;
-use verdigris_protocol::combat_tables::Operation;
+use verdigris_protocol::combat_tables::{Operation, SwingStyle};
 
 use super::care::Care;
 use super::coat::Coat;
 use super::fiend::Fiend;
 use super::gear::Gear;
 use super::mind::{Limbs, Mind};
+use super::quarry::Hunt;
 use super::random::Random;
 use super::species::{Build, Nature, Species, Voice};
 use super::terrain::{EPSILON, Obstacle, Terrain, obstacles};
 use super::urges::Urges;
 use crate::attributes::{Attribute, Attributes, Modifier};
+use crate::difficulty::Difficulty;
 use crate::item_physics::{Body, cell};
 use crate::vitals::{DamageSource, MAX_AIR};
 
@@ -36,11 +38,17 @@ pub(crate) enum Note {
         volume: f32,
         pitch: f32,
     },
-    Status(i8),
-    Hurt(DamageSource),
-    Broken {
+    EggCrack {
         at: [i32; 3],
-        state: i32,
+        pitch: f32,
+    },
+    Status(i8),
+    Swing(SwingStyle),
+    Hurt(DamageSource),
+    Event {
+        kind: i32,
+        at: [i32; 3],
+        data: i32,
     },
     Drop {
         at: [f64; 3],
@@ -125,6 +133,7 @@ pub(crate) struct Creature {
     pub(crate) last_blow: f32,
     pub(crate) wound: Option<(i32, i64)>,
     pub(crate) now: i64,
+    pub(crate) difficulty: Difficulty,
     pub(crate) dying: i32,
     pub(crate) silence: i32,
     pub(crate) jumping: bool,
@@ -138,6 +147,7 @@ pub(crate) struct Creature {
     pub(crate) attributes: Attributes,
     pub(crate) gear: Gear,
     pub(crate) fiend: Fiend,
+    pub(crate) hunt: Hunt,
     pub(crate) marks: Marks,
 }
 
@@ -235,6 +245,7 @@ impl Creature {
             last_blow: 0.0,
             wound: None,
             now: 0,
+            difficulty: Difficulty::Normal,
             dying: 0,
             silence: 0,
             jumping: false,
@@ -248,6 +259,7 @@ impl Creature {
             attributes,
             gear: Gear::default(),
             fiend: Fiend::default(),
+            hunt: Hunt::default(),
             marks: Marks {
                 coat: species.attire.plain(),
                 left_handed: false,
@@ -316,6 +328,10 @@ impl Creature {
     pub(crate) fn eye(&self) -> [f64; 3] {
         let [x, y, z] = self.pos;
         [x, y + f64::from(self.build().eye), z]
+    }
+
+    pub(crate) fn drift(&self) -> [f64; 3] {
+        std::array::from_fn(|axis| self.pos[axis] - self.earlier[axis])
     }
 
     pub(crate) fn feet(&self) -> [i32; 3] {

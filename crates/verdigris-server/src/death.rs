@@ -93,7 +93,7 @@ pub(crate) fn block_of((x, y, z): (f64, f64, f64)) -> BlockPos {
 }
 
 fn death_message(epitaph: &Epitaph, victim: &Foe, weapon: Option<Component>) -> Component {
-    let named = |foe: &Foe| Arg::Comp(Box::new(player_display_name(&foe.name, foe.uuid)));
+    let named = |foe: &Foe| Arg::Comp(Box::new(foe.title.clone()));
     let weapon = weapon.filter(|_| epitaph.shows_weapon);
     let key = match weapon {
         Some(_) => format!("{}.item", epitaph.key),
@@ -110,7 +110,12 @@ fn death_message(epitaph: &Epitaph, victim: &Foe, weapon: Option<Component>) -> 
 }
 
 fn weapon_of(registry: &PlayerRegistry, killer: Option<&Foe>) -> Option<Component> {
-    match registry.mainhand_of(killer?.uuid)? {
+    let killer = killer?;
+    let held = match killer.beast {
+        Some(id) => registry.creatures.mainhand_of(id),
+        None => registry.mainhand_of(killer.uuid),
+    };
+    match held? {
         ItemStack::Empty => None,
         ItemStack::Item {
             count,
@@ -146,11 +151,10 @@ pub(crate) async fn die(
     losses: &Losses,
 ) -> bool {
     let entity_id = session.entity_id;
-    let epitaph = session.player.fighter.feud.epitaph();
-    let victim = Foe {
-        uuid: session.uuid,
-        name: session.player.name.clone(),
-    };
+    let herd = &session.registry.creatures;
+    let remains = |foe: &Foe| foe.beast.is_none_or(|id| herd.target(id).is_some());
+    let epitaph = session.player.fighter.feud.epitaph(remains);
+    let victim = Foe::player(session.uuid, &session.player.name);
     let weapon = weapon_of(&session.registry, epitaph.killer.as_ref());
     let message = death_message(&epitaph, &victim, weapon);
     info!(player = %session.player.name, degats = source.kind, "mort du joueur");
@@ -508,11 +512,7 @@ mod tests {
         let mut feud = Feud::default();
         let foe = None;
         feud.record(Wound { kind, foe, fall });
-        let alice = Foe {
-            uuid: 7,
-            name: "Alice".to_owned(),
-        };
-        death_message(&feud.epitaph(), &alice, None)
+        death_message(&feud.epitaph(|_| true), &Foe::player(7, "Alice"), None)
     }
 
     #[test]

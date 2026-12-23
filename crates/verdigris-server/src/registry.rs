@@ -393,6 +393,11 @@ struct ReadyInfo {
     game_mode: i32,
 }
 
+fn is_vulnerable(game_mode: i32) -> bool {
+    let mode = GameMode::from_game_type(game_mode);
+    mode.is_some_and(|mode| matches!(mode, GameMode::Survival | GameMode::Adventure))
+}
+
 fn is_spectator(game_mode: i32) -> bool {
     game_mode == SPECTATOR_GAME_MODE
 }
@@ -460,11 +465,14 @@ pub(crate) struct Bystander {
 
 pub struct Watcher<'a> {
     pub entity_id: i32,
+    pub uuid: u128,
     pub x: f64,
     pub y: f64,
     pub z: f64,
     pub eye_height: f32,
+    pub sneaking: bool,
     pub attracts_orbs: bool,
+    pub hunted: bool,
     pub alive: bool,
     pub hands: [i32; 2],
     pub simulation_distance: i32,
@@ -1562,10 +1570,11 @@ impl PlayerRegistry {
     pub fn with_watchers<R>(&self, act: impl FnOnce(&[Watcher<'_>]) -> R) -> R {
         let slots = self.slots.lock().unwrap();
         let watchers: Vec<Watcher<'_>> = slots
-            .values()
-            .filter(|slot| slot.ready)
-            .map(|slot| Watcher {
+            .iter()
+            .filter(|(_, slot)| slot.ready)
+            .map(|(&uuid, slot)| Watcher {
                 entity_id: slot.entity_id,
+                uuid,
                 x: slot.x,
                 y: slot.y,
                 z: slot.z,
@@ -1574,7 +1583,9 @@ impl PlayerRegistry {
                 } else {
                     EYE_HEIGHT as f32
                 },
+                sneaking: slot.sneaking,
                 attracts_orbs: !is_spectator(slot.game_mode),
+                hunted: is_vulnerable(slot.game_mode),
                 alive: slot.meta.vitals.health > 0.0,
                 hands: [&slot.mainhand, &slot.offhand].map(item_in),
                 simulation_distance: self.distances.simulation,

@@ -12,7 +12,8 @@ KINDS = {"creature-vache": "cow", "creature-cochon": "pig", "creature-mouton": "
 MONSTERS = ["creature-zombie"]
 USUAL_BOUND = "3"
 DEATH_FLAGS = {"joueur": "p", "feu": "f", "bebe": "y", "selle": "s", "tondu": "t"}
-OWN = ["age", "amour", "oeuf"]
+OWN = {"age": 0, "amour": 0, "oeuf": 0}
+HUNTING = {"cible": "-", "agressif": 0, "tire": "-", "voisins": "-", "converti": 0}
 LOWEST_LIGHT = 63
 PLACES = ["mainhand", "offhand", "feet", "legs", "chest", "head"]
 BIRTH_FLAGS = {"petit": "b", "portes": "d", "gaucher": "l", "ramasse": "p"}
@@ -31,11 +32,13 @@ def grouped(cells):
     return {value: text(cells) for value, cells in groups.items()}
 
 
-def rows(life, columns):
+def rows(life, columns, names):
     before, nodes = None, None
     for tick in life["ticks"]:
-        own = tick[columns.index("propres")]
-        row = [str(tick[columns.index(name)]) for name in PLAIN] + [own.get(name, "0") for name in OWN]
+        own = tick[columns.index("propres")] or {}
+        special = [own.get(name, usual) for name, usual in names.items()]
+        row = [str(tick[columns.index(name)]) for name in PLAIN]
+        row += [str(int(value) if value is True else value) for value in special]
         route = tick[columns.index("chemin")]
         shown = [value if before is None or value != before[rank] else "." for rank, value in enumerate(row)]
         if route is None:
@@ -75,8 +78,65 @@ def life_record(source, rank, life, columns):
                    for one in given.get("autres") or []],
         "hits": [[hit[0], hit[1], hit[2] if len(hit) > 2 else None] for hit in given.get("coups") or []],
         "removed": life["fin"].startswith("retire"),
-        "ticks": list(rows(life, columns)),
+        "ticks": list(rows(life, columns, OWN)),
     }
+
+
+def lights(cells, part, usual):
+    return grouped([x, y, z, levels[part]] for x, y, z, *levels in cells if levels[part] != usual(y))
+
+
+def hunt_record(name, life, columns):
+    given = life["entree"]
+    told = life.get("ticks") or ([life["dernier_tick"]] if "dernier_tick" in life else [])
+    return {
+        "name": name,
+        "kind": given["type"],
+        "id": given["id"],
+        "pos": text([given["x"], given["y"], given["z"]]),
+        "yaw": given["yaw"],
+        "on_ground": bool(given.get("sol")),
+        "seed": given["graine"],
+        "level_seed": given["graineN"],
+        "small": bool(given.get("bebe")),
+        "health": given.get("sante"),
+        "burning": given.get("feu") or 0,
+        "helmet": given.get("casque"),
+        "held": given.get("objet"),
+        "doors": bool(given.get("portes")),
+        "calls": given.get("renfort"),
+        "difficulty": given["difficulte"],
+        "hour": given.get("heure", 6000),
+        "floor": given["nappe"],
+        "blocks": grouped(given["b"]),
+        "darkness": life.get("assombrissement", 0),
+        "sky": lights(life.get("lumieres") or [], 0, lambda y: 15 if y > LOWEST_LIGHT else 0),
+        "glow": lights(life.get("lumieres") or [], 1, lambda y: 0),
+        "players": [[text([one["x"], one["y"], one["z"]]), text(one.get("d") or [0, 0, 0]), one.get("quitte")]
+                    for one in given.get("joueurs") or [] if one.get("mode") != "spectator"],
+        "others": [[one["type"], text([one["x"], one["y"], one["z"]]), one.get("age") or 0, one.get("sante")]
+                   for one in given.get("autres") or []],
+        "hits": [[hit[0], hit[1], hit[2] if len(hit) > 2 else None] for hit in given.get("coups") or []],
+        "turns": [life["conversion_commencee_au_tick"], life["retire_au_tick"]] if "retire_au_tick" in life else None,
+        "ticks": list(rows({"ticks": told}, columns, HUNTING)),
+    }
+
+
+def allies(record, columns):
+    calls = [{**hunt_record(f"renfort {rank}", life, columns),
+              "last": life["entree"]["n"],
+              "caller": life["attribut_apres"],
+              "ally": life["renfort"] and [text(life["renfort"]), text(life["attribut_du_renfort"])]}
+             for rank, life in enumerate(record["renforts"])]
+    alarms = [{**hunt_record(f"alerte {rank}", life, columns), "last": life["entree"]["n"], "alarm": life["alertes"]}
+              for rank, life in enumerate(record["alerte"])]
+    return calls, alarms
+
+
+def pickup_record(case):
+    left = sorted(" ".join(item.split()[1:3]) for item in case["au_sol"])
+    found = [[item["objet"], item.get("nombre", 1), item.get("use", 0)] for item in case["ramasse"]]
+    return [case["objet"], case["casque"], found, case["porte"], left]
 
 
 def path_record(case):
@@ -171,6 +231,19 @@ def birth_record(group):
             text([given["lune"]]), born, parts]
 
 
+def heading(names):
+    columns = json.dumps(PLAIN + list(names) + ["chemin"], separators=(",", ":"))
+    return f'"columns":{columns},'
+
+
+def hunts(record):
+    columns = record["format_ticks"]
+    lives = [(f"vie {rank}", life) for rank, life in enumerate(record["vies"])]
+    lives += [(name, record[name]) for name in ["porte", "oeuf", "lance"]]
+    lives += [(f"noyade {rank}", life) for rank, life in enumerate(record["noyade"])]
+    return [hunt_record(name, life, columns) for name, life in lives]
+
+
 def write(path, head, name, records):
     lines = ",\n".join(json.dumps(record, separators=(",", ":")) for record in records)
     path.write_text(f'{{{head}"{name}":[\n{lines}\n]}}\n', encoding="utf-8", newline="\n")
@@ -184,8 +257,12 @@ def main():
     base = records[SOURCES[0]]
     lives = [life_record(source, rank, life, base["format_ticks"])
              for source, record in records.items() for rank, life in enumerate(record["vies"])]
-    columns = json.dumps(PLAIN + OWN + ["chemin"], separators=(",", ":"))
-    write(out / "creature-lives.json", f'"columns":{columns},', "lives", lives)
+    write(out / "creature-lives.json", heading(OWN), "lives", lives)
+    write(out / "creature-hunts.json", heading(HUNTING), "lives", hunts(monsters["creature-zombie"]))
+    calls, alarms = allies(monsters["creature-zombie"], monsters["creature-zombie"]["format_ticks"])
+    write(out / "zombie-calls.json", "", "calls", calls)
+    write(out / "zombie-alarms.json", "", "alarms", alarms)
+    write(out / "zombie-pickups.json", "", "pickups", [pickup_record(case) for case in monsters["creature-zombie"]["ramassage"]])
     malus = json.dumps(base["malus"], separators=(",", ":"))
     write(out / "creature-paths.json", f'"malus":{malus},', "paths", [path_record(case) for case in base["chemins"]])
     deaths = [{"kind": KINDS[source], "salt": group["graine_sequence"], "deaths": [death_record(death) for death in group["morts"]]}

@@ -165,6 +165,19 @@ pub(crate) mod tests {
         index.unwrap() as u16
     }
 
+    impl Moment {
+        pub(crate) fn calm(difficulty: Difficulty, clock: i64) -> Self {
+            let sky = Sky::at(clock, Weather::Clear);
+            Moment {
+                difficulty,
+                clock,
+                festive: false,
+                sky,
+                gloom: sky.darkness,
+            }
+        }
+    }
+
     pub(crate) fn redraw(dice: &mut Random, draw: &str) {
         let (call, drawn) = draw.split_once('=').unwrap();
         match call.trim_end_matches(')').split_once('(').unwrap() {

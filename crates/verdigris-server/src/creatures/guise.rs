@@ -15,6 +15,7 @@ const YOUNG_INDEX: u8 = 16;
 const LOCKED_INDEX: u8 = 17;
 const TURNING_INDEX: u8 = 18;
 const LEFT_HANDED: i8 = 2;
+const FIERCE: i8 = 4;
 const UNSET_HEALTH: f32 = 1.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,6 +29,7 @@ pub(crate) struct Guise {
     turning: bool,
     pub(crate) gear: Gear,
     left_handed: bool,
+    fierce: bool,
     attire: &'static Attire,
     coat: Coat,
 }
@@ -44,6 +46,7 @@ impl Guise {
             turning: false,
             gear: Gear::default(),
             left_handed: false,
+            fierce: false,
             attire: &species.attire,
             coat: species.attire.plain(),
         }
@@ -60,9 +63,15 @@ impl Guise {
             turning: creature.fiend.is_turning(),
             gear: creature.gear.clone(),
             left_handed: creature.marks.left_handed,
+            fierce: creature.hunt.fierce,
             attire: &creature.species.attire,
             coat: creature.marks.coat,
         }
+    }
+
+    fn habits(&self) -> i8 {
+        let left = if self.left_handed { LEFT_HANDED } else { 0 };
+        left | if self.fierce { FIERCE } else { 0 }
     }
 
     pub(crate) fn changes(&self, before: &Guise) -> Vec<(u8, EntityDataValue)> {
@@ -94,9 +103,9 @@ impl Guise {
                 EntityDataValue::Float(self.health),
             ),
             (
-                self.left_handed != before.left_handed,
+                self.habits() != before.habits(),
                 HABIT_INDEX,
-                EntityDataValue::Byte(if self.left_handed { LEFT_HANDED } else { 0 }),
+                EntityDataValue::Byte(self.habits()),
             ),
             (
                 self.young != before.young,

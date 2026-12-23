@@ -14,16 +14,20 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, timeout};
 
+use verdigris_protocol::combat::packet_ids::clientbound::{HURT_ANIMATION, PLAYER_COMBAT_ENTER};
 use verdigris_protocol::nbtfile::{Tag, decode_nbt_gzip};
 use verdigris_protocol::play::packet_ids::clientbound::{
     LEVEL_CHUNK_WITH_LIGHT, REMOVE_ENTITIES, SET_TIME,
 };
-use verdigris_protocol::survival::packet_ids::clientbound::{ENTITY_EVENT, SOUND, SOUND_ENTITY};
+use verdigris_protocol::survival::packet_ids::clientbound::{
+    ENTITY_EVENT, PLAYER_COMBAT_KILL, SET_HEALTH, SOUND, SOUND_ENTITY,
+};
 use verdigris_protocol::{
     BlockPos, ENTITY_TYPE_REGISTRY, FlatGenerator, GameMode, ItemComponents, ItemStack,
-    SOUND_EVENT_REGISTRY, World, damage, decode_compressed_frame, decode_frame,
-    default_state_of_name, encode_compressed_frame, encode_frame, item_id_of_name, read_var_int,
-    static_registry_id, write_item_stack, write_string, write_u16, write_var_int,
+    SOUND_EVENT_REGISTRY, World, component_type_id, damage, decode_compressed_frame, decode_frame,
+    default_state_of_name, encode_compressed_frame, encode_frame, item_id_of_name, network_data,
+    read_var_int, read_velocity, static_registry_id, write_item_stack, write_string, write_u16,
+    write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty, run_with_registry,
@@ -76,6 +80,10 @@ const SET_CARRIED_ITEM: i32 = 0x36;
 const STAB: u8 = 8;
 const SET_CREATIVE_MODE_SLOT: i32 = 0x39;
 const FIRST_HOTBAR_SLOT: u16 = 36;
+const CHEST_SLOT: u16 = 6;
+const OFFHAND_SLOT: u16 = 45;
+const RELEASE: u8 = 6;
+const USE_ITEM: i32 = 0x43;
 
 const ITEM: i32 = 72;
 const PIG: i32 = 101;
@@ -85,6 +93,8 @@ const SHORN: [u8; 3] = [18, 0, 16];
 const CROUCHED: [u8; 3] = [0, 0, 2];
 const FALL: i32 = 10;
 const DEATH: u8 = 3;
+const FIERCE: [u8; 3] = [15, 0, 4];
+const NIGHTLY: &str = "time set 18000";
 const STEPS: f64 = 4096.0;
 
 static WORLDS: AtomicU64 = AtomicU64::new(0);
@@ -281,9 +291,13 @@ impl Client {
 
     async fn hold(&mut self, name: &str, components: &ItemComponents) {
         self.play_in("creative").await;
+        self.wear(FIRST_HOTBAR_SLOT, name, components).await;
+    }
+
+    async fn wear(&mut self, slot: u16, name: &str, components: &ItemComponents) {
         let item = item_id_of_name(name).unwrap();
         self.send(SET_CREATIVE_MODE_SLOT, |body| {
-            write_u16(FIRST_HOTBAR_SLOT, body);
+            write_u16(slot, body);
             write_var_int(1, body);
             write_var_int(item, body);
             components.write_delimited(body);
@@ -302,8 +316,12 @@ impl Client {
     }
 
     async fn stab(&mut self) {
+        self.act(STAB).await;
+    }
+
+    async fn act(&mut self, action: u8) {
         self.send(PLAYER_ACTION, |body| {
-            body.push(STAB);
+            body.push(action);
             body.extend([0; 10]);
         })
         .await;
@@ -492,7 +510,10 @@ fn travelled(found: &[Packet]) -> Vec<[f64; 3]> {
     let mut path: Vec<[f64; 3]> = Vec::new();
     for (id, body) in found {
         match *id {
-            ADD_ENTITY => path.push(place(&body[17..])),
+            ADD_ENTITY => {
+                let (_, used) = read_var_int(&body[16..]).unwrap().unwrap();
+                path.push(place(&body[16 + used..]));
+            }
             ENTITY_POSITION_SYNC => {
                 let (_, used) = read_var_int(body).unwrap().unwrap();
                 path.push(place(&body[used..]));
@@ -1088,5 +1109,160 @@ async fn la_nuit_amene_des_zombies_dans_le_noir_et_la_paix_les_renvoie() {
     let shared = hers.born_near(&[HERE, THERE]);
     assert!(!shared.is_empty());
     assert_eq!(shared, his.born_near(&[HERE, THERE]));
+    world.close().await;
+}
+
+fn gauges(seen: &[Packet]) -> Vec<f32> {
+    let shown = seen.iter().filter(|(id, _)| *id == SET_HEALTH);
+    shown
+        .map(|(_, body)| f32::from_be_bytes(body[..4].try_into().unwrap()))
+        .collect()
+}
+
+fn tells(seen: &[Packet], id: i32, words: &[&str]) -> bool {
+    seen.iter().filter(|(found, _)| *found == id).any(|told| {
+        let text = String::from_utf8_lossy(&told.1);
+        words.iter().all(|word| text.contains(word))
+    })
+}
+
+#[tokio::test]
+async fn un_zombie_poursuit_le_joueur_en_survie_et_le_tue() {
+    let world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    bob.play_in("creative").await;
+    alice
+        .send(CHAT_COMMAND, |body| write_string(NIGHTLY, body))
+        .await;
+    alice.until(SYSTEM_CHAT).await;
+    alice.walk_to([8.5, -60.0, 2.5]).await;
+    bob.walk_to([5.5, -60.0, 8.5]).await;
+    let home = [8.5, -60.0, 14.5];
+    let zombie = world.players.spawn_creature("minecraft:zombie", home);
+    let zombie = zombie.unwrap();
+
+    let mut felt = Vec::new();
+    let killed = |seen: &[Packet]| seen.iter().any(|(id, _)| *id == PLAYER_COMBAT_KILL);
+    alice.watch(&mut felt, killed).await;
+    let mut seen = Vec::new();
+    let fallen = |seen: &[Packet]| has_died(seen, alice.entity_id);
+    bob.watch(&mut seen, fallen).await;
+
+    let blow = |body: &[u8]| {
+        let [victim, kind, author, direct] = numbers(body);
+        assert_eq!((kind, author), (damage::MOB_ATTACK, direct));
+        (victim, author - 1)
+    };
+    let blows = |seen: &[Packet]| -> Vec<(i32, i32)> {
+        let found = seen.iter().filter(|(id, _)| *id == DAMAGE_EVENT);
+        found.map(|(_, body)| blow(body)).collect()
+    };
+    let struck = blows(&felt);
+    assert!(struck.len() >= 7, "{struck:?}");
+    assert!(struck.iter().all(|pair| *pair == (alice.entity_id, zombie)));
+    assert_eq!(blows(&seen), struck, "le voisin en créatif est épargné");
+    assert!(gauges(&seen).iter().all(|health| *health == 20.0));
+    let first = gauges(&felt).into_iter().find(|health| *health < 20.0);
+    assert_eq!(first, Some(17.0), "trois points en normal");
+    let count = |wanted: i32| felt.iter().filter(|(id, _)| *id == wanted).count();
+    assert_eq!(count(HURT_ANIMATION), struck.len());
+    assert_eq!(count(PLAYER_COMBAT_ENTER), 1);
+
+    let motions = felt
+        .iter()
+        .filter_map(about(SET_ENTITY_MOTION, alice.entity_id));
+    let thrown = motions.map(|body| read_velocity(&body).unwrap().0).next();
+    let [x, y, z] = thrown.expect("un recul");
+    assert!(y > 0.3 && z < -0.3 && x.abs() < 0.2, "{x} {y} {z}");
+    assert!(
+        seen.iter()
+            .any(plays(SOUND, "minecraft:entity.player.hurt"))
+    );
+    assert!(
+        seen.iter()
+            .any(plays(SOUND, "minecraft:entity.player.death"))
+    );
+
+    let looks = seen.iter().filter_map(about(SET_ENTITY_DATA, zombie));
+    let raised = |data: Vec<u8>| data.windows(3).any(|part| part == FIERCE);
+    assert!(looks.into_iter().any(raised), "les bras se lèvent");
+    let swings = seen.iter().filter_map(about(SWING_ANIMATION, zombie));
+    assert!(swings.count() >= struck.len());
+    let path = travelled(&followed(&seen, zombie));
+    assert_eq!(path[0], home);
+    let last = *path.last().unwrap();
+    assert!(distance(last, [8.5, -60.0, 2.5]) < 2.5, "{last:?}");
+
+    let words = [
+        "death.attack.mob",
+        "Alice",
+        "entity.minecraft.zombie",
+        "minecraft:zombie",
+    ];
+    assert!(tells(&felt, PLAYER_COMBAT_KILL, &words));
+    let told = |seen: &[Packet]| tells(seen, SYSTEM_CHAT, &words);
+    alice.watch(&mut felt, told).await;
+    bob.watch(&mut seen, told).await;
+    world.close().await;
+}
+
+fn spiked() -> ItemComponents {
+    let registry = network_data().registry("minecraft:enchantment").unwrap();
+    let thorns = registry.entry_id("minecraft:thorns").unwrap();
+    let mut levels = Vec::new();
+    for part in [1, thorns, 7] {
+        write_var_int(part, &mut levels);
+    }
+    let ty = component_type_id("minecraft:enchantments").unwrap();
+    ItemComponents::EMPTY.with(ty, levels).unwrap()
+}
+
+#[tokio::test]
+async fn le_bouclier_arrete_le_zombie_puis_les_epines_le_piquent() {
+    let world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.command(NIGHTLY).await;
+    alice.until(SYSTEM_CHAT).await;
+    alice.play_in("creative").await;
+    let chest = "minecraft:diamond_chestplate";
+    alice.wear(CHEST_SLOT, chest, &spiked()).await;
+    let bare = ItemComponents::EMPTY;
+    alice.wear(OFFHAND_SLOT, "minecraft:shield", &bare).await;
+    alice.play_in("survival").await;
+    alice.walk_to([8.5, -60.0, 2.5]).await;
+    let raise = |body: &mut Vec<u8>| body.extend([1, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    alice.send(USE_ITEM, raise).await;
+    let home = [8.5, -60.0, 9.5];
+    let zombie = world.players.spawn_creature("minecraft:zombie", home);
+    let zombie = zombie.unwrap();
+
+    let mut seen = Vec::new();
+    let block = plays(SOUND, "minecraft:item.shield.block");
+    let stopped = |seen: &[Packet]| seen.iter().any(&block);
+    alice.watch(&mut seen, stopped).await;
+    assert!(gauges(&seen).iter().all(|health| *health == 20.0));
+    let touched = |id: i32| move |packet: &Packet| about(DAMAGE_EVENT, id)(packet).is_some();
+    assert!(
+        !seen.iter().any(touched(zombie)),
+        "rien ne pique au bouclier"
+    );
+
+    alice.act(RELEASE).await;
+    let wound = |seen: &[Packet]| gauges(seen).into_iter().find(|health| *health < 20.0);
+    let worn = |seen: &[Packet]| last_health(&followed(seen, zombie)).unwrap_or(20.0);
+    let pricked = |seen: &[Packet]| wound(seen).is_some() && worn(seen) < 20.0;
+    alice.watch(&mut seen, pricked).await;
+    let left = wound(&seen).unwrap();
+    assert!(
+        (left - 17.816).abs() < 0.001,
+        "plastron de diamant : {left}"
+    );
+    let mut wounds = seen.iter().filter_map(about(DAMAGE_EVENT, zombie));
+    let [kind, author, direct] = numbers(&wounds.next().unwrap());
+    let me = alice.entity_id + 1;
+    assert_eq!([kind, author, direct], [damage::THORNS, me, me]);
+    let health = worn(&seen);
+    assert!((15.0..19.1).contains(&health), "piqué : {health}");
     world.close().await;
 }

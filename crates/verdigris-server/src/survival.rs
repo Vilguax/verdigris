@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use verdigris_protocol::combat::{
@@ -22,13 +21,16 @@ use crate::condition::Condition;
 use crate::death::{self, Losses};
 use crate::dice::Luck;
 use crate::eating::{self, Hand, Meal};
+use crate::enchants::Enchants;
 use crate::experience;
 use crate::fall::{Fall, FallPlace, HARD_LANDING, Landing};
 use crate::feud::Wound;
 use crate::fighter::mark_worn;
 use crate::guard::{Clang, Gear, Report, Shield, Threat};
+use crate::melee::{Arms, deliver};
 use crate::registry::{OutboundSender, PublicVitals};
 use crate::surroundings::{self, Posture, Stance, Surroundings};
+use crate::target::Prey;
 use crate::teleport::next_rand;
 use crate::tending;
 use crate::transport::ClientStream as TcpStream;
@@ -675,19 +677,24 @@ async fn prick(
     assault: &Assault,
 ) -> bool {
     let (pains, report) = guarded(session, Threat::default(), |_, gear, _| gear.prick());
-    let source = DamageSource {
-        kind: THORNS,
-        cause: Some(Attacker {
-            entity_id: session.entity_id,
-            is_player: true,
-        }),
-        direct: Some(session.entity_id),
-        position: None,
+    let arms = Arms {
+        source: DamageSource {
+            kind: THORNS,
+            cause: Some(Attacker {
+                entity_id: session.entity_id,
+                is_player: true,
+            }),
+            direct: Some(session.entity_id),
+            position: None,
+        },
+        enchants: Enchants::default(),
+        disables_shield: 0.0,
+        grip: None,
     };
     for amount in pains {
         let (x, y, z) = session.player.pos;
-        let thorns = Arc::new(Assault {
-            author: session.uuid,
+        let thorns = Assault {
+            author: Prey::Player(session.uuid),
             origin: [x, y, z],
             yaw: session.player.yaw,
             manner: Manner::Thorns,
@@ -696,10 +703,8 @@ async fn prick(
             ignition: 0,
             reply: None,
             answered: AtomicBool::new(false),
-        });
-        session
-            .registry
-            .assault(assault.author, source, amount, thorns);
+        };
+        deliver(&session.registry, &arms, assault.author, amount, thorns);
     }
     show_wear(stream, framing, session, &report).await
 }
@@ -810,8 +815,11 @@ async fn show_blow(
 }
 
 fn remember(session: &mut Session<'_>, source: &DamageSource, blow: Blow) -> bool {
-    let author = source.cause.filter(|attacker| attacker.is_player);
-    let foe = author.and_then(|attacker| session.registry.foe(attacker.entity_id));
+    let registry = &session.registry;
+    let foe = source.cause.and_then(|author| match author.is_player {
+        true => registry.foe(author.entity_id),
+        false => registry.creatures.foe(author.entity_id),
+    });
     let player = &mut session.player;
     let feud = &mut player.fighter.feud;
     if let Some(foe) = &foe {

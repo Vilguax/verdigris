@@ -1,4 +1,7 @@
-use super::drives::{Court, Crave, Gape, Graze, Lure, Panic, Stroll, Swim, Trail, Watch};
+use super::drives::{
+    Avenge, Brawl, Court, Crave, Game, Gape, Graze, Lure, PATIENCE, Panic, Stalk, Stomp, Stroll,
+    Swim, Trail, Watch,
+};
 use super::footing::{Footing, Reluctance};
 use super::urges::Urge;
 
@@ -8,6 +11,15 @@ const FAR_WATCH_RANGE: f64 = 8.0;
 const COW_FOOD: Lure = Lure::Tag("minecraft:cow_food");
 const PIG_FOOD: Lure = Lure::Tag("minecraft:pig_food");
 const SHEEP_FOOD: Lure = Lure::Tag("minecraft:sheep_food");
+const ZOMBIES: &[&str] = &["minecraft:zombie", "minecraft:husk"];
+const VILLAGERS: Game = Game::Beasts(
+    &["minecraft:villager", "minecraft:wandering_trader"],
+    |_| true,
+);
+const GOLEMS: Game = Game::Beasts(&["minecraft:iron_golem"], |_| true);
+const HATCHLINGS: Game = Game::Beasts(&["minecraft:turtle"], |turtle| {
+    turtle.is_young() && turtle.water <= 0.0
+});
 const CHICKEN_FOOD: Lure = Lure::Tag("minecraft:chicken_food");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +39,7 @@ pub(crate) struct Habits {
     pub(crate) food: Option<Lure>,
     pub(crate) boon: Boon,
     pub(crate) turns: bool,
+    pub(crate) spares_eggs: bool,
     pub(crate) hunts: fn() -> Vec<(i32, Urge)>,
     pub(crate) urges: fn() -> Vec<(i32, Urge)>,
 }
@@ -39,6 +52,7 @@ const ANIMAL: Habits = Habits {
     food: Some(COW_FOOD),
     boon: Boon::Nothing,
     turns: false,
+    spares_eggs: false,
     hunts: Vec::new,
     urges: Vec::new,
 };
@@ -123,10 +137,22 @@ pub(crate) static ZOMBIE: Habits = Habits {
     reluctance: Reluctance::COMMON,
     food: None,
     turns: true,
+    spares_eggs: true,
+    hunts: || {
+        vec![
+            (1, Avenge::new(ZOMBIES).into()),
+            (2, Stalk::new(Game::Players, Some(PATIENCE)).into()),
+            (3, Stalk::new(VILLAGERS, None).into()),
+            (3, Stalk::new(GOLEMS, Some(PATIENCE)).into()),
+            (5, Stalk::new(HATCHLINGS, Some(PATIENCE)).into()),
+        ]
+    },
     urges: || {
         vec![
+            (4, Stomp::new(1.0).into()),
             (8, Watch::new(FAR_WATCH_RANGE).into()),
             (8, Gape::default().into()),
+            (3, Brawl::new(1.0).into()),
             (7, Stroll::new(1.0).into()),
         ]
     },

@@ -7,6 +7,7 @@ use crate::dice::Dice;
 use crate::guard::{Gear, Threat};
 use crate::knockback::{BASE_KNOCKBACK, Push, behind, pushed, tilt};
 use crate::registry::{ControlMsg, Outbound, OutboundSender};
+use crate::target::Prey;
 use crate::vitals::{Blow, DamageSource, Rules, Vitals};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -42,7 +43,7 @@ pub(crate) struct Reply {
 
 #[derive(Debug)]
 pub struct Assault {
-    pub(crate) author: u128,
+    pub(crate) author: Prey,
     pub(crate) origin: [f64; 3],
     pub(crate) yaw: f32,
     pub(crate) manner: Manner,

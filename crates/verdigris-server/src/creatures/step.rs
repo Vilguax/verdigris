@@ -5,7 +5,7 @@ use verdigris_protocol::{ItemStack, item_id_of_name};
 
 use super::contact::touch_blocks;
 use super::creature::{Creature, Credit, Note, laying_time};
-use super::health::{Hit, hurt};
+use super::health::Hit;
 use super::immersion::soak;
 use super::mind::think;
 use super::motion::travel;
@@ -46,6 +46,7 @@ pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
     creature.earlier = creature.pos;
     creature.lived = creature.lived.wrapping_add(1);
     creature.now = scene.now;
+    creature.difficulty = scene.difficulty;
     let fate = live(creature, scene);
     if fate == Fate::Stays {
         act(creature, scene);
@@ -117,6 +118,7 @@ fn live<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
         return Fate::Stays;
     }
     creature.credit = creature.credit.and_then(Credit::faded);
+    creature.hold_grudge(scene);
     let drawn = creature.dice.bounded(VOICE_ODDS);
     if drawn < creature.silence {
         creature.silence = creature.species.nature.silence();
@@ -129,7 +131,7 @@ fn live<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
 }
 
 fn suffer<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, kind: i32, amount: f32) {
-    hurt(creature, &Hit::of(kind, amount), &mut scene.toll());
+    scene.hurt(creature, &Hit::of(kind, amount));
 }
 
 fn is_stifled<T: Terrain>(creature: &Creature, scene: &Scene<'_, T>) -> bool {

@@ -20,6 +20,7 @@ use crate::motion::Motion;
 use crate::player::ItemSlot;
 use crate::smash::{REBOUND, Wave};
 use crate::strike::{Attack, Stroke, charge, delay};
+use crate::target::Prey;
 use crate::vitals::tests::{primed, readings};
 use crate::vitals::{Attacker, DamageSource, Rules, Vitals};
 use crate::wear::wear;
@@ -306,7 +307,7 @@ fn play(case: &Value) {
             position: None,
         };
         let assault = |manner: Manner| Assault {
-            author: 1,
+            author: Prey::Player(1),
             origin: vector(&case["pos_a"]),
             yaw: single(&case["yaw"]),
             manner,
@@ -498,7 +499,7 @@ fn estoc_pousse_meme_refuse() {
     };
     let thrust = |health: f32, amount: f32, lifts: bool, shove: f32| {
         let assault = Assault {
-            author: 0,
+            author: Prey::Player(0),
             origin: [0.5, -60.0, 0.5],
             yaw: 0.0,
             manner: Manner::Thrust { lifts, shove },

@@ -78,6 +78,7 @@ mod tests {
 
     use super::super::gear::{PLACES, Piece, SADDLE, SADDLE_PLACE};
     use super::super::health::{Hit, hurt};
+    use super::super::quarry::Quarry;
     use super::super::species::species_of_name;
     use super::*;
     use crate::enchants::tests::enchanted;
@@ -160,7 +161,7 @@ mod tests {
                 let hit = if player {
                     Hit {
                         origin: Some([3.5, 64.0, 0.5]),
-                        by: Some(1),
+                        by: Some(Quarry::Player(1)),
                         weapon: Some(&weapon),
                         ..Hit::of(PLAYER_ATTACK, 1000.0)
                     }

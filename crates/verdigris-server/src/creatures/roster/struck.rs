@@ -11,26 +11,28 @@ use crate::registry::PlayerRegistry;
 use crate::smash::Wave;
 use crate::target::{Prey, Target};
 
-fn sighted(creature: &Creature) -> Target {
-    let build = creature.build();
-    let kind = static_registry_id(ENTITY_TYPE_REGISTRY, creature.species.name);
-    Target {
-        prey: Prey::Creature(creature.id),
-        entity_type: kind.unwrap_or_default(),
-        feet: creature.pos,
-        half: f64::from(build.width / 2.0),
-        height: f64::from(build.height),
-        on_ground: creature.on_ground,
-        drift: [0, 1, 2].map(|axis| creature.pos[axis] - creature.earlier[axis]),
-        alive: creature.is_alive(),
-        spectator: false,
+impl Creature {
+    pub(crate) fn sighted(&self) -> Target {
+        let build = self.build();
+        let kind = static_registry_id(ENTITY_TYPE_REGISTRY, self.species.name);
+        Target {
+            prey: Prey::Creature(self.id),
+            entity_type: kind.unwrap_or_default(),
+            feet: self.pos,
+            half: f64::from(build.width / 2.0),
+            height: f64::from(build.height),
+            on_ground: self.on_ground,
+            drift: self.drift(),
+            alive: self.is_alive(),
+            spectator: false,
+        }
     }
 }
 
 impl Creatures {
     pub(crate) fn target(&self, id: i32) -> Option<Target> {
         let store = self.lock();
-        store.herd.get(store.slot_of(id)?).map(sighted)
+        store.herd.get(store.slot_of(id)?).map(Creature::sighted)
     }
 
     pub(crate) fn within(&self, area: &Aabb) -> Vec<Target> {
@@ -38,7 +40,7 @@ impl Creatures {
         let mut slots = Vec::new();
         store.herd.around(area, &mut slots);
         let near = slots.iter().filter_map(|&slot| store.herd.get(slot));
-        near.map(sighted).collect()
+        near.map(Creature::sighted).collect()
     }
 
     pub(crate) fn assault(
@@ -59,13 +61,8 @@ impl Creatures {
             return;
         };
         victim.now = now;
-        let hit = Hit {
-            source: arms.source,
-            amount,
-            origin: Some(assault.origin),
-            by: Some(assault.author),
-            weapon: Some(&arms.enchants),
-        };
+        victim.difficulty = registry.difficulty().value;
+        let hit = Hit::dealt(arms, amount, assault);
         let mut toll = Toll {
             notes: &mut store.notes,
             dice: &mut store.dice,
@@ -136,7 +133,7 @@ mod tests {
             grip: None,
         };
         let assault = Assault {
-            author: 1,
+            author: Prey::Player(1),
             origin: [0.5, -60.0, 0.5],
             yaw: 0.0,
             manner: Manner::Strike { shove: 0.0 },

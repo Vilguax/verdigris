@@ -350,7 +350,7 @@ pub(crate) fn launch(
     let ticket = session.player.fighter.engagements.ticket();
     let (x, y, z) = session.player.pos;
     let assault = Assault {
-        author: session.uuid,
+        author: Prey::Player(session.uuid),
         origin: [x, y, z],
         yaw: session.player.yaw,
         manner,

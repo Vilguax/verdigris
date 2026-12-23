@@ -1,26 +1,42 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use verdigris_protocol::damage::{GENERIC, PLAYER_ATTACK};
 use verdigris_protocol::item_id_of_name;
 
-use super::creature::Creature;
+use super::arrival::Moment;
+use super::blow::Strife;
+use super::creature::{Creature, Note};
+use super::gear::{HEAD, MAIN_HAND, Piece};
 use super::health::{Hit, hurt};
 use super::herd::Herd;
+use super::quarry::Quarry;
 use super::random::Random;
 use super::scene::{Passerby, Scene, Scratch};
-use super::species::species_of_name;
+use super::species::Nature;
 use super::spoils::Toll;
 use super::stage::{Stage, point, read};
 use super::steering::Stride;
 use super::step::{Fate, tick};
+use super::strangers::anyone;
+use super::terrain::Terrain;
+use crate::attributes::Attribute;
 use crate::difficulty::Difficulty;
+use crate::player::ItemSlot;
 use crate::sequences::Sequences;
 
 const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
-const COLUMNS: usize = 26;
+const HUNTS: &str = include_str!("../../../../tests-data/creature-hunts.json");
+const SHARED_COLUMNS: usize = 22;
+const HUNTING_RANKS: [usize; 5] = [0, 1, 2, 4, 6];
 const FIRST_ID: i64 = 1_000_000;
 const EPOCH: i64 = 100_000;
 const EYE_HEIGHT: f32 = 1.62;
 const SAME: [&str; 2] = [".", ""];
+const SOAKED: i32 = 600;
+const UNKNOWN: &str = "?";
+
+fn item(name: &str) -> i32 {
+    item_id_of_name(&format!("minecraft:{name}")).unwrap()
+}
 
 struct Row {
     words: Vec<String>,
@@ -28,16 +44,19 @@ struct Row {
 }
 
 impl Row {
-    fn new() -> Self {
+    fn new(columns: usize) -> Self {
+        let mut words = vec![String::new(); columns];
+        UNKNOWN.clone_into(&mut words[columns - 1]);
         Row {
-            words: vec![String::new(); COLUMNS],
+            words,
             nodes: String::new(),
         }
     }
 
     fn follow(&mut self, text: &str) {
-        let mut parts = text.splitn(COLUMNS, ' ');
-        for word in &mut self.words[..COLUMNS - 1] {
+        let last = self.words.len() - 1;
+        let mut parts = text.splitn(last + 1, ' ');
+        for word in &mut self.words[..last] {
             match parts.next() {
                 None => {}
                 Some(same) if SAME.contains(&same) => {}
@@ -52,7 +71,7 @@ impl Row {
         if !nodes.is_empty() {
             nodes.clone_into(&mut self.nodes);
         }
-        self.words[COLUMNS - 1] = if progress == "null" {
+        self.words[last] = if progress == "null" {
             progress.to_owned()
         } else {
             format!("{progress} {}", self.nodes)
@@ -77,50 +96,108 @@ impl Row {
     }
 }
 
-struct Life {
-    creature: Creature,
+pub(crate) struct Life<T> {
+    now: i64,
+    pub(crate) moment: Moment,
+    pub(crate) creature: Creature,
     level: Random,
-    terrain: Stage,
-    herd: Herd,
-    players: Vec<Passerby>,
+    pub(crate) terrain: T,
+    pub(crate) herd: Herd,
+    pub(crate) players: Vec<Passerby>,
     seeds: u64,
     sequences: Sequences,
+    pub(crate) notes: Vec<Note>,
+    pub(crate) strife: Strife,
+    scratch: Scratch,
 }
 
-impl Life {
-    fn new(life: &Value) -> Self {
+impl Life<Stage> {
+    pub(crate) fn bare(kind: &str, pos: [f64; 3]) -> Self {
+        let creature = Creature::new(anyone(kind), pos, 0.0, Random::seeded(0));
+        Life::of(creature, Stage::new("stone", &json!({})))
+    }
+
+    pub(crate) fn staged(life: &Value) -> Self {
         let number = |key: &str| life[key].as_i64().unwrap();
-        let animal = |kind: &Value, pos: [f64; 3], yaw: f32, age: i64, love: i64| {
-            let species = species_of_name(&format!("minecraft:{}", kind.as_str().unwrap()));
-            let mut animal = Creature::new(species.unwrap(), pos, yaw, Random::seeded(0));
-            animal.age = age as i32;
-            animal.love = love as i32;
-            animal
-        };
-        let mut creature = animal(
-            &life["kind"],
-            point(&life["pos"]),
-            life["yaw"].as_f64().unwrap() as f32,
-            number("age"),
-            number("love"),
+        let terrain = Stage::new(life["floor"].as_str().unwrap(), &life["blocks"]);
+        let mut terrain = terrain.lit(
+            life.get("light").unwrap_or(&life["sky"]),
+            number("darkness") as u8,
         );
+        if let Some(glow) = life.get("glow") {
+            terrain = terrain.glowing(glow);
+        }
+        Life::new(life, terrain)
+    }
+}
+
+impl<T: Terrain> Life<T> {
+    fn of(creature: Creature, terrain: T) -> Self {
+        Life {
+            now: EPOCH,
+            moment: Moment::calm(Difficulty::Normal, 0),
+            creature,
+            level: Random::seeded(0),
+            terrain,
+            herd: Herd::default(),
+            players: Vec::new(),
+            seeds: 1,
+            sequences: Sequences::default(),
+            notes: Vec::new(),
+            strife: Strife::default(),
+            scratch: Scratch::default(),
+        }
+    }
+
+    pub(crate) fn new(life: &Value, terrain: T) -> Self {
+        let number = |key: &str| life[key].as_i64().unwrap();
+        let maybe = |key: &str| life[key].as_i64().unwrap_or(0) as i32;
+        let someone = |kind: &Value, pos: [f64; 3], yaw: f32| {
+            let species = anyone(kind.as_str().unwrap());
+            Creature::new(species, pos, yaw, Random::seeded(0))
+        };
+        let yaw = life["yaw"].as_f64().unwrap() as f32;
+        let mut creature = someone(&life["kind"], point(&life["pos"]), yaw);
+        creature.age = maybe("age");
+        creature.love = maybe("love");
+        creature.set_small(life["small"] == true);
+        for (place, key) in [(MAIN_HAND, "held"), (HEAD, "helmet")] {
+            let item = life[key].as_str().map(|name| ItemSlot::new(item(name), 1));
+            creature.wear(place, item.map(Piece::usual));
+        }
+        if let Some(health) = life["health"].as_f64() {
+            creature.health = health as f32;
+        }
+        if let Some(calls) = life["calls"].as_f64() {
+            let attributes = &mut creature.attributes;
+            attributes.set_base(Attribute::SpawnReinforcements, calls);
+        }
+        creature.fiend.breaks_doors = life["doors"] == true;
         creature.dice = Random::seeded(number("seed"));
         creature.id = (FIRST_ID + number("id")) as i32;
         creature.on_ground = life["on_ground"].as_bool().unwrap();
         creature.burning = number("burning") as i32;
-        creature.egg = number("egg") as i32;
+        creature.egg = maybe("egg");
         let mut herd = Herd::default();
         for (rank, other) in life["others"].as_array().unwrap().iter().enumerate() {
-            let [age, love] = [2, 3].map(|column| other[column].as_i64().unwrap());
-            let mut other = animal(&other[0], point(&other[1]), 0.0, age, love);
-            other.id = rank as i32 + 1;
-            herd.add(other);
+            let mut one = someone(&other[0], point(&other[1]), 0.0);
+            one.age = other[2].as_i64().unwrap() as i32;
+            match one.species.name {
+                "minecraft:cow" | "minecraft:pig" | "minecraft:sheep" | "minecraft:chicken" => {
+                    one.love = other[3].as_i64().unwrap() as i32;
+                }
+                _ => one.health = other[3].as_f64().map_or(one.health, |health| health as f32),
+            }
+            one.id = rank as i32 + 1;
+            herd.add(one);
         }
-        let terrain = Stage::new(life["floor"].as_str().unwrap(), &life["blocks"]);
+        let difficulty = life["difficulty"].as_str().and_then(Difficulty::parse);
         Life {
-            creature,
+            moment: Moment::calm(
+                difficulty.unwrap_or(Difficulty::Normal),
+                life["hour"].as_i64().unwrap_or(0),
+            ),
             level: Random::seeded(number("level_seed")),
-            terrain: terrain.lit(&life["light"], number("darkness") as u8),
             herd,
             players: life["players"]
                 .as_array()
@@ -129,30 +206,28 @@ impl Life {
                 .enumerate()
                 .map(|(rank, player)| Passerby {
                     id: rank as i32,
+                    who: rank as u128,
                     pos: point(&player[0]),
                     eye_height: EYE_HEIGHT,
-                    hands: [
-                        player[2].as_str().map_or(0, |item| {
-                            item_id_of_name(&format!("minecraft:{item}")).unwrap()
-                        }),
-                        0,
-                    ],
+                    hands: [player[2].as_str().map_or(0, item), 0],
                     alive: true,
                     solid: false,
+                    hunted: true,
+                    crouching: false,
                 })
                 .collect(),
-            seeds: 1,
-            sequences: Sequences::default(),
+            ..Life::of(creature, terrain)
         }
     }
 
-    fn strike(&mut self, hit: &Value, now: i64) {
-        self.creature.now = EPOCH + now;
+    fn strike(&mut self, hit: &Value) {
+        self.creature.now = self.now;
+        self.creature.difficulty = self.moment.difficulty;
         let amount = hit[1].as_f64().unwrap() as f32;
         let hit = match hit[2].as_u64() {
             Some(player) => Hit {
                 origin: Some(self.players[player as usize].pos),
-                by: Some(u128::from(player)),
+                by: Some(Quarry::Player(u128::from(player))),
                 ..Hit::of(PLAYER_ATTACK, amount)
             },
             None => Hit::of(GENERIC, amount),
@@ -165,28 +240,99 @@ impl Life {
         hurt(&mut self.creature, &hit, &mut toll);
     }
 
-    fn step(&mut self, now: i64) -> Fate {
-        let mut notes = Vec::new();
+    pub(crate) fn advance(&mut self, record: &Value, now: i64) -> Fate {
+        self.now = EPOCH + now;
+        let moves = record["players"].as_array().unwrap();
+        for (player, moved) in self.players.iter_mut().zip(moves) {
+            let (from, by) = (point(&moved[0]), point(&moved[1]));
+            player.pos = std::array::from_fn(|axis| from[axis] + by[axis] * now as f64);
+        }
+        self.players.retain(|player| {
+            let left = moves[player.id as usize][2].as_i64();
+            left.is_none_or(|left| now < left)
+        });
+        for hit in record["hits"].as_array().unwrap() {
+            if hit[0].as_i64() == Some(now) {
+                self.strike(hit);
+            }
+        }
+        self.step()
+    }
+
+    pub(crate) fn on_scene<R>(
+        &mut self,
+        act: impl FnOnce(&mut Creature, &mut Scene<'_, T>) -> R,
+    ) -> R {
         let mut scene = Scene {
             terrain: &self.terrain,
             dice: &mut self.level,
             players: &self.players,
             herd: &mut self.herd,
-            notes: &mut notes,
-            scratch: &mut Scratch::default(),
+            notes: &mut self.notes,
+            strife: &mut self.strife,
+            scratch: &mut self.scratch,
             seeds: &mut self.seeds,
             sequences: &self.sequences,
-            difficulty: Difficulty::Normal,
-            now: EPOCH + now,
+            difficulty: self.moment.difficulty,
+            now: self.now,
+            moment: &self.moment,
         };
-        tick(&mut self.creature, &mut scene)
+        act(&mut self.creature, &mut scene)
     }
 
-    fn row(&self) -> Vec<String> {
+    fn step(&mut self) -> Fate {
+        self.on_scene(tick)
+    }
+
+    pub(crate) fn pass(&mut self) -> Fate {
+        self.now += 1;
+        self.step()
+    }
+
+    fn own(&self, column: &str) -> String {
+        let one = &self.creature;
+        let or_dash = |text: Option<String>| text.unwrap_or_else(|| "-".to_owned());
+        match column {
+            "age" => one.age.to_string(),
+            "amour" => one.love.to_string(),
+            "oeuf" => one.egg.to_string(),
+            "cible" => or_dash(one.hunt.quarry.map(|quarry| match quarry {
+                Quarry::Player(who) => format!("J{who}"),
+                Quarry::Beast(kin) => (kin.id - 1).to_string(),
+            })),
+            "agressif" => i32::from(one.hunt.fierce).to_string(),
+            "tire" => "-".to_owned(),
+            "voisins" => {
+                let others = (0..self.herd.len()).filter_map(|slot| self.herd.get(slot));
+                let hurt =
+                    others.filter(|other| other.health != other.most_health() || other.burning > 0);
+                let told: Vec<String> = hurt
+                    .map(|other| format!("{}:{:?}:{}", other.id - 1, other.health, other.burning))
+                    .collect();
+                or_dash((!told.is_empty()).then(|| told.join(",")))
+            }
+            "converti" => {
+                let soaked = one.fiend.wet >= SOAKED;
+                i32::from(soaked && !one.fiend.is_turning()).to_string()
+            }
+            other => panic!("{other}"),
+        }
+    }
+
+    fn row(&self, columns: &[String]) -> Vec<String> {
         let one = &self.creature;
         let flag = |on: bool| if on { '1' } else { '0' };
         let mind = one.mind.as_ref().unwrap();
-        let active: Vec<String> = mind.urges.active().map(|rank| format!("o{rank}")).collect();
+        let targets = mind.targets.active().map(|rank| format!("c{rank}"));
+        let official = |rank: usize| match one.species.nature {
+            Nature::Animal => rank,
+            Nature::Monster => HUNTING_RANKS[rank],
+        };
+        let urges = mind
+            .urges
+            .active()
+            .map(|rank| format!("o{}", official(rank)));
+        let active: Vec<String> = targets.chain(urges).collect();
         let route = mind.limbs.navigator.route().map(|route| {
             let nodes: Vec<String> = route
                 .steps
@@ -231,7 +377,11 @@ impl Life {
             }
             .to_owned(),
         );
-        row.extend([one.age, one.love, one.egg].map(|count| count.to_string()));
+        row.extend(
+            columns[SHARED_COLUMNS..columns.len() - 1]
+                .iter()
+                .map(|column| self.own(column)),
+        );
         row.push(route.unwrap_or_else(|| "null".to_owned()));
         row
     }
@@ -243,28 +393,31 @@ struct Outcome {
 }
 
 fn replay(record: &Value, columns: &[String]) -> Outcome {
-    let mut life = Life::new(record);
-    let mut wanted = Row::new();
+    let mut life = Life::staged(record);
+    let mut wanted = Row::new(columns.len());
     let rows = record["ticks"].as_array().unwrap();
+    let turns = record["turns"].as_array();
+    let turns = turns.map(|turns| [0, 1].map(|rank| turns[rank].as_i64().unwrap()));
+    let unseen = turns.map_or(0, |[_, left]| left - 1);
+    for now in 1..=unseen {
+        assert_eq!(life.advance(record, now), Fate::Stays);
+        let turning = turns.is_some_and(|[began, _]| now >= began);
+        assert_eq!(life.creature.fiend.is_turning(), turning, "tick {now}");
+    }
     for (index, row) in rows.iter().enumerate() {
-        let now = index as i64 + 1;
+        let now = unseen + index as i64 + 1;
         wanted.follow(row.as_str().unwrap());
-        let moves = record["players"].as_array().unwrap();
-        for (player, moved) in life.players.iter_mut().zip(moves) {
-            let (from, by) = (point(&moved[0]), point(&moved[1]));
-            player.pos = std::array::from_fn(|axis| from[axis] + by[axis] * now as f64);
-        }
-        for hit in record["hits"].as_array().unwrap() {
-            if hit[0].as_i64() == Some(now) {
-                life.strike(hit, now);
-            }
-        }
-        life.step(now);
+        let fate = life.advance(record, now);
+        assert!(turns.is_none() || fate == Fate::Leaves, "tick {now}");
         let expected = wanted.normal();
-        let found = life.row();
-        if found != expected {
-            let gaps: Vec<String> = (0..COLUMNS)
-                .filter(|&rank| found[rank] != expected[rank])
+        let found = life.row(columns);
+        let told = expected.iter().zip(&found);
+        if told
+            .into_iter()
+            .any(|(told, found)| told != UNKNOWN && told != found)
+        {
+            let gaps: Vec<String> = (0..columns.len())
+                .filter(|&rank| expected[rank] != UNKNOWN && found[rank] != expected[rank])
                 .map(|rank| {
                     let name = &columns[rank];
                     format!(
@@ -290,11 +443,9 @@ fn replay(record: &Value, columns: &[String]) -> Outcome {
     }
 }
 
-#[test]
-fn chaque_tick_releve_sur_le_jeu_est_retrouve_au_bit_pres() {
-    let data: Value = serde_json::from_str(LIVES).unwrap();
+fn replay_all(records: &str) -> (usize, usize) {
+    let data: Value = serde_json::from_str(records).unwrap();
     let columns: Vec<String> = serde_json::from_value(data["columns"].clone()).unwrap();
-    assert_eq!(columns.len(), COLUMNS);
     let lives = data["lives"].as_array().unwrap();
     let outcomes: Vec<Outcome> = lives.iter().map(|life| replay(life, &columns)).collect();
     let ticks: usize = outcomes.iter().map(|outcome| outcome.ticks).sum();
@@ -309,5 +460,15 @@ fn chaque_tick_releve_sur_le_jeu_est_retrouve_au_bit_pres() {
         lives.len(),
         gaps.join("\n")
     );
-    assert_eq!((lives.len(), ticks), (72, 11_089));
+    (lives.len(), ticks)
+}
+
+#[test]
+fn chaque_tick_releve_sur_le_jeu_est_retrouve_au_bit_pres() {
+    assert_eq!(replay_all(LIVES), (72, 11_089));
+}
+
+#[test]
+fn chaque_tick_d_un_zombie_en_chasse_est_retrouve_au_bit_pres() {
+    assert_eq!(replay_all(HUNTS), (3, 660));
 }

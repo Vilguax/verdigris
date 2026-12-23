@@ -100,6 +100,13 @@ pub(crate) fn probe_with<T>(
     ))
 }
 
+pub(crate) fn under<T>(world: &World, sky: Sky, look: impl FnOnce(&mut Level<'_>) -> T) -> T {
+    probe(world, |level| {
+        level.sky = sky;
+        look(level)
+    })
+}
+
 impl Simulation {
     pub(crate) fn new(distance: i32) -> Self {
         tokio::task::spawn_blocking(growth::prepare);

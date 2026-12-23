@@ -13,10 +13,25 @@ struct Place {
     bounds: Aabb,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Eq)]
 pub(crate) struct Kin {
     pub(crate) slot: usize,
     pub(crate) id: i32,
+}
+
+impl Kin {
+    pub(crate) fn unplaced(id: i32) -> Self {
+        Kin {
+            slot: usize::MAX,
+            id,
+        }
+    }
+}
+
+impl PartialEq for Kin {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -24,6 +39,7 @@ pub(crate) struct Herd {
     slots: Vec<Option<Box<Creature>>>,
     homes: Vec<[i32; 3]>,
     sections: HashMap<[i32; 3], Vec<Place>>,
+    kinds: Vec<&'static str>,
 }
 
 fn section(pos: [f64; 3]) -> [i32; 3] {
@@ -48,6 +64,9 @@ impl Herd {
     pub(crate) fn add(&mut self, creature: Creature) -> usize {
         let slot = self.slots.len();
         let home = section(creature.pos);
+        if !self.has_any(&[creature.species.name]) {
+            self.kinds.push(creature.species.name);
+        }
         self.sections.entry(home).or_default().push(Place {
             slot,
             bounds: creature.bounds(),
@@ -55,6 +74,10 @@ impl Herd {
         self.slots.push(Some(Box::new(creature)));
         self.homes.push(home);
         slot
+    }
+
+    pub(crate) fn has_any(&self, kinds: &[&str]) -> bool {
+        self.kinds.iter().any(|kind| kinds.contains(kind))
     }
 
     pub(crate) fn get(&self, slot: usize) -> Option<&Creature> {

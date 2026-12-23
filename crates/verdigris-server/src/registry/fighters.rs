@@ -59,10 +59,7 @@ impl PlayerRegistry {
         slots
             .iter()
             .find(|(_, slot)| slot.entity_id == entity_id)
-            .map(|(&uuid, slot)| Foe {
-                uuid,
-                name: slot.name.clone(),
-            })
+            .map(|(&uuid, slot)| Foe::player(uuid, &slot.name))
     }
 
     pub(crate) fn mainhand_of(&self, uuid: u128) -> Option<ItemStack> {

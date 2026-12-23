@@ -2,14 +2,15 @@ use verdigris_protocol::collision::{
     Aabb, BlockContact, FluidKind, block_contact, collision_boxes,
 };
 use verdigris_protocol::damage::{CACTUS, CAMPFIRE, HOT_FLOOR, IN_FIRE, LAVA, SWEET_BERRY_BUSH};
+use verdigris_protocol::{AIR_STATE, property_of, state_to_block, with_property};
 
 use super::creature::{Creature, Leg, Note};
-use super::health::{Hit, hurt};
+use super::health::Hit;
 use super::scene::Scene;
-use super::spoils::Toll;
 use super::terrain::{EPSILON, Terrain, Touch, axis_order, cells, traits};
 use crate::current::rise;
 use crate::item_physics::{cell, fluid_height};
+use crate::simulation::BREAK_EVENT;
 use crate::surroundings::is_hot_floor;
 use crate::vitals::{CONTACT_FIRE_TICKS, HOT_FLOOR_DAMAGE, LAVA_DAMAGE, LAVA_FIRE_TICKS};
 
@@ -17,6 +18,9 @@ const SHRINK: f64 = 1.0e-5_f32 as f64;
 const MOST_STEPS: usize = 16;
 const FLOOR_DEPTH: f32 = 0.2;
 const SOFT_WALK: f64 = 0.1;
+const WALKED_ODDS: i32 = 100;
+const EGG_PITCH: f32 = 0.9;
+const EGG_PITCH_SPREAD: f32 = 0.2;
 const WEB_GRIP: [f64; 3] = [0.25, 0.05_f32 as f64, 0.25];
 const BERRY_GRIP: [f64; 3] = [0.8_f32 as f64, 0.75, 0.8_f32 as f64];
 const SNOW_GRIP: [f64; 3] = [0.9_f32 as f64, 1.5, 0.9_f32 as f64];
@@ -98,10 +102,12 @@ pub(crate) fn touch_blocks<T: Terrain>(creature: &mut Creature, scene: &mut Scen
 }
 
 fn step_on<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
-    let floor = scene.state(creature.beneath(FLOOR_DEPTH, scene.terrain));
+    let under = creature.beneath(FLOOR_DEPTH, scene.terrain);
+    let floor = scene.state(under);
+    crush_egg(scene, under, WALKED_ODDS);
     if is_hot_floor(floor) {
         let hit = Hit::of(HOT_FLOOR, HOT_FLOOR_DAMAGE);
-        hurt(creature, &hit, &mut scene.toll());
+        scene.hurt(creature, &hit);
     } else if block_contact(floor) == BlockContact::Slime {
         let speed = creature.velocity[1].abs();
         if speed < SOFT_WALK {
@@ -110,6 +116,40 @@ fn step_on<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
             creature.velocity[2] *= factor;
         }
     }
+}
+
+pub(crate) fn is_egg(state: i32) -> bool {
+    state != 0 && state_to_block(state).name == "minecraft:turtle_egg"
+}
+
+impl<T: Terrain> Scene<'_, T> {
+    pub(crate) fn crack_egg(&mut self, at: [i32; 3]) {
+        let pitch = EGG_PITCH + self.dice.float() * EGG_PITCH_SPREAD;
+        self.notes.push(Note::EggCrack { at, pitch });
+    }
+}
+
+pub(crate) fn crush_egg<T: Terrain>(scene: &mut Scene<'_, T>, at: [i32; 3], odds: i32) {
+    let state = scene.state(at);
+    if !is_egg(state) || scene.dice.bounded(odds) != 0 {
+        return;
+    }
+    scene.crack_egg(at);
+    scene.notes.push(Note::Event {
+        kind: BREAK_EVENT,
+        at,
+        data: state,
+    });
+    let left = property_of(state, "eggs").and_then(|eggs| match eggs {
+        "2" => Some("1"),
+        "3" => Some("2"),
+        "4" => Some("3"),
+        _ => None,
+    });
+    let left = left.and_then(|eggs| with_property(state, "eggs", eggs));
+    scene
+        .terrain
+        .place(at, left.unwrap_or(i32::from(AIR_STATE)));
 }
 
 fn cross<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, trail: &[Leg]) {
@@ -144,20 +184,20 @@ fn cross<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, trail: &
         if !creature.is_alive() {
             return;
         }
-        apply(creature, element, &mut scene.toll());
+        apply(creature, element, scene);
     }
 }
 
-fn apply(creature: &mut Creature, element: Element, toll: &mut Toll<'_>) {
+fn apply<T: Terrain>(creature: &mut Creature, element: Element, scene: &mut Scene<'_, T>) {
     match element {
         Element::Fire(strength) => {
             creature.burning = creature.burning.max(CONTACT_FIRE_TICKS);
-            hurt(creature, &Hit::of(IN_FIRE, strength as f32), toll);
+            scene.hurt(creature, &Hit::of(IN_FIRE, strength as f32));
         }
         Element::Lava => {
             creature.burning = creature.burning.max(LAVA_FIRE_TICKS);
-            if hurt(creature, &Hit::of(LAVA, LAVA_DAMAGE), toll) {
-                toll.notes.push(Note::Sound {
+            if scene.hurt(creature, &Hit::of(LAVA, LAVA_DAMAGE)) {
+                scene.notes.push(Note::Sound {
                     name: "minecraft:entity.generic.burn",
                     volume: 0.4,
                     pitch: 2.0 + creature.dice.float() * 0.4,
@@ -314,7 +354,7 @@ fn enter<T: Terrain>(
     let state = scene.state(at);
     let found = traits(state);
     let mut prick = |creature: &mut Creature, kind: i32, amount: f32| {
-        hurt(creature, &Hit::of(kind, amount), &mut scene.toll());
+        scene.hurt(creature, &Hit::of(kind, amount));
     };
     match found.touch {
         Touch::Nothing => {}

@@ -4,12 +4,16 @@ use verdigris_protocol::damage::{
 };
 
 use super::creature::{Creature, Credit, Note};
+use super::quarry::Quarry;
+use super::scene::Scene;
 use super::spoils::{Toll, perish};
+use super::terrain::Terrain;
 use crate::assault::{Assault, Verdict};
 use crate::attributes::Attribute;
 use crate::enchants::Enchants;
 use crate::guard::{past_armor, past_enchantments};
 use crate::knockback::{BASE_KNOCKBACK, Push, behind, pushed};
+use crate::melee::Arms;
 use crate::vitals::{DamageSource, HURT_COOLDOWN, HURT_COOLDOWN_GUARD};
 
 pub(crate) const MOST_FLINCH: i32 = 10;
@@ -19,11 +23,21 @@ pub(crate) struct Hit<'a> {
     pub(crate) source: DamageSource,
     pub(crate) amount: f32,
     pub(crate) origin: Option<[f64; 3]>,
-    pub(crate) by: Option<u128>,
+    pub(crate) by: Option<Quarry>,
     pub(crate) weapon: Option<&'a Enchants>,
 }
 
-impl Hit<'_> {
+impl<'a> Hit<'a> {
+    pub(crate) fn dealt(arms: &'a Arms, amount: f32, assault: &Assault) -> Self {
+        Hit {
+            source: arms.source,
+            amount,
+            origin: Some(assault.origin),
+            by: Some(assault.author.into()),
+            weapon: Some(&arms.enchants),
+        }
+    }
+
     pub(crate) fn of(kind: i32, amount: f32) -> Self {
         Hit {
             source: DamageSource::environment(kind),
@@ -81,6 +95,12 @@ pub(crate) fn withstand(
     }
 }
 
+impl<T: Terrain> Scene<'_, T> {
+    pub(crate) fn hurt(&mut self, creature: &mut Creature, hit: &Hit<'_>) -> bool {
+        hurt(creature, hit, &mut self.toll())
+    }
+}
+
 pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) -> bool {
     if !creature.is_alive() {
         return false;
@@ -104,7 +124,10 @@ pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) 
     creature.wound = Some((kind, creature.now));
     creature.love = 0;
     creature.health = (creature.health - creature.softened(hit, felt)).max(0.0);
-    if let Some(player) = hit.by {
+    if let Some(foe) = hit.by {
+        creature.struck_by(foe);
+    }
+    if let Some(Quarry::Player(player)) = hit.by {
         let left = MOST_CREDIT;
         creature.credit = Some(Credit { player, left });
     }

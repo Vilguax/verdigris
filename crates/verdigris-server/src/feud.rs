@@ -1,4 +1,5 @@
 use verdigris_protocol::damage::{DeathMessageType, TAG_IS_FALL, damage_type, has_damage_tag};
+use verdigris_protocol::{Component, player_display_name};
 
 use crate::fall::FallPlace;
 
@@ -8,10 +9,21 @@ const COMBAT_TICKS: i32 = 300;
 const REVIEW_TICKS: i32 = 20;
 const MAX_WOUNDS: usize = 256;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Foe {
     pub(crate) uuid: u128,
-    pub(crate) name: String,
+    pub(crate) title: Component,
+    pub(crate) beast: Option<i32>,
+}
+
+impl Foe {
+    pub(crate) fn player(uuid: u128, name: &str) -> Self {
+        Foe {
+            uuid,
+            title: player_display_name(name, uuid),
+            beast: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -21,7 +33,7 @@ pub(crate) struct Wound {
     pub(crate) fall: Option<(f64, FallPlace)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Epitaph {
     pub(crate) key: String,
     pub(crate) killer: Option<Foe>,
@@ -52,12 +64,17 @@ pub(crate) struct Feud {
     last: i32,
     begun: Option<i32>,
     wounds: Vec<Wound>,
-    credit: Option<(Foe, i32)>,
+    rival: Option<(Foe, i32)>,
+    beast: Option<(Foe, i32)>,
 }
 
 impl Feud {
     pub(crate) fn blame(&mut self, foe: Foe) {
-        self.credit = Some((foe, CREDIT_TICKS));
+        let credit = match foe.beast {
+            Some(_) => &mut self.beast,
+            None => &mut self.rival,
+        };
+        *credit = Some((foe, CREDIT_TICKS));
     }
 
     pub(crate) fn record(&mut self, wound: Wound) -> bool {
@@ -75,11 +92,12 @@ impl Feud {
 
     pub(crate) fn tick(&mut self) -> Option<i32> {
         self.now = self.now.wrapping_add(1);
-        self.credit = self
-            .credit
-            .take()
-            .map(|(foe, left)| (foe, left - 1))
-            .filter(|&(_, left)| left >= 0);
+        for credit in [&mut self.rival, &mut self.beast] {
+            *credit = credit
+                .take()
+                .map(|(foe, left)| (foe, left - 1))
+                .filter(|&(_, left)| left >= 0);
+        }
         if self.now % REVIEW_TICKS != 0 {
             return None;
         }
@@ -115,7 +133,12 @@ impl Feud {
         self.wounds.get(index.saturating_sub(1))
     }
 
-    pub(crate) fn epitaph(&self) -> Epitaph {
+    fn credited(&self, remains: impl Fn(&Foe) -> bool) -> Option<&Foe> {
+        let known = [&self.rival, &self.beast].into_iter().flatten();
+        known.map(|(foe, _)| foe).find(|foe| remains(foe))
+    }
+
+    pub(crate) fn epitaph(&self, remains: impl Fn(&Foe) -> bool) -> Epitaph {
         let last = self.wounds.last();
         let kind = last.and_then(|wound| damage_type(wound.kind));
         let Some((last, kind)) = last.zip(kind) else {
@@ -134,9 +157,9 @@ impl Feud {
             };
         }
         let key = kind.death_message_key();
-        match (&last.foe, &self.credit) {
+        match (&last.foe, self.credited(remains)) {
             (Some(foe), _) => Epitaph::by(key, foe),
-            (None, Some((foe, _))) => Epitaph {
+            (None, Some(foe)) => Epitaph {
                 shows_weapon: false,
                 ..Epitaph::by(format!("{key}.player"), foe)
             },
@@ -151,9 +174,14 @@ mod tests {
     use verdigris_protocol::damage::{FALL, LAVA, OUT_OF_WORLD, PLAYER_ATTACK};
 
     fn alice() -> Foe {
+        Foe::player(1, "Alice")
+    }
+
+    fn zombie() -> Foe {
         Foe {
-            uuid: 1,
-            name: "Alice".to_owned(),
+            uuid: 2,
+            title: Component::translate("entity.minecraft.zombie"),
+            beast: Some(9),
         }
     }
 
@@ -185,7 +213,7 @@ mod tests {
         for wound in wounds {
             feud.record(wound);
         }
-        let epitaph = feud.epitaph();
+        let epitaph = feud.epitaph(|_| true);
         assert_eq!(epitaph.shows_weapon, epitaph.killer.is_some());
         (epitaph.key, epitaph.killer.is_some())
     }
@@ -257,21 +285,41 @@ mod tests {
         let mut feud = Feud::default();
         feud.blame(alice());
         feud.record(harm(LAVA));
-        let epitaph = feud.epitaph();
+        let epitaph = feud.epitaph(|_| true);
         assert_eq!(epitaph.key, "death.attack.lava.player");
         assert_eq!(
             (epitaph.killer, epitaph.shows_weapon),
             (Some(alice()), false)
         );
         feud.record(blow());
-        assert_eq!(feud.epitaph().key, "death.attack.player");
+        assert_eq!(feud.epitaph(|_| true).key, "death.attack.player");
         for _ in 0..100 {
             feud.tick();
         }
         feud.record(harm(LAVA));
-        assert_eq!(feud.epitaph().key, "death.attack.lava.player");
+        assert_eq!(feud.epitaph(|_| true).key, "death.attack.lava.player");
         feud.tick();
-        assert_eq!(feud.epitaph().key, "death.attack.lava");
+        assert_eq!(feud.epitaph(|_| true).key, "death.attack.lava");
+    }
+
+    #[test]
+    fn credit_du_joueur_avant_celui_de_la_creature() {
+        let lava = |blamed: &[Foe], ticks: usize, remains: bool| {
+            let mut feud = Feud::default();
+            blamed.iter().cloned().for_each(|foe| feud.blame(foe));
+            for _ in 0..ticks {
+                feud.tick();
+            }
+            feud.record(harm(LAVA));
+            feud.epitaph(|foe| foe.beast.is_none() || remains).killer
+        };
+        for order in [[alice(), zombie()], [zombie(), alice()]] {
+            assert_eq!(lava(&order, 0, true), Some(alice()));
+            assert_eq!(lava(&order, 0, false), Some(alice()));
+        }
+        assert_eq!(lava(&[zombie()], 100, true), Some(zombie()));
+        assert_eq!(lava(&[zombie()], 101, true), None);
+        assert_eq!(lava(&[zombie()], 0, false), None, "retiré du monde");
     }
 
     #[test]

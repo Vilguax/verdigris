@@ -2,6 +2,7 @@ mod aim;
 pub(crate) mod egg;
 pub(crate) mod gestures;
 pub(crate) mod lodging;
+mod renown;
 mod struck;
 #[cfg(test)]
 mod struck_replay;
@@ -18,15 +19,17 @@ use verdigris_protocol::combat::{
 };
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::survival::{
-    SoundAt, damage_event_payload, entity_event_payload, packet_ids, sound_payload,
+    SOUND_SOURCE_BLOCKS, SoundAt, damage_event_payload, entity_event_payload, packet_ids,
+    sound_payload,
 };
 use verdigris_protocol::{
     BlockPos, ENTITY_TYPE_REGISTRY, SOUND_EVENT_REGISTRY, World, set_entity_data_payload,
-    set_equipment_payload, static_registry_id,
+    set_equipment_payload, static_registry_id, swing_animation_payload,
 };
 
 use self::lodging::{ChunkPos, Lodging};
 use super::arrival::Moment;
+use super::blow::Strife;
 use super::creature::{Creature, Note};
 use super::guise::Guise;
 use super::herd::Herd;
@@ -37,17 +40,20 @@ use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
 use super::step::{Fate, tick};
 use super::terrain::Ground;
+use crate::melee;
 use crate::presence::{Look, Presence, distance_squared, surroundings_loaded};
 use crate::registry::{OutboundSender, PlayerRegistry, Watcher};
 use crate::sequences::Sequences;
 use crate::simulation::level::Level;
 use crate::simulation::light::Reading;
-use crate::simulation::{BREAK_EVENT, Effect, TickingSections, deliver, probe_with};
+use crate::simulation::{Effect, TickingSections, deliver, probe_with};
 use crate::teleport::{next_rand, seed_rng};
 use crate::{frame_arc, push_frame};
 
 const EARSHOT: f64 = 16.0;
 const EYESHOT: f64 = 32.0;
+const EGG_CRACK: &str = "minecraft:entity.turtle.egg_break";
+const EGG_CRACK_VOLUME: f32 = 0.7;
 
 struct Listener {
     pos: [f64; 3],
@@ -73,6 +79,7 @@ struct Store {
     players: Vec<Passerby>,
     notes: Vec<Note>,
     gifts: Vec<Note>,
+    strife: Strife,
     reshaped: Vec<[i32; 3]>,
     scratch: Scratch,
     emptied: HashSet<ChunkPos>,
@@ -118,23 +125,67 @@ fn guise_frame(
     (!frames.is_empty()).then(|| frames.concat().into())
 }
 
+fn expose(listeners: &[Listener], at: [f64; 3], frame: Option<Arc<[u8]>>) {
+    let Some(frame) = frame else {
+        return;
+    };
+    for listener in listeners {
+        if distance_squared(listener.pos, at) < EYESHOT * EYESHOT {
+            push_frame(std::slice::from_ref(&listener.sender), &frame);
+        }
+    }
+}
+
+fn resound(
+    listeners: &[Listener],
+    rng: &mut u64,
+    pos: [f64; 3],
+    (name, source, volume, pitch): (&str, i32, f32, f32),
+) {
+    let near = listeners.iter();
+    let mut near = near
+        .filter(|listener| distance_squared(listener.pos, pos) < EARSHOT * EARSHOT)
+        .peekable();
+    let Some(event_id) = static_registry_id(SOUND_EVENT_REGISTRY, name) else {
+        return;
+    };
+    if near.peek().is_none() {
+        return;
+    }
+    let sound = SoundAt {
+        event_id,
+        source,
+        pos,
+        volume,
+        pitch,
+        seed: next_rand(rng) as i64,
+    };
+    if let Some(frame) = frame_arc(packet_ids::clientbound::SOUND, &sound_payload(&sound)) {
+        for listener in near {
+            push_frame(std::slice::from_ref(&listener.sender), &frame);
+        }
+    }
+}
+
 fn hand_over(registry: &PlayerRegistry, gift: Note) {
     match gift {
         Note::Orb { at, value, lane } => registry.orbs.leave(at, value, lane),
         Note::Drop { at, stack } => registry.items.pop(at, stack),
         Note::Fling { at, push, stack } => registry.items.fling(at, push, stack),
-        Note::Broken {
+        Note::Event {
+            kind,
             at: [x, y, z],
-            state,
-        } => deliver(
-            registry,
-            Effect::Event {
-                kind: BREAK_EVENT,
-                pos: BlockPos { x, y, z },
-                data: state,
-            },
-        ),
-        Note::Sound { .. } | Note::Status(_) | Note::Hurt(_) | Note::Spark { .. } => {}
+            data,
+        } => {
+            let pos = BlockPos { x, y, z };
+            deliver(registry, Effect::Event { kind, pos, data });
+        }
+        Note::Sound { .. }
+        | Note::EggCrack { .. }
+        | Note::Status(_)
+        | Note::Swing(_)
+        | Note::Hurt(_)
+        | Note::Spark { .. } => {}
     }
 }
 
@@ -184,11 +235,14 @@ impl Store {
             if watcher.attracts_orbs {
                 self.players.push(Passerby {
                     id: watcher.entity_id,
+                    who: watcher.uuid,
                     pos,
                     eye_height: watcher.eye_height,
                     hands: watcher.hands,
                     alive: watcher.alive,
                     solid: watcher.alive,
+                    hunted: watcher.hunted,
+                    crouching: watcher.sneaking,
                 });
             }
         }
@@ -234,31 +288,13 @@ impl Store {
                     volume,
                     pitch,
                 } => {
-                    let Some(event_id) = static_registry_id(SOUND_EVENT_REGISTRY, name) else {
-                        continue;
-                    };
-                    let mut near = self
-                        .listeners
-                        .iter()
-                        .filter(|listener| distance_squared(listener.pos, pos) < EARSHOT * EARSHOT)
-                        .peekable();
-                    if near.peek().is_none() {
-                        continue;
-                    }
-                    let sound = SoundAt {
-                        event_id,
-                        source: *source,
-                        pos,
-                        volume,
-                        pitch,
-                        seed: next_rand(&mut self.rng) as i64,
-                    };
-                    let frame = frame_arc(packet_ids::clientbound::SOUND, &sound_payload(&sound));
-                    if let Some(frame) = frame {
-                        for listener in near {
-                            push_frame(std::slice::from_ref(&listener.sender), &frame);
-                        }
-                    }
+                    let sound = (name, *source, volume, pitch);
+                    resound(&self.listeners, &mut self.rng, pos, sound);
+                }
+                Note::EggCrack { at, pitch } => {
+                    let sound = (EGG_CRACK, SOUND_SOURCE_BLOCKS, EGG_CRACK_VOLUME, pitch);
+                    let middle = at.map(|side| f64::from(side) + 0.5);
+                    resound(&self.listeners, &mut self.rng, middle, sound);
                 }
                 Note::Spark { particle, at } => {
                     let burst = ParticleBurst {
@@ -270,17 +306,15 @@ impl Store {
                     };
                     let payload = level_particles_payload(&burst);
                     let frame = frame_arc(combat_ids::clientbound::LEVEL_PARTICLES, &payload);
-                    for listener in &self.listeners {
-                        if let Some(frame) = &frame
-                            && distance_squared(listener.pos, at) < EYESHOT * EYESHOT
-                        {
-                            push_frame(std::slice::from_ref(&listener.sender), frame);
-                        }
-                    }
+                    expose(&self.listeners, at, frame);
                 }
                 Note::Status(event) => presence.broadcast(frame_arc(
                     packet_ids::clientbound::ENTITY_EVENT,
                     &entity_event_payload(presence.id(), event),
+                )),
+                Note::Swing(style) => presence.broadcast(frame_arc(
+                    play_cb::SWING_ANIMATION,
+                    &swing_animation_payload(presence.id(), 0, style.kind, style.duration),
                 )),
                 Note::Hurt(source) => presence.broadcast(frame_arc(
                     packet_ids::clientbound::DAMAGE_EVENT,
@@ -302,6 +336,16 @@ impl Store {
         for slot in 0..self.herd.len() {
             if let Some(creature) = self.herd.get_mut(slot).filter(|_| !reshaped.is_empty()) {
                 reroute(creature, ground, &reshaped, now);
+            }
+        }
+    }
+
+    fn echo(&mut self) {
+        for (slot, note) in std::mem::take(&mut self.strife.echoes) {
+            if let Some(victim) = self.herd.get(slot) {
+                let at = victim.pos;
+                self.notes.push(note);
+                self.tell(slot, at);
             }
         }
     }
@@ -329,14 +373,17 @@ impl Store {
                     players: &self.players,
                     herd: &mut self.herd,
                     notes: &mut self.notes,
+                    strife: &mut self.strife,
                     scratch: &mut self.scratch,
                     seeds: &mut self.rng,
                     sequences,
                     difficulty: moment.difficulty,
                     now,
+                    moment: &moment,
                 };
                 fate = tick(&mut creature, &mut scene);
                 self.tell(slot, creature.pos);
+                self.echo();
             }
             self.herd.put_back(slot, creature);
             self.welcome();
@@ -370,6 +417,7 @@ impl Creatures {
                 players: Vec::new(),
                 notes: Vec::new(),
                 gifts: Vec::new(),
+                strife: Strife::default(),
                 reshaped: Vec::new(),
                 scratch: Scratch::default(),
                 emptied: HashSet::new(),
@@ -410,7 +458,7 @@ impl Creatures {
     ) {
         self.lock().adopt(world);
         let moment = Moment::now(registry);
-        let gifts = probe_with(world, sections, |level| {
+        let (gifts, raids) = probe_with(world, sections, |level| {
             level.sky = moment.sky;
             self.populate(registry, level, moment);
             let mut store = registry.with_watchers(|watchers| {
@@ -420,8 +468,12 @@ impl Creatures {
             });
             let now = registry.time_snapshot().0;
             store.live(level, moment, now, &registry.sequences);
-            std::mem::take(&mut store.gifts)
+            let raids = std::mem::take(&mut store.strife.raids);
+            (std::mem::take(&mut store.gifts), raids)
         });
+        for raid in raids {
+            melee::deliver(registry, &raid.arms, raid.victim, raid.amount, raid.assault);
+        }
         for gift in gifts {
             hand_over(registry, gift);
         }
@@ -452,6 +504,7 @@ mod tests {
 
     const SIX_UP: [f64; 3] = [4.5, -54.0, 0.5];
     const GROUND: [f64; 3] = [4.5, -60.0, 0.5];
+    const NIGHT: i64 = 14_000;
     const HALTED: [u8; 2] = [17, 8];
 
     fn run(registry: &PlayerRegistry, world: &World, ticks: usize) {
@@ -721,6 +774,7 @@ mod tests {
     fn un_petit_zombie_casque_arrive_avec_ses_attributs_et_son_equipement() {
         const HEAD: usize = 5;
         let (registry, world, mut channels) = scene(2);
+        registry.set_overworld_time(NIGHT);
         registry.spawn_creature("minecraft:zombie", GROUND).unwrap();
         quiet(&registry);
         let helmet = item_id_of_name("minecraft:iron_helmet").unwrap();
@@ -876,6 +930,7 @@ mod tests {
     fn un_zombie_non_retenu_s_efface_au_loin_ou_apres_une_longue_attente() {
         let there = |kept: bool, idle: i32, away: f64, ticks: usize| {
             let (registry, world, _channels) = scene(1);
+            registry.set_overworld_time(NIGHT);
             registry.spawn_creature("minecraft:zombie", GROUND).unwrap();
             quiet(&registry);
             change(&registry, |zombie| {
@@ -1132,6 +1187,51 @@ mod tests {
         assert_eq!(registry.items.stacks(), [ItemStack::new(egg, 1)]);
         let store = registry.creatures.lock();
         assert!((6_000..12_000).contains(&store.herd.get(0).unwrap().egg));
+    }
+
+    #[test]
+    #[ignore = "mesure de cout, a lancer en release avec --ignored --nocapture"]
+    fn cout_d_une_poursuite() {
+        const TICKS: usize = 1200;
+        for (label, name, mode, turning) in [
+            ("vaches", "minecraft:cow", 0, true),
+            ("zombies sans cible", "minecraft:zombie", 1, true),
+            ("zombies et joueur qui tourne", "minecraft:zombie", 0, true),
+            ("zombies et joueur immobile", "minecraft:zombie", 0, false),
+        ] {
+            let (registry, world, mut channels) = scene(1);
+            registry.set_overworld_time(NIGHT);
+            registry.set_gamemode(1, mode);
+            let mut dice = Random::seeded(7);
+            for _ in 0..200 {
+                let mut side = || dice.double() * 72.0 - 31.0;
+                let pos = [side(), -60.0, side()];
+                registry.spawn_creature(name, pos).unwrap();
+            }
+            let mut costs = Vec::new();
+            let mut chasing = 0;
+            for now in 0..TICKS {
+                let angle = if turning { now as f64 / 80.0 } else { 0.0 };
+                let (x, z) = (4.5 + 16.0 * angle.cos(), 4.5 + 16.0 * angle.sin());
+                registry.set_position(1, x, -60.0, z, true);
+                let start = std::time::Instant::now();
+                run(&registry, &world, 1);
+                costs.push(start.elapsed().as_secs_f64() * 1000.0);
+                packets(&mut channels[0]);
+                let store = registry.creatures.lock();
+                let hunting = |slot: &usize| store.herd.get(*slot).unwrap().hunt.quarry.is_some();
+                chasing = (0..store.herd.len()).filter(hunting).count();
+            }
+            let costs = &mut costs[200..];
+            costs.sort_by(f64::total_cmp);
+            let mean = costs.iter().sum::<f64>() / costs.len() as f64;
+            println!(
+                "200 {label}, {chasing} en chasse : moyenne {mean:.2} ms, mediane {:.2} ms, 99e centile {:.2} ms, pire {:.2} ms",
+                costs[costs.len() / 2],
+                costs[costs.len() * 99 / 100],
+                costs[costs.len() - 1]
+            );
+        }
     }
 
     #[test]

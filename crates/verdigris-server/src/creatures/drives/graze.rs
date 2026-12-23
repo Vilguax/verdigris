@@ -7,6 +7,7 @@ use crate::creatures::footing::below;
 use crate::creatures::mind::Being;
 use crate::creatures::terrain::Terrain;
 use crate::creatures::urges::{Drive, JUMP, LOOK, MOVE};
+use crate::simulation::BREAK_EVENT;
 
 const ODDS: i32 = 500;
 const YOUNG_ODDS: i32 = 25;
@@ -74,7 +75,11 @@ impl Drive for Graze {
             return;
         };
         let state = being.scene.state(at);
-        being.scene.notes.push(Note::Broken { at, state });
+        being.scene.notes.push(Note::Event {
+            kind: BREAK_EVENT,
+            at,
+            data: state,
+        });
         being.scene.terrain.place(at, left);
         being.body.graze(being.scene.terrain);
     }

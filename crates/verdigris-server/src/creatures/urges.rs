@@ -1,11 +1,14 @@
-use super::drives::{Court, Crave, Gape, Graze, Panic, Stroll, Swim, Trail, Watch};
+use super::drives::{
+    Avenge, Brawl, Court, Crave, Gape, Graze, Panic, Stalk, Stomp, Stroll, Swim, Trail, Watch,
+};
 use super::mind::Being;
 use super::terrain::Terrain;
 
 pub(crate) const MOVE: usize = 0;
 pub(crate) const LOOK: usize = 1;
 pub(crate) const JUMP: usize = 2;
-const LOCKS: usize = 3;
+pub(crate) const TARGET: usize = 3;
+const LOCKS: usize = 4;
 
 pub(crate) trait Drive {
     const HOLDS: &'static [usize];
@@ -83,7 +86,9 @@ macro_rules! urges {
     };
 }
 
-urges!(Swim, Panic, Court, Crave, Trail, Graze, Stroll, Watch, Gape);
+urges!(
+    Swim, Panic, Court, Crave, Trail, Graze, Stroll, Watch, Gape, Stalk, Avenge, Brawl, Stomp
+);
 
 #[derive(Debug, Clone)]
 struct Wish {

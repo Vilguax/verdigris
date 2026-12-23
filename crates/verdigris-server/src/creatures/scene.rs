@@ -1,5 +1,7 @@
 use verdigris_protocol::collision::Aabb;
 
+use super::arrival::Moment;
+use super::blow::Strife;
 use super::creature::{Creature, Note};
 use super::herd::{Herd, Kin};
 use super::random::Random;
@@ -15,11 +17,14 @@ const HEIGHT: f32 = 1.8;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Passerby {
     pub(crate) id: i32,
+    pub(crate) who: u128,
     pub(crate) pos: [f64; 3],
     pub(crate) eye_height: f32,
     pub(crate) hands: [i32; 2],
     pub(crate) alive: bool,
     pub(crate) solid: bool,
+    pub(crate) hunted: bool,
+    pub(crate) crouching: bool,
 }
 
 impl Passerby {
@@ -53,11 +58,13 @@ pub(crate) struct Scene<'a, T> {
     pub(crate) players: &'a [Passerby],
     pub(crate) herd: &'a mut Herd,
     pub(crate) notes: &'a mut Vec<Note>,
+    pub(crate) strife: &'a mut Strife,
     pub(crate) scratch: &'a mut Scratch,
     pub(crate) seeds: &'a mut u64,
     pub(crate) sequences: &'a Sequences,
     pub(crate) difficulty: Difficulty,
     pub(crate) now: i64,
+    pub(crate) moment: &'a Moment,
 }
 
 impl<T: Terrain> Scene<'_, T> {

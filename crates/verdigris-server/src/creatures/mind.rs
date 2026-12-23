@@ -1,5 +1,6 @@
 use super::creature::Creature;
 use super::navigator::Navigator;
+use super::quarry::{Mark, Quarry};
 use super::route::Route;
 use super::scene::Scene;
 use super::steering::{Gaze, Steering};
@@ -8,12 +9,15 @@ use super::urges::Urges;
 use crate::item_physics::cell;
 
 const REACH: i32 = 1;
+const BLOW_REACH: f32 = 2.04;
+const BLOW_MARGIN: f32 = 0.6;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Limbs {
     pub(crate) navigator: Navigator,
     pub(crate) steering: Steering,
     pub(crate) gaze: Gaze,
+    pub(crate) glimpses: Vec<(Quarry, bool)>,
     pub(crate) leaps: bool,
 }
 
@@ -32,22 +36,39 @@ pub(crate) struct Being<'a, 's, T> {
 
 impl<T: Terrain> Being<'_, '_, T> {
     pub(crate) fn go(&mut self, to: [f64; 3], pace: f64) {
-        let route = self.plot(to);
+        let route = self.plot(to, REACH);
+        self.set_out(route, pace);
+    }
+
+    pub(crate) fn set_out(&mut self, route: Option<Route>, pace: f64) -> bool {
         let Limbs { navigator, .. } = &mut *self.limbs;
-        navigator.set_out(self.body, self.scene.terrain, route, pace);
+        navigator.set_out(self.body, self.scene.terrain, route, pace)
     }
 
     pub(crate) fn follow(&mut self, to: [f64; 3], pace: f64) {
-        let Some(route) = self.plot(to) else {
-            return;
-        };
-        let Limbs { navigator, .. } = &mut *self.limbs;
-        navigator.set_out(self.body, self.scene.terrain, Some(route), pace);
+        if let Some(route) = self.plot(to, REACH) {
+            self.set_out(Some(route), pace);
+        }
     }
 
-    fn plot(&mut self, to: [f64; 3]) -> Option<Route> {
+    pub(crate) fn approach(&mut self, to: [f64; 3]) -> Option<Route> {
+        self.plot(to, 0)
+    }
+
+    pub(crate) fn close_on(&mut self, to: [f64; 3], pace: f64) -> bool {
+        let route = self.approach(to);
+        route.is_some() && self.set_out(route, pace)
+    }
+
+    pub(crate) fn reaches(&self, mark: &Mark) -> bool {
+        let reach = f64::from(BLOW_REACH).sqrt() - f64::from(BLOW_MARGIN);
+        let around = self.body.bounds().inflate([reach, 0.0, reach]);
+        around.intersects(&mark.bounds)
+    }
+
+    fn plot(&mut self, to: [f64; 3], reach: i32) -> Option<Route> {
         let navigator = &mut self.limbs.navigator;
-        navigator.plot(self.body, self.scene.terrain, to.map(cell), REACH)
+        navigator.plot(self.body, self.scene.terrain, to.map(cell), reach)
     }
 }
 
@@ -76,6 +97,7 @@ pub(crate) fn think<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T
         urges,
         limbs,
     } = &mut *mind;
+    limbs.glimpses.clear();
     let whole = creature.lived <= 1 || (creature.lived.wrapping_add(creature.id)) % 2 == 0;
     let mut being = Being {
         body: creature,

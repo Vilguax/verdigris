@@ -150,7 +150,7 @@ impl Fight {
 
     fn deal(&mut self, target: Prey, amount: f32, manner: Manner) -> Verdict {
         let assault = Assault {
-            author: AUTHOR,
+            author: Prey::Player(AUTHOR),
             origin: self.from,
             yaw: self.yaw,
             manner,

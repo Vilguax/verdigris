@@ -4,8 +4,9 @@ use verdigris_protocol::collision::{
 use verdigris_protocol::is_air;
 use verdigris_protocol::mth::{cos_wide, sin_wide};
 
+use super::contact::crush_egg;
 use super::creature::{Creature, Leg, Note};
-use super::health::{Hit, hurt};
+use super::health::Hit;
 use super::immersion::soak;
 use super::scene::{Scene, Scratch};
 use super::terrain::{EPSILON, Terrain, cells, is_clear, obstacles, slide_all, traits};
@@ -40,6 +41,7 @@ const STRIDE: f32 = 0.6;
 const STEP_VOLUME: f32 = 0.15;
 const TRAMPLER: f32 = 0.512;
 const TRAMPLE_FALL: f64 = 0.5;
+const LANDED_ODDS: i32 = 3;
 
 fn squared(v: [f64; 3]) -> f64 {
     v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
@@ -426,11 +428,15 @@ fn measure_fall<T: Terrain>(
     if verdigris_protocol::state_to_block(landing).name == "minecraft:farmland" {
         trample(creature, scene, height);
     }
+    if !creature.species.habits.spares_eggs {
+        let egg = creature.beneath(LANDING_DEPTH, scene.terrain);
+        crush_egg(scene, egg, LANDED_ODDS);
+    }
     let landed = Landing::on(landing);
     let damage = landed.damage(height);
     if damage > 0.0 && !creature.species.flutters {
         let hit = Hit::of(landed.kind, damage as f32);
-        hurt(creature, &hit, &mut scene.toll());
+        scene.hurt(creature, &hit);
     }
 }
 

@@ -6,10 +6,14 @@ use std::str::FromStr;
 use serde_json::Value;
 use verdigris_protocol::{block_of_state, default_state_of_name, state_with};
 
+use super::arrival::{Moment, Setting};
+use super::coat::Climate;
+use super::peril::Peril;
 use super::terrain::Terrain;
 
 const FLOOR: i32 = 63;
 const FULL_LIGHT: u8 = 15;
+const PERILS: [f32; 4] = [0.0, 0.76, 1.52, 2.27];
 
 #[derive(Clone)]
 pub(crate) struct Stage {
@@ -18,6 +22,7 @@ pub(crate) struct Stage {
     blocks: HashMap<[i32; 3], i32>,
     changed: RefCell<HashMap<[i32; 3], i32>>,
     light: HashMap<[i32; 3], u8>,
+    glow: HashMap<[i32; 3], u8>,
     darkness: u8,
 }
 
@@ -45,9 +50,20 @@ impl Terrain for Stage {
     }
 
     fn light(&self, at: [i32; 3]) -> u8 {
-        let open = if at[1] > FLOOR { FULL_LIGHT } else { 0 };
-        let raw = self.light.get(&at).copied().unwrap_or(open);
-        raw.saturating_sub(self.darkness)
+        let glow = self.glow.get(&at).copied().unwrap_or(0);
+        self.skylight(at).saturating_sub(self.darkness).max(glow)
+    }
+
+    fn setting(&self, moment: &Moment, _at: [i32; 3]) -> Setting {
+        let difficulty = moment.difficulty;
+        Setting {
+            climate: Climate::Temperate,
+            peril: Peril {
+                difficulty,
+                local: PERILS[difficulty.id() as usize],
+            },
+            festive: false,
+        }
     }
 }
 
@@ -98,6 +114,7 @@ impl Stage {
                 .collect(),
             changed: RefCell::default(),
             light: HashMap::new(),
+            glow: HashMap::new(),
             darkness: 0,
         }
     }
@@ -106,6 +123,18 @@ impl Stage {
         Stage {
             light: cells(light).map(|(level, at)| (at, read(level))).collect(),
             darkness,
+            ..self
+        }
+    }
+
+    fn skylight(&self, at: [i32; 3]) -> u8 {
+        let open = if at[1] > FLOOR { FULL_LIGHT } else { 0 };
+        self.light.get(&at).copied().unwrap_or(open)
+    }
+
+    pub(crate) fn glowing(self, glow: &Value) -> Self {
+        Stage {
+            glow: cells(glow).map(|(level, at)| (at, read(level))).collect(),
             ..self
         }
     }

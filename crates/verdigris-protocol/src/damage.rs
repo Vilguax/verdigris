@@ -20,6 +20,7 @@ pub const IN_WALL: i32 = 22;
 pub const LAVA: i32 = 24;
 pub const MACE_SMASH: i32 = 26;
 pub const MAGIC: i32 = 27;
+pub const MOB_ATTACK: i32 = 28;
 pub const ON_FIRE: i32 = 31;
 pub const OUT_OF_WORLD: i32 = 32;
 pub const PLAYER_ATTACK: i32 = 34;

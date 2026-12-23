@@ -12,7 +12,10 @@ use verdigris_protocol::{
     state_to_block,
 };
 
+use super::arrival::{Moment, Setting};
 use crate::item_physics::cell;
+use crate::simulation::level::Level;
+use crate::simulation::under;
 use crate::surroundings::suffocates;
 
 pub(crate) const EPSILON: f64 = 1.0e-7;
@@ -26,6 +29,7 @@ pub(crate) trait Terrain {
     fn state(&self, at: [i32; 3]) -> i32;
     fn place(&self, at: [i32; 3], state: i32);
     fn light(&self, at: [i32; 3]) -> u8;
+    fn setting(&self, moment: &Moment, at: [i32; 3]) -> Setting;
 
     fn is_lit(&self, at: [i32; 3], least: u8) -> bool {
         self.light(at) >= least
@@ -93,6 +97,11 @@ impl Terrain for Ground<'_> {
 
     fn is_lit(&self, at: [i32; 3], least: u8) -> bool {
         (self.lamp)(at, least) >= least
+    }
+
+    fn setting(&self, moment: &Moment, at @ [x, y, z]: [i32; 3]) -> Setting {
+        let look = |level: &mut Level<'_>| level.biome(BlockPos { x, y, z });
+        moment.setting(self.world, at, under(self.world, moment.sky, look))
     }
 }
 

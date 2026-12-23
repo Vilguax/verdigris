@@ -82,7 +82,7 @@ fn walker_of(creature: &Creature) -> Walker {
         wet: creature.water > 0.0,
         floats: habits.floats,
         opens_doors: creature.fiend.breaks_doors,
-        longest_drop: habits.longest_drop,
+        longest_drop: creature.longest_drop(),
         reluctance: &habits.reluctance,
     }
 }
@@ -199,10 +199,10 @@ impl Navigator {
         terrain: &impl Terrain,
         route: Option<Route>,
         pace: f64,
-    ) {
+    ) -> bool {
         let Some(route) = route else {
             self.route = None;
-            return;
+            return false;
         };
         if self
             .route
@@ -212,11 +212,12 @@ impl Navigator {
             self.route = Some(route);
         }
         if self.is_done() {
-            return;
+            return false;
         }
         self.pace = pace;
         self.checked = self.clock;
         self.checked_at = tracked(creature, terrain);
+        true
     }
 
     pub(crate) fn tick(

@@ -1,16 +1,24 @@
+mod avenge;
+mod brawl;
 mod court;
 mod crave;
 mod graze;
 mod panic;
+mod stalk;
+mod stomp;
 mod stroll;
 mod swim;
 mod trail;
 mod watch;
 
+pub(crate) use avenge::Avenge;
+pub(crate) use brawl::Brawl;
 pub(crate) use court::Court;
 pub(crate) use crave::{Crave, Lure};
 pub(crate) use graze::Graze;
 pub(crate) use panic::Panic;
+pub(crate) use stalk::{Game, PATIENCE, Stalk};
+pub(crate) use stomp::Stomp;
 pub(crate) use stroll::Stroll;
 pub(crate) use swim::Swim;
 pub(crate) use trail::Trail;

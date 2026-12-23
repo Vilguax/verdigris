@@ -15,7 +15,7 @@ pub(crate) type ChunkPos = (i32, i32);
 pub(super) struct Lodging {
     home: Option<ChunkPos>,
     stamp: Stamp,
-    rest: Compound,
+    pub(super) rest: Compound,
 }
 
 #[derive(Default)]

@@ -442,11 +442,14 @@ mod tests {
         let terrain = Stage::new("stone", &serde_json::json!({}));
         let player = Passerby {
             id: 0,
+            who: 0,
             pos: [12.5, 64.0, 0.5],
             eye_height: 1.62,
             hands: [0; 2],
             alive: true,
             solid: true,
+            hunted: true,
+            crouching: false,
         };
         let sequences = Sequences::default();
         let mut wanted = vec![String::new(); 10];
@@ -491,11 +494,13 @@ mod tests {
                 players: std::slice::from_ref(&player),
                 herd: &mut store.herd,
                 notes: &mut store.notes,
+                strife: &mut store.strife,
                 scratch: &mut store.scratch,
                 seeds: &mut store.rng,
                 sequences: &sequences,
                 difficulty: Difficulty::Normal,
                 now: 100_000 + now,
+                moment: &Moment::calm(Difficulty::Normal, 0),
             };
             assert_eq!(tick(&mut creature, &mut scene), Fate::Stays, "{label}");
             let care = creature.care;

@@ -1,4 +1,5 @@
 mod arrival;
+mod blow;
 mod care;
 mod coat;
 mod contact;
@@ -22,6 +23,7 @@ mod node;
 mod nursery;
 mod outfit;
 mod peril;
+mod quarry;
 mod random;
 mod record;
 #[cfg(test)]
@@ -38,6 +40,8 @@ mod spoils;
 mod stage;
 mod steering;
 mod step;
+#[cfg(test)]
+mod strangers;
 mod terrain;
 mod urges;
 mod walker;
