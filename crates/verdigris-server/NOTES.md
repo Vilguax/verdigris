@@ -1224,8 +1224,9 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 
 ## Créatures (`creatures/`)
 
-Vache, cochon, mouton, poule, zombie, araignée et creeper : tick de corps, déplacement, blocs traversés, eau et
-lave, poussée, dégâts, mort, disparition, paquets, objectifs, navigation, naissance, apparition et sauvegarde.
+Vache, cochon, mouton, poule, zombie, araignée, creeper et squelette : tick de corps, déplacement, blocs
+traversés, eau et lave, poussée, dégâts, mort, disparition, paquets, objectifs, navigation, naissance,
+apparition et sauvegarde.
 `registry.spawn_creature(nom, position)` pose une créature nue, sans apparition finale : il sert aux
 tests.
 
@@ -1361,8 +1362,8 @@ tests.
 - Preuves (`replay.rs`, `creature-hunts.json`) : 17 vies relevées sur le jar, 3 494 ticks au bit près, aléa
   compris : douze zombies en chasse, une porte cassée, un œuf écrasé, une charge à la lance et deux noyades.
   Dix alertes de voisins (`zombie-alarms.json`).
-- `strangers.rs` : gabarits de villageois, golem, tortue, squelette, zombie momifié, tatou, chat et ocelot, pour
-  les tests.
+- `strangers.rs` : gabarits de villageois, golem, tortue, loup, zombie momifié, tatou, chat et ocelot, pour les
+  tests.
 - Écarts : la famille du zombie se limite au zombie et au zombie momifié ; ni le villageois, ni le golem, ni
   la tortue n'existent, donc leurs objectifs ne trouvent rien ; un joueur invisible ou coiffé d'une tête de
   zombie est vu d'aussi loin qu'un autre ; la traversée d'un village manque.
@@ -1385,10 +1386,11 @@ tests.
 
 ### Soleil, eau et renforts (`fiend.rs`, `rally.rs`)
 
-- `bask` : le feu au soleil demande la lumière, le ciel libre, le jour et une case sans eau ni neige
-  poudreuse. Un casque prend l'usure à sa place ; un objet incassable protège sans s'user.
-- `drowns` : 600 ticks la tête sous l'eau, puis 300 de tremblement. Le noyé n'a pas de modèle ici : le zombie
-  part avec l'événement 1040, sans remplaçant.
+- `bask` : le feu au soleil demande la lumière, le ciel libre et le jour. L'eau l'empêche, la neige poudreuse
+  aussi dès que le corps la touche (`Creature::powdered`, mesuré sur le jar). Un casque prend l'usure à sa
+  place ; un objet incassable protège sans s'user.
+- `drowns` : 600 ticks la tête sous l'eau, puis 300 de tremblement (`turns_by`, commun avec le
+  gel). Le noyé n'a pas de modèle ici : le zombie part avec l'événement 1040, sans remplaçant.
 - `rally` : en difficile, un zombie blessé peut en appeler un autre, 50 essais entre 7 et 40 blocs, avec les
   règles de lumière d'une naissance. Chaque appel retire 0,05 à la chance de l'appelant, autant à l'appelé.
   Le tirage se fait au moment du coup ; pour un coup de joueur, les essais attendent le tick suivant.
@@ -1403,7 +1405,9 @@ tests.
 - Meilleur objet : dégâts pour une arme, armure puis robustesse pour le reste ; à égalité, le nombre
   d'enchantements différents, puis l'usure, puis un nom. La malédiction du lien garde la pièce portée.
 - Preuves : 16 cas de la fiche et ceux d'une sonde de 50 situations (`zombie-pickups.json`).
-- Écart : aucune arme préférée par espèce ; `mob_griefing` attend les règles de jeu.
+- Un squelette préfère l'arc à toute autre arme et refuse toutes les lances (`Habits::prefers`, `shuns`) :
+  trois autres cas de la fiche (`skeleton-pickups.json`).
+- Écart : `mob_griefing` attend les règles de jeu.
 
 ### Porte, œuf et lance (`drives/batter.rs`, `stomp.rs`, `lance.rs`)
 
@@ -1464,6 +1468,34 @@ tests.
   d'effets de potion, donc pas de nuage ; le chat, l'ocelot et la chèvre n'existent pas, la fuite ne sert qu'aux
   tests ; l'index 16 d'un creeper allumé sans cible n'est pas renvoyé à chaque tick, sa valeur ne changeant pas.
 
+### Squelette (`skeleton.rs`, `drives/volley.rs`, `shade.rs`)
+
+- `Volley` : arc tendu 20 ticks, tir si la cible est vue, puis 40 ticks d'attente, 20 en difficile. L'attente
+  est fixée au moment où l'équipement change (`Creature::rearmed`), pas à celui du tir. Après 20 ticks de vue
+  à moins de 15 blocs, la créature s'arrête et tourne autour de la cible (`Steering::sidle`), recule sous
+  7,5 blocs et avance au-delà de 13. Sans arc en main, `Brawl::steady` prend la suite : la mêlée du zombie,
+  bras toujours levés.
+- `wear` compte comme un changement d'équipement et coupe le tir en cours ; `refit`, l'usure d'un casque au
+  soleil, non. La mort relâche l'arc et la lance. L'index 8 garde le bit de la main gauche une fois l'arc
+  relâché (les trois mesurés sur le jar).
+- La flèche part dans `Strife::shots`, puis vers `Arrows::launch` une fois le verrou des créatures rendu, après
+  les coups du tick. Munition : la flèche tenue dans l'autre main, sinon une flèche ordinaire ; ni elle ni
+  l'arc ne s'usent.
+- Soleil : `Lurk` coupe un chemin à la première case à ciel ouvert, `Shelter` cherche un abri quand la créature
+  brûle sans cible. Une case d'abri sombre est refusée, comme dans le jeu. `Flee` s'écarte d'un loup.
+- Poudreuse : 140 ticks de contact, puis 300 de tremblement, puis l'événement 1048 et le départ, sans
+  remplaçant faute de modèle de vagabond. Un contact du corps ou de la tête suffit. En sortir annule tout, et
+  une relecture du monde aussi : la conversion sauvegardée repart de zéro (mesuré).
+- Preuves : 12 vies du jar, 2 453 ticks au bit près, aléa compris, 11 tirs au bon tick, et deux conversions
+  (`skeleton-hunts.json`) ; 300 morts ; 60 groupes d'apparition tirage par tirage, puis 1 000 groupes de
+  `tools/BirthProbe.java`, 2 500 squelettes, 241 en armure, 571 enchantés (`skeleton-risings.json`).
+  `drives/volley.rs` et `drives/shade.rs` couvrent ce que les vies ne montrent pas : vue perdue derrière un
+  mur, bornes de 13 et 15 blocs, chemin coupé au bord de l'ombre. `tests/creatures.rs` : un squelette né d'un
+  œuf tire sur un joueur en survie sans l'approcher à moins de 5 blocs, le tue, et le message le nomme chez les
+  deux clients.
+- Écarts : ni le vagabond, ni le loup, ni le golem, ni la tortue n'existent ; aucune créature ne gèle dans la
+  poudreuse ; Halloween n'est pas mesuré.
+
 ### Coût d'une poursuite
 
 - 2026-12-23, release, monde plat, un joueur, 200 créatures, temps par tick moyen puis au 99e centile :
@@ -1474,6 +1506,9 @@ tests.
   1 % près à dix joueurs, avant et après, mesurées à la suite.
 - Creepers, même mesure, avec une mèche qui n'aboutit pas : 1,1 et 1,7 ms derrière un joueur qui court, 0,5 et
   0,8 ms autour d'un joueur immobile, 0,6 et 0,9 ms sans cible.
+- Squelettes, resserrés sur 24 blocs pour que presque tous chassent (198 sur 200) : 1,0 et 1,6 ms flèches
+  comprises, que le joueur coure ou non, 0,6 et 1,0 ms sans cible. Leurs flèches les touchent entre eux et ils
+  se vengent, comme dans le jeu ; la mesure leur rend la vie à chaque tick, sinon ils s'entretuent.
 
 ### Séquences aléatoires nommées (`sequences.rs`)
 
@@ -1489,11 +1524,10 @@ tests.
 - Difficulté locale (`peril.rs`) : difficulté, horloge réglable de l'Overworld, temps habité du chunk et
   lune. Les 398 cas relevés sur le jar sont identiques au bit près.
 - Zombie (`zombie.rs`, `outfit.rs`) : `arrival::join` ajoute à la suite commune le ramassage, le petit
-  tiré une fois par groupe (`Band`), l'équipement, les enchantements et les attributs. `outfit.rs` est
-  écrit pour servir aussi au squelette. Preuves : 60 groupes de la fiche tirage par tirage
-  (`zombie-births.json`), puis 1 000 groupes tirés par `tools/BirthProbe.java` (`zombie-risings.json`) :
+  tiré une fois par groupe (`Band`), l'équipement, les enchantements et les attributs. Preuves :
+  60 groupes de la fiche tirage par tirage (`zombie-births.json`), puis 1 000 groupes tirés par `tools/BirthProbe.java` (`zombie-risings.json`) :
   2 500 zombies, 321 équipés, 216 enchantés, attributs, équipement et état final des deux aléas au bit
-  près.
+  près. Le squelette passe par les mêmes fonctions, avec son arc.
 - Petit sur une poule : la poule est créée avec sa propre apparition finale, au même tirage que le jeu,
   mais rien ne la monte, faute de véhicule. Elle garde `IsChickenJockey` : pas de ponte, dix points
   d'expérience, et elle disparaît comme un monstre. Une poule déjà là n'est pas montée non plus.
@@ -1516,24 +1550,25 @@ tests.
 - Nuits comparées au jar (`creature-nights.json`, 4 000 ticks par scène) : zombies par tick 72,1 ± 2,0
   contre 72,2 ± 2,2 de nuit, 27,7 contre 28,0 au crépuscule, 69,8 contre 69,7 sous l'orage, 19,6 contre
   19,5 entre des lampes, aucun de jour. Distances et hauteurs concordent. La suite en joue 60 ticks par
-  scène ; `les_nuits_ressemblent_a_celles_du_jar_sur_4000_ticks` les joue tous, avec `--ignored`.
+  scène ; `les_nuits_ressemblent_a_celles_du_jar_sur_4000_ticks` les joue tous, avec `--ignored`. Même
+  comparaison pour les squelettes de nuit (`skeleton-nights.json`), qui ne naissent jamais dans l'eau.
 - Temps habité (`inhabit`) : chaque tick, +1 pour les chunks chargés dont le centre est à moins de 128
   blocs d'un joueur non spectateur. Les 796 chunks relevés autour de cinq positions
   (`creature-nights.json`, `tools/SpawnProbe.java`) sont les mêmes. Un chunk que rien d'autre ne modifie
   n'est écrit que toutes les 6 000 unités, à un tick propre à sa position : une coupure lui fait perdre
   au plus cinq minutes de compte.
-- Œufs (`roster/egg.rs`) : les sept espèces, au clic droit sur un bloc ou sur un adulte ou
+- Œufs (`roster/egg.rs`) : les huit espèces, au clic droit sur un bloc ou sur un adulte ou
   un petit de l'espèce. Sur un zombie, le petit reçoit le droit de ramasser selon l'aléa du zombie cliqué
   (80 clics relevés, tous identiques). En paisible, un œuf de monstre ne fait rien et reste en main ; sur une
-  espèce sans petit, araignée ou creeper, non plus, et aucun aléa ne bouge (mesuré).
+  espèce sans petit, araignée, creeper ou squelette, non plus, et aucun aléa ne bouge (mesuré).
 - Écarts : la liste des chunks part triée, vanilla suit une table de hachage ; elle n'est mélangée que si
   une catégorie est essayée ; un chunk n'est jamais déchargé, donc seules comptent les créatures à portée
   de vue ; une espèce du biome sans modèle ici perd son groupe, donc les monstres connus finissent par
   remplir le plafond ; la lumière d'un chunk neuf est calculée sans ses voisins.
 - Un liquide dans la boîte interdit la naissance : la règle ne compte que pour une espèce large d'un bloc ou
   plus. Mesuré avec des araignées autour de cases d'eau (`spider-nights.json`, 4 000 ticks) : jamais sur les
-  huit cases voisines, et jamais deux araignées qui se touchent. `une_araignee_ne_nait_ni_contre_l_eau_ni_contre_une_autre`
-  compare les places prises ; les nuits d'araignées passent le même test que celles des zombies.
+  huit cases voisines, et jamais deux araignées qui se touchent. `un_monstre_ne_nait_ni_dans_l_eau_ni_contre_un_autre`
+  compare les places prises, squelettes compris ; les nuits des trois espèces passent le même test.
 - Coût (2026-12-23, release, vue 10, `cout_des_naissances`), moyenne par tick des naissances puis de toutes
   les créatures. Un joueur, nuit : 0,03 et 0,16 ms sur le plat (81 créatures), 0,03 et 0,49 ms sur le relief
   (118). Un joueur, jour : 0,25 et 0,39 ms, 0,09 et 0,67 ms. Dix joueurs, nuit : 0,26 et 1,2 ms (527), 0,34
@@ -1567,8 +1602,8 @@ tests.
 - Une créature est frappée aussitôt (`Creatures::shoot`). Un joueur l'est par sa propre tâche : la flèche
   s'arrête (`Ruling::Awaited`), la réponse est lue au tick suivant et le vol reprend où il en était, y
   compris pour les victimes suivantes d'une flèche qui perce. Un joueur parti répond « refusé ».
-- Verrous : `slots`, puis `arrows`, puis `creatures`. Jamais l'inverse : une créature qui tire doit le faire
-  une fois le verrou des créatures rendu, par une `Note`.
+- Verrous : `slots`, puis `arrows`, puis `creatures`. Jamais l'inverse : une créature tire une fois le
+  verrou des créatures rendu (`Strife::shots`).
 - Suivi : 64 blocs, tous les 20 ticks, position et angles à chaque passage même sans mouvement
   (`TrackedState::insistent`), et aussitôt après un rebond ou un changement de métadonnées.
 - Une flèche sans tireur est sa propre coupable (`DamageSource::culprit`) et se nomme dans le message de mort.
