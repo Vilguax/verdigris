@@ -420,9 +420,10 @@ mod tests {
         damage, item_id_of_name, read_var_int,
     };
 
+    use super::super::creature::Credit;
     use super::super::gear::{Piece, SADDLE};
     use super::super::health::{Hit, hurt};
-    use super::super::spoils::Toll;
+    use super::super::spoils::{Toll, perish};
     use super::*;
     use crate::player::ItemSlot;
     use crate::presence::scene::{ids, packets, scene};
@@ -652,7 +653,12 @@ mod tests {
             payload[used..].to_vec()
         };
         let saddle = item_id_of_name(SADDLE).unwrap();
-        assert!(registry.creatures.touch(&registry, id, saddle).is_some());
+        assert!(
+            registry
+                .creatures
+                .touch(&registry, &world, id, saddle)
+                .is_some()
+        );
         assert!(seen(&mut channels).is_empty());
         run(&registry, &world, 1);
         assert_eq!(worn(&seen(&mut channels)), [7, 1, 0xB5, 0x07, 0, 0]);
@@ -781,7 +787,12 @@ mod tests {
             (gold, 61, 20, Some(0)),
         ] {
             let item = item_id_of_name(name).unwrap();
-            assert!(registry.creatures.touch(&registry, id, item).is_some());
+            assert!(
+                registry
+                    .creatures
+                    .touch(&registry, &world, id, item)
+                    .is_some()
+            );
             run(&registry, &world, 41);
             let [near, far] = [0, 1].map(|viewer| {
                 let mut found = packets(&mut channels[viewer]);
@@ -996,6 +1007,35 @@ mod tests {
         for (slot, link) in store.links.iter().enumerate() {
             assert_eq!(of(slot).id, link.presence.id());
         }
+    }
+
+    #[test]
+    fn la_poule_d_un_petit_zombie_ne_pond_pas_et_vaut_dix_points() {
+        let (registry, world, _channels) = scene(1);
+        registry
+            .spawn_creature("minecraft:chicken", GROUND)
+            .unwrap();
+        change(&registry, |creature| {
+            creature.egg = 3;
+            creature.lasting = false;
+        });
+        run(&registry, &world, 10);
+        assert_eq!(registry.items.stacks(), []);
+        change(&registry, |creature| {
+            creature.credit = Some(Credit { player: 1, left: 9 });
+            creature.health = 0.0;
+            let mut toll = Toll {
+                notes: &mut Vec::new(),
+                dice: &mut Random::seeded(1),
+                sequences: &registry.sequences,
+            };
+            perish(creature, None, &mut toll);
+            let orbs = toll.notes.iter().filter_map(|note| match note {
+                Note::Orb { value, .. } => Some(*value),
+                _ => None,
+            });
+            assert_eq!(orbs.sum::<i32>(), 10);
+        });
     }
 
     #[test]

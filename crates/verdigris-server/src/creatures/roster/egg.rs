@@ -1,14 +1,14 @@
 use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::{BlockPos, Direction, WORLD_MAX_Y, WORLD_MIN_Y, World, item_name_of_id};
 
-use super::super::arrival::arrive;
-use super::super::coat::Climate;
+use super::super::arrival::{Band, Moment, join};
 use super::super::creature::{Creature, wrap};
 use super::super::random::Random;
 use super::super::species::{Species, species_of_name};
 use super::super::terrain::{Ground, Terrain, obstacles, slide_all, traits};
 use super::Creatures;
 use crate::placement::offset;
+use crate::registry::PlayerRegistry;
 use crate::simulation::probe;
 use crate::simulation::sky::Sky;
 use crate::teleport::next_rand;
@@ -32,11 +32,16 @@ fn lower(creature: &mut Creature, ground: &Ground<'_>, cell: [f64; 3], depth: f6
 impl Creatures {
     pub(crate) fn hatch(
         &self,
+        registry: &PlayerRegistry,
         world: &World,
         species: &'static Species,
         clicked: BlockPos,
         face: Direction,
     ) -> Option<i32> {
+        let moment = Moment::now(registry);
+        if species.is_barred(moment.difficulty) {
+            return None;
+        }
         let ground = Ground::new(world, Sky::default());
         let solid = traits(ground.state([clicked.x, clicked.y, clicked.z])).shaped;
         let target = if solid {
@@ -58,14 +63,19 @@ impl Creatures {
         let yaw = wrap(store.dice.float() * 360.0);
         let mut creature = Creature::new(species, above, yaw, own);
         lower(&mut creature, &ground, cell, if onto { 2.0 } else { 1.0 });
-        let [x, y, z] = creature.feet();
-        let climate = Climate::of(probe(world, |level| level.biome(BlockPos { x, y, z })));
-        arrive(&mut creature, climate, true, &mut store.dice);
+        let feet @ [x, y, z] = creature.feet();
+        let biome = probe(world, |level| level.biome(BlockPos { x, y, z }));
+        let setting = moment.setting(world, feet, biome);
+        let (band, rng) = (&mut Band::default(), &mut store.rng);
+        let mount = join(&mut creature, band, &setting, rng, &mut store.dice);
         let note = creature.cry(creature.voice().idle);
         let pos = creature.pos;
         let id = store.add(creature)?;
         store.notes.push(note);
         store.tell(store.links.len() - 1, pos);
+        if let Some(mount) = mount {
+            store.add(mount);
+        }
         Some(id)
     }
 }
@@ -74,7 +84,10 @@ impl Creatures {
 mod tests {
     use verdigris_protocol::{block_of_state, default_state_of_name, item_id_of_name, state_with};
 
+    use super::super::super::species::ZOMBIE;
+    use super::super::super::zombie::tests::{RISINGS, rows};
     use super::*;
+    use crate::difficulty::Difficulty;
     use crate::presence::scene::{ids, packets, scene};
     use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
 
@@ -99,7 +112,9 @@ mod tests {
             world.place_state(clicked, state as u16, 0);
         }
         let cow = species_of_name("minecraft:cow").unwrap();
-        registry.creatures.hatch(&world, cow, clicked, face)?;
+        registry
+            .creatures
+            .hatch(&registry, &world, cow, clicked, face)?;
         assert!(ids(&packets(&mut channels[0])).contains(&survival_cb::SOUND));
         let store = registry.creatures.lock();
         let creature = store.herd.get(0).unwrap();
@@ -107,6 +122,32 @@ mod tests {
         assert_eq!(creature.age, 0);
         assert!(creature.stretched().is_some());
         Some(creature.pos)
+    }
+
+    #[test]
+    fn un_oeuf_de_zombie_ne_sert_a_rien_en_paisible() {
+        let egg = item_id_of_name("minecraft:zombie_spawn_egg").unwrap();
+        for told in rows(RISINGS, "eggs") {
+            let (registry, world, _channels) = scene(1);
+            let onto = told[1] == true;
+            let parent = registry.spawn_creature("minecraft:zombie", [8.5, -60.0, 8.5]);
+            registry.update_difficulty(|state| {
+                state.value = Difficulty::parse(told[0].as_str().unwrap()).unwrap();
+                true
+            });
+            let creatures = &registry.creatures;
+            let used = if onto {
+                let touched = creatures.touch(&registry, &world, parent.unwrap(), egg);
+                touched.is_some()
+            } else {
+                let below = BlockPos { x: 8, y: -61, z: 8 };
+                let born = creatures.hatch(&registry, &world, &ZOMBIE, below, Direction::Up);
+                born.is_some()
+            };
+            assert_eq!(used, told[2] == "Success", "{told}");
+            let born = creatures.lock().herd.len() - 1;
+            assert_eq!(born as i64, told[4].as_i64().unwrap(), "{told}");
+        }
     }
 
     #[test]

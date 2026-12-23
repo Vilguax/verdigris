@@ -58,7 +58,10 @@ pub(crate) async fn interact(
     let Some(held) = hand.held(&session.player) else {
         return false;
     };
-    let Some(answer) = registry.creatures.touch(&registry, id, held.item) else {
+    let Some(answer) = registry
+        .creatures
+        .touch(&registry, session.world, id, held.item)
+    else {
         return false;
     };
     debug!(entity = id, objet = held.item, ?answer, "geste accepté");

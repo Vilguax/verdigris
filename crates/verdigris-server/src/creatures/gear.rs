@@ -11,11 +11,16 @@ use crate::player::ItemSlot;
 use crate::playerdata::{read_stack, write_stack};
 
 pub(crate) const SADDLE: &str = "minecraft:saddle";
+pub(crate) const MAIN_HAND: usize = 0;
+pub(crate) const FEET: usize = 2;
+pub(crate) const LEGS: usize = 3;
+pub(crate) const CHEST: usize = 4;
+pub(crate) const HEAD: usize = 5;
 pub(crate) const SADDLE_PLACE: usize = 7;
 pub(crate) const PLACES: [&str; 8] = [
     "mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle",
 ];
-const ARMOR: std::ops::Range<usize> = 2..6;
+const ARMOR: std::ops::RangeInclusive<usize> = FEET..=HEAD;
 const WORN: [WornSlot; 6] = [
     WornSlot::MainHand,
     WornSlot::OffHand,

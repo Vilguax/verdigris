@@ -7,6 +7,7 @@ use verdigris_protocol::enchantment_tables::{
     ENCHANTMENT_REGISTRY, are_compatible, default_component, enchantability, enchantment,
     enchantment_id,
 };
+use verdigris_protocol::item_tables::tag_ids;
 use verdigris_protocol::nbtfile::{Compound, Tag};
 use verdigris_protocol::{
     ItemComponents, ItemStack, component_type_id, item_id_of_name, network_data,
@@ -29,6 +30,7 @@ const MAX_ENCHANTMENT_LEVEL: i32 = 255;
 const MAX_BOTTLE_AMPLIFIER: i32 = 4;
 const POWER_SPREAD: f32 = 0.15;
 const EXTRA_ENCHANTMENT_BOUND: i32 = 50;
+const WORN_TAG: &str = "minecraft:on_mob_spawn_equipment";
 
 struct Ids {
     book: i32,
@@ -61,6 +63,9 @@ static IDS: LazyLock<Ids> = LazyLock::new(|| {
         map_id: component("minecraft:map_id"),
     }
 });
+
+static WORN_OPTIONS: LazyLock<&[i32]> =
+    LazyLock::new(|| tag_ids(ENCHANTMENT_REGISTRY, WORN_TAG).unwrap_or_default());
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Loot {
@@ -202,6 +207,12 @@ fn enchant_with_levels(loot: &mut Loot, power: i32, options: &[i32], rng: &mut d
         choices.retain(|&(other, _, _)| are_compatible(id, other));
         power /= 2;
     }
+}
+
+pub(crate) fn enchant_worn(item: i32, power: i32, rng: &mut dyn Draw) -> ItemStack {
+    let mut loot = Loot::one(item);
+    enchant_with_levels(&mut loot, power, &WORN_OPTIONS, rng);
+    loot.into_stacks().next().unwrap_or(ItemStack::Empty)
 }
 
 impl ItemEffect {

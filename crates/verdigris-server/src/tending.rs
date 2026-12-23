@@ -248,8 +248,10 @@ pub(crate) async fn publish(
             session.registry.chores.add(Chore::Fertilize { pos, face });
         }
         Deed::Hatched { pos, face, species } => {
-            let creatures = &session.registry.creatures;
-            let hatched = creatures.hatch(session.world, species, pos, face);
+            let registry = &session.registry;
+            let hatched = registry
+                .creatures
+                .hatch(registry, session.world, species, pos, face);
             if hatched.is_some() && session.player.mode == GameMode::Survival {
                 session.player.inventory.consume_one(selected);
             }

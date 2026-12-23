@@ -14,6 +14,9 @@ USUAL_BOUND = "3"
 DEATH_FLAGS = {"joueur": "p", "feu": "f", "bebe": "y", "selle": "s", "tondu": "t"}
 OWN = ["age", "amour", "oeuf"]
 LOWEST_LIGHT = 63
+PLACES = ["mainhand", "offhand", "feet", "legs", "chest", "head"]
+BIRTH_FLAGS = {"petit": "b", "portes": "d", "gaucher": "l", "ramasse": "p"}
+BIRTH_TOTALS = ["follow_range", "knockback_resistance", "spawn_reinforcements", "max_health"]
 
 
 def text(values):
@@ -143,6 +146,31 @@ def shearing_record(shearing):
     return [given["graine"], given["couleur"], ",".join(shearing["sorti"]), drawn_floats(shearing)]
 
 
+def worn_text(place, item):
+    name, *levels = item.split()
+    return " ".join([f"{place}={name}", *sorted(levels)])
+
+
+def birth_record(group):
+    given = group["entree"]
+    parts, draws = [], []
+    for draw in group["tirages"]:
+        if draw.startswith("--"):
+            draws.append([])
+        elif draw.startswith("Rc "):
+            draws[-1].append(draw[3:])
+        else:
+            parts.append(draw[3:])
+    born = []
+    for one, own in zip(group["creatures"], draws, strict=True):
+        flags = "".join(letter for name, letter in BIRTH_FLAGS.items() if one[name])
+        totals = text([one["sante"], *(one["attributs"][name]["total"] for name in BIRTH_TOTALS)])
+        gear = ",".join(worn_text(place, one["equipement"][place]) for place in PLACES if place in one["equipement"])
+        born.append([flags, totals, gear, own])
+    return [given["graineN"], given["graine"], given["diff"], text([group["m"]]), given["temps"], given["habite"],
+            text([given["lune"]]), born, parts]
+
+
 def write(path, head, name, records):
     lines = ",\n".join(json.dumps(record, separators=(",", ":")) for record in records)
     path.write_text(f'{{{head}"{name}":[\n{lines}\n]}}\n', encoding="utf-8", newline="\n")
@@ -169,6 +197,8 @@ def main():
     shearings = [{"salt": group["graine_sequence"], "shearings": [shearing_record(one) for one in group["morts"]]}
                  for group in records["creature-mouton"]["tonte"]]
     write(out / "creature-shearings.json", "", "sequences", shearings)
+    births = [birth_record(group) for group in monsters["creature-zombie"]["naissances"]]
+    write(out / "zombie-births.json", "", "births", births)
 
 
 main()

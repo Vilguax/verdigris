@@ -20,6 +20,8 @@ mod navigator;
 mod navigator_tests;
 mod node;
 mod nursery;
+mod outfit;
+mod peril;
 mod random;
 mod record;
 #[cfg(test)]
@@ -40,6 +42,7 @@ mod terrain;
 mod urges;
 mod walker;
 mod wander;
+mod zombie;
 
 pub(crate) use nursery::populate;
 pub(crate) use record::is_readable;

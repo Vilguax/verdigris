@@ -201,7 +201,8 @@ fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     if creature.species.flutters && !creature.on_ground && creature.velocity[1] < 0.0 {
         creature.velocity[1] *= FLUTTER;
     }
-    if creature.species.habits.lays && creature.is_alive() && !creature.is_young() {
+    let lays = creature.species.habits.lays && creature.lasting;
+    if lays && creature.is_alive() && !creature.is_young() {
         lay(creature, scene);
     }
 }

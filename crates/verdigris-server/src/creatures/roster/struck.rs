@@ -171,11 +171,16 @@ mod tests {
         }
     }
 
-    fn raise(registry: &PlayerRegistry, name: &str, gesture: &str) -> i32 {
+    fn raise(registry: &PlayerRegistry, world: &World, name: &str, gesture: &str) -> i32 {
         let pos = [4.5, -60.0, 0.5];
         let id = registry.spawn_creature(name, pos).unwrap();
         let held = item_id_of_name(gesture).unwrap();
-        assert!(registry.creatures.touch(registry, id, held).is_some());
+        assert!(
+            registry
+                .creatures
+                .touch(registry, world, id, held)
+                .is_some()
+        );
         id
     }
 
@@ -187,8 +192,8 @@ mod tests {
             ("sheep", "shears", "mutton", "white_wool"),
         ] {
             let [name, gesture] = [name, gesture].map(|name| format!("minecraft:{name}"));
-            let (registry, _world, _channels) = scene(1);
-            let id = raise(&registry, &name, &gesture);
+            let (registry, world, _channels) = scene(1);
+            let id = raise(&registry, &world, &name, &gesture);
             let seen = registry.creatures.target(id).unwrap().entity_type;
             assert_eq!(static_registry_id(ENTITY_TYPE_REGISTRY, &name), Some(seen));
             let before = registry.items.stacks().len();
@@ -217,7 +222,7 @@ mod tests {
         let cow = registry.spawn_creature("minecraft:cow", pos).unwrap();
         registry.creatures.lock().herd.get_mut(0).unwrap().age = -100;
         let dandelion = item_id_of_name("minecraft:golden_dandelion").unwrap();
-        let touched = registry.creatures.touch(&registry, cow, dandelion);
+        let touched = registry.creatures.touch(&registry, &world, cow, dandelion);
         assert!(touched.is_some());
         strike(&registry, cow, 1.0);
         run(&registry, &world, 5);

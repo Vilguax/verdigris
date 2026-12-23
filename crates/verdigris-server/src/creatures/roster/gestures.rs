@@ -1,13 +1,15 @@
 use verdigris_protocol::survival::{SOUND_SOURCE_NEUTRAL, SOUND_SOURCE_PLAYERS};
-use verdigris_protocol::{ItemStack, item_id_of_name};
+use verdigris_protocol::{ItemStack, World, item_id_of_name};
 
-use super::super::arrival::offspring;
+use super::super::arrival::{Moment, offspring};
 use super::super::care::Meal;
 use super::super::coat::{wool_item, wool_of_dye};
 use super::super::creature::{Creature, Note};
 use super::super::gear::{Piece, SADDLE, SADDLE_PLACE};
 use super::super::habits::Boon;
+use super::super::peril::Peril;
 use super::super::random::Dice;
+use super::super::species::ZOMBIE;
 use super::egg::species_of_egg;
 use super::{Creatures, Store, hand_over};
 use crate::player::ItemSlot;
@@ -170,6 +172,7 @@ impl Store {
         creature: &mut Creature,
         held: i32,
         sequences: &Sequences,
+        peril: impl Fn([i32; 3]) -> Peril,
     ) -> Option<Answer> {
         if !creature.is_alive() {
             return None;
@@ -178,8 +181,15 @@ impl Store {
             if species.name != creature.species.name {
                 return None;
             }
+            let peril = peril(creature.feet());
+            if species.is_barred(peril.difficulty) {
+                return None;
+            }
             let coat = creature.marks.coat;
-            let newborn = offspring(creature, coat, &mut self.dice, &mut self.rng);
+            let mut newborn = offspring(creature, coat, &mut self.dice, &mut self.rng);
+            if *species == ZOMBIE {
+                newborn.may_loot(&peril, creature.dice.float());
+            }
             self.herd.add(newborn);
             return Some(creature.answer(Price::One, true, None));
         }
@@ -194,10 +204,16 @@ impl Store {
         creature.favoured(held, sequences, &mut self.notes)
     }
 
-    fn touch(&mut self, id: i32, held: i32, sequences: &Sequences) -> Option<Answer> {
+    fn touch(
+        &mut self,
+        id: i32,
+        held: i32,
+        sequences: &Sequences,
+        peril: impl Fn([i32; 3]) -> Peril,
+    ) -> Option<Answer> {
         let slot = self.slot_of(id)?;
         let mut creature = self.herd.take(slot)?;
-        let answer = self.receive(&mut creature, held, sequences);
+        let answer = self.receive(&mut creature, held, sequences, peril);
         let pos = creature.pos;
         self.herd.put_back(slot, creature);
         self.welcome();
@@ -207,9 +223,17 @@ impl Store {
 }
 
 impl Creatures {
-    pub(crate) fn touch(&self, registry: &PlayerRegistry, id: i32, held: i32) -> Option<Answer> {
+    pub(crate) fn touch(
+        &self,
+        registry: &PlayerRegistry,
+        world: &World,
+        id: i32,
+        held: i32,
+    ) -> Option<Answer> {
+        let moment = Moment::now(registry);
         let mut store = self.lock();
-        let answer = store.touch(id, held, &registry.sequences);
+        let peril = |feet| moment.peril(world, feet);
+        let answer = store.touch(id, held, &registry.sequences, peril);
         let gifts = std::mem::take(&mut store.gifts);
         drop(store);
         for gift in gifts {
@@ -233,14 +257,17 @@ mod tests {
     use super::super::super::species::species_of_name;
     use super::super::super::stage::{Stage, numbers, read};
     use super::super::super::step::{Fate, tick};
+    use super::super::super::zombie::tests::{RISINGS, assert_told, rows};
     use super::super::EYESHOT;
     use super::*;
     use crate::dice::tests::Script;
+    use crate::difficulty::Difficulty;
     use crate::eating::Hand;
     use crate::item_slot::slot_of;
     use crate::loot_creature::DYES;
     use crate::player::{ItemSlot, PlayerState};
     use crate::presence::distance_squared;
+    use crate::presence::scene::scene;
     use crate::sequences::sequence;
 
     const GESTURES: &str = include_str!("../../../../../tests-data/creature-gestures.json");
@@ -299,6 +326,10 @@ mod tests {
         (creatures, id)
     }
 
+    fn calm(_feet: [i32; 3]) -> Peril {
+        Peril::under(Difficulty::Normal, 0, 0, 0.0)
+    }
+
     fn touched(gesture: &Value) -> bool {
         let (creatures, id) = housed(gesture["kind"].as_str().unwrap());
         let store = &mut *creatures.lock();
@@ -334,7 +365,7 @@ mod tests {
                 .unwrap();
         });
         let answer = held.and_then(|held| {
-            let answer = store.touch(id, held.item, &sequences)?;
+            let answer = store.touch(id, held.item, &sequences, calm)?;
             let left = player.pay(Hand::Main, held, answer.price, &mut Script::default());
             assert_eq!(left.1, ItemStack::Empty);
             Some(answer)
@@ -447,7 +478,7 @@ mod tests {
                     "broute" => creature.graze(&terrain),
                     item => {
                         let held = item_id_of_name(&format!("minecraft:{item}")).unwrap();
-                        let answer = store.receive(&mut creature, held, &sequences);
+                        let answer = store.receive(&mut creature, held, &sequences, calm);
                         done.push(if answer.is_some() { "oui 2" } else { "non 3" });
                     }
                 }
@@ -522,9 +553,12 @@ mod tests {
             let egg = |name: &str| item_id_of_name(&format!("minecraft:{name}_spawn_egg"));
             let sequences = Sequences::default();
             for other in ["chicken", "zombie"] {
-                assert!(store.touch(id, egg(other).unwrap(), &sequences).is_none());
+                let other = egg(other).unwrap();
+                assert!(store.touch(id, other, &sequences, calm).is_none());
             }
-            let answer = store.touch(id, egg(name).unwrap(), &sequences).unwrap();
+            let answer = store
+                .touch(id, egg(name).unwrap(), &sequences, calm)
+                .unwrap();
             assert_eq!((answer.price, answer.swings_back), (Price::One, true));
             assert_eq!((store.herd.len(), store.links.len()), (2, 2));
             let parent = store.herd.get(0).unwrap();
@@ -539,6 +573,43 @@ mod tests {
             assert_eq!(young.marks.coat.wool, parent.marks.coat.wool);
             assert!(!young.marks.left_handed);
         }
+    }
+
+    #[test]
+    fn l_oeuf_sur_un_zombie_donne_les_80_petits_du_jar() {
+        let egg = item_id_of_name("minecraft:zombie_spawn_egg").unwrap();
+        let mut looters = 0;
+        for click in rows(RISINGS, "clicks") {
+            let (registry, world, _channels) = scene(0);
+            registry.update_difficulty(|state| {
+                state.value = Difficulty::parse(click[1].as_str().unwrap()).unwrap();
+                true
+            });
+            registry.set_overworld_time(click[3].as_i64().unwrap());
+            world.chunk(0, 0).lock().unwrap().inhabited = click[4].as_i64().unwrap();
+            let pos = [8.5, -60.0, 8.5];
+            let id = registry.spawn_creature("minecraft:zombie", pos).unwrap();
+            let seed = click[0].as_i64().unwrap();
+            {
+                let store = &mut *registry.creatures.lock();
+                store.dice = Random::seeded(seed);
+                let parent = store.herd.get_mut(0).unwrap();
+                parent.dice = Random::seeded(seed);
+                parent.set_small(click[5] == true);
+            }
+            let answer = registry.creatures.touch(&registry, &world, id, egg);
+            assert_eq!(answer.map(|answer| answer.price), Some(Price::One));
+            let store = &mut *registry.creatures.lock();
+            let [own, shared] = [9, 10].map(|at| click[at].as_str().unwrap().parse::<i64>());
+            assert_eq!(store.dice.long(), shared.unwrap());
+            assert_eq!(store.herd.get_mut(0).unwrap().dice.long(), own.unwrap());
+            assert_eq!(store.herd.len(), 2);
+            let young = store.herd.get(1).unwrap();
+            assert_eq!(young.pos, pos);
+            assert_told(young, &click[8][0], true);
+            looters += usize::from(young.marks.loots);
+        }
+        assert_eq!(looters, 22);
     }
 
     #[test]
@@ -557,7 +628,7 @@ mod tests {
                 let sheep = store.herd.get_mut(0).unwrap();
                 sheep.dice = Random::seeded(seed);
                 sheep.marks.coat.wool = rank_of(&shearing[1]);
-                assert!(store.touch(id, shears, &sequences).is_some());
+                assert!(store.touch(id, shears, &sequences, calm).is_some());
                 let wanted = shearing[2].as_str().unwrap().split(',');
                 let wanted: Vec<String> = wanted
                     .map(|wool| format!("1 minecraft:{}", wool.trim_end_matches(" 1")))

@@ -3,8 +3,7 @@ use std::collections::BTreeSet;
 use verdigris_protocol::spawns::{BiomeSpawns, SpawnGroup, biome_spawns};
 use verdigris_protocol::{BlockPos, WORLD_MIN_Y, World, chebyshev, chunk_coord, surface_height};
 
-use super::super::arrival::arrive;
-use super::super::coat::Climate;
+use super::super::arrival::{Band, Moment, join};
 use super::super::creature::{Creature, wrap};
 use super::super::habitat::{choose, has_room, head_count, is_pasture};
 use super::super::random::Random;
@@ -119,6 +118,7 @@ struct Site<'a, 'w> {
     ground: Ground<'w>,
     crowd: &'a Crowd,
     respawn: Option<[f64; 3]>,
+    moment: Moment,
 }
 
 impl Site<'_, '_> {
@@ -169,7 +169,7 @@ impl Store {
             .collect()
     }
 
-    fn populate(&mut self, world: &World, crowd: &Crowd, time: i64) {
+    fn populate(&mut self, world: &World, crowd: &Crowd, time: i64, moment: Moment) {
         let around = crowd.neighborhood();
         let mut chunks = crowd.hosted(world, &around);
         inhabit(world, &chunks);
@@ -203,6 +203,7 @@ impl Store {
                 level,
                 crowd,
                 respawn,
+                moment,
             };
             for chunk in chunks {
                 for (category, tally) in &mut due {
@@ -255,6 +256,7 @@ impl Store {
         let mut wanted = (self.dice.float() * 4.0).ceil() as i32;
         let (mut tried, mut born) = (0, 0);
         let mut elected = None;
+        let mut band = Band::default();
         while tried < wanted && born < room {
             tried += 1;
             x += self.dice.bounded(STEP) - self.dice.bounded(STEP);
@@ -287,7 +289,7 @@ impl Store {
             {
                 continue;
             }
-            if self.bear(site, species, pos, born == 0) {
+            if self.bear(site, species, pos, &mut band) {
                 site.crowd.record(chunk_of(pos), tally);
                 born += 1;
             }
@@ -300,7 +302,7 @@ impl Store {
         site: &mut Site<'_, '_>,
         species: &'static Species,
         pos: [f64; 3],
-        first: bool,
+        band: &mut Band,
     ) -> bool {
         let own = Random::seeded(next_rand(&mut self.rng) as i64);
         let mut creature = Creature::new(species, pos, 0.0, own);
@@ -314,10 +316,15 @@ impl Store {
         if !touched.is_empty() {
             return false;
         }
-        let [x, y, z] = creature.feet();
-        let climate = Climate::of(site.level.biome(BlockPos { x, y, z }));
-        arrive(&mut creature, climate, first, &mut self.dice);
-        self.add(creature).is_some()
+        let feet @ [x, y, z] = creature.feet();
+        let biome = site.level.biome(BlockPos { x, y, z });
+        let setting = site.moment.setting(site.world, feet, biome);
+        let mount = join(&mut creature, band, &setting, &mut self.rng, &mut self.dice);
+        let added = self.add(creature).is_some();
+        if let Some(mount) = mount {
+            self.add(mount);
+        }
+        added
     }
 }
 
@@ -340,7 +347,8 @@ impl Creatures {
             view: registry.distances().view,
         };
         let time = registry.time_snapshot().0;
-        self.lock().populate(world, &crowd, time);
+        let moment = Moment::now(registry);
+        self.lock().populate(world, &crowd, time, moment);
     }
 }
 

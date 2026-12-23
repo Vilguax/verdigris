@@ -1,10 +1,17 @@
+use std::time::SystemTime;
+
+use verdigris_protocol::World;
 use verdigris_protocol::combat_tables::Operation;
 
 use super::coat::{Climate, Coat};
 use super::creature::Creature;
+use super::peril::Peril;
 use super::random::{Dice, Random};
-use super::species::Nature;
+use super::species::{Nature, ZOMBIE};
+use super::zombie::{is_halloween, rise};
 use crate::attributes::{Attribute, Modifier};
+use crate::difficulty::Difficulty;
+use crate::registry::PlayerRegistry;
 use crate::teleport::next_rand;
 
 pub(crate) const NEWBORN_AGE: i32 = -24_000;
@@ -12,6 +19,48 @@ const YOUNG_ODDS: f32 = 0.05;
 const LEFT_ODDS: f32 = 0.05;
 const REACH_SPREAD: f64 = 0.114_850_000_000_000_01;
 const REACH_BONUS: &str = "minecraft:random_spawn_bonus";
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Moment {
+    pub(crate) difficulty: Difficulty,
+    pub(crate) clock: i64,
+    festive: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Setting {
+    pub(crate) climate: Climate,
+    pub(crate) peril: Peril,
+    pub(crate) festive: bool,
+}
+
+impl Moment {
+    pub(crate) fn now(registry: &PlayerRegistry) -> Self {
+        Moment {
+            difficulty: registry.difficulty().value,
+            clock: registry.overworld_total(),
+            festive: is_halloween(SystemTime::now()),
+        }
+    }
+
+    pub(crate) fn peril(&self, world: &World, feet: [i32; 3]) -> Peril {
+        Peril::at(world, self.difficulty, self.clock, feet)
+    }
+
+    pub(crate) fn setting(&self, world: &World, feet: [i32; 3], biome: u16) -> Setting {
+        Setting {
+            climate: Climate::of(biome),
+            peril: self.peril(world, feet),
+            festive: self.festive,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Band {
+    started: bool,
+    small: Option<bool>,
+}
 
 impl Creature {
     pub(crate) fn stretch(&mut self, amount: f64) {
@@ -48,6 +97,21 @@ pub(crate) fn arrive(creature: &mut Creature, climate: Climate, first: bool, dic
     creature.marks.left_handed = dice.float() < LEFT_ODDS;
 }
 
+pub(crate) fn join(
+    creature: &mut Creature,
+    band: &mut Band,
+    setting: &Setting,
+    seeds: &mut u64,
+    dice: &mut Random,
+) -> Option<Creature> {
+    let first = !std::mem::replace(&mut band.started, true);
+    arrive(creature, setting.climate, first, dice);
+    if *creature.species != ZOMBIE {
+        return None;
+    }
+    rise(creature, setting, &mut band.small, seeds, dice)
+}
+
 pub(crate) fn offspring(
     parent: &mut Creature,
     other: Coat,
@@ -64,7 +128,7 @@ pub(crate) fn offspring(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::Value;
     use verdigris_protocol::{EntityDataValue, network_data, set_entity_data_payload};
 
@@ -88,7 +152,7 @@ mod tests {
         index.unwrap() as u16
     }
 
-    fn redraw(dice: &mut Random, draw: &str) {
+    pub(crate) fn redraw(dice: &mut Random, draw: &str) {
         let (call, drawn) = draw.split_once('=').unwrap();
         match call.trim_end_matches(')').split_once('(').unwrap() {
             ("entier", bound) => {

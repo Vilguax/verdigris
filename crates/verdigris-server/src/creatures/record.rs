@@ -18,6 +18,7 @@ const ATTRIBUTES: &str = "attributes";
 const MODIFIERS: &str = "modifiers";
 const AGE_STEP: i32 = 1200;
 const LAYING: &str = "EggLayTime";
+const RIDDEN: &str = "IsChickenJockey";
 const FLINCH: &str = "HurtTime";
 const HURT_BY: &str = "last_hurt_by_player";
 const HURT_BY_TIME: &str = "last_hurt_by_player_memory_time";
@@ -276,6 +277,7 @@ pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) ->
     write_attributes(&mut root, creature, rest);
     if creature.species.habits.lays {
         root.set(LAYING, Tag::Int(creature.egg));
+        root.set(RIDDEN, truth(!creature.lasting));
     }
     dress(&mut root, &creature.species.attire, &creature.marks.coat);
     root.fill_from(rest.clone());
@@ -333,6 +335,7 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
     creature.care.kept = flag(&mut root, "PersistenceRequired");
     if species.habits.lays {
         creature.egg = whole(&mut root, LAYING).unwrap_or(creature.egg);
+        creature.lasting = !flag(&mut root, RIDDEN);
     }
     creature.marks.left_handed = flag(&mut root, "LeftHanded");
     creature.marks.loots = flag(&mut root, "CanPickUpLoot");
@@ -394,6 +397,7 @@ mod tests {
         }
         creature.care.kept = true;
         creature.egg = if species.habits.lays { 8127 } else { 0 };
+        creature.lasting = species.nature == Nature::Animal && !species.habits.lays;
         creature.marks.left_handed = true;
         creature.marks.loots = true;
         creature.stretch(-0.040_946_592_128_067_28);
@@ -432,6 +436,7 @@ mod tests {
             assert_eq!(after.gear, before.gear);
             assert_eq!(after.fiend, before.fiend);
             assert_eq!(after.care, before.care);
+            assert_eq!(after.lasting, before.lasting);
             assert_eq!((after.flinch, after.credit), (before.flinch, before.credit));
         }
     }
@@ -439,7 +444,7 @@ mod tests {
     #[test]
     fn un_champ_inconnu_traverse_la_sauvegarde() {
         let mut rest = Compound::new();
-        rest.set("IsChickenJockey", Tag::Byte(1));
+        rest.set("LoveCause", Tag::Int(1));
         rest.set("Age", Tag::Int(1));
         let bytes = write(&lived(&CHICKEN), UUID, &rest).unwrap();
         let record = restored(&bytes);

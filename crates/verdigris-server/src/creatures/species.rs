@@ -10,6 +10,7 @@ use super::habits::{self, Habits};
 use crate::attributes::Attribute::{
     self, Armor, AttackDamage, FollowRange, MaxHealth, MovementSpeed,
 };
+use crate::difficulty::Difficulty;
 
 const RANGE: f64 = 16.0;
 
@@ -98,6 +99,10 @@ impl Species {
     pub(crate) fn base(&self, attribute: Attribute) -> f64 {
         let own = self.bases.iter().find(|(known, _)| *known == attribute);
         own.map_or(attribute.base(), |(_, base)| *base)
+    }
+
+    pub(crate) fn is_barred(&self, difficulty: Difficulty) -> bool {
+        self.nature == Nature::Monster && difficulty == Difficulty::Peaceful
     }
 
     pub(crate) fn voice(&'static self, young: bool, tone: u8) -> &'static Voice {

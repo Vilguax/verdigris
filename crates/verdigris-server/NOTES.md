@@ -1340,6 +1340,18 @@ tests.
 - Apparition finale (`arrival.rs`, `coat.rs`) : variante selon le biome, voix, laine, petit, portée,
   gaucher. `tests-data/creature-births.json` rejoue 96 groupes du jar, 192 créatures : tirages, résultats
   et état final de l'aléa identiques.
+- Difficulté locale (`peril.rs`) : difficulté, horloge réglable de l'Overworld, temps habité du chunk et
+  lune. Les 398 cas relevés sur le jar sont identiques au bit près.
+- Zombie (`zombie.rs`, `outfit.rs`) : `arrival::join` ajoute à la suite commune le ramassage, le petit
+  tiré une fois par groupe (`Band`), l'équipement, les enchantements et les attributs. `outfit.rs` est
+  écrit pour servir aussi au squelette. Preuves : 60 groupes de la fiche tirage par tirage
+  (`zombie-births.json`), puis 1 000 groupes tirés par `tools/BirthProbe.java` (`zombie-risings.json`) :
+  2 500 zombies, 321 équipés, 216 enchantés, attributs, équipement et état final des deux aléas au bit
+  près.
+- Petit sur une poule : la poule est créée avec sa propre apparition finale, au même tirage que le jeu,
+  mais rien ne la monte, faute de véhicule. Elle garde `IsChickenJockey` : pas de ponte, dix points
+  d'expérience, et elle disparaît comme un monstre. Une poule déjà là n'est pas montée non plus.
+- Halloween : le 31 octobre en temps universel, citrouille sur une tête nue. La fiche ne l'a pas mesuré.
 - À la génération (`nursery.rs`, appelé par `DecoratedGenerator::generate`, hors verrou) : aléa semé par
   la position du chunk, apparition finale dans un second aléa propre au chunk. Un chunk lu sur le disque
   n'en reçoit pas, un monde plat non plus (comme vanilla, relevé sur 81 chunks).
@@ -1355,7 +1367,9 @@ tests.
   (`creature-nights.json`, `tools/SpawnProbe.java`) sont les mêmes. Un chunk que rien d'autre ne modifie
   n'est écrit que toutes les 6 000 unités, à un tick propre à sa position : une coupure lui fait perdre
   au plus cinq minutes de compte.
-- Œufs (`roster/egg.rs`) : les quatre animaux, au clic droit sur un bloc.
+- Œufs (`roster/egg.rs`) : les quatre animaux et le zombie, au clic droit sur un bloc ou sur un adulte ou
+  un petit de l'espèce. Sur un zombie, le petit reçoit le droit de ramasser selon l'aléa du zombie cliqué
+  (80 clics relevés, tous identiques). En paisible, un œuf de monstre ne fait rien et reste en main.
 - Écarts : la liste des chunks part triée, vanilla suit une table de hachage ; elle n'est mélangée que si
   une catégorie est essayée ; un chunk n'est jamais déchargé, donc seules comptent les créatures à portée
   de vue ; une espèce du biome sans modèle ici perd son groupe ; la lumière d'un chunk neuf est calculée

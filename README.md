@@ -158,6 +158,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/OrbProbe.java` | Sonde qui fait avancer des orbes d'expérience du `server.jar` officiel, tick par tick, dans les situations de `orb-physics-cases.json` et écrit `orb-physics.json` |
 | `tools/PathProbe.java` | Sonde qui fait chercher un chemin à des créatures du `server.jar` officiel parties d'une barrière ou d'une porte, dans des terrains tirés au hasard, et écrit `creature-gates.json` ou, avec `loin` en quatrième argument, `creature-reaches.json` (fichier de sortie, nombre de cas et graine d'abord, `--add-opens java.base/java.lang=ALL-UNNAMED` à la machine Java, dans un dossier vide) |
 | `tools/GestureProbe.java` | Sonde qui fait nourrir, bloquer et brouter des animaux du `server.jar` officiel par un joueur, puis les suit tick par tick, et écrit `creature-care.json` (fichier de sortie en argument, mêmes réglages que `PathProbe`) |
+| `tools/BirthProbe.java` | Sonde qui fait naître 1 000 groupes de zombies dans le `server.jar` officiel, clique un œuf sur 80 zombies et essaie l'œuf en paisible, et écrit `zombie-risings.json` (fichier de sortie en argument, mêmes réglages que `PathProbe`) |
 | `tools/SpawnProbe.java` | Sonde qui relève sur le `server.jar` officiel la difficulté locale, les chunks où le temps habité avance et les zombies apparus en 200 ticks sur 20 graines (nuit, crépuscule, jour, orage, lampes), et écrit `creature-nights.json` (fichier de sortie et dossier `worldgen/biome` généré en arguments, mêmes réglages que `PathProbe`) |
 | `tools/creature_vectors.py` | Met en forme les relevés de créatures : vies, chemins, morts, gestes d'un joueur et tontes (`creature-lives.json`, `creature-paths.json`, `creature-deaths.json`, `creature-gestures.json`, `creature-shearings.json`) |
 | `tools/CreatureHitProbe.java` | Sonde qui démarre le serveur officiel, y fait frapper des animaux par un joueur et écrit `creature-hits.json` (fichier de sortie, nombre de coups, graine ; `--add-opens java.base/java.lang=ALL-UNNAMED` à la machine Java, dans un dossier vide). Le fichier versionné vient de `240 20261223` |
@@ -176,6 +177,10 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tests-data/creature-shearings.json` | 200 tontes de huit séquences aléatoires `minecraft:shearing/sheep`, laine laissée et tirages |
 | `tests-data/creature-care.json` | 65 vies d'animaux après un geste, 3 764 ticks : aléa, âge, `ForcedAge`, `AgeLocked`, persistance, position et particules |
 | `tests-data/creature-births.json` | 96 groupes d'animaux qui apparaissent sur le jeu : tirages, variante, voix, laine, âge et portée |
+| `tests-data/zombie-births.json` | 60 groupes de zombies qui apparaissent sur le jeu, tirage par tirage : difficulté, équipement, attributs |
+| `tests-data/zombie-risings.json` | 1 000 autres groupes et 80 clics d'œuf : résultat et état final des deux aléas |
+| `tests-data/creature-nights.json` | Difficulté locale, temps habité et répartition des zombies apparus de nuit, relevés sur le jeu |
+| `tests-data/chunk-v7.bin` | Chunk écrit au format 7, pour la relecture des anciens mondes |
 | `tests-data/creature-nurseries.json` | Animaux de 1 176 chunks neufs d'un monde vanilla, graine 20261029 |
 | `tests-data/item-current.json` | Trajectoires et usure d'objets dans 57 courants et contacts, serveur officiel |
 | `tests-data/falling-bodies.json` | Trajectoires de TNT et de blocs tombants dans 35 scènes chacune, serveur officiel |

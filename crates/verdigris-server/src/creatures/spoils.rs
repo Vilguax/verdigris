@@ -10,6 +10,7 @@ use crate::orb_entity::{MERGE_STRIDE, split};
 use crate::sequences::Sequences;
 
 const POINTS: i32 = 3;
+const MOUNT_POINTS: i32 = 10;
 const MONSTER_POINTS: i32 = 5;
 const YOUNG_MONSTER_POINTS: i32 = 12;
 
@@ -29,7 +30,7 @@ impl Creature {
     fn points(&mut self) -> i32 {
         let mut roll = || 1 + self.dice.bounded(POINTS);
         if self.species.nature == Nature::Animal {
-            return roll();
+            return if self.lasting { roll() } else { MOUNT_POINTS };
         }
         let worn: i32 = (0..self.gear.unsure()).map(|_| roll()).sum();
         worn + if self.is_young() {

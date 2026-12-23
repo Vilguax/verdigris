@@ -2,6 +2,7 @@ use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
 use crate::dice;
+use crate::loot::Draw;
 
 pub(crate) trait Dice: dice::Dice {
     fn bounded(&mut self, bound: i32) -> i32;
@@ -20,6 +21,20 @@ impl dice::Dice for Random {
 
     fn double(&mut self) -> f64 {
         Random::double(self)
+    }
+}
+
+impl Draw for Random {
+    fn below(&mut self, bound: i32) -> i32 {
+        self.bounded(bound)
+    }
+
+    fn unit(&mut self) -> f32 {
+        self.float()
+    }
+
+    fn coin(&mut self) -> bool {
+        self.boolean()
     }
 }
 
@@ -94,6 +109,10 @@ impl Random {
 impl Random {
     pub(crate) fn state(&self) -> u64 {
         self.source.state()
+    }
+
+    pub(crate) fn long(&mut self) -> i64 {
+        self.source.next_long()
     }
 
     pub(crate) fn skip(&mut self, draws: usize) {
