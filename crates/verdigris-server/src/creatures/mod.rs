@@ -5,6 +5,7 @@ mod creature;
 mod drives;
 mod footing;
 mod guise;
+mod habitat;
 mod habits;
 mod health;
 mod herd;
@@ -15,6 +16,7 @@ mod navigator;
 #[cfg(test)]
 mod navigator_tests;
 mod node;
+mod nursery;
 mod random;
 mod record;
 #[cfg(test)]
@@ -35,6 +37,7 @@ mod urges;
 mod walker;
 mod wander;
 
+pub(crate) use nursery::populate;
 pub(crate) use record::is_readable;
 pub(crate) use roster::Creatures;
 pub(crate) use roster::egg::species_of_egg;

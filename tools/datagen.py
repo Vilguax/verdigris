@@ -118,6 +118,11 @@ def main(generated, server_jar, out):
     features_out.write_text(json.dumps(features, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"{features_out}: {len(features['placed_feature'])} placed features, {len(features['feature'])} features, "
           f"{len(features['biome_features'])} biomes")
+    spawns_out = Path(out).parent / "spawns.json"
+    spawns = spawns_doc(data / "worldgen" / "biome", server_jar)
+    spawns_out.write_text(json.dumps(spawns, separators=(",", ":"), ensure_ascii=False) + NEWLINE, encoding="utf-8")
+    print(f"{spawns_out}: {len(spawns['biomes'])} biomes, "
+          f"{sum(len(b['creature']) for b in spawns['biomes'].values())} apparitions de creatures")
     templates_out = Path(out).parent / "templates.json"
     templates = templates_doc(features, data / "worldgen", server_jar)
     templates_out.write_text(json.dumps(templates, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
@@ -676,6 +681,30 @@ def features_doc(worldgen, server_jar):
             "placed_feature": folder("placed_feature"), "feature": folder("feature"),
             "block_state_provider": folder("block_state_provider"),
             "biome_features": {k: v.get("features", []) for k, v in biomes.items()}}
+
+
+SPAWNS = "minecraft:gameplay/natural_mob_spawns"
+SPAWN_CHANCE = "minecraft:gameplay/creature_world_gen_spawn_probability"
+USUAL_SPAWN_CHANCE = 0.1
+
+
+def spawns_doc(folder, server_jar):
+    def group(name, spawner):
+        count = spawner["count"]
+        if isinstance(count, int):
+            return [spawner["type"], spawner["weight"], count, count]
+        if count["type"] != "minecraft:uniform" or count["min_inclusive"] == count["max_inclusive"]:
+            raise SystemExit(f"effectif de groupe inattendu dans {name}: {count}")
+        return [spawner["type"], spawner["weight"], count["min_inclusive"], count["max_inclusive"]]
+    biomes = {}
+    for path in sorted(folder.glob("*.json")):
+        attributes = json.loads(path.read_text(encoding="utf-8")).get("attributes", {})
+        spawns = attributes.get(SPAWNS, {}).get("argument", {}).get("spawns_by_category", {})
+        biomes[f"minecraft:{path.stem}"] = {
+            "chance": attributes.get(SPAWN_CHANCE, USUAL_SPAWN_CHANCE),
+            "creature": [group(path.stem, spawner) for spawner in spawns.get("creature", [])]}
+    return {"game_version": GAME_VERSION, "server_jar_sha1": hashlib.sha1(Path(server_jar).read_bytes()).hexdigest(),
+            "biomes": biomes}
 
 
 ABSENT = "."

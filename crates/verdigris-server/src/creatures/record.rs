@@ -159,11 +159,13 @@ fn numbers<const N: usize>(root: &mut Compound, key: &str) -> Option<[f64; N]> {
         .then_some(numbers)
 }
 
-pub(crate) fn write(creature: &Creature, uuid: u128, rest: &Compound) -> Option<Vec<u8>> {
+pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) -> Option<Vec<u8>> {
     let short = |value: i32| Tag::Short(value.clamp(0, i32::from(i16::MAX)) as i16);
     let mut root = Compound::new();
     root.set("id", Tag::text(creature.species.name));
-    root.set("UUID", Tag::IntArray(split(uuid)));
+    if let Some(uuid) = uuid {
+        root.set("UUID", Tag::IntArray(split(uuid)));
+    }
     root.set("Pos", Tag::List(TagList::doubles(&creature.pos)));
     root.set("Motion", Tag::List(TagList::doubles(&creature.velocity)));
     let turned = [creature.yaw, creature.pitch];
@@ -237,7 +239,7 @@ mod tests {
     use super::super::species::{CHICKEN, COW, PIG, SHEEP, Species};
     use super::*;
 
-    const UUID: u128 = 0x5929_478f_856f_4c0f_99c7_9036_1e5c_be10;
+    const UUID: Option<u128> = Some(0x5929_478f_856f_4c0f_99c7_9036_1e5c_be10);
 
     fn lived(species: &'static Species) -> Creature {
         let pos = [-3.25, 64.5, 1_000.062_5];
@@ -276,7 +278,7 @@ mod tests {
                 uuid,
                 rest,
             } = restored(&bytes);
-            assert_eq!(uuid, Some(UUID));
+            assert_eq!(uuid, UUID);
             assert!(rest.is_empty(), "{rest:?}");
             assert_eq!(after.species.name, species.name);
             assert_eq!(after.pos, before.pos);

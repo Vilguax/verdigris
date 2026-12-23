@@ -127,7 +127,7 @@ impl Store {
                 let bytes = self
                     .herd
                     .get(slot)
-                    .and_then(|creature| write(creature, presence.uuid(), &lodging.rest));
+                    .and_then(|creature| write(creature, Some(presence.uuid()), &lodging.rest));
                 if let Some(bytes) = bytes {
                     column.creatures.push(bytes);
                     lodged.insert(presence.id(), ((*x, *z), stamp));

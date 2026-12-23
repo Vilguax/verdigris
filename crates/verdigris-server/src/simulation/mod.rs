@@ -12,8 +12,8 @@ pub(crate) mod fire;
 mod fire_tests;
 mod fluids;
 pub(crate) mod growth;
-mod level;
-mod light;
+pub(crate) mod level;
+pub(crate) mod light;
 mod reactions;
 pub(crate) mod sky;
 #[cfg(test)]

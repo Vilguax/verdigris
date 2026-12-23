@@ -6,15 +6,17 @@ use std::time::Instant;
 use tracing::error;
 use verdigris_protocol::static_registries::ENTITY_TYPE_REGISTRY;
 use verdigris_protocol::{
-    BlockEntity, ChunkColumn, ChunkGenerator, MIN_Y, PendingLoot, biome_index, block_entity_type,
-    block_index, plains_biome_id, static_registry_id,
+    BlockEntity, BlockPos, ChunkColumn, ChunkGenerator, MIN_Y, PendingLoot, biome_index,
+    block_entity_type, block_index, plains_biome_id, static_registry_id,
 };
 use verdigris_worldgen::feature::region::GeneratedEntity;
+use verdigris_worldgen::feature::zoom::biome_cell;
 use verdigris_worldgen::feature::{
     Decoration, DecorationContext, EmissionPlan, ProtoChunk, TerrainFeatureWorld,
 };
-use verdigris_worldgen::{ChunkTerrain, SearchState, WorldGenerator};
+use verdigris_worldgen::{ChunkTerrain, SearchState, WorldGenerator, zoom_seed};
 
+use crate::creatures::populate;
 use crate::generator::GenMetrics;
 
 struct DecorationState {
@@ -32,6 +34,7 @@ pub struct DecoratedGenerator {
     generator: Arc<WorldGenerator>,
     metrics: Arc<GenMetrics>,
     seed: i64,
+    zoom: i64,
     biome: u16,
     height: usize,
 }
@@ -68,6 +71,7 @@ impl DecoratedGenerator {
             generator,
             metrics,
             seed,
+            zoom: zoom_seed(seed),
             biome,
             height,
         })
@@ -202,6 +206,15 @@ impl DecoratedGenerator {
         }
     }
 
+    fn biome(&self, pos: BlockPos) -> u16 {
+        let (x, y, z) = biome_cell(self.zoom, pos.x, pos.y, pos.z);
+        let source = &self.generator.material().biome_source;
+        let grid = source.grid(x >> 2, z >> 2, &mut SearchState::new());
+        let level = (y - (MIN_Y >> 2)) as usize;
+        let cell = level * 16 + (z & 3) as usize * 4 + (x & 3) as usize;
+        grid.get(cell).copied().unwrap_or(self.biome)
+    }
+
     fn forget(&self, state: &mut DecorationState) {
         state.world = TerrainFeatureWorld::new(Arc::clone(&self.generator));
         state.decorated.clear();
@@ -280,7 +293,10 @@ impl Drop for Claim<'_> {
 impl ChunkGenerator for DecoratedGenerator {
     fn generate(&self, chunk_x: i32, chunk_z: i32) -> ChunkColumn {
         let start = Instant::now();
-        let column = self.generate_column(chunk_x, chunk_z);
+        let mut column = self.generate_column(chunk_x, chunk_z);
+        populate(&mut column, self.seed, (chunk_x, chunk_z), |pos| {
+            self.biome(pos)
+        });
         self.metrics
             .record(start.elapsed().as_nanos().min(u64::MAX as u128) as u64);
         column

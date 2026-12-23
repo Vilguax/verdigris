@@ -365,19 +365,29 @@ impl HeightmapKind {
 }
 
 fn heights_with(column: &ChunkColumn, wanted: u8) -> [u16; COLUMNS_PER_CHUNK] {
-    let traits = state_traits();
     let mut heights = [0u16; COLUMNS_PER_CHUNK];
     for z in 0..16 {
         for x in 0..16 {
-            for y in (0..WORLD_HEIGHT).rev() {
-                if traits[column.state_at(x, y, z) as usize] & wanted != 0 {
-                    heights[x + z * 16] = (y + 1) as u16;
-                    break;
-                }
-            }
+            heights[x + z * 16] = height_with(column, wanted, x, z);
         }
     }
     heights
+}
+
+fn height_with(column: &ChunkColumn, wanted: u8, x: usize, z: usize) -> u16 {
+    let traits = state_traits();
+    (0..WORLD_HEIGHT)
+        .rev()
+        .find(|&y| traits[column.state_at(x, y, z) as usize] & wanted != 0)
+        .map_or(0, |y| (y + 1) as u16)
+}
+
+pub fn surface_height(column: &ChunkColumn, x: usize, z: usize) -> u16 {
+    height_with(column, SURFACE, x, z)
+}
+
+pub fn ground_height(column: &ChunkColumn, x: usize, z: usize) -> u16 {
+    height_with(column, MOTION_NO_LEAVES, x, z)
 }
 
 pub fn blocks_rain(state: u16) -> bool {

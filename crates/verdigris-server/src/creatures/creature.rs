@@ -269,6 +269,10 @@ impl Creature {
         self.water > 0.0 || self.lava > 0.0
     }
 
+    pub(crate) fn turn(&mut self, yaw: f32) {
+        (self.yaw, self.head, self.trunk) = (yaw, yaw, yaw);
+    }
+
     pub(crate) fn pushed(&mut self, x: f64, z: f64) {
         self.velocity[0] += x;
         self.velocity[2] += z;

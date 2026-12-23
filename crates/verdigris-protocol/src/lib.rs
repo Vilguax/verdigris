@@ -53,6 +53,7 @@ pub mod primitives;
 pub mod profile;
 pub mod recipe_display;
 pub mod recipes;
+pub mod spawns;
 pub mod static_registries;
 pub mod status;
 pub mod survival;
@@ -101,9 +102,9 @@ pub use bucket_tables::{
 pub use chunk::{
     BIOMES_PER_SECTION, BLOCKS_PER_SECTION, COLUMNS_PER_CHUNK, ChunkColumn, HEIGHTMAP_BITS, MIN_Y,
     PaletteThresholds, Section, WORLD_HEIGHT, biome_global_bits, biome_index, biome_thresholds,
-    bits_for, block_index, block_thresholds, pack_longs, unpack_longs, world_surface_heights,
-    write_chunk_data, write_chunk_payload, write_heightmaps, write_paletted_container,
-    write_section,
+    bits_for, block_index, block_thresholds, ground_height, pack_longs, surface_height,
+    unpack_longs, world_surface_heights, write_chunk_data, write_chunk_payload, write_heightmaps,
+    write_paletted_container, write_section,
 };
 pub use chunkfile::{ChunkFileError, ReadChunk, decode_chunk, encode_chunk, read_chunk};
 pub use clientbound::{
