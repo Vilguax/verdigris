@@ -55,6 +55,7 @@ pub mod packet_ids {
         pub const SET_ENTITY_DATA: i32 = 0x65;
         pub const SET_ENTITY_MOTION: i32 = 0x67;
         pub const SET_EQUIPMENT: i32 = 0x68;
+        pub const SET_PASSENGERS: i32 = 0x6D;
         pub const TAKE_ITEM_ENTITY: i32 = 0x7F;
         pub const SWING_ANIMATION: i32 = 0x7B;
         pub const SYSTEM_CHAT: i32 = 0x7C;
@@ -1417,6 +1418,7 @@ mod tests {
         assert_eq!(packet_ids::clientbound::REMOVE_ENTITIES, 0x4E);
         assert_eq!(packet_ids::clientbound::SET_ENTITY_DATA, 0x65);
         assert_eq!(packet_ids::clientbound::SET_EQUIPMENT, 0x68);
+        assert_eq!(packet_ids::clientbound::SET_PASSENGERS, 0x6D);
         assert_eq!(packet_ids::clientbound::SWING_ANIMATION, 0x7B);
         assert_eq!(packet_ids::serverbound::PUNCH, 0x2E);
         assert_eq!(packet_ids::serverbound::CONTAINER_CLICK, 0x12);

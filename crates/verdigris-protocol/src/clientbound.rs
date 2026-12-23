@@ -87,6 +87,16 @@ pub fn set_entity_motion_payload(entity_id: i32, velocity: [f64; 3]) -> Vec<u8> 
     payload
 }
 
+pub fn set_passengers_payload(vehicle: i32, passengers: &[i32]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    write_var_int(vehicle, &mut payload);
+    write_var_int(passengers.len() as i32, &mut payload);
+    for &passenger in passengers {
+        write_var_int(passenger, &mut payload);
+    }
+    payload
+}
+
 pub fn take_item_entity_payload(entity_id: i32, collector: i32, amount: i32) -> Vec<u8> {
     let mut payload = Vec::new();
     write_var_int(entity_id, &mut payload);
@@ -719,6 +729,8 @@ mod tests {
     #[test]
     fn motion_and_take_payloads() {
         assert_eq!(set_entity_motion_payload(0x37, [0.0; 3]), vec![0x37, 0x00]);
+        assert_eq!(set_passengers_payload(0x37, &[300]), [0x37, 1, 0xAC, 0x02]);
+        assert_eq!(set_passengers_payload(0x37, &[]), [0x37, 0]);
         assert_eq!(
             take_item_entity_payload(0x36, 0x49, 30),
             vec![0x36, 0x49, 0x1e]

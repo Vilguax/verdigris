@@ -116,7 +116,8 @@ pub use clientbound::{
     config_disconnect_payload, entity_position_sync, frame_entity_pass, login_disconnect_payload,
     move_entity_pos, move_entity_pos_rot, move_entity_rot, remove_entities_payload, rotate_head,
     set_compression_payload, set_entity_data_health_payload, set_entity_motion_payload,
-    take_item_entity_payload, text_component_nbt, write_command_suggestions,
+    set_passengers_payload, take_item_entity_payload, text_component_nbt,
+    write_command_suggestions,
 };
 pub use collision::{Aabb, collision_boxes};
 pub use commands::{

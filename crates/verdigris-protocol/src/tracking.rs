@@ -99,6 +99,28 @@ impl TrackedState {
         self.tick_count += 1;
     }
 
+    pub fn advance_seated(&mut self, due: bool, cur: &EntitySnapshot, out: &mut Vec<u8>) {
+        if due {
+            let (yaw, pitch) = (pack_degrees(cur.yaw) as i8, pack_degrees(cur.pitch) as i8);
+            if (yaw, pitch) != (self.last_yrot, self.last_xrot) {
+                move_entity_rot(self.entity_id, cur.on_ground, yaw as u8, pitch as u8, out);
+                (self.last_yrot, self.last_xrot) = (yaw, pitch);
+            }
+            self.base_q = [quantize(cur.x), quantize(cur.y), quantize(cur.z)];
+            self.demand_exact();
+            self.turn_head(cur, out);
+        }
+        self.tick_count += 1;
+    }
+
+    fn turn_head(&mut self, cur: &EntitySnapshot, out: &mut Vec<u8>) {
+        let headn = pack_degrees(cur.head_yaw) as i8;
+        if (i32::from(headn) - i32::from(self.last_head)).abs() >= 1 {
+            rotate_head(self.entity_id, headn as u8, out);
+            self.last_head = headn;
+        }
+    }
+
     fn run_pass(&mut self, cur: &EntitySnapshot, out: &mut Vec<u8>) {
         let yrotn = pack_degrees(cur.yaw) as i8;
         let xrotn = pack_degrees(cur.pitch) as i8;
@@ -170,11 +192,7 @@ impl TrackedState {
             self.last_xrot = xrotn;
         }
 
-        let headn = pack_degrees(cur.head_yaw) as i8;
-        if (i32::from(headn) - i32::from(self.last_head)).abs() >= 1 {
-            rotate_head(self.entity_id, headn as u8, out);
-            self.last_head = headn;
-        }
+        self.turn_head(cur, out);
     }
 
     fn reset_base(&mut self, qx: i64, qy: i64, qz: i64, yrotn: i8, xrotn: i8, on_ground: bool) {
