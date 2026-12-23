@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use serde_json::Value;
-use verdigris_protocol::{AIR_STATE, ItemStack, loot_data};
+use verdigris_protocol::{
+    AIR_STATE, ENTITY_TYPE_REGISTRY, ItemStack, loot_data, static_registry_id,
+};
 
 use crate::enchants::{Enchant, Enchants};
 use crate::loot::{Compiled, Compiler, Draw, LootContext, LootError, LootTable};
@@ -49,6 +51,7 @@ pub(crate) struct Slain<'a> {
     pub(crate) credited: bool,
     pub(crate) mount: Option<&'a str>,
     pub(crate) weapon: Option<&'a Enchants>,
+    pub(crate) slayer: Option<i32>,
 }
 
 impl Slain<'_> {
@@ -66,6 +69,7 @@ pub(crate) enum CreatureTest {
     Young(bool),
     Fleece { wool: u8, shorn: bool },
     StruckWith(Vec<Enchant>),
+    SlainBy(Vec<i32>),
 }
 
 impl CreatureTest {
@@ -80,6 +84,7 @@ impl CreatureTest {
             CreatureTest::StruckWith(enchants) => {
                 enchants.iter().any(|&enchant| slain.level(enchant) > 0)
             }
+            CreatureTest::SlainBy(kinds) => slain.slayer.is_some_and(|kind| kinds.contains(&kind)),
         }
     }
 
@@ -123,6 +128,13 @@ impl CreatureTest {
                     wool: wool as u8,
                     shorn: truth(compiler, sheep, "sheared")?,
                 })
+            }
+            "attacker" => {
+                compiler.object(predicate, &[ENTITY_TYPE])?;
+                let wanted = compiler.field(predicate, ENTITY_TYPE)?;
+                let id_of = |name: &str| static_registry_id(ENTITY_TYPE_REGISTRY, name);
+                let kinds = compiler.ids(wanted, ENTITY_TYPE_REGISTRY, id_of)?;
+                Ok(CreatureTest::SlainBy(kinds))
             }
             "direct_attacker" => {
                 let mut held = predicate;

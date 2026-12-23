@@ -4,6 +4,7 @@ use verdigris_protocol::entitydata::{
 };
 
 use verdigris_protocol::survival::{SOUND_SOURCE_HOSTILE, SOUND_SOURCE_NEUTRAL};
+use verdigris_protocol::{ENTITY_TYPE_REGISTRY, static_registry_id};
 
 use super::coat::{Attire, Slot};
 use super::habits::{self, Habits};
@@ -99,6 +100,10 @@ impl Species {
     pub(crate) fn base(&self, attribute: Attribute) -> f64 {
         let own = self.bases.iter().find(|(known, _)| *known == attribute);
         own.map_or(attribute.base(), |(_, base)| *base)
+    }
+
+    pub(crate) fn entity_type(&self) -> i32 {
+        static_registry_id(ENTITY_TYPE_REGISTRY, self.name).unwrap_or_default()
     }
 
     pub(crate) fn has_young(&self) -> bool {
@@ -453,7 +458,7 @@ pub(crate) fn species_of_name(name: &str) -> Option<&'static Species> {
 mod tests {
     use super::*;
     use crate::creatures::coat::SKINS;
-    use verdigris_protocol::{SOUND_EVENT_REGISTRY, network_data, static_registry_id};
+    use verdigris_protocol::{SOUND_EVENT_REGISTRY, network_data};
 
     #[test]
     fn chaque_son_existe() {

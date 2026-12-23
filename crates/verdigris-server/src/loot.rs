@@ -790,6 +790,28 @@ impl Compiler<'_> {
             .collect()
     }
 
+    fn entries(&self, values: &[Value]) -> Compiled<Vec<Entry>> {
+        let mut entries = Vec::new();
+        for value in values {
+            if self.text(value, "type")? != "minecraft:tag" {
+                entries.push(self.entry(value)?);
+                continue;
+            }
+            self.object(value, &["type", "expand", "items"])?;
+            if value.get("expand") != Some(&Value::Bool(true)) {
+                return self.malformed(format!("tag à développer attendu dans {value}"));
+            }
+            let items = self.ids(self.field(value, "items")?, ITEM_REGISTRY, item_id_of_name)?;
+            entries.extend(items.into_iter().map(|item| Entry {
+                weight: 1,
+                condition: Condition::Always,
+                kind: EntryKind::Item(item),
+                modifiers: Vec::new(),
+            }));
+        }
+        Ok(entries)
+    }
+
     fn entry(&self, value: &Value) -> Compiled<Entry> {
         let kind = match self.text(value, "type")? {
             "minecraft:item" => {
@@ -844,10 +866,7 @@ impl Compiler<'_> {
         Ok(Pool {
             condition: self.condition_of(value)?,
             rolls: self.number(self.field(value, "rolls")?)?,
-            entries: entries
-                .iter()
-                .map(|entry| self.entry(entry))
-                .collect::<Compiled<_>>()?,
+            entries: self.entries(entries)?,
             modifiers: self.modifiers_of(value)?,
         })
     }

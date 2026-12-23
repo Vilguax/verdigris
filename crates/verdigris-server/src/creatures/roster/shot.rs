@@ -2,7 +2,7 @@ use super::super::gear::MAIN_HAND;
 use super::super::health::{Hit, hurt};
 use super::super::quarry::Quarry;
 use super::super::spoils::Toll;
-use super::{Creatures, hand_over};
+use super::{Creatures, Store, hand_over};
 use crate::arrows::{Ruling, SCORCH_TICKS, Strike};
 use crate::attributes::Attribute;
 use crate::player::ItemSlot;
@@ -12,6 +12,15 @@ use crate::vitals::DamageSource;
 
 const ELUSIVE: &str = "minecraft:enderman";
 const BELOW_EYE: f64 = 0.1_f32 as f64;
+
+impl Store {
+    fn kind_of(&self, by: Option<Prey>) -> Option<i32> {
+        let Some(Prey::Creature(id)) = by else {
+            return None;
+        };
+        Some(self.herd.get(self.slot_of(id)?)?.species.entity_type())
+    }
+}
 
 impl Creatures {
     pub(crate) fn uuid_of(&self, id: i32) -> Option<u128> {
@@ -50,6 +59,7 @@ impl Creatures {
         let Some(slot) = store.slot_of(id) else {
             return Ruling::Ignored;
         };
+        let slayer = store.kind_of(by);
         let Some(victim) = store.herd.get_mut(slot) else {
             return Ruling::Ignored;
         };
@@ -64,6 +74,7 @@ impl Creatures {
         }
         let behind = std::array::from_fn(|axis| victim.pos[axis] - strike.course[axis]);
         let hit = Hit {
+            slayer,
             source,
             amount: strike.amount,
             origin: Some(behind),
@@ -102,11 +113,13 @@ mod tests {
     use tokio::sync::mpsc::UnboundedReceiver;
     use verdigris_protocol::play::packet_ids::clientbound as play_cb;
     use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
-    use verdigris_protocol::{World, item_id_of_name};
+    use verdigris_protocol::{ItemStack, World, item_id_of_name};
 
     use super::super::super::coat::Attire;
     use super::super::super::creature::Creature;
+    use super::super::super::random::Random;
     use super::super::super::species::Species;
+    use super::super::super::strangers::anyone;
     use super::*;
     use crate::arrows::Shot;
     use crate::difficulty::Difficulty;
@@ -236,6 +249,23 @@ mod tests {
             assert!(!range.registry.creatures.target(pig).unwrap().alive);
             assert_eq!(range.registry.orbs.points() > 0, paid);
             assert_eq!(range.registry.items.stacks().len(), 1);
+        }
+    }
+
+    #[test]
+    fn la_fleche_d_un_squelette_vaut_un_disque_au_creeper() {
+        for (kind, spoils) in [("skeleton", 1), ("cow", 0)] {
+            let (mut range, _) = Range::with("minecraft:creeper");
+            let far = [0.5, -60.0, 20.5];
+            let archer = Creature::new(anyone(kind), far, 0.0, Random::seeded(0));
+            let archer = range.registry.creatures.lock().add(archer).unwrap();
+            range.change(|creeper| creeper.health = 1.0);
+            range.shoot(Some(Prey::Creature(archer)), &[]);
+            let stacks = range.registry.items.stacks();
+            let powder = item_id_of_name("minecraft:gunpowder").unwrap();
+            let is_powder = |stack: &&ItemStack| matches!(stack, ItemStack::Item { item, .. } if *item == powder);
+            let discs = stacks.len() - stacks.iter().filter(is_powder).count();
+            assert_eq!(discs, spoils, "{kind}");
         }
     }
 

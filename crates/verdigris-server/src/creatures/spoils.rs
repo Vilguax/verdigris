@@ -2,9 +2,10 @@ use verdigris_protocol::ItemStack;
 use verdigris_protocol::survival::ENTITY_EVENT_DEATH;
 
 use super::creature::{Creature, Note};
+use super::health::Hit;
 use super::random::Random;
 use super::species::Nature;
-use crate::enchants::{Enchant, Enchants};
+use crate::enchants::Enchant;
 use crate::loot_creature::{Slain, creature_loot};
 use crate::orb_entity::{MERGE_STRIDE, split};
 use crate::sequences::Sequences;
@@ -41,7 +42,8 @@ impl Creature {
     }
 }
 
-pub(crate) fn perish(creature: &mut Creature, weapon: Option<&Enchants>, toll: &mut Toll<'_>) {
+pub(crate) fn perish(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) {
+    let weapon = hit.weapon;
     if creature.species.nature == Nature::Monster || !creature.is_young() {
         let slain = Slain {
             burning: creature.burning > 0,
@@ -51,6 +53,7 @@ pub(crate) fn perish(creature: &mut Creature, weapon: Option<&Enchants>, toll: &
             credited: creature.credit.is_some(),
             mount: None,
             weapon,
+            slayer: hit.slayer,
         };
         let (name, at, sequences) = (creature.species.name, creature.pos, toll.sequences);
         if let Ok(loot) = creature_loot() {
@@ -74,13 +77,16 @@ pub(crate) fn perish(creature: &mut Creature, weapon: Option<&Enchants>, toll: &
 mod tests {
     use serde_json::Value;
     use verdigris_protocol::damage::{GENERIC_KILL, PLAYER_ATTACK};
-    use verdigris_protocol::{item_id_of_name, item_name_of_id};
+    use verdigris_protocol::{
+        ENTITY_TYPE_REGISTRY, item_id_of_name, item_name_of_id, static_registry_id,
+    };
 
     use super::super::gear::{PLACES, Piece, SADDLE, SADDLE_PLACE};
-    use super::super::health::{Hit, hurt};
+    use super::super::health::hurt;
     use super::super::quarry::Quarry;
     use super::super::species::species_of_name;
     use super::*;
+    use crate::enchants::Enchants;
     use crate::enchants::tests::enchanted;
     use crate::loot_creature::DYES;
     use crate::player::ItemSlot;
@@ -127,6 +133,10 @@ mod tests {
         victim
     }
 
+    fn kind_of(name: &str) -> Option<i32> {
+        static_registry_id(ENTITY_TYPE_REGISTRY, &format!("minecraft:{name}"))
+    }
+
     fn drawn(death: &Value) -> Random {
         let mut dice = Random::seeded(death[0].as_i64().unwrap());
         for draw in death[6].as_str().unwrap().split(' ') {
@@ -166,7 +176,10 @@ mod tests {
                         ..Hit::of(PLAYER_ATTACK, 1000.0)
                     }
                 } else {
-                    Hit::of(GENERIC_KILL, 1000.0)
+                    Hit {
+                        slayer: death[9].as_str().and_then(kind_of),
+                        ..Hit::of(GENERIC_KILL, 1000.0)
+                    }
                 };
                 let mut notes = Vec::new();
                 let mut toll = Toll {
@@ -225,6 +238,6 @@ mod tests {
                 count += 1;
             }
         }
-        assert_eq!((count, merged), (1800, 12));
+        assert_eq!((count, merged), (2100, 18));
     }
 }

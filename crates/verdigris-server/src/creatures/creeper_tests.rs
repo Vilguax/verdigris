@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use verdigris_protocol::EntityDataValue;
+use verdigris_protocol::{EntityDataValue, ItemStack, item_name_of_id};
 
 use super::arrival::tests::redraw;
 use super::arrival::{Band, Setting, join};
@@ -8,6 +8,7 @@ use super::creature::{Creature, Note};
 use super::fuse::Fuse;
 use super::guise::Guise;
 use super::peril::Peril;
+use super::quarry::Quarry;
 use super::random::Random;
 use super::replay::Life;
 use super::species::CREEPER;
@@ -15,8 +16,10 @@ use super::stage::{Stage, read, state_of};
 use super::step::Fate;
 use super::terrain::Terrain;
 use super::zombie::tests::rows;
+use crate::assault::Manner;
 use crate::difficulty::Difficulty;
 use crate::presence::distance_squared;
+use crate::target::Prey;
 
 const BIRTHS: &str = include_str!("../../../../tests-data/creeper-births.json");
 const SWELL: usize = 1;
@@ -176,6 +179,35 @@ fn un_creeper_mort_ne_gonfle_plus() {
     (0..19).for_each(|_| assert_eq!(life.pass(), Fate::Stays));
     assert_eq!(life.creature.fuse.swelling, 10);
     assert_eq!(life.pass(), Fate::Leaves);
+}
+
+#[test]
+fn seul_un_squelette_lui_fait_lacher_un_disque() {
+    for (killer, discs) in [("skeleton", 1), ("zombie", 0)] {
+        let mut life = Life::bare(killer, [0.5, 64.0, 0.5]);
+        let mut creeper = Creature::new(&CREEPER, [1.5, 64.0, 0.5], 0.0, Random::seeded(0));
+        (creeper.id, creeper.health) = (7, 1.0);
+        life.herd.add(creeper);
+        let accepted = life.on_scene(|body, scene| {
+            let prey = Quarry::from(Prey::Creature(7));
+            scene.deal(body, prey, 5.0, Manner::Strike { shove: 0.0 })
+        });
+        assert!(accepted);
+        let echoes = life.strife.echoes.iter();
+        let dropped = echoes.filter(|(_, note)| is_disc(note));
+        assert_eq!(dropped.count(), discs, "{killer}");
+    }
+}
+
+fn is_disc(note: &Note) -> bool {
+    let Note::Drop {
+        stack: ItemStack::Item { item, .. },
+        ..
+    } = note
+    else {
+        return false;
+    };
+    item_name_of_id(*item).is_some_and(|name| name.starts_with("minecraft:music_disc_"))
 }
 
 #[test]

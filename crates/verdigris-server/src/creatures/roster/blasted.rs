@@ -84,6 +84,7 @@ impl Creatures {
                 origin: Some(shock.center),
                 by,
                 weapon: None,
+                slayer: None,
             };
             let mut toll = Toll {
                 notes: &mut store.notes,

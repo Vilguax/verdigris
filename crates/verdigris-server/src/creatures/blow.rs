@@ -141,7 +141,9 @@ impl<T: Terrain> Scene<'_, T> {
                 true
             }
             Quarry::Beast(mut kin) => {
-                self.herd.find(&mut kin).is_some() && self.wound(kin, &arms, amount, &assault)
+                let slayer = body.species.entity_type();
+                self.herd.find(&mut kin).is_some()
+                    && self.wound(kin, &arms, slayer, amount, &assault)
             }
         }
     }
@@ -161,7 +163,14 @@ impl<T: Terrain> Scene<'_, T> {
         }
     }
 
-    fn wound(&mut self, kin: Kin, arms: &Arms, amount: f32, assault: &Assault) -> bool {
+    fn wound(
+        &mut self,
+        kin: Kin,
+        arms: &Arms,
+        slayer: i32,
+        amount: f32,
+        assault: &Assault,
+    ) -> bool {
         let Some(victim) = self.herd.get_mut(kin.slot) else {
             return false;
         };
@@ -172,7 +181,10 @@ impl<T: Terrain> Scene<'_, T> {
             dice: self.dice,
             sequences: self.sequences,
         };
-        let hit = Hit::dealt(arms, amount, assault);
+        let hit = Hit {
+            slayer: Some(slayer),
+            ..Hit::dealt(arms, amount, assault)
+        };
         let verdict = withstand(victim, &hit, assault, &mut toll);
         let echoes = notes.into_iter().map(|note| (kin.slot, note));
         self.strife.echoes.extend(echoes);

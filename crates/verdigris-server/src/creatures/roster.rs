@@ -1209,7 +1209,7 @@ mod tests {
                 dice: &mut Random::seeded(1),
                 sequences: &registry.sequences,
             };
-            perish(creature, None, &mut toll);
+            perish(creature, &Hit::of(damage::GENERIC, 0.0), &mut toll);
             let orbs = toll.notes.iter().filter_map(|note| match note {
                 Note::Orb { value, .. } => Some(*value),
                 _ => None,

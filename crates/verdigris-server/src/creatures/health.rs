@@ -23,6 +23,7 @@ pub(crate) struct Hit<'a> {
     pub(crate) origin: Option<[f64; 3]>,
     pub(crate) by: Option<Quarry>,
     pub(crate) weapon: Option<&'a Enchants>,
+    pub(crate) slayer: Option<i32>,
 }
 
 impl<'a> Hit<'a> {
@@ -33,6 +34,7 @@ impl<'a> Hit<'a> {
             origin: Some(assault.origin),
             by: Some(assault.author.into()),
             weapon: Some(&arms.enchants),
+            slayer: None,
         }
     }
 
@@ -43,6 +45,7 @@ impl<'a> Hit<'a> {
             origin: None,
             by: None,
             weapon: None,
+            slayer: None,
         }
     }
 }
@@ -142,7 +145,7 @@ pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) 
         toll.notes.push(note);
     }
     if !creature.is_alive() {
-        perish(creature, hit.weapon, toll);
+        perish(creature, hit, toll);
     }
     creature.call_allies(hit.by);
     true
