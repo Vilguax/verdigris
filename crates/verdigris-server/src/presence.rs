@@ -252,17 +252,38 @@ impl Presence {
             let drift = distance_squared(velocity, self.sent_velocity);
             if drift > MOTION_EPSILON_SQUARED || (drift > 0.0 && velocity == [0.0; 3]) {
                 self.sent_velocity = velocity;
-                self.broadcast(frame_arc(
-                    play_cb::SET_ENTITY_MOTION,
-                    &set_entity_motion_payload(self.id, velocity),
-                ));
+                self.tell_motion(velocity);
             }
         }
         self.tracked
             .advance(due, &snapshot(body, self.look), &mut raw);
         if !raw.is_empty() {
             self.sent_pos = body.pos;
-            let framed = frame_entity_pass(&raw, compression::threshold());
+        }
+        self.pass_on(&raw);
+    }
+
+    pub fn tell_motion(&self, velocity: [f64; 3]) {
+        self.broadcast(frame_arc(
+            play_cb::SET_ENTITY_MOTION,
+            &set_entity_motion_payload(self.id, velocity),
+        ));
+    }
+
+    pub fn synchronize_seated(&mut self, body: &Body, forced: bool) {
+        let due = forced || self.tracked.is_due(self.interval);
+        let mut raw = Vec::new();
+        let seen = snapshot(body, self.look);
+        self.tracked.advance_seated(due, &seen, &mut raw);
+        if due {
+            self.sent_pos = body.pos;
+        }
+        self.pass_on(&raw);
+    }
+
+    fn pass_on(&self, raw: &[u8]) {
+        if !raw.is_empty() {
+            let framed = frame_entity_pass(raw, compression::threshold());
             self.broadcast(Some(Arc::from(framed.into_boxed_slice())));
         }
     }

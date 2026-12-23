@@ -5,6 +5,8 @@ pub(super) mod blasted_replay;
 pub(crate) mod egg;
 pub(crate) mod gestures;
 pub(crate) mod lodging;
+#[cfg(test)]
+mod mounted_tests;
 pub(crate) mod renown;
 mod shot;
 mod struck;
@@ -29,21 +31,23 @@ use verdigris_protocol::survival::{
 };
 use verdigris_protocol::{
     BlockPos, ENTITY_TYPE_REGISTRY, SOUND_EVENT_REGISTRY, World, set_entity_data_payload,
-    set_equipment_payload, static_registry_id, swing_animation_payload,
+    set_equipment_payload, set_passengers_payload, static_registry_id, swing_animation_payload,
 };
 
 use self::lodging::{ChunkPos, Lodging};
 use super::arrival::Moment;
 use super::blow::Strife;
+use super::carried::{Gait, turn};
 use super::creature::{Creature, Note};
 use super::guise::Guise;
 use super::herd::Herd;
 use super::mind::reroute;
 use super::random::Random;
 use super::record::FARTHEST;
+use super::saddle::Steed;
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
-use super::step::{Fate, tick};
+use super::step::Fate;
 use super::terrain::Ground;
 use crate::feud::Foe;
 use crate::item_entity::ItemEntities;
@@ -74,7 +78,16 @@ struct Link {
     source: i32,
     active: bool,
     gone: bool,
+    aboard: Option<i32>,
     lodging: Lodging,
+}
+
+struct Pulse<'a> {
+    ground: Ground<'a>,
+    moment: Moment,
+    now: i64,
+    sequences: &'a Sequences,
+    litter: &'a ItemEntities,
 }
 
 struct Store {
@@ -133,6 +146,11 @@ fn guise_frame(
         frames.extend(frame_arc(play_cb::SET_EQUIPMENT, &payload));
     }
     (!frames.is_empty()).then(|| frames.concat().into())
+}
+
+fn seating(mount: i32, rider: Option<i32>) -> Option<Arc<[u8]>> {
+    let payload = set_passengers_payload(mount, rider.as_slice());
+    frame_arc(play_cb::SET_PASSENGERS, &payload)
 }
 
 fn expose(listeners: &[Listener], at: [f64; 3], frame: Option<Arc<[u8]>>) {
@@ -202,11 +220,16 @@ fn hand_over(registry: &PlayerRegistry, gift: Note) {
 }
 
 impl Store {
-    fn add(&mut self, creature: Creature) -> Option<i32> {
+    fn enter(&mut self, creature: Creature, steed: Option<Steed>) -> Option<usize> {
         static_registry_id(ENTITY_TYPE_REGISTRY, creature.species.name)?;
-        self.herd.add(creature);
+        let slot = self.herd.enter(creature, steed);
         self.welcome();
-        self.links.last().map(|link| link.presence.id())
+        Some(slot)
+    }
+
+    fn add(&mut self, creature: Creature) -> Option<i32> {
+        let slot = self.enter(creature, None)?;
+        Some(self.links[slot].presence.id())
     }
 
     fn welcome(&mut self) {
@@ -229,6 +252,7 @@ impl Store {
                 source: nature.source(),
                 active: false,
                 gone: false,
+                aboard: None,
                 lodging: Lodging::default(),
             });
         }
@@ -268,25 +292,47 @@ impl Store {
                 link.presence
                     .update_viewers(&creature.shown(), watchers, self.tick, |id| {
                         let plain = Guise::plain(creature.species);
-                        guise_frame(id, guise, &plain, &creature.attributes.public())
+                        let public = creature.attributes.public();
+                        let bond = self.herd.bond(creature);
+                        let bond = bond.and_then(|(mount, rider)| seating(mount, Some(rider)));
+                        let frames = guise_frame(id, guise, &plain, &public).into_iter();
+                        let frames: Vec<_> = frames.chain(bond).collect();
+                        (!frames.is_empty()).then(|| frames.concat().into())
                     });
         }
     }
 
-    fn show(&mut self, slot: usize, creature: &mut Creature) {
+    fn show(&mut self, slot: usize) {
+        let creature = self.herd.get(slot);
+        let rider = creature.and_then(|creature| self.herd.get(creature.saddle.rider?));
+        let rider = rider.map(|rider| rider.id);
+        let Some(creature) = self.herd.get_mut(slot) else {
+            return;
+        };
         let link = &mut self.links[slot];
+        if std::mem::replace(&mut link.aboard, rider) != rider {
+            link.presence.broadcast(seating(creature.id, rider));
+        }
         let guise = Guise::of(creature);
         let attributes = creature.attributes.take_changes();
         let changed = guise != link.guise || !attributes.is_empty();
+        let shoved = std::mem::take(&mut creature.shoved);
+        let forced = changed || shoved;
+        let seated = creature.saddle.mount.is_some();
         link.presence.turn(look_of(creature));
-        link.presence
-            .synchronize(&creature.shown(), changed || creature.shoved);
-        creature.shoved = false;
+        if seated {
+            link.presence.synchronize_seated(&creature.shown(), forced);
+        } else {
+            link.presence.synchronize(&creature.shown(), forced);
+        }
         if changed {
             let id = link.presence.id();
             link.presence
                 .broadcast(guise_frame(id, &guise, &link.guise, &attributes));
             link.guise = guise;
+        }
+        if seated && shoved {
+            link.presence.tell_motion(creature.velocity);
         }
     }
 
@@ -388,50 +434,72 @@ impl Store {
             let mut level = level.borrow_mut();
             level.light(BlockPos { x, y, z }, Reading::Local, least)
         };
-        let ground = Ground::new(world, &lamp);
-        self.reroute(&ground, now);
-        let mut left = false;
-        for slot in 0..self.herd.len() {
-            let Some(mut creature) = self.herd.take(slot) else {
-                continue;
-            };
-            self.show(slot, &mut creature);
-            let mut fate = Fate::Stays;
-            if self.links[slot].active && surroundings_loaded(&creature.shown(), world) {
-                let mut scene = Scene {
-                    terrain: &ground,
-                    dice: &mut self.dice,
-                    players: &self.players,
-                    herd: &mut self.herd,
-                    notes: &mut self.notes,
-                    strife: &mut self.strife,
-                    scratch: &mut self.scratch,
-                    seeds: &mut self.rng,
-                    sequences,
-                    difficulty: moment.difficulty,
-                    now,
-                    moment: &moment,
-                    litter,
-                };
-                fate = tick(&mut creature, &mut scene);
-                self.tell(slot, creature.pos);
-                self.echo();
-            }
-            self.herd.put_back(slot, creature);
-            self.welcome();
-            if fate == Fate::Bursts {
-                let blast = self.burst(slot);
-                self.blasts.extend(blast);
-            }
-            if fate != Fate::Stays {
-                let link = &mut self.links[slot];
-                link.presence.broadcast(link.presence.removal_frame());
-                link.gone = true;
-                left = true;
+        let pulse = Pulse {
+            ground: Ground::new(world, &lamp),
+            moment,
+            now,
+            sequences,
+            litter,
+        };
+        self.reroute(&pulse.ground, now);
+        let present = self.herd.len();
+        (0..present).for_each(|slot| self.show(slot));
+        for slot in 0..present {
+            let mut next = Some((slot, self.herd.gait(slot)));
+            while let Some((slot, gait)) =
+                next.filter(|(slot, gait)| self.is_up(*slot, *gait, world))
+            {
+                self.pass(slot, gait, &pulse);
+                next = self.herd.after(slot, gait);
             }
         }
-        if left {
+        if self.links.iter().any(|link| link.gone) {
             self.sweep();
+        }
+    }
+
+    fn is_up(&self, slot: usize, gait: Gait, world: &World) -> bool {
+        let link = &self.links[slot];
+        let active = || {
+            let creature = self.herd.get(slot);
+            link.active && creature.is_some_and(|one| surroundings_loaded(&one.shown(), world))
+        };
+        !link.gone && (gait == Gait::Rides || active())
+    }
+
+    fn pass(&mut self, slot: usize, gait: Gait, pulse: &Pulse<'_>) {
+        let Some(mut creature) = self.herd.take(slot) else {
+            return;
+        };
+        let mut scene = Scene {
+            terrain: &pulse.ground,
+            dice: &mut self.dice,
+            players: &self.players,
+            herd: &mut self.herd,
+            notes: &mut self.notes,
+            strife: &mut self.strife,
+            scratch: &mut self.scratch,
+            seeds: &mut self.rng,
+            sequences: pulse.sequences,
+            difficulty: pulse.moment.difficulty,
+            now: pulse.now,
+            moment: &pulse.moment,
+            litter: pulse.litter,
+        };
+        let fate = turn(&mut creature, gait, &mut scene);
+        self.tell(slot, creature.pos);
+        self.echo();
+        self.herd.put_back(slot, creature);
+        self.welcome();
+        if fate == Fate::Bursts {
+            let blast = self.burst(slot);
+            self.blasts.extend(blast);
+        }
+        if fate != Fate::Stays {
+            self.herd.unseat(slot);
+            let link = &mut self.links[slot];
+            link.presence.broadcast(link.presence.removal_frame());
+            link.gone = true;
         }
     }
 

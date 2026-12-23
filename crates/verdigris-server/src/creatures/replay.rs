@@ -39,16 +39,16 @@ const VOLLEYS: &str = include_str!("../../../../tests-data/skeleton-hunts.json")
 const SHARED_COLUMNS: usize = 22;
 const ZOMBIE_RANKS: [usize; 7] = [0, 1, 2, 3, 4, 6, 7];
 const SKELETON_RANKS: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 6];
-const FIRST_ID: i64 = 1_000_000;
-const EPOCH: i64 = 100_000;
-const EYE_HEIGHT: f32 = 1.62;
+pub(crate) const FIRST_ID: i64 = 1_000_000;
+pub(crate) const EPOCH: i64 = 100_000;
+pub(crate) const EYE_HEIGHT: f32 = 1.62;
 const SAME: [&str; 2] = [".", ""];
 const SOAKED: i32 = 600;
 const FROZEN: i32 = 140;
-const UNKNOWN: &str = "?";
+pub(crate) const UNKNOWN: &str = "?";
 const LEVEL_SEED: usize = 18;
 
-fn item(name: &str) -> i32 {
+pub(crate) fn item(name: &str) -> i32 {
     item_id_of_name(&format!("minecraft:{name}")).unwrap()
 }
 
@@ -58,13 +58,13 @@ pub(crate) fn recorded(name: &str) -> Value {
     lives.find(|life| life["name"] == name).unwrap().clone()
 }
 
-struct Row {
+pub(crate) struct Row {
     words: Vec<String>,
     nodes: String,
 }
 
 impl Row {
-    fn new(columns: usize) -> Self {
+    pub(crate) fn new(columns: usize) -> Self {
         let mut words = vec![String::new(); columns];
         UNKNOWN.clone_into(&mut words[columns - 1]);
         Row {
@@ -73,7 +73,7 @@ impl Row {
         }
     }
 
-    fn follow(&mut self, text: &str) {
+    pub(crate) fn follow(&mut self, text: &str) {
         let last = self.words.len() - 1;
         let mut parts = text.splitn(last + 1, ' ');
         for word in &mut self.words[..last] {
@@ -98,7 +98,7 @@ impl Row {
         };
     }
 
-    fn normal(&self) -> Vec<String> {
+    pub(crate) fn normal(&self) -> Vec<String> {
         let wide = |rank: usize| matches!(rank, 0..=5 | 11);
         let narrow = |rank: usize| matches!(rank, 6..=9 | 13..=16);
         let ranked = self.words.iter().enumerate();
@@ -117,10 +117,10 @@ impl Row {
 }
 
 pub(crate) struct Life<T> {
-    now: i64,
+    pub(crate) now: i64,
     pub(crate) moment: Moment,
     pub(crate) creature: Creature,
-    level: Random,
+    pub(crate) level: Random,
     pub(crate) terrain: T,
     pub(crate) herd: Herd,
     pub(crate) players: Vec<Passerby>,
@@ -324,6 +324,7 @@ impl<T: Terrain> Life<T> {
         let or_dash = |text: Option<String>| text.unwrap_or_else(|| "-".to_owned());
         match column {
             "age" => one.age.to_string(),
+            "monture" => or_dash(one.saddle.mount.map(|slot| slot.to_string())),
             "amour" => one.love.to_string(),
             "oeuf" => one.egg.to_string(),
             "gonflement" => format!("{}/{}", one.fuse.swelling, one.fuse.trend),
@@ -376,7 +377,7 @@ impl<T: Terrain> Life<T> {
         piles(drawn(before, cells.unwrap()), &record["left"], left);
     }
 
-    fn row(&self, columns: &[String]) -> Vec<String> {
+    pub(crate) fn row(&self, columns: &[String]) -> Vec<String> {
         let one = &self.creature;
         let flag = |on: bool| if on { '1' } else { '0' };
         let mind = one.mind.as_ref().unwrap();

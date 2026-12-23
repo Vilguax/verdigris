@@ -66,16 +66,13 @@ impl Creatures {
         let biome = probe(world, |level| level.biome(BlockPos { x, y, z }));
         let setting = moment.setting(world, feet, biome);
         let (band, rng) = (&mut Band::default(), &mut store.rng);
-        let mount = join(&mut creature, band, &setting, rng, &mut store.dice);
+        let steed = join(&mut creature, band, &setting, rng, &mut store.dice);
         let note = creature.voice().idle.map(|name| creature.cry(name));
         let pos = creature.pos;
-        let id = store.add(creature)?;
+        let slot = store.enter(creature, steed)?;
         store.notes.extend(note);
-        store.tell(store.links.len() - 1, pos);
-        if let Some(mount) = mount {
-            store.add(mount);
-        }
-        Some(id)
+        store.tell(slot, pos);
+        Some(store.links[slot].presence.id())
     }
 }
 

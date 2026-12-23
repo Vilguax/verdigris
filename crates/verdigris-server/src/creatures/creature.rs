@@ -10,6 +10,7 @@ use super::gear::Gear;
 use super::mind::{Limbs, Mind};
 use super::quarry::Hunt;
 use super::random::Random;
+use super::saddle::Saddle;
 use super::species::{Build, Nature, Species, Voice};
 use super::terrain::{EPSILON, Obstacle, Terrain, obstacles};
 use super::urges::Urges;
@@ -159,6 +160,7 @@ pub(crate) struct Creature {
     pub(crate) fuse: Fuse,
     pub(crate) hunt: Hunt,
     pub(crate) marks: Marks,
+    pub(crate) saddle: Saddle,
 }
 
 pub(crate) fn wrap(degrees: f32) -> f32 {
@@ -279,6 +281,7 @@ impl Creature {
                 left_handed: false,
                 loots: false,
             },
+            saddle: Saddle::default(),
         }
     }
 

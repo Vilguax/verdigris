@@ -149,6 +149,9 @@ impl Herd {
             }
         }
         self.slots.truncate(kept);
+        for creature in self.slots.iter_mut().flatten() {
+            creature.saddle.follow(&moved);
+        }
         self.homes.truncate(kept);
         self.sections.retain(|_, places| {
             places.retain_mut(|place| match moved[place.slot] {

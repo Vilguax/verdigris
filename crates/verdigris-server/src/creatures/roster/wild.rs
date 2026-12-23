@@ -343,12 +343,8 @@ impl Store {
         let feet @ [x, y, z] = creature.feet();
         let biome = site.level.biome(BlockPos { x, y, z });
         let setting = site.moment.setting(site.world, feet, biome);
-        let mount = join(&mut creature, band, &setting, &mut self.rng, &mut self.dice);
-        let added = self.add(creature).is_some();
-        if let Some(mount) = mount {
-            self.add(mount);
-        }
-        added
+        let steed = join(&mut creature, band, &setting, &mut self.rng, &mut self.dice);
+        self.enter(creature, steed).is_some()
     }
 }
 

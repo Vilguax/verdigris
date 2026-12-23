@@ -13,6 +13,7 @@ use crate::player::ItemSlot;
 
 const REACH: [f64; 3] = [1.0, 0.0, 1.0];
 const SPARED: f32 = 0.1;
+const EGGS: Lure = Lure::Tag("minecraft:eggs");
 
 fn worth(item: &ItemSlot, place: WornSlot, attribute: Attribute) -> f64 {
     let mut worn = Attributes::with_bases(&[(attribute, 0.0)]);
@@ -48,14 +49,19 @@ fn is_better(new: &ItemSlot, old: &ItemSlot, place: WornSlot, prefers: Option<Lu
 }
 
 impl Creature {
+    fn shuns(&self, item: i32) -> bool {
+        let jockey = self.is_small() && self.saddle.mount.is_some();
+        let shuns = [self.species.habits.shuns, jockey.then_some(EGGS)];
+        shuns.into_iter().flatten().any(|lure| lure.tempts(item))
+    }
+
     pub(crate) fn glean<T: Terrain>(&mut self, scene: &mut Scene<'_, T>) {
         if !self.marks.loots {
             return;
         }
         let area = self.bounds().inflate(REACH);
         for (id, found) in scene.litter.loose(&area) {
-            let shuns = self.species.habits.shuns;
-            if !shuns.is_some_and(|lure| lure.tempts(found.item)) {
+            if !self.shuns(found.item) {
                 self.pick_up(scene, id, &found);
             }
         }
@@ -348,6 +354,26 @@ mod tests {
                 .lay([0.5 + away, 64.0, 0.5], some("stick", 1, 0).into());
             life.glean();
             assert_eq!(life.creature.care.kept, taken, "{away}");
+        }
+    }
+
+    #[test]
+    fn un_petit_monte_laisse_les_oeufs() {
+        for (small, mounted, egg, taken) in [
+            (true, true, "egg", false),
+            (true, true, "blue_egg", false),
+            (true, true, "brown_egg", false),
+            (true, true, "turtle_egg", true),
+            (true, true, "stick", true),
+            (true, false, "egg", true),
+            (false, true, "egg", true),
+        ] {
+            let mut life = collector(&[]);
+            life.creature.set_small(small);
+            life.creature.saddle.mount = mounted.then_some(0);
+            life.litter.lay(NEAR, some(egg, 1, 0).into());
+            life.glean();
+            assert_eq!(left(&life).is_empty(), taken, "{small} {mounted} {egg}");
         }
     }
 

@@ -1,6 +1,7 @@
 mod arrival;
 mod blow;
 mod care;
+mod carried;
 mod coat;
 mod contact;
 mod creature;
@@ -21,6 +22,8 @@ mod immersion;
 mod lance;
 mod mind;
 mod motion;
+#[cfg(test)]
+mod mount_replay;
 mod navigator;
 #[cfg(test)]
 mod navigator_tests;
@@ -40,6 +43,7 @@ mod roster;
 mod route;
 #[cfg(test)]
 mod route_replay;
+mod saddle;
 mod scene;
 mod sight;
 mod skeleton;

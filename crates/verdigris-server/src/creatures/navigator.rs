@@ -69,7 +69,7 @@ pub(crate) fn surface(terrain: &impl Terrain, target: [i32; 3]) -> [i32; 3] {
 }
 
 fn is_afoot(creature: &Creature) -> bool {
-    creature.on_ground || creature.is_in_liquid()
+    creature.on_ground || creature.is_in_liquid() || creature.saddle.mount.is_some()
 }
 
 pub(crate) fn walker_of(creature: &Creature) -> Walker {

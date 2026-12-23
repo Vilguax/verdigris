@@ -25,6 +25,7 @@ pub(crate) struct Stage {
     light: HashMap<[i32; 3], u8>,
     glow: HashMap<[i32; 3], u8>,
     darkness: u8,
+    deep: bool,
 }
 
 impl Terrain for Stage {
@@ -37,7 +38,8 @@ impl Terrain for Stage {
         }
         let [x, y, z] = at;
         let within = |side: i32, low: i32, high: i32| (low..=high).contains(&side);
-        if y != FLOOR || !within(x, -40, 55) || !within(z, -40, 55) {
+        let ground = y == FLOOR || self.deep && y < FLOOR;
+        if !ground || !within(x, -40, 55) || !within(z, -40, 55) {
             0
         } else if within(x, -14, 14) && within(z, -14, 14) {
             self.floor
@@ -129,6 +131,7 @@ impl Stage {
             light: HashMap::new(),
             glow: HashMap::new(),
             darkness: 0,
+            deep: false,
         }
     }
 
@@ -138,6 +141,10 @@ impl Stage {
             darkness,
             ..self
         }
+    }
+
+    pub(crate) fn on_bedrock(self) -> Self {
+        Stage { deep: true, ..self }
     }
 
     fn skylight(&self, at: [i32; 3]) -> u8 {

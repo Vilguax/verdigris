@@ -51,7 +51,7 @@ pub(crate) fn perish(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>
             shorn: creature.marks.coat.shorn,
             young: creature.is_young(),
             credited: creature.credit.is_some(),
-            mount: None,
+            mount: creature.saddle.steed,
             weapon,
             slayer: hit.slayer,
         };

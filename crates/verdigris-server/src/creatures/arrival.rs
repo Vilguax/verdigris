@@ -7,6 +7,7 @@ use super::coat::{Climate, Coat};
 use super::creature::Creature;
 use super::peril::Peril;
 use super::random::{Dice, Random};
+use super::saddle::Steed;
 use super::skeleton::string;
 use super::species::{Nature, SKELETON, SPIDER, ZOMBIE};
 use super::spider::weave;
@@ -118,7 +119,7 @@ pub(crate) fn join(
     setting: &Setting,
     seeds: &mut u64,
     dice: &mut Random,
-) -> Option<Creature> {
+) -> Option<Steed> {
     let first = !std::mem::replace(&mut band.started, true);
     arrive(creature, setting.climate, first, dice);
     if *creature.species == ZOMBIE {

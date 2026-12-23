@@ -1,3 +1,4 @@
+use std::f32::consts::TAU;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use verdigris_protocol::combat_tables::Operation;
@@ -8,6 +9,7 @@ use super::gear::{HEAD, MAIN_HAND};
 use super::outfit::piece;
 use super::peril::Peril;
 use super::random::Random;
+use super::saddle::Steed;
 use super::species::CHICKEN;
 use crate::attributes::{Attribute, Modifier};
 use crate::difficulty::Difficulty;
@@ -16,6 +18,7 @@ use crate::teleport::next_rand;
 const LOOTING_ODDS: f32 = 0.55;
 const SMALL_ODDS: f32 = 0.05;
 const MOUNTED_ODDS: f32 = 0.05;
+const MOUNT_REACH: [f64; 3] = [5.0, 3.0, 5.0];
 const DOOR_ODDS: f32 = 0.1;
 const ARMED_ODDS: f32 = 0.01;
 const HARD_ARMED_ODDS: f32 = 0.05;
@@ -135,7 +138,7 @@ fn mount(rider: &Creature, setting: &Setting, seeds: &mut u64, dice: &mut Random
     let own = Random::seeded(next_rand(seeds) as i64);
     let mut chicken = Creature::new(&CHICKEN, rider.pos, rider.yaw, own);
     arrive(&mut chicken, setting.climate, true, dice);
-    chicken.lasting = false;
+    (chicken.head, chicken.trunk) = (chicken.dice.float() * TAU, 0.0);
     chicken
 }
 
@@ -145,15 +148,17 @@ pub(crate) fn rise(
     small: &mut Option<bool>,
     seeds: &mut u64,
     dice: &mut Random,
-) -> Option<Creature> {
+) -> Option<Steed> {
     let peril = &setting.peril;
     let special = peril.special();
     zombie.may_loot(peril, dice.float());
-    let mut chicken = None;
+    let mut steed = None;
     if *small.get_or_insert_with(|| dice.float() < SMALL_ODDS) {
         zombie.set_small(true);
-        if dice.float() >= MOUNTED_ODDS && dice.float() < MOUNTED_ODDS {
-            chicken = Some(mount(zombie, setting, seeds, dice));
+        if dice.float() < MOUNTED_ODDS {
+            steed = Some(Steed::Near(CHICKEN.name, MOUNT_REACH));
+        } else if dice.float() < MOUNTED_ODDS {
+            steed = Some(Steed::Born(Box::new(mount(zombie, setting, seeds, dice))));
         }
     }
     zombie.fiend.breaks_doors = dice.float() < special * DOOR_ODDS;
@@ -164,7 +169,7 @@ pub(crate) fn rise(
         zombie.mask(dice);
     }
     zombie.harden(peril);
-    chicken
+    steed
 }
 
 #[cfg(test)]
@@ -178,6 +183,7 @@ pub(crate) mod tests {
     use super::super::arrival::{Band, join};
     use super::super::coat::Climate;
     use super::super::gear::PLACES;
+    use super::super::herd::Herd;
     use super::super::species::{SKELETON, Species, ZOMBIE};
     use super::*;
 
@@ -286,7 +292,7 @@ pub(crate) mod tests {
     }
 
     fn stood(species: &'static Species, own: i64) -> Creature {
-        Creature::new(species, [0.5, -60.0, 0.5], 0.0, Random::seeded(own))
+        Creature::new(species, [0.5, -60.0, 0.5], 30.0, Random::seeded(own))
     }
 
     pub(crate) fn redraw_births(source: &str, species: &'static Species) -> usize {
@@ -302,7 +308,7 @@ pub(crate) mod tests {
                 let own = whole(&group[1]) + rank as i64;
                 let mut zombie = stood(species, own);
                 let mount = join(&mut zombie, &mut band, &setting, &mut 1, &mut dice);
-                assert!(mount.is_none());
+                assert!(!matches!(mount, Some(Steed::Born(_))));
                 assert_told(&zombie, told, false);
                 let mut reference = Random::seeded(own);
                 for draw in told[3].as_array().unwrap() {
@@ -333,24 +339,39 @@ pub(crate) mod tests {
             assert_eq!(setting.peril.special(), number(&group[2]));
             let mut dice = Random::seeded(seed);
             let mut band = Band::default();
+            let mut herd = Herd::default();
+            for rank in 0..whole(&group[6]) {
+                let at = [4.5 + rank as f64, -60.0, 0.5];
+                herd.add(Creature::new(&CHICKEN, at, 0.0, Random::seeded(0)));
+            }
             for (rank, told) in group[7].as_array().unwrap().iter().enumerate() {
                 let mut zombie = stood(species, !seed + rank as i64);
-                let mount = join(&mut zombie, &mut band, &setting, &mut 1, &mut dice);
+                let steed = join(&mut zombie, &mut band, &setting, &mut 1, &mut dice);
                 assert_told(&zombie, told, true);
                 assert_eq!(
                     zombie.dice.long(),
                     text(&told[3]).parse::<i64>().unwrap(),
                     "{told}"
                 );
-                let ridden = text(&told[0]).split_once("f ").map(|(_, ridden)| ridden);
-                let mount = mount.map(|mount| {
+                let ridden = text(&told[0]).find(['f', 'n']);
+                let ridden = ridden.map_or("", |start| &text(&told[0])[start..]);
+                let slot = herd.enter(zombie.clone(), steed);
+                let under = herd.get(slot).unwrap().saddle.mount;
+                let mount = under.map_or(String::new(), |under| {
+                    let mount = herd.get(under).unwrap();
                     assert_eq!(mount.species.name, CHICKEN.name);
-                    assert!(!mount.lasting);
+                    assert!(!mount.lasting && under < slot);
+                    assert_eq!(mount.saddle.rider, Some(slot));
+                    if under < whole(&group[6]) as usize {
+                        return format!("n{under}");
+                    }
+                    assert_eq!((mount.yaw, mount.trunk), (zombie.yaw, 0.0));
+                    assert!(mount.head > 0.0 && mount.head < TAU);
                     let reach = mount.range();
-                    format!("{reach} {} {}", mount.marks.left_handed, mount.age)
+                    format!("f {reach} {} {}", mount.marks.left_handed, mount.age)
                 });
-                assert_eq!(mount.as_deref(), ridden);
-                mounted += usize::from(mount.is_some());
+                assert_eq!(mount, ridden);
+                mounted += usize::from(under.is_some());
                 count += 1;
                 dressed += usize::from(!text(&told[2]).is_empty());
                 enchanted += usize::from(text(&told[2]).contains(':'));
@@ -362,7 +383,7 @@ pub(crate) mod tests {
 
     #[test]
     fn mille_groupes_de_zombies_sont_ceux_du_jar() {
-        assert_eq!(raise_groups(RISINGS, &ZOMBIE), [2500, 321, 216, 8]);
+        assert_eq!(raise_groups(RISINGS, &ZOMBIE), [2500, 321, 216, 13]);
     }
 
     #[test]

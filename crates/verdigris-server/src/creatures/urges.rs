@@ -103,6 +103,7 @@ struct Wish {
 pub(crate) struct Urges {
     wishes: Vec<Wish>,
     holders: [Option<usize>; LOCKS],
+    reined: bool,
 }
 
 impl Urges {
@@ -117,7 +118,17 @@ impl Urges {
                 })
                 .collect(),
             holders: [None; LOCKS],
+            reined: false,
         }
+    }
+
+    pub(crate) fn rein(&mut self, reined: bool) {
+        self.reined = reined;
+    }
+
+    fn is_barred(&self, rank: usize) -> bool {
+        let holds = self.wishes[rank].urge.holds();
+        self.reined && holds.iter().any(|&lock| lock != TARGET)
     }
 
     #[cfg(test)]
@@ -151,8 +162,9 @@ impl Urges {
 
     pub(crate) fn cycle<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) {
         for rank in 0..self.wishes.len() {
+            let barred = self.is_barred(rank);
             let wish = &mut self.wishes[rank];
-            if wish.active && !wish.urge.lasts(being) {
+            if wish.active && (barred || !wish.urge.lasts(being)) {
                 self.stop(rank, being);
             }
         }
@@ -161,6 +173,7 @@ impl Urges {
         }
         for rank in 0..self.wishes.len() {
             if self.wishes[rank].active
+                || self.is_barred(rank)
                 || !self.is_free_for(rank)
                 || !self.wishes[rank].urge.starts(being)
             {

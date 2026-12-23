@@ -30,7 +30,7 @@ impl Drive for Stroll {
 
     fn starts<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) -> bool {
         let body = &mut *being.body;
-        if body.idle >= BORED || body.dice.bounded(ODDS) != 0 {
+        if body.is_ridden() || body.idle >= BORED || body.dice.bounded(ODDS) != 0 {
             return false;
         }
         let terrain = being.scene.terrain;
@@ -47,7 +47,7 @@ impl Drive for Stroll {
     }
 
     fn lasts<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) -> bool {
-        !being.limbs.navigator.is_done()
+        !being.limbs.navigator.is_done() && !being.body.is_ridden()
     }
 
     fn start<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) {

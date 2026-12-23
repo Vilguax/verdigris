@@ -14,6 +14,7 @@ const PULL_BACK: [f64; 2] = [6.0, 7.0];
 const WITHDRAW: [f64; 2] = [9.0, 11.0];
 const LEAST_WITHDRAWAL: [f64; 2] = [0.0, 1.0];
 const RISE: i32 = 7;
+const MOUNTED_ROOM: f64 = 2.0;
 const LONGEST_FLIGHT: i32 = 50;
 
 #[derive(Debug, Clone)]
@@ -86,7 +87,9 @@ impl Drive for Joust {
             return;
         };
         let far = distance_squared(being.body.pos, mark.pos);
-        let distance = far.sqrt();
+        let mounted = being.body.saddle.mount.is_some();
+        let room = if mounted { MOUNTED_ROOM } else { 0.0 };
+        let distance = far.sqrt() - room;
         being.body.face(mark.eye, TURN);
         being.limbs.gaze.aim(mark.eye, TURN, TURN);
         let mut left = match self.left {

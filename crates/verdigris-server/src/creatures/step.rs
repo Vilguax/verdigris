@@ -45,6 +45,10 @@ pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
     if is_forgotten(creature, scene) {
         return Fate::Leaves;
     }
+    pass(creature, scene)
+}
+
+pub(crate) fn pass<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
     let drift = creature.drift();
     creature.earlier = creature.pos;
     creature.lived = creature.lived.wrapping_add(1);
@@ -66,13 +70,14 @@ pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
     }
     creature.clings = creature.species.habits.arachnid && creature.bumped;
     creature.turn_trunk();
+    creature.rein_in();
     if fate == Fate::Stays && creature.drowns(scene) {
         return Fate::Leaves;
     }
     fate
 }
 
-fn is_forgotten<T: Terrain>(creature: &mut Creature, scene: &Scene<'_, T>) -> bool {
+pub(crate) fn is_forgotten<T: Terrain>(creature: &mut Creature, scene: &Scene<'_, T>) -> bool {
     if creature.species.is_barred(scene.difficulty) {
         return true;
     }
@@ -84,7 +89,7 @@ fn is_forgotten<T: Terrain>(creature: &mut Creature, scene: &Scene<'_, T>) -> bo
     let Some(distance) = nearest else {
         return false;
     };
-    let kept = creature.care.kept;
+    let kept = creature.care.kept || creature.saddle.mount.is_some();
     if !kept && !creature.lasting && distance > FAR_SQUARED {
         return true;
     }
@@ -269,20 +274,30 @@ fn shove_neighbors<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
         let other = scene.herd.get(slot);
         other.is_some_and(|other| other.yields(scene.terrain))
     });
-    let yields = creature.yields(scene.terrain);
+    let yields = creature.yields(scene.terrain) && !creature.is_ridden();
     let players = scene
         .players
         .iter()
         .filter(|player| player.solid && player.bounds().intersects(&bounds));
     let crowd = neighbors.len() + players.clone().count();
-    if crowd >= CROWD && creature.dice.bounded(4) == 0 {
+    let seated = |slot: &&usize| {
+        let other = scene.herd.get(**slot);
+        other.is_some_and(|other| other.saddle.mount.is_some())
+    };
+    let afoot = crowd - neighbors.iter().filter(seated).count();
+    if crowd >= CROWD && creature.dice.bounded(4) == 0 && afoot >= CROWD {
         suffer(creature, scene, CRAMMING, CROWD_DAMAGE);
     }
     for &slot in &neighbors {
+        if scene.herd.shares_mount(creature, slot) {
+            continue;
+        }
         if let Some(other) = scene.herd.get_mut(slot)
             && let Some([x, z]) = shove(creature.pos, other.pos)
         {
-            other.pushed(-x, -z);
+            if !other.is_ridden() {
+                other.pushed(-x, -z);
+            }
             if yields {
                 creature.pushed(x, z);
             }

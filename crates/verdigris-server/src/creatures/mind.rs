@@ -42,7 +42,9 @@ impl<T: Terrain> Being<'_, '_, T> {
 
     pub(crate) fn set_out(&mut self, route: Option<Route>, pace: f64) -> bool {
         let Limbs { navigator, .. } = &mut *self.limbs;
-        navigator.set_out(self.body, self.scene.terrain, route, pace)
+        let steed = self.scene.herd.steed_of(self.body);
+        let legs = steed.and_then(|slot| self.scene.herd.get(slot));
+        navigator.set_out(legs.unwrap_or(self.body), self.scene.terrain, route, pace)
     }
 
     pub(crate) fn follow(&mut self, to: [f64; 3], pace: f64) {
@@ -62,13 +64,17 @@ impl<T: Terrain> Being<'_, '_, T> {
 
     pub(crate) fn reaches(&self, mark: &Mark) -> bool {
         let reach = f64::from(BLOW_REACH).sqrt() - f64::from(BLOW_MARGIN);
-        let around = self.body.bounds().inflate([reach, 0.0, reach]);
+        let around = self.scene.herd.girth_of(self.body);
+        let around = around.inflate([reach, 0.0, reach]);
         around.intersects(&mark.bounds)
     }
 
     fn plot(&mut self, to: [f64; 3], reach: i32) -> Option<Route> {
         let navigator = &mut self.limbs.navigator;
-        navigator.plot(self.body, self.scene.terrain, to.map(cell), reach)
+        let steed = self.scene.herd.steed_of(self.body);
+        let legs = steed.and_then(|slot| self.scene.herd.get(slot));
+        let (legs, terrain) = (legs.unwrap_or(self.body), self.scene.terrain);
+        navigator.plot(legs, terrain, to.map(cell), reach)
     }
 }
 
@@ -98,6 +104,8 @@ pub(crate) fn think<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T
         limbs,
     } = &mut *mind;
     limbs.glimpses.clear();
+    scene.herd.trade_paths(creature, limbs);
+    scene.herd.trade_reins(creature, limbs);
     let whole = creature.lived <= 1 || (creature.lived.wrapping_add(creature.id)) % 2 == 0;
     let mut being = Being {
         body: creature,
@@ -111,12 +119,16 @@ pub(crate) fn think<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T
             list.prolong(&mut being);
         }
     }
+    scene.herd.trade_paths(creature, limbs);
     let terrain = scene.terrain;
     limbs
         .navigator
         .tick(creature, terrain, scene.now, &mut limbs.steering);
+    scene.herd.trade_reins(creature, limbs);
     limbs.leaps |= limbs.steering.tick(creature, terrain);
-    limbs.gaze.tick(creature, !limbs.navigator.is_done());
+    let carried = scene.herd.is_carried_on(creature);
+    let walks = carried.unwrap_or(!limbs.navigator.is_done());
+    limbs.gaze.tick(creature, walks);
     creature.jumping = std::mem::take(&mut limbs.leaps);
     creature.mind = Some(mind);
 }
