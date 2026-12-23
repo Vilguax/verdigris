@@ -1241,7 +1241,7 @@ tests.
 - Pensée (`mind.rs`) : `urges.rs` fait tourner les objectifs (un fichier chacun dans `drives/`), puis
   viennent `navigator.rs`, `steering.rs` (marche, saut) et le regard. Un objectif dit ses verrous et ses
   débuts et fins ; en ajouter un, c'est un fichier et un nom dans `urges!`. L'ordre par espèce est dans
-  `habits.rs`. Une seconde liste `Urges` recevra les objectifs de cible des monstres.
+  `habits.rs`. `Mind::targets` (`Habits::hunts`) choisit la cible, puis `Mind::urges` agit.
 - Un tick sur deux ne fait que prolonger les objectifs, selon la parité de l'identifiant d'entité.
 - Chemin : `footing.rs` (type d'une case), `walker.rs` (voisins d'un nœud), `route.rs` (A*). Aller vers
   une créature sans trouver de chemin garde l'ancien (`Being::follow`) ; vers un point, il est perdu (`go`).
@@ -1313,15 +1313,16 @@ tests.
 - `health.rs` : `hurt` applique un `Hit`, `withstand` ajoute le recul de l'attaquant et l'aura de feu.
   Contrairement à un joueur, une créature garde sa vitesse et accepte un coup de 0. Le recul part au tick
   suivant par le suivi.
-- `spoils.rs`, dans l'ordre du jeu : butin, selle, expérience, événement 3. Un petit ne laisse rien et ne
-  tire rien pour ces trois étapes. L'expérience demande un coup de joueur de moins de 100 ticks (`Credit`).
+- `spoils.rs`, dans l'ordre du jeu : butin, équipement, expérience, événement 3. Un petit animal ne laisse
+  rien et ne tire rien pour ces trois étapes, un petit zombie si. L'expérience demande un coup de joueur de
+  moins de 100 ticks (`Credit`).
 - Trois aléas à la mort : la séquence nommée de la table pour le butin, celui de la créature pour la selle
   et les points, celui du niveau pour la voie de fusion de chaque orbe.
 - Les objets et les orbes sont des `Note`, remises au monde une fois le verrou des créatures rendu
   (`hand_over`).
 - `loot_creature.rs` : tables `entities/*` de `loot_tables.json`, compilées au démarrage. Butin
   (`enchanted_count_increase`) et cuisson par le feu ou par l'arme y sont.
-- `saddle.rs` : une selle posée par un joueur porte la chance 2 et tombe toujours. Celle d'une commande
+- `gear.rs` : une selle posée par un joueur porte la chance 2 et tombe toujours. Celle d'une commande
   garde 8,5 % (plus 1 % par niveau de butin) et demande un coup de joueur.
 - `tests-data/creature-hits.json` : 240 coups portés par un joueur du serveur officiel, 247 animaux touchés
   (main nue et six armes, enchantements, sprint, critique, balayage, masse, estoc, coups partiels, morts).
@@ -1332,6 +1333,82 @@ tests.
 - Écarts : `DeathLootTable` est gardé mais pas lu ; aucune statistique n'existe dans Verdigris, donc ni
   coup ni mort n'est compté ; une explosion ne blesse pas une créature ; `mob_drops` attend les règles de
   jeu.
+
+### Cible et poursuite (`quarry.rs`, `drives/`)
+
+- `Hunt` est la chasse d'une créature : cible, dernier agresseur, bras levés, lance. `Quarry` vise un joueur
+  ou une autre créature ; `Scene::mark` donne sa position, ou rien si elle est morte ou partie. Un joueur en
+  créatif ou en spectateur reste connu mais n'est plus une cible juste (`Mark::fair`).
+- `Stalk` cherche la cible la plus proche, un tirage sur 5 ; `Avenge` répond au dernier coup et prévient les
+  zombies voisins qui n'ont pas de cible. L'une et l'autre lâchent à plus de 35 blocs ou sans voir : 62 ticks
+  en chasse, 302 en réponse à un coup (mesurés, à un tick près). La vue est calculée une fois par tick et par cible (`Limbs::glimpses`).
+- `Brawl` poursuit et frappe, `Batter` casse une porte, `Stomp` cherche et écrase un œuf de tortue, `Joust`
+  charge à la lance. Leur ordre dans `habits::ZOMBIE` est celui des tirages du jeu, pas celui des priorités.
+- Le chemin d'une poursuite garde sa première case, même déjà dépassée, et un chemin perdu arrête la bête.
+- Preuves (`replay.rs`, `creature-hunts.json`) : 17 vies relevées sur le jar, 3 494 ticks au bit près, aléa
+  compris : douze zombies en chasse, une porte cassée, un œuf écrasé, une charge à la lance et deux noyades.
+  Dix alertes de voisins (`zombie-alarms.json`).
+- `strangers.rs` : gabarits de villageois, golem, tortue, squelette et zombie momifié, pour les tests.
+- Écarts : la famille du zombie se limite au zombie et au zombie momifié ; ni le villageois, ni le golem, ni
+  la tortue n'existent, donc leurs objectifs ne trouvent rien ; un joueur invisible ou coiffé d'une tête de
+  zombie est vu d'aussi loin qu'un autre ; la traversée d'un village manque.
+
+### Coup d'un monstre (`blow.rs`)
+
+- `Scene::deal` suit le chemin des coups entre joueurs. Une créature visée le reçoit tout de suite. Pour un
+  joueur, un `Raid` attend la fin du tick des créatures, verrou rendu, puis part par `melee::deliver` :
+  armure, bouclier, enchantements, recul, épines et sons sont ceux du combat entre joueurs.
+- Le jeu connaît la réponse aussitôt, ici elle arrive après : contre un joueur, le coup est supposé accepté.
+  Seuls le freinage d'une arme à recul, le tirage du feu et l'événement 2 d'une lance en dépendent.
+- Un zombie en feu, main vide, enflamme sa victime : une chance de 0,3 fois la difficulté locale.
+- `roster/renown.rs` donne le nom d'une créature pour le message de mort (`Foe`), et son arme si elle porte un
+  nom. Le crédit de mort va au dernier joueur, sinon à la dernière créature, 100 ticks chacun ; une créature
+  retirée du monde ne compte plus (mesuré : 98 à 102 ticks, dans les deux ordres).
+- `tests/creatures.rs` : un zombie poursuit un joueur en survie devant un voisin en créatif, le frappe
+  jusqu'à la mort ; santé, recul, sons, bras levés et message sont lus par les deux clients. Un autre bute
+  sur un bouclier, puis se pique aux épines d'un plastron.
+- Écart : l'arme d'une créature ne s'use pas.
+
+### Soleil, eau et renforts (`fiend.rs`, `rally.rs`)
+
+- `bask` : le feu au soleil demande la lumière, le ciel libre, le jour et une case sans eau ni neige
+  poudreuse. Un casque prend l'usure à sa place ; un objet incassable protège sans s'user.
+- `drowns` : 600 ticks la tête sous l'eau, puis 300 de tremblement. Le noyé n'a pas de modèle ici : le zombie
+  part avec l'événement 1040, sans remplaçant.
+- `rally` : en difficile, un zombie blessé peut en appeler un autre, 50 essais entre 7 et 40 blocs, avec les
+  règles de lumière d'une naissance. Chaque appel retire 0,05 à la chance de l'appelant, autant à l'appelé.
+  Le tirage se fait au moment du coup ; pour un coup de joueur, les essais attendent le tick suivant.
+- Preuves : 30 appels rejoués sur un vrai monde avec sa lumière, 17 réponses, position et modificateurs
+  (`zombie-calls.json`).
+
+### Ramassage (`glean.rs`)
+
+- Un zombie qui en a le droit prend les objets à moins d'un bloc, après le feu au soleil. Une pièce d'armure
+  se prend à l'unité, un objet de main par pile entière. Le son d'équipement ne part que si l'objet va dans
+  sa propre case ; sinon il va en main vide.
+- Meilleur objet : dégâts pour une arme, armure puis robustesse pour le reste ; à égalité, le nombre
+  d'enchantements différents, puis l'usure, puis un nom. La malédiction du lien garde la pièce portée.
+- Preuves : 16 cas de la fiche et ceux d'une sonde de 50 situations (`zombie-pickups.json`).
+- Écart : aucune arme préférée par espèce ; `mob_griefing` attend les règles de jeu.
+
+### Porte, œuf et lance (`drives/batter.rs`, `stomp.rs`, `lance.rs`)
+
+- Porte : en difficile, 240 ticks de coups, puis la moitié visée disparaît et l'autre tombe dans le même tick.
+  Les portes de cuivre cèdent, celles de fer non (étiquette `mob_interactable_doors`).
+- Œuf : la recherche parcourt 47 blocs de côté sur 7 hauteurs, au plus près d'abord. Un zombie ne fend jamais
+  un œuf en tombant dessus, les autres créatures si.
+- Lance : l'allonge gagnée est la vitesse courante projetée sur le regard de la tête, la vitesse du seuil est
+  le déplacement du tick d'avant projeté sur le corps (mesuré sur 19 928 lignes de sonde). Une cible
+  traversée trop lentement pour être blessée reste quand même intouchable 10 ticks.
+- À vérifier : `spear.rs` n'enregistre pas ce contact trop lent pour un joueur. Le relevé ne porte que sur
+  le zombie.
+- Écart : les particules de l'œuf écrasé manquent.
+
+### Coût d'une poursuite
+
+- 2026-12-23, release, monde plat, un joueur, 200 créatures, temps par tick moyen puis au 99e centile :
+  zombies derrière un joueur qui court 1,6 et 2,3 ms, autour d'un joueur immobile 0,8 et 1,7 ms, sans cible
+  0,9 et 2,2 ms, vaches 0,5 et 0,8 ms (`cout_d_une_poursuite`, comme `cout_d_un_tick`).
 
 ### Séquences aléatoires nommées (`sequences.rs`)
 
