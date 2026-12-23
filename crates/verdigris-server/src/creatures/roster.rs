@@ -1234,6 +1234,14 @@ mod tests {
             ("zombies sans cible", "minecraft:zombie", 1, true),
             ("zombies et joueur qui tourne", "minecraft:zombie", 0, true),
             ("zombies et joueur immobile", "minecraft:zombie", 0, false),
+            ("araignees sans cible", "minecraft:spider", 1, true),
+            (
+                "araignees et joueur qui tourne",
+                "minecraft:spider",
+                0,
+                true,
+            ),
+            ("araignees et joueur immobile", "minecraft:spider", 0, false),
         ] {
             let (registry, world, mut channels) = scene(1);
             registry.set_overworld_time(NIGHT);

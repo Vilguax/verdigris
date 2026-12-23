@@ -96,6 +96,7 @@ const CROUCHED: [u8; 3] = [0, 0, 2];
 const FALL: i32 = 10;
 const DEATH: u8 = 3;
 const FIERCE: [u8; 3] = [15, 0, 4];
+const CLINGING: [u8; 3] = [16, 0, 1];
 const NIGHTLY: &str = "time set 18000";
 const STEPS: f64 = 4096.0;
 
@@ -385,11 +386,11 @@ impl Client {
             }
         };
         let finished = timeout(PATIENCE, gather).await.is_ok();
-        let (seen, gone) = (sight.zombies.len(), sight.gone.len());
+        let (seen, gone) = (sight.monsters.len(), sight.gone.len());
         let lands = sight.lands.len();
         assert!(
             finished,
-            "{lands} chunks, {seen} zombies vus, {gone} partis"
+            "{lands} chunks, {seen} monstres vus, {gone} partis"
         );
     }
 
@@ -1145,9 +1146,9 @@ fn distance(one: [f64; 3], other: [f64; 3]) -> f64 {
 
 struct Sight {
     pos: [f64; 3],
-    zombie: i32,
+    kinds: [i32; 2],
     lands: HashSet<(i32, i32)>,
-    zombies: BTreeMap<i32, [f64; 3]>,
+    monsters: BTreeMap<i32, [f64; 3]>,
     gone: HashSet<i32>,
     calm: usize,
 }
@@ -1156,9 +1157,10 @@ impl Sight {
     fn from(pos: [f64; 3]) -> Sight {
         Sight {
             pos,
-            zombie: static_registry_id(ENTITY_TYPE_REGISTRY, "minecraft:zombie").unwrap(),
+            kinds: ["minecraft:zombie", "minecraft:spider"]
+                .map(|name| static_registry_id(ENTITY_TYPE_REGISTRY, name).unwrap()),
             lands: HashSet::new(),
-            zombies: BTreeMap::new(),
+            monsters: BTreeMap::new(),
             gone: HashSet::new(),
             calm: 0,
         }
@@ -1173,9 +1175,9 @@ impl Sight {
             ADD_ENTITY => {
                 let (entity, used) = read_var_int(body).unwrap().unwrap();
                 let (kind, width) = read_var_int(&body[used + 16..]).unwrap().unwrap();
-                if kind == self.zombie {
+                if self.kinds.contains(&kind) {
                     let pos = place(&body[used + 16 + width..]);
-                    self.zombies.entry(entity).or_insert(pos);
+                    self.monsters.entry(entity).or_insert(pos);
                     self.gone.remove(&entity);
                     self.calm = 0;
                 }
@@ -1188,7 +1190,7 @@ impl Sight {
                     read += used;
                 }
             }
-            SET_TIME if self.zombies.keys().all(|id| self.gone.contains(id)) => self.calm += 1,
+            SET_TIME if self.monsters.keys().all(|id| self.gone.contains(id)) => self.calm += 1,
             _ => {}
         }
     }
@@ -1203,14 +1205,14 @@ impl Sight {
     }
 
     fn born_near(&self, others: &[[f64; 3]]) -> BTreeMap<i32, [f64; 3]> {
-        let born = self.zombies.iter().map(|(id, pos)| (*id, *pos));
+        let born = self.monsters.iter().map(|(id, pos)| (*id, *pos));
         born.filter(|(_, pos)| others.iter().all(|other| distance(*pos, *other) < IN_SIGHT))
             .collect()
     }
 }
 
 #[tokio::test]
-async fn la_nuit_amene_des_zombies_dans_le_noir_et_la_paix_les_renvoie() {
+async fn la_nuit_amene_des_monstres_dans_le_noir_et_la_paix_les_renvoie() {
     const HERE: [f64; 3] = [0.5, -60.0, 0.5];
     const THERE: [f64; 3] = [24.5, -60.0, 0.5];
     const ENOUGH: usize = 40;
@@ -1225,7 +1227,7 @@ async fn la_nuit_amene_des_zombies_dans_le_noir_et_la_paix_les_renvoie() {
         bob.observe(&mut his, Sight::knows_the_land),
     );
     for sight in [&hers, &his] {
-        assert!(sight.zombies.is_empty(), "{:?}", sight.zombies);
+        assert!(sight.monsters.is_empty(), "{:?}", sight.monsters);
     }
 
     for x in [8.5, 16.5, 24.5] {
@@ -1347,6 +1349,65 @@ async fn un_zombie_poursuit_le_joueur_en_survie_et_le_tue() {
     let told = |seen: &[Packet]| tells(seen, SYSTEM_CHAT, &words);
     alice.watch(&mut felt, told).await;
     bob.watch(&mut seen, told).await;
+    world.close().await;
+}
+
+#[tokio::test]
+async fn une_araignee_grimpe_le_mur_et_frappe_le_joueur_perche() {
+    const PERCH: [f64; 3] = [8.5, -57.0, 2.5];
+    let tower = |world: &World| {
+        let stone = default_state_of_name("minecraft:stone").unwrap() as u16;
+        for (x, z) in (6..=10).flat_map(|x| (0..=4).map(move |z| (x, z))) {
+            for y in -60..=-58 {
+                world.place_state(BlockPos { x, y, z }, stone, 0);
+            }
+        }
+    };
+    let world = TestWorld::prepared(tower, |players| players).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    alice.command(NIGHTLY).await;
+    alice.until(SYSTEM_CHAT).await;
+    alice.play_in("creative").await;
+    alice.walk_to([8.5, -57.0, -3.5]).await;
+    alice.walk_to(PERCH).await;
+    alice.play_in("survival").await;
+    let home = [8.5, -60.0, 12.5];
+    let spider = world.players.spawn_creature("minecraft:spider", home);
+    let spider = spider.unwrap();
+
+    let mut seen = Vec::new();
+    let her = alice.entity_id;
+    let bitten = |seen: &[Packet]| {
+        let felt = seen.iter().filter_map(about(DAMAGE_EVENT, her));
+        felt.count() >= 3
+    };
+    alice.watch(&mut seen, bitten).await;
+    let mut blows = seen.iter().filter_map(about(DAMAGE_EVENT, alice.entity_id));
+    let me = spider + 1;
+    assert!(blows.all(|body| numbers(&body) == [damage::MOB_ATTACK, me, me]));
+    let first = gauges(&seen).into_iter().find(|health| *health < 20.0);
+    assert_eq!(first, Some(18.0), "deux points en normal");
+
+    let found = followed(&seen, spider);
+    let shows = |part: [u8; 3]| {
+        let looks = |(id, body): &Packet| {
+            *id == SET_ENTITY_DATA && body.windows(3).any(|found| found == part)
+        };
+        found.iter().any(looks)
+    };
+    assert!(shows(CLINGING), "elle s'accroche au mur");
+    assert!(shows(FIERCE));
+    let path = travelled(&found);
+    assert_eq!(path[0], home);
+    let climbed = path
+        .iter()
+        .filter(|[_, y, z]| (-59.9..-57.1).contains(y) && *z > 5.0);
+    assert!(climbed.count() >= 4, "{path:?}");
+    let last = *path.last().unwrap();
+    assert!(
+        last[1] >= PERCH[1] - 0.1 && distance(last, PERCH) < 3.0,
+        "{last:?}"
+    );
     world.close().await;
 }
 
