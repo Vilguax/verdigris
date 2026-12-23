@@ -600,7 +600,7 @@ impl Creatures {
 
 #[cfg(test)]
 mod tests {
-    use tokio::sync::mpsc::UnboundedReceiver;
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
     use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
     use verdigris_protocol::{
         ATTRIBUTE_REGISTRY, ENTITY_POSITION_SYNC_ID, ItemStack, MOVE_ENTITY_POS_ID, ROTATE_HEAD_ID,
@@ -689,6 +689,27 @@ mod tests {
         assert_eq!(rest[1..9], 4.5f64.to_be_bytes());
         assert_eq!(rest[9..17], (-60.0f64).to_be_bytes());
         assert_eq!(data_of(&found), [[9, 3, 0x41, 0x20, 0, 0, 0xFF]]);
+    }
+
+    #[test]
+    fn rien_ne_se_glisse_dans_un_lot_d_apparition() {
+        let (registry, world, mut channels) = scene(2);
+        let registry = std::sync::Arc::new(registry);
+        registry.spawn_creature("minecraft:cow", GROUND).unwrap();
+        run(&registry, &world, 1);
+        crate::run_entity_tick(&registry, crate::compression::threshold());
+        let mut lots = 0;
+        while let Ok(outbound) = channels[0].try_recv() {
+            let (sender, mut alone) = unbounded_channel();
+            sender.send(outbound).unwrap();
+            let found = ids(&packets(&mut alone));
+            if found.contains(&play_cb::BUNDLE_DELIMITER) {
+                assert_eq!(found[..2], [play_cb::BUNDLE_DELIMITER, play_cb::ADD_ENTITY]);
+                assert_eq!(found.last(), Some(&play_cb::BUNDLE_DELIMITER));
+                lots += 1;
+            }
+        }
+        assert_eq!(lots, 2, "la vache et l'autre joueur");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use verdigris_protocol::{
 use crate::item_physics::{Body, cell};
 use crate::registry::{OutboundSender, Watcher, allocate_entity_id};
 use crate::teleport::next_rand;
-use crate::{compression, frame_arc, push_bundle, push_frame};
+use crate::{compression, frame_arc, push_frame};
 
 const TRACK_RANGE: f64 = 96.0;
 const SHOT_TRACK_RANGE: f64 = 64.0;
@@ -183,7 +183,7 @@ impl Presence {
             .is_some_and(|link| link.since < now)
     }
 
-    fn spawn_frames(&self, data: Option<Arc<[u8]>>) -> Vec<Arc<[u8]>> {
+    fn arrival(&self, data: Option<Arc<[u8]>>) -> Arc<[u8]> {
         let appearance = EntityAppearance {
             entity_id: self.id,
             uuid: self.uuid,
@@ -203,7 +203,9 @@ impl Presence {
         ]
         .into_iter()
         .flatten()
-        .collect()
+        .collect::<Vec<_>>()
+        .concat()
+        .into()
     }
 
     pub fn update_viewers(
@@ -225,8 +227,8 @@ impl Presence {
             let (dx, dz) = (watcher.x - x, watcher.z - z);
             let sees = loaded && dx * dx + dz * dz <= self.range * self.range;
             if sees && !self.viewers.contains_key(&watcher.entity_id) {
-                let frames = spawn.get_or_insert_with(|| self.spawn_frames(data(self.id)));
-                push_bundle(watcher.sender, frames);
+                let arrival = spawn.get_or_insert_with(|| self.arrival(data(self.id)));
+                push_frame(std::slice::from_ref(watcher.sender), arrival);
                 self.viewers.insert(
                     watcher.entity_id,
                     Viewer {

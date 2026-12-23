@@ -390,7 +390,7 @@ fn system_chat_frame(component: &Component) -> Option<Arc<[u8]>> {
     frame_arc(play_cb::SYSTEM_CHAT, &system_chat_payload(component, false))
 }
 
-fn spawn_bundle(spawn: &EntitySpawn) -> Vec<Arc<[u8]>> {
+fn spawn_bundle(spawn: &EntitySpawn) -> Arc<[u8]> {
     let mut frames = Vec::with_capacity(4);
     if let Some(frame) = frame_arc(play_cb::BUNDLE_DELIMITER, &bundle_delimiter_payload()) {
         frames.push(frame);
@@ -438,13 +438,7 @@ fn spawn_bundle(spawn: &EntitySpawn) -> Vec<Arc<[u8]>> {
     if let Some(frame) = frame_arc(play_cb::BUNDLE_DELIMITER, &bundle_delimiter_payload()) {
         frames.push(frame);
     }
-    frames
-}
-
-fn push_bundle(sender: &OutboundSender, frames: &[Arc<[u8]>]) {
-    for frame in frames {
-        let _ = sender.send(Outbound::Frame(Arc::clone(frame)));
-    }
+    frames.concat().into()
 }
 
 fn gamemode_list_frame(uuid: u128, mode: i32) -> Option<Arc<[u8]>> {
@@ -465,7 +459,7 @@ fn emit_observer_actions(actions: &[ObserverActions]) {
             let _ = actions.sender.send(Outbound::Frame(frame));
         }
         for spawn in &actions.entered {
-            push_bundle(&actions.sender, &spawn_bundle(spawn));
+            let _ = actions.sender.send(Outbound::Frame(spawn_bundle(spawn)));
         }
     }
 }
@@ -528,7 +522,7 @@ fn run_entity_tick(registry: &Arc<PlayerRegistry>, threshold: usize) {
             let _ = actions.sender.send(Outbound::Frame(frame));
         }
         for spawn in &actions.entered {
-            push_bundle(&actions.sender, &spawn_bundle(spawn));
+            let _ = actions.sender.send(Outbound::Frame(spawn_bundle(spawn)));
         }
         for frame in &actions.moved {
             let _ = actions.sender.send(Outbound::Frame(Arc::clone(frame)));

@@ -1208,6 +1208,8 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   diffèrent d'un multiple de 40 : à la création, puis tous les 20 ticks.
 - Suivi réseau et abonnement des spectateurs partagés avec les objets au sol (`presence.rs`) ; mouvement
   et collisions partagés dans `item_physics.rs`, où `Body` porte sa taille et sa gravité.
+- Une apparition (délimiteur, entité, données, délimiteur) part en une seule trame, `Presence::arrival` et
+  `spawn_bundle`. En quatre envois, la fermeture d'un coffre ou un lot voisin pouvait se glisser au milieu.
 - Une orbe suit le joueur le plus proche à moins de 8 blocs et le garde tant qu'il reste à portée. La
   portée se mesure aux pieds, la traction vers la mi-hauteur des yeux. Un spectateur ne compte pas. Un
   mort n'attire rien, mais s'il est le plus proche il cache le vivant plus loin, comme sur le serveur
