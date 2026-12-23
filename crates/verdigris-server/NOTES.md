@@ -1217,10 +1217,9 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 
 ## Créatures (`creatures/`)
 
-Socle commun aux animaux : tick de corps, déplacement, blocs traversés, eau et lave, poussée, dégâts,
-mort, disparition et paquets. Ni objectifs ni navigation : `Creature::rest` tient lieu d'intention, et
-`tick` reçoit l'intention en paramètre (`mind`). Rien ne fait encore apparaître de créature en jeu ;
-`registry.spawn_creature(nom, position)` est l'unique entrée.
+Vache, cochon, mouton et poule : tick de corps, déplacement, blocs traversés, eau et lave, poussée,
+dégâts, mort, disparition, paquets, objectifs, navigation et naissance. Rien ne fait encore apparaître de
+créature en jeu ; `registry.spawn_creature(nom, position)` est l'unique entrée.
 
 - `roster.rs` : registre du monde et paquets. Un tick montre d'abord l'état du tick précédent, puis fait
   vivre. Le verrou des joueurs n'est tenu que pendant `meet` (spectateurs et positions). `herd.rs` range
@@ -1231,20 +1230,33 @@ mort, disparition et paquets. Ni objectifs ni navigation : `Creature::rest` tien
   et le nombre de tirages sont ceux du jeu, y compris pour les sons que personne n'entend.
 - Hauteurs de marche : `collision_cuts` donne les coupes internes d'une forme, plus fines que ses boîtes
   pour 72 formes (`shape_cuts.json`, relevé par `tools/CutsProbe.java`).
-- `replay.rs` rejoue `tests-data/creature-lives.json` : 21 vies relevées sur le jar 26.3, 2 289 ticks.
-  L'intention (regard, entrées, vitesse demandée, saut) est imposée par le relevé, et le nombre de
-  tirages de l'intention est retrouvé par la distance entre deux graines. Position, vitesse, corps,
-  contact, chute, santé, feu, âge, amour et graines sont comparés au bit près. Les lignes sont du texte :
-  `serde_json` arrondit certains `f64` d'un dernier bit.
+- Pensée (`mind.rs`) : `urges.rs` fait tourner les objectifs (un fichier chacun dans `drives/`), puis
+  viennent `navigator.rs`, `steering.rs` (marche, saut) et le regard. Un objectif dit ses verrous et ses
+  débuts et fins ; en ajouter un, c'est un fichier et un nom dans `urges!`. L'ordre par espèce est dans
+  `habits.rs`. Une seconde liste `Urges` recevra les objectifs de cible des monstres.
+- Un tick sur deux ne fait que prolonger les objectifs, selon la parité de l'identifiant d'entité.
+- Chemin : `footing.rs` (type d'une case), `walker.rs` (voisins d'un nœud), `route.rs` (A*). Aller vers
+  une créature sans trouver de chemin garde l'ancien (`Being::follow`) ; vers un point, il est perdu (`go`).
+- Un bloc qui change de forme de collision près du chemin le fait recalculer, 21 ticks au plus tôt après
+  le dernier calcul (`Navigator::disturb`, nourri par `Simulation::tick`).
+- Contact : un cube plein touche dès le premier bit, toute autre forme au-delà de 1e-7 (`obstacles`).
+- `replay.rs` rejoue `tests-data/creature-lives.json` : 72 vies relevées sur le jar 26.3, 11 089 ticks.
+  L'intention est calculée. Objectifs, chemin, entrées, position, vitesse, angles, contact, chute, santé,
+  feu, âge, amour, œuf et graines sont comparés au bit près. Les lignes sont du texte : `serde_json`
+  arrondit certains `f64` d'un dernier bit. `tools/creature_vectors.py` écrit ce fichier et
+  `creature-paths.json` depuis les relevés.
+- `route_replay.rs` : 150 recherches de chemin, et 80 départs dans une barrière ou une porte
+  (`creature-gates.json`, relevé par `tools/PathProbe.java 80 1`), nœud par nœud avec malus et coûts.
 - Suivi : 160 blocs, tous les 3 ticks, ou aussitôt après une poussée, un coup ou un changement de
   métadonnées (`Presence::lively`).
 - Une créature vit dès qu'un joueur est à portée de simulation, même si son chunk n'est pas encore
   envoyé : il n'en reçoit alors que les sons.
-- Écarts : pas de butin, d'expérience, de ponte ni de sauvegarde ; `update_attributes` n'est pas envoyé ;
-  ticks de gel, pluie et décalage des bambous ignorés.
+- Écarts : pas de butin, d'expérience à la mort, de traite, de tonte, de nourrissage ni de sauvegarde ;
+  `update_attributes` n'est pas envoyé ; ticks de gel, pluie et décalage des bambous ignorés ; un bloc
+  changé par une créature n'alerte les autres qu'au tick suivant.
 - À vérifier sur un vrai serveur : un joueur pousse ici la créature une fois par tick, au tour de la
   créature. Dans le relevé, les joueurs de la sonde touchent des animaux sans jamais les pousser :
   `replay.rs` les déclare donc non solides (`Passerby::solid`).
-- Coût (2026-12-22, release, deux joueurs, monde plat, animaux en mouvement) : 0,2 ms par tick pour 100,
-  1,2 ms pour 500, 5,6 ms pour 2000. `cargo test --release -p verdigris-server cout_d_un_tick --
-  --ignored --nocapture`.
+- Coût (2026-12-23, release, deux joueurs, monde plat, animaux qui pensent) : 0,2 ms par tick pour 100,
+  1,1 ms pour 500, 5,8 ms pour 2000 ; 2,3 ms pour 500 tous attirés par un aliment. `cargo test --release
+  -p verdigris-server cout_d_un_tick -- --ignored --nocapture`.

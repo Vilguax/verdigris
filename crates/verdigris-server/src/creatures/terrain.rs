@@ -19,6 +19,10 @@ use crate::surroundings::suffocates;
 
 pub(crate) const EPSILON: f64 = 1.0e-7;
 const NOBODY: i32 = 0;
+const WHOLE: Aabb = Aabb {
+    min: [0.0; 3],
+    max: [1.0; 3],
+};
 
 pub(crate) trait Terrain {
     fn state(&self, at: [i32; 3]) -> i32;
@@ -98,6 +102,7 @@ pub(crate) struct Traits {
     pub(crate) touch: Touch,
     pub(crate) fluid: Option<FluidKind>,
     pub(crate) shaped: bool,
+    whole: bool,
     pub(crate) stifling: bool,
     pub(crate) climbable: bool,
     pub(crate) fence: bool,
@@ -147,6 +152,7 @@ impl Traits {
             touch: touch_of(state, name),
             fluid: fluid_level(state).map(|level| level.kind),
             shaped: !collision_boxes(state).is_empty(),
+            whole: collision_boxes(state) == [WHOLE],
             stifling: !is_air(state) && suffocates(state),
             climbable: tagged("minecraft:climbable"),
             fence: tagged("minecraft:fences"),
@@ -254,13 +260,15 @@ pub(crate) fn obstacles(terrain: &impl Terrain, area: &Aabb, found: &mut Vec<Obs
     found.clear();
     let mut reach = *area;
     reach.min[1] -= 1.0;
+    let core = area.inflate([-EPSILON; 3]);
     for at in cells(&reach) {
         let state = terrain.state(at);
         if state == 0 || !traits(state).shaped {
             continue;
         }
         let obstacle = Obstacle { at, state };
-        if obstacle.parts().any(|part| part.intersects(area)) {
+        let met = if traits(state).whole { area } else { &core };
+        if obstacle.parts().any(|part| part.intersects(met)) {
             found.push(obstacle);
         }
     }

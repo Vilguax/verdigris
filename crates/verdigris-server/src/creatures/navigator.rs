@@ -33,6 +33,7 @@ struct Stall {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Navigator {
     route: Option<Route>,
+    goal: Option<[i32; 3]>,
     reach: i32,
     pace: f64,
     clock: i32,
@@ -153,6 +154,11 @@ impl Navigator {
     }
 
     #[cfg(test)]
+    pub(crate) fn awaits(&self) -> bool {
+        self.stale
+    }
+
+    #[cfg(test)]
     pub(crate) fn route(&self) -> Option<&Route> {
         self.route.as_ref()
     }
@@ -170,7 +176,7 @@ impl Navigator {
         let goal = surface(terrain, target);
         if let Some(route) = &self.route
             && !route.is_done()
-            && route.goal == goal
+            && self.goal == Some(goal)
         {
             return Some(route.clone());
         }
@@ -181,6 +187,7 @@ impl Navigator {
             longest: range as f32,
             most_nodes: (range * NODES_PER_BLOCK) as i32,
         };
+        self.goal = Some(goal);
         self.reach = reach;
         self.stall = Stall::default();
         Some(seek(terrain, &walker_of(creature), &search))
@@ -220,7 +227,7 @@ impl Navigator {
         steering: &mut Steering,
     ) {
         self.clock += 1;
-        if self.stale && now - self.redone > REDO_PERIOD {
+        if self.stale {
             self.redo(creature, terrain, now);
         }
         if self.is_done() {
@@ -247,12 +254,37 @@ impl Navigator {
         }
     }
 
+    pub(crate) fn disturb(
+        &mut self,
+        creature: &Creature,
+        terrain: &impl Terrain,
+        now: i64,
+        at: [i32; 3],
+    ) {
+        let Some(route) = self.route.as_ref().filter(|route| !route.is_done()) else {
+            return;
+        };
+        let Some(last) = route.steps.last().filter(|_| !self.stale) else {
+            return;
+        };
+        let ahead = (route.steps.len() - route.next) as f64;
+        let middle =
+            std::array::from_fn(|axis| (f64::from(last.at[axis]) + creature.pos[axis]) / 2.0);
+        if distance_squared(at.map(|side| f64::from(side) + 0.5), middle) < ahead * ahead {
+            self.redo(creature, terrain, now);
+        }
+    }
+
     fn redo(&mut self, creature: &Creature, terrain: &impl Terrain, now: i64) {
+        let ready = now - self.redone > REDO_PERIOD && is_afoot(creature);
+        let Some(goal) = self.goal.filter(|_| ready) else {
+            self.stale = true;
+            return;
+        };
         self.stale = false;
         self.redone = now;
-        if let Some(goal) = self.route.take().map(|route| route.goal) {
-            self.route = self.plot(creature, terrain, goal, self.reach);
-        }
+        self.route = None;
+        self.route = self.plot(creature, terrain, goal, self.reach);
     }
 
     fn glide(&mut self, creature: &Creature, terrain: &impl Terrain) {

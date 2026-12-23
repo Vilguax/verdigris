@@ -14,6 +14,7 @@ use verdigris_protocol::{
 use super::creature::{Creature, Note};
 use super::guise::Guise;
 use super::herd::Herd;
+use super::mind::reroute;
 use super::random::Random;
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
@@ -56,6 +57,7 @@ struct Store {
     players: Vec<Passerby>,
     notes: Vec<Note>,
     gifts: Vec<Gift>,
+    reshaped: Vec<[i32; 3]>,
     scratch: Scratch,
 }
 
@@ -234,8 +236,18 @@ impl Store {
         }
     }
 
+    fn reroute(&mut self, ground: &Ground<'_>, now: i64) {
+        let reshaped = std::mem::take(&mut self.reshaped);
+        for slot in 0..self.herd.len() {
+            if let Some(creature) = self.herd.get_mut(slot).filter(|_| !reshaped.is_empty()) {
+                reroute(creature, ground, &reshaped, now);
+            }
+        }
+    }
+
     fn live(&mut self, world: &World, sky: Sky, now: i64) {
         let ground = Ground::new(world, sky);
+        self.reroute(&ground, now);
         let mut left = false;
         for slot in 0..self.herd.len() {
             let Some(mut creature) = self.herd.take(slot) else {
@@ -288,6 +300,7 @@ impl Creatures {
                 players: Vec::new(),
                 notes: Vec::new(),
                 gifts: Vec::new(),
+                reshaped: Vec::new(),
                 scratch: Scratch::default(),
             }),
         }
@@ -305,6 +318,12 @@ impl Creatures {
         let mut store = self.lock();
         let dice = Random::seeded(next_rand(&mut store.rng) as i64);
         store.add(Creature::new(species, pos, 0.0, dice))
+    }
+
+    pub(crate) fn disturb(&self, reshaped: Vec<[i32; 3]>) {
+        if !reshaped.is_empty() {
+            self.lock().reshaped.extend(reshaped);
+        }
     }
 
     pub(crate) fn tick(&self, registry: &PlayerRegistry, world: &World) {
@@ -629,6 +648,36 @@ mod tests {
         let bare = |rank: i32| [rank % 48 - 24, -61, rank / 48 - 24];
         let state = |rank| crate::creatures::terrain::Terrain::state(&ground, bare(rank));
         assert!((0..48 * 48).any(|rank| Some(state(rank)) == dirt));
+    }
+
+    #[tokio::test]
+    async fn un_bloc_pose_sur_le_chemin_fait_changer_de_route() {
+        let (registry, world, _channels) = scene(1);
+        registry.spawn_creature("minecraft:cow", GROUND).unwrap();
+        dull(&registry);
+        run(&registry, &world, 30);
+        let ground = Ground::new(&world, Sky::default());
+        let now = registry.time_snapshot().0;
+        change(&registry, |creature| {
+            let mut mind = creature.mind.take().unwrap();
+            let navigator = &mut mind.limbs.navigator;
+            let route = navigator.plot(creature, &ground, [12, -60, 0], 1);
+            navigator.set_out(creature, &ground, route, 1.0);
+            creature.mind = Some(mind);
+        });
+        let crosses = |x: i32| {
+            let store = registry.creatures.lock();
+            let mind = store.herd.get(0).unwrap().mind.as_ref().unwrap();
+            let route = mind.limbs.navigator.route().unwrap();
+            route.steps.iter().any(|step| step.at == [x, -60, 0])
+        };
+        assert!(crosses(8) && now > 20);
+        let stone = verdigris_protocol::default_state_of_name("minecraft:stone").unwrap();
+        let pos = BlockPos { x: 8, y: -60, z: 0 };
+        world.place_state(pos, stone as u16, 1);
+        crate::simulation::Simulation::new(4).tick(&registry, &world);
+        run(&registry, &world, 1);
+        assert!(!crosses(8));
     }
 
     #[test]

@@ -14,7 +14,6 @@ pub(crate) struct Step {
 pub(crate) struct Route {
     pub(crate) steps: Vec<Step>,
     pub(crate) next: usize,
-    pub(crate) goal: [i32; 3],
     pub(crate) reached: bool,
 }
 
@@ -130,7 +129,7 @@ impl Frontier {
     }
 }
 
-fn retrace(nodes: &[Node], last: usize, search: &Search, reached: bool) -> Route {
+fn retrace(nodes: &[Node], last: usize, reached: bool) -> Route {
     let mut steps: Vec<Step> = std::iter::successors(Some(last), |&place| nodes[place].from)
         .map(|place| Step {
             at: nodes[place].at,
@@ -141,7 +140,6 @@ fn retrace(nodes: &[Node], last: usize, search: &Search, reached: bool) -> Route
     Route {
         steps,
         next: 0,
-        goal: search.goal,
         reached,
     }
 }
@@ -162,7 +160,7 @@ pub(crate) fn explore<T: Terrain>(survey: &mut Survey<'_, T>, search: &Search) -
         survey.nodes[place].closed = true;
         let node = survey.nodes[place];
         if paces(node.at, search.goal) <= search.reach {
-            return retrace(&survey.nodes, best.1, search, true);
+            return retrace(&survey.nodes, best.1, true);
         }
         if distance(node.at, origin) >= search.longest {
             continue;
@@ -192,7 +190,7 @@ pub(crate) fn explore<T: Terrain>(survey: &mut Survey<'_, T>, search: &Search) -
             }
         }
     }
-    retrace(&survey.nodes, best.1, search, false)
+    retrace(&survey.nodes, best.1, false)
 }
 
 pub(crate) fn seek<T: Terrain>(terrain: &T, walker: &Walker, search: &Search) -> Route {

@@ -3,7 +3,7 @@ use std::sync::{MutexGuard, OnceLock};
 
 use tracing::warn;
 use verdigris_protocol::chunk::{SECTION_COUNT, blocks_rain};
-use verdigris_protocol::collision::{Aabb, FluidKind};
+use verdigris_protocol::collision::{Aabb, FluidKind, collision_boxes};
 use verdigris_protocol::mth::Direction;
 use verdigris_protocol::physics_tables::{FluidState, dampens_light, fluid_state};
 use verdigris_protocol::ticks::{MAX_TICKS_PER_ROUND, Tick, TickQueue, WorldTicks};
@@ -136,6 +136,7 @@ pub(crate) struct Level<'a> {
     pub(crate) rng: &'a mut Lcg,
     pub(crate) loot: &'a mut Xoroshiro,
     pub(crate) changes: SectionChanges,
+    pub(super) reshaped: Vec<[i32; 3]>,
     pub(crate) effects: Vec<Effect>,
     pub(crate) arrivals: Vec<Arrival>,
 }
@@ -164,6 +165,7 @@ impl<'a> Level<'a> {
             rng,
             loot,
             changes: SectionChanges::new(),
+            reshaped: Vec::new(),
             effects: Vec::new(),
             arrivals: Vec::new(),
         }
@@ -407,6 +409,10 @@ impl<'a> Level<'a> {
         }
         if flags & CLIENTS != 0 {
             self.mark(pos, None);
+            let boxes = [before, after].map(|state| collision_boxes(i32::from(state)));
+            if boxes[0] != boxes[1] {
+                self.reshaped.push([pos.x, pos.y, pos.z]);
+            }
         }
         if flags & NEIGHBORS != 0 {
             self.push(Update::Neighbors {

@@ -50,6 +50,21 @@ impl<T: Terrain> Being<'_, '_, T> {
     }
 }
 
+pub(crate) fn reroute(
+    creature: &mut Creature,
+    terrain: &impl Terrain,
+    reshaped: &[[i32; 3]],
+    now: i64,
+) {
+    let Some(mut mind) = creature.mind.take() else {
+        return;
+    };
+    for &at in reshaped {
+        mind.limbs.navigator.disturb(creature, terrain, now, at);
+    }
+    creature.mind = Some(mind);
+}
+
 pub(crate) fn think<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     creature.idle += 1;
     let Some(mut mind) = creature.mind.take() else {

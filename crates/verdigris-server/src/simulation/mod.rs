@@ -62,6 +62,7 @@ const RECENT_TICKS: i64 = 20;
 
 struct Outcome {
     changes: SectionChanges,
+    reshaped: Vec<[i32; 3]>,
     effects: Vec<Effect>,
 }
 
@@ -140,6 +141,7 @@ impl Simulation {
         self.random_tick_speed = registry.random_tick_speed();
         let outcome = self.advance(world, now, &players, &conditions);
         broadcast_changes(registry, world, &outcome.changes);
+        registry.creatures.disturb(outcome.reshaped);
         self.bodies.show(registry);
         for effect in outcome.effects {
             deliver(registry, effect);
@@ -192,9 +194,13 @@ impl Simulation {
             );
         }
         self.bodies.advance(&mut level, &within(self.distance));
-        let (mut changes, effects) = (level.changes, level.effects);
+        let (mut changes, reshaped, effects) = (level.changes, level.reshaped, level.effects);
         self.include_shaken_authors(&mut changes, now);
-        Outcome { changes, effects }
+        Outcome {
+            changes,
+            reshaped,
+            effects,
+        }
     }
 
     fn include_shaken_authors(&mut self, changes: &mut SectionChanges, now: i64) {

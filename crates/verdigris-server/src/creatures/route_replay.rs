@@ -12,6 +12,7 @@ use super::terrain::Terrain;
 use super::walker::{Survey, Walker};
 
 const PATHS: &str = include_str!("../../../../tests-data/creature-paths.json");
+const GATES: &str = include_str!("../../../../tests-data/creature-gates.json");
 static MONSTER: Reluctance = Reluctance::COMMON;
 static ANIMAL: Reluctance = Reluctance::ANIMAL;
 static CHICKEN: Reluctance = Reluctance::ANIMAL.but(Footing::Water, 0.0);
@@ -160,7 +161,10 @@ fn chaque_chemin_releve_sur_le_jeu_est_retrouve_noeud_par_noeud() {
         assert_eq!(known[0].as_str(), Some(name_of(footing).as_str()));
         assert_eq!(known[1].as_f64(), Some(f64::from(MONSTER.of(footing))));
     }
-    let cases = data["paths"].as_array().unwrap();
+    let gates: Value = serde_json::from_str(GATES).unwrap();
+    let cases = [&data, &gates].map(|file| file["paths"].as_array().unwrap().as_slice());
+    let cases = cases.concat();
+    assert_eq!(cases.len(), 230);
     let outcomes: Vec<_> = cases
         .iter()
         .enumerate()

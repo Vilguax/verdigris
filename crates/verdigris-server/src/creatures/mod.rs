@@ -10,6 +10,8 @@ mod immersion;
 mod mind;
 mod motion;
 mod navigator;
+#[cfg(test)]
+mod navigator_tests;
 mod node;
 mod random;
 #[cfg(test)]
