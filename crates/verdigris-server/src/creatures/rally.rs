@@ -1,4 +1,3 @@
-use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::combat_tables::Operation;
 
 use super::arrival::{Band, join};
@@ -7,7 +6,7 @@ use super::health::{Hit, hurt};
 use super::quarry::Quarry;
 use super::random::Random;
 use super::scene::Scene;
-use super::terrain::{Terrain, is_clear, traits};
+use super::terrain::{Terrain, is_clear, is_dry};
 use crate::attributes::{Attribute, Modifier};
 use crate::difficulty::Difficulty;
 use crate::presence::{distance_squared, unit};
@@ -22,15 +21,6 @@ const CALLER: &str = "minecraft:reinforcement_caller_charge";
 const CALLED: &str = "minecraft:reinforcement_callee_charge";
 const COST: f64 = -0.05;
 const CALLED_COST: f64 = -0.05_f32 as f64;
-
-fn is_dry(terrain: &impl Terrain, bounds: &Aabb) -> bool {
-    let low = bounds.min.map(|side| side.floor() as i32);
-    let high = bounds.max.map(|side| side.ceil() as i32);
-    (low[0]..high[0]).all(|x| {
-        (low[1]..high[1])
-            .all(|y| (low[2]..high[2]).all(|z| traits(terrain.state([x, y, z])).fluid.is_none()))
-    })
-}
 
 impl Creature {
     pub(crate) fn call_allies(&mut self, by: Option<Quarry>) {

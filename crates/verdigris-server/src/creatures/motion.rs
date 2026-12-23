@@ -9,7 +9,7 @@ use super::creature::{Creature, Leg, Note};
 use super::health::Hit;
 use super::immersion::soak;
 use super::scene::{Scene, Scratch};
-use super::terrain::{EPSILON, Terrain, cells, is_clear, obstacles, slide_all, traits};
+use super::terrain::{EPSILON, Terrain, is_clear, is_dry, obstacles, slide_all, traits};
 use crate::fall::{Landing, breaks_fall};
 use crate::item_physics::cell;
 use crate::raycast::cast_ray;
@@ -70,7 +70,11 @@ impl Creature {
     }
 
     fn is_climbing(&self, terrain: &impl Terrain) -> bool {
-        traits(terrain.state(self.feet())).climbable
+        if self.species.habits.arachnid {
+            self.clings
+        } else {
+            traits(terrain.state(self.feet())).climbable
+        }
     }
 
     fn drive(&mut self, pace: f32) {
@@ -189,9 +193,7 @@ fn wade<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, kind: Flu
         let [vx, vy, vz] = creature.velocity;
         let lifted = vy + f64::from(STEP_HEIGHT) - creature.pos[1] + start;
         let bounds = creature.bounds().offset([vx, lifted, vz]);
-        let dry = cells(&bounds.inflate([-EPSILON; 3]))
-            .all(|at| traits(scene.terrain.state(at)).fluid.is_none());
-        if dry && is_clear(scene.terrain, &bounds) {
+        if is_dry(scene.terrain, &bounds) && is_clear(scene.terrain, &bounds) {
             creature.velocity[1] = LIQUID_EXIT;
         }
     }

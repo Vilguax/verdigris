@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn chaque_espece_a_son_oeuf() {
-        for name in ["cow", "pig", "sheep", "chicken", "zombie"] {
+        for name in ["cow", "pig", "sheep", "chicken", "zombie", "spider"] {
             let item = item_id_of_name(&format!("minecraft:{name}_spawn_egg")).unwrap();
             let species = species_of_egg(item).unwrap();
             assert_eq!(species.name, format!("minecraft:{name}"));

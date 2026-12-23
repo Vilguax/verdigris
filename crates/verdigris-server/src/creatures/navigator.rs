@@ -35,7 +35,8 @@ pub(crate) struct Navigator {
     route: Option<Route>,
     goal: Option<[i32; 3]>,
     reach: i32,
-    pace: f64,
+    pub(crate) pace: f64,
+    bearing: Option<[i32; 3]>,
     clock: i32,
     checked: i32,
     checked_at: [f64; 3],
@@ -169,6 +170,17 @@ impl Navigator {
         target: [i32; 3],
         reach: i32,
     ) -> Option<Route> {
+        self.bearing = Some(target);
+        self.chart(creature, terrain, target, reach)
+    }
+
+    fn chart(
+        &mut self,
+        creature: &Creature,
+        terrain: &impl Terrain,
+        target: [i32; 3],
+        reach: i32,
+    ) -> Option<Route> {
         if creature.pos[1] < f64::from(WORLD_MIN_Y) || !is_afoot(creature) {
             return None;
         }
@@ -199,6 +211,7 @@ impl Navigator {
         route: Option<Route>,
         pace: f64,
     ) -> bool {
+        self.pace = pace;
         let Some(route) = route else {
             self.route = None;
             return false;
@@ -213,7 +226,6 @@ impl Navigator {
         if self.is_done() {
             return false;
         }
-        self.pace = pace;
         self.checked = self.clock;
         self.checked_at = tracked(creature, terrain);
         true
@@ -226,6 +238,10 @@ impl Navigator {
         now: i64,
         steering: &mut Steering,
     ) {
+        if creature.species.habits.arachnid && self.is_done() {
+            self.head_straight(creature, steering);
+            return;
+        }
         self.clock += 1;
         if self.stale {
             self.redo(creature, terrain, now);
@@ -251,6 +267,23 @@ impl Navigator {
                 floor_of(terrain, under)
             };
             steering.seek([to[0], floor, to[2]], self.pace);
+        }
+    }
+
+    fn head_straight(&mut self, creature: &Creature, steering: &mut Steering) {
+        let Some(at) = self.bearing else {
+            return;
+        };
+        let width = f64::from(creature.build().width);
+        let near = |height: i32| {
+            let middle = [at[0], height, at[2]].map(|side| f64::from(side) + 0.5);
+            distance_squared(middle, creature.pos) < width * width
+        };
+        let height = creature.pos[1];
+        if near(at[1]) || height > f64::from(at[1]) && near(cell(height)) {
+            self.bearing = None;
+        } else {
+            steering.seek(at.map(f64::from), self.pace);
         }
     }
 
@@ -284,7 +317,7 @@ impl Navigator {
         self.stale = false;
         self.redone = now;
         self.route = None;
-        self.route = self.plot(creature, terrain, goal, self.reach);
+        self.route = self.chart(creature, terrain, goal, self.reach);
     }
 
     fn glide(&mut self, creature: &Creature, terrain: &impl Terrain) {

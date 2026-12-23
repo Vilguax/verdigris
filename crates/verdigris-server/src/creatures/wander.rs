@@ -79,6 +79,7 @@ pub(crate) fn random_spot(
 pub(crate) fn spot_away(
     creature: &mut Creature,
     terrain: &impl Terrain,
+    aim: Aim,
     foe: [f64; 3],
     [least, most]: [f64; 2],
     rise: i32,
@@ -88,7 +89,7 @@ pub(crate) fn spot_away(
         away = away.map(|_| creature.dice.double() - 0.5);
     }
     let ahead = atan2(away[1], away[0]) - f64::from(FRAC_PI_2);
-    best_spot(creature, terrain, Aim::Land, |dice| {
+    best_spot(creature, terrain, aim, |dice| {
         let spread = 2.0 * dice.float() - 1.0;
         let angle = ahead + f64::from(spread) * f64::from(FRAC_PI_2);
         let part = dice.double().sqrt();

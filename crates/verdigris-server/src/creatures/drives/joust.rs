@@ -4,7 +4,7 @@ use crate::creatures::lance::Lance;
 use crate::creatures::mind::Being;
 use crate::creatures::terrain::Terrain;
 use crate::creatures::urges::{Drive, LOOK, MOVE};
-use crate::creatures::wander::spot_away;
+use crate::creatures::wander::{Aim, spot_away};
 use crate::presence::distance_squared;
 
 const TURN: f32 = 30.0;
@@ -23,6 +23,21 @@ pub(crate) struct Joust {
     retreat: Option<[f64; 3]>,
     flight: i32,
     done: bool,
+}
+
+fn withdraw<T: Terrain>(
+    being: &mut Being<'_, '_, T>,
+    from: [f64; 3],
+    range: [f64; 2],
+) -> Option<[f64; 3]> {
+    spot_away(
+        being.body,
+        being.scene.terrain,
+        Aim::Land,
+        from,
+        range,
+        RISE,
+    )
 }
 
 fn cycles(kinetic: &Kinetic) -> i32 {
@@ -90,7 +105,7 @@ impl Drive for Joust {
         if left == 0 {
             being.body.hunt.lance = None;
             let range = [0, 1].map(|end| (WITHDRAW[end] - distance).max(LEAST_WITHDRAWAL[end]));
-            self.retreat = spot_away(being.body, being.scene.terrain, mark.pos, range, RISE);
+            self.retreat = withdraw(being, mark.pos, range);
             self.flight = 1;
         }
         if self.flight > 0 {
@@ -110,7 +125,7 @@ impl Drive for Joust {
             being.go(mark.pos, self.pace);
             if far < CLOSE_SQUARED || being.limbs.navigator.is_done() {
                 let range = PULL_BACK.map(|end| end - distance);
-                self.retreat = spot_away(being.body, being.scene.terrain, mark.pos, range, RISE);
+                self.retreat = withdraw(being, mark.pos, range);
             }
         }
     }

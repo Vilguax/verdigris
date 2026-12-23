@@ -7,7 +7,8 @@ use super::coat::{Climate, Coat};
 use super::creature::Creature;
 use super::peril::Peril;
 use super::random::{Dice, Random};
-use super::species::{Nature, ZOMBIE};
+use super::species::{Nature, SPIDER, ZOMBIE};
+use super::spider::weave;
 use super::zombie::{is_halloween, rise};
 use crate::attributes::{Attribute, Modifier};
 use crate::difficulty::Difficulty;
@@ -119,10 +120,13 @@ pub(crate) fn join(
 ) -> Option<Creature> {
     let first = !std::mem::replace(&mut band.started, true);
     arrive(creature, setting.climate, first, dice);
-    if *creature.species != ZOMBIE {
-        return None;
+    if *creature.species == ZOMBIE {
+        return rise(creature, setting, &mut band.small, seeds, dice);
     }
-    rise(creature, setting, &mut band.small, seeds, dice)
+    if *creature.species == SPIDER {
+        weave(&setting.peril, first, dice);
+    }
+    None
 }
 
 pub(crate) fn offspring(

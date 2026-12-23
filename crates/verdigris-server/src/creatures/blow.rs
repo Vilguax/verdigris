@@ -68,8 +68,8 @@ impl Creature {
     }
 
     fn spreads_fire(&mut self, local: f32) -> i32 {
-        let bare = self.gear.at(MAIN_HAND).is_none();
-        if self.burning > 0 && bare && self.dice.float() < local * SPREAD_ODDS {
+        let able = self.species.habits.spreads_fire && self.gear.at(MAIN_HAND).is_none();
+        if self.burning > 0 && able && self.dice.float() < local * SPREAD_ODDS {
             SPREAD_TICKS * local as i32
         } else {
             0

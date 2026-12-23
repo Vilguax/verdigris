@@ -18,10 +18,12 @@ const AWAY_REPLOT: i32 = 5;
 const LOST_REPLOT: i32 = 15;
 const BLOW_PERIOD: i32 = 20;
 const RAISE: i32 = 5;
+const WEARY_ODDS: i32 = 100;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Brawl {
     pace: f64,
+    dogged: bool,
     route: Option<Route>,
     judged: i64,
     replot: i32,
@@ -34,6 +36,7 @@ impl Brawl {
     pub(crate) fn new(pace: f64) -> Self {
         Brawl {
             pace,
+            dogged: false,
             route: None,
             judged: 0,
             replot: 0,
@@ -43,11 +46,21 @@ impl Brawl {
         }
     }
 
+    pub(crate) fn dogged(pace: f64) -> Self {
+        Brawl {
+            dogged: true,
+            ..Brawl::new(pace)
+        }
+    }
+
     fn close_in<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>, mark: &Mark, seen: bool) {
         self.replot = (self.replot - 1).max(0);
         let moved =
             |from: [f64; 3]| from == [0.0; 3] || distance_squared(from, mark.pos) >= MOVED_SQUARED;
-        if !seen || self.replot > 0 || !(moved(self.seen_at) || being.body.dice.float() < DOUBT) {
+        if !(seen || self.dogged)
+            || self.replot > 0
+            || !(moved(self.seen_at) || being.body.dice.float() < DOUBT)
+        {
             return;
         }
         self.seen_at = mark.pos;
@@ -82,7 +95,15 @@ impl Drive for Brawl {
     }
 
     fn lasts<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) -> bool {
-        being.quarry().is_some() && !being.limbs.navigator.is_done()
+        if !self.dogged {
+            return being.quarry().is_some() && !being.limbs.navigator.is_done();
+        }
+        let dazzled = being.body.is_dazzled(being.scene.terrain);
+        if dazzled && being.body.dice.bounded(WEARY_ODDS) == 0 {
+            being.body.hunt.quarry = None;
+            return false;
+        }
+        being.quarry().is_some()
     }
 
     fn start<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) {
@@ -112,7 +133,7 @@ impl Drive for Brawl {
             }
         }
         self.raised += 1;
-        being.body.hunt.fierce = self.raised >= RAISE && self.rest < BLOW_PERIOD / 2;
+        being.body.hunt.fierce = self.dogged || self.raised >= RAISE && self.rest < BLOW_PERIOD / 2;
     }
 }
 

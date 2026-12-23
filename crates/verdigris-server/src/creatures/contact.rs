@@ -210,6 +210,7 @@ fn enter<T: Terrain>(
     };
     match found.touch {
         Touch::Nothing => {}
+        Touch::Web if creature.species.habits.arachnid => {}
         Touch::Web => {
             creature.fall = 0.0;
             creature.stuck = Some(WEB_GRIP);

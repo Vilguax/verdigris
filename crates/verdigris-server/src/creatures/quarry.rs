@@ -188,13 +188,14 @@ impl<T: Terrain> Being<'_, '_, T> {
         &mut self,
         kinds: &[&str],
         suits: fn(&Creature) -> bool,
-    ) -> Option<Quarry> {
+        range: f64,
+        around: [f64; 3],
+    ) -> Option<(Quarry, Mark)> {
         if !self.scene.herd.has_any(kinds) {
             return None;
         }
-        let range = self.body.range();
         let mut near = std::mem::take(&mut self.scene.scratch.neighbors);
-        let area = self.body.bounds().inflate([range; 3]);
+        let area = self.body.bounds().inflate(around);
         self.scene.herd.around(&area, &mut near);
         let marks: Vec<(Quarry, Mark, f64)> = near
             .iter()
@@ -206,7 +207,7 @@ impl<T: Terrain> Being<'_, '_, T> {
             })
             .collect();
         self.scene.scratch.neighbors = near;
-        self.nearest(marks.into_iter()).map(|(quarry, _)| quarry)
+        self.nearest(marks.into_iter())
     }
 
     pub(crate) fn pursues(&mut self, patience: Option<i32>, unseen: &mut i32) -> bool {

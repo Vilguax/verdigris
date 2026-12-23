@@ -101,6 +101,10 @@ impl Species {
         own.map_or(attribute.base(), |(_, base)| *base)
     }
 
+    pub(crate) fn has_young(&self) -> bool {
+        self.young != self.adult
+    }
+
     pub(crate) fn is_barred(&self, difficulty: Difficulty) -> bool {
         self.nature == Nature::Monster && difficulty == Difficulty::Peaceful
     }
@@ -372,7 +376,41 @@ pub(crate) static ZOMBIE: Species = Species {
     attire: Attire::Bare,
 };
 
-static ALL: [&Species; 5] = [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE];
+const SPIDER_VOICES: [Voice; 1] = [Voice {
+    idle: "minecraft:entity.spider.ambient",
+    hurt: "minecraft:entity.spider.hurt",
+    death: "minecraft:entity.spider.death",
+    step: "minecraft:entity.spider.step",
+    meal: None,
+}];
+
+const SPIDER_BUILD: Build = Build {
+    width: 1.4,
+    height: 0.9,
+    eye: 0.65,
+};
+
+pub(crate) static SPIDER: Species = Species {
+    name: "minecraft:spider",
+    adult: SPIDER_BUILD,
+    young: SPIDER_BUILD,
+    nature: Nature::Monster,
+    undead: false,
+    bases: &[
+        (MaxHealth, 16.0),
+        (MovementSpeed, 0.3_f32 as f64),
+        (FollowRange, RANGE),
+        (AttackDamage, 2.0),
+    ],
+    volume: 1.0,
+    voices: &SPIDER_VOICES,
+    young_voice: None,
+    flutters: false,
+    habits: &habits::SPIDER,
+    attire: Attire::Bare,
+};
+
+static ALL: [&Species; 6] = [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER];
 
 pub(crate) fn species_of_name(name: &str) -> Option<&'static Species> {
     ALL.into_iter().find(|species| species.name == name)

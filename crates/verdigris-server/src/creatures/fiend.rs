@@ -43,11 +43,12 @@ impl Fiend {
 }
 
 impl Creature {
+    pub(crate) fn is_dazzled(&self, terrain: &impl Terrain) -> bool {
+        terrain.is_lit(self.eye().map(cell), DAZZLING)
+    }
+
     pub(crate) fn dislikes_light(&mut self, terrain: &impl Terrain) {
-        if self.species.nature != Nature::Monster {
-            return;
-        }
-        if terrain.is_lit(self.eye().map(cell), DAZZLING) {
+        if self.species.nature == Nature::Monster && self.is_dazzled(terrain) {
             self.idle += DAZZLED;
         }
     }

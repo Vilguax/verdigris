@@ -17,6 +17,7 @@ pub(crate) enum Game {
 pub(crate) struct Stalk {
     game: Game,
     patience: Option<i32>,
+    shy: bool,
     found: Option<Quarry>,
     unseen: i32,
 }
@@ -26,8 +27,16 @@ impl Stalk {
         Stalk {
             game,
             patience,
+            shy: false,
             found: None,
             unseen: 0,
+        }
+    }
+
+    pub(crate) fn in_the_dark(game: Game) -> Self {
+        Stalk {
+            shy: true,
+            ..Stalk::new(game, Some(PATIENCE))
         }
     }
 }
@@ -36,12 +45,19 @@ impl Drive for Stalk {
     const HOLDS: &'static [usize] = &[TARGET];
 
     fn starts<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) -> bool {
+        if self.shy && being.body.is_dazzled(being.scene.terrain) {
+            return false;
+        }
         if being.body.dice.bounded(ODDS) != 0 {
             return false;
         }
         self.found = match self.game {
             Game::Players => being.nearest_player(),
-            Game::Beasts(kinds, suits) => being.nearest_beast(kinds, suits),
+            Game::Beasts(kinds, suits) => {
+                let range = being.body.range();
+                let found = being.nearest_beast(kinds, suits, range, [range; 3]);
+                found.map(|(quarry, _)| quarry)
+            }
         };
         self.found.is_some()
     }

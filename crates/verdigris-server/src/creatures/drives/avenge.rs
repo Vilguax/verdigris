@@ -64,6 +64,9 @@ impl Drive for Avenge {
     }
 
     fn lasts<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) -> bool {
+        if being.body.hunt.quarry.is_none() {
+            being.body.hunt.quarry = self.foe;
+        }
         being.pursues(Some(PATIENCE), &mut self.unseen)
     }
 

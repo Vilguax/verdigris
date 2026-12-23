@@ -178,7 +178,7 @@ impl Store {
             return None;
         }
         if let Some(species) = species_of_egg(held) {
-            if species.name != creature.species.name {
+            if species.name != creature.species.name || !species.has_young() {
                 return None;
             }
             let peril = peril(creature.feet());
@@ -582,6 +582,16 @@ mod tests {
             assert_eq!(young.marks.coat.wool, parent.marks.coat.wool);
             assert!(!young.marks.left_handed);
         }
+    }
+
+    #[test]
+    fn une_espece_sans_petit_refuse_son_oeuf() {
+        let (creatures, id) = housed("spider");
+        let store = &mut *creatures.lock();
+        let egg = item_id_of_name("minecraft:spider_spawn_egg").unwrap();
+        let before = store.dice.state();
+        assert_eq!(store.touch(id, egg, &Sequences::default(), calm), None);
+        assert_eq!((store.herd.len(), store.dice.state()), (1, before));
     }
 
     #[test]

@@ -8,12 +8,13 @@ PLAIN = ["x", "y", "z", "vx", "vy", "vz", "lacet", "tangage", "tete", "corps", "
          "graine_creature", "entree_droite", "entree_avant", "vitesse", "sante", "feu", "graine_niveau",
          "inactivite", "objectifs", "etat"]
 KINDS = {"creature-vache": "cow", "creature-cochon": "pig", "creature-mouton": "sheep", "creature-poule": "chicken",
-         "creature-zombie": "zombie"}
-MONSTERS = ["creature-zombie"]
+         "creature-zombie": "zombie", "creature-araignee": "spider"}
+MONSTERS = ["creature-zombie", "creature-araignee"]
 USUAL_BOUND = "3"
 DEATH_FLAGS = {"joueur": "p", "feu": "f", "bebe": "y", "selle": "s", "tondu": "t"}
 OWN = {"age": 0, "amour": 0, "oeuf": 0}
 HUNTING = {"cible": "-", "agressif": 0, "tire": "-", "voisins": "-", "converti": 0}
+PROWLING = {"cible": "-", "agressif": 0, "voisins": "-"}
 LOWEST_LIGHT = 63
 PLACES = ["mainhand", "offhand", "feet", "legs", "chest", "head"]
 BIRTH_FLAGS = {"petit": "b", "portes": "d", "gaucher": "l", "ramasse": "p"}
@@ -86,7 +87,7 @@ def lights(cells, part, usual):
     return grouped([x, y, z, levels[part]] for x, y, z, *levels in cells if levels[part] != usual(y))
 
 
-def hunt_record(name, life, columns):
+def hunt_record(name, life, columns, own=HUNTING):
     given = life["entree"]
     told = life.get("ticks") or ([life["dernier_tick"]] if "dernier_tick" in life else [])
     return {
@@ -118,8 +119,8 @@ def hunt_record(name, life, columns):
                    for one in given.get("autres") or []],
         "hits": [[hit[0], hit[1], hit[2] if len(hit) > 2 else None] for hit in given.get("coups") or []],
         "turns": [life["conversion_commencee_au_tick"], life["retire_au_tick"]] if "retire_au_tick" in life else None,
-        "ticks": list(rows({"ticks": told}, columns, HUNTING)),
-    }
+        "ticks": list(rows({"ticks": told}, columns, own)),
+    } | ({"idle": given["inact"]} if "inact" in given else {})
 
 
 def allies(record, columns):
@@ -231,6 +232,15 @@ def birth_record(group):
             text([given["lune"]]), born, parts]
 
 
+def brood_record(group):
+    given = group["entree"]
+    born = [["l" if one["gaucher"] else "", str(one["attributs"]["follow_range"]["total"]),
+             " ".join(one["effets"]), "passagers" in one] for one in group["creatures"]]
+    draws = [draw[3:] for draw in group["tirages"] if not draw.startswith("--")]
+    return [given["graineN"], given["diff"], text([group["m"]]), given["temps"], given["habite"],
+            text([given["lune"]]), born, draws]
+
+
 def heading(names):
     columns = json.dumps(PLAIN + list(names) + ["chemin"], separators=(",", ":"))
     return f'"columns":{columns},'
@@ -276,6 +286,10 @@ def main():
     write(out / "creature-shearings.json", "", "sequences", shearings)
     births = [birth_record(group) for group in monsters["creature-zombie"]["naissances"]]
     write(out / "zombie-births.json", "", "births", births)
+    spider = monsters["creature-araignee"]
+    prowls = [hunt_record(f"vie {rank}", life, spider["format_ticks"], PROWLING) for rank, life in enumerate(spider["vies"])]
+    write(out / "spider-hunts.json", heading(PROWLING), "lives", prowls)
+    write(out / "spider-births.json", "", "births", [brood_record(group) for group in spider["naissances"]])
 
 
 main()

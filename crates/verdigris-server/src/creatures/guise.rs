@@ -13,10 +13,12 @@ use crate::vitals::MAX_AIR;
 const POSE_INDEX: u8 = 6;
 const HABIT_INDEX: u8 = 15;
 const YOUNG_INDEX: u8 = 16;
+const CLINGING_INDEX: u8 = 16;
 const LOCKED_INDEX: u8 = 17;
 const TURNING_INDEX: u8 = 18;
 const LEFT_HANDED: i8 = 2;
 const FIERCE: i8 = 4;
+const CLINGING: i8 = 1;
 const UNSET_HEALTH: f32 = 1.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +29,7 @@ pub(crate) struct Guise {
     couched: bool,
     health: f32,
     young: bool,
+    clings: bool,
     locked: bool,
     turning: bool,
     pub(crate) gear: Gear,
@@ -45,6 +48,7 @@ impl Guise {
             couched: false,
             health: UNSET_HEALTH,
             young: false,
+            clings: false,
             locked: false,
             turning: false,
             gear: Gear::default(),
@@ -63,6 +67,7 @@ impl Guise {
             couched: creature.hunt.lance.is_some(),
             health: creature.health,
             young: creature.is_young(),
+            clings: creature.clings,
             locked: creature.care.locked,
             turning: creature.fiend.is_turning(),
             gear: creature.gear.clone(),
@@ -125,6 +130,11 @@ impl Guise {
                 self.young != before.young,
                 YOUNG_INDEX,
                 EntityDataValue::Bool(self.young),
+            ),
+            (
+                self.clings != before.clings,
+                CLINGING_INDEX,
+                EntityDataValue::Byte(if self.clings { CLINGING } else { 0 }),
             ),
             (
                 self.locked != before.locked,

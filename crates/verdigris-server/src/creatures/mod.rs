@@ -40,6 +40,9 @@ mod route_replay;
 mod scene;
 mod sight;
 mod species;
+mod spider;
+#[cfg(test)]
+mod spider_tests;
 mod spoils;
 #[cfg(test)]
 pub(crate) mod stage;

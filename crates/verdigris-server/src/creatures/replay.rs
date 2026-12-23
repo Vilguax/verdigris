@@ -11,7 +11,7 @@ use super::herd::Herd;
 use super::quarry::Quarry;
 use super::random::Random;
 use super::scene::{Passerby, Scene, Scratch};
-use super::species::Nature;
+use super::species::ZOMBIE;
 use super::spoils::Toll;
 use super::stage::{Stage, point, read};
 use super::steering::Stride;
@@ -26,8 +26,9 @@ use crate::sequences::Sequences;
 
 const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
 const HUNTS: &str = include_str!("../../../../tests-data/creature-hunts.json");
+const PROWLS: &str = include_str!("../../../../tests-data/spider-hunts.json");
 const SHARED_COLUMNS: usize = 22;
-const HUNTING_RANKS: [usize; 7] = [0, 1, 2, 3, 4, 6, 7];
+const ZOMBIE_RANKS: [usize; 7] = [0, 1, 2, 3, 4, 6, 7];
 const FIRST_ID: i64 = 1_000_000;
 const EPOCH: i64 = 100_000;
 const EYE_HEIGHT: f32 = 1.62;
@@ -169,6 +170,7 @@ impl<T: Terrain> Life<T> {
         let mut creature = someone(&life["kind"], point(&life["pos"]), yaw);
         creature.age = maybe("age");
         creature.love = maybe("love");
+        creature.idle = maybe("idle");
         creature.set_small(life["small"] == true);
         for (place, key) in [(MAIN_HAND, "held"), (HEAD, "helmet")] {
             let item = life[key].as_str().map(|name| ItemSlot::new(item(name), 1));
@@ -339,9 +341,12 @@ impl<T: Terrain> Life<T> {
         let flag = |on: bool| if on { '1' } else { '0' };
         let mind = one.mind.as_ref().unwrap();
         let targets = mind.targets.active().map(|rank| format!("c{rank}"));
-        let official = |rank: usize| match one.species.nature {
-            Nature::Animal => rank,
-            Nature::Monster => HUNTING_RANKS[rank],
+        let official = |rank: usize| {
+            if *one.species == ZOMBIE {
+                ZOMBIE_RANKS[rank]
+            } else {
+                rank
+            }
         };
         let urges = mind
             .urges
@@ -486,4 +491,9 @@ fn chaque_tick_releve_sur_le_jeu_est_retrouve_au_bit_pres() {
 #[test]
 fn chaque_tick_d_un_zombie_en_chasse_est_retrouve_au_bit_pres() {
     assert_eq!(replay_all(HUNTS), (17, 3_494));
+}
+
+#[test]
+fn chaque_tick_d_une_araignee_est_retrouve_au_bit_pres() {
+    assert_eq!(replay_all(PROWLS), (12, 2_490));
 }

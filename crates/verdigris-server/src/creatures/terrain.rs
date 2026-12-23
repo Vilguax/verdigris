@@ -319,6 +319,10 @@ pub(crate) fn is_clear(terrain: &impl Terrain, area: &Aabb) -> bool {
     found.is_empty()
 }
 
+pub(crate) fn is_dry(terrain: &impl Terrain, area: &Aabb) -> bool {
+    cells(&area.inflate([-EPSILON; 3])).all(|at| traits(terrain.state(at)).fluid.is_none())
+}
+
 fn slide(axis: usize, bounds: &Aabb, obstacles: &[Obstacle], wanted: f64) -> f64 {
     let mut allowed = wanted;
     for obstacle in obstacles {

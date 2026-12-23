@@ -54,6 +54,7 @@ pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
         scene.ram(creature, drift);
         act(creature, scene);
     }
+    creature.clings = creature.species.habits.arachnid && creature.bumped;
     creature.turn_trunk();
     if fate == Fate::Stays && creature.drowns(scene) {
         return Fate::Leaves;

@@ -355,7 +355,7 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
 #[cfg(test)]
 mod tests {
     use super::super::gear::{Piece, SADDLE_PLACE};
-    use super::super::species::{CHICKEN, COW, PIG, SHEEP, Species, ZOMBIE};
+    use super::super::species::{CHICKEN, COW, PIG, SHEEP, SPIDER, Species, ZOMBIE};
     use super::*;
     use crate::player::ItemSlot;
     use verdigris_protocol::item_id_of_name;
@@ -390,7 +390,7 @@ mod tests {
             creature.care.debt = 2_400;
             creature.care.locked = true;
             creature.love = 90;
-        } else {
+        } else if species.habits.turns {
             creature.set_small(true);
             creature.fiend = Fiend {
                 breaks_doors: true,
@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn une_creature_revient_telle_quelle() {
-        for species in [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE] {
+        for species in [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER] {
             let before = lived(species);
             let bytes = write(&before, UUID, &Compound::new()).unwrap();
             let Record {
