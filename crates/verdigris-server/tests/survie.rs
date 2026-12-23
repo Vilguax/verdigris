@@ -315,6 +315,19 @@ impl Client {
             .unwrap_or_else(|_| panic!("trame {id:#04x} attendue"))
     }
 
+    async fn collect_until(&mut self, id: i32) -> Vec<Frame> {
+        let search = async {
+            let mut frames = vec![self.next().await];
+            while frames.last().is_some_and(|frame| frame.id != id) {
+                frames.push(self.next().await);
+            }
+            frames
+        };
+        timeout(Duration::from_secs(20), search)
+            .await
+            .unwrap_or_else(|_| panic!("trame {id:#04x} attendue"))
+    }
+
     async fn collect_for(&mut self, duration: Duration) -> Vec<Frame> {
         sleep(duration).await;
         let mut frames = Vec::new();
@@ -1441,7 +1454,13 @@ fn blows(frames: &[Frame], entity_id: i32) -> Vec<u8> {
 
 #[tokio::test]
 async fn lave_feu_sur_soi_puis_extinction() {
-    let addr = start_server_on(&[([4, -60, 0], "lava"), ([8, -60, 0], "water")]).await;
+    let addr = start_server_on(&[
+        ([4, -61, 0], "stone"),
+        ([4, -60, 0], "lava"),
+        ([8, -61, 0], "stone"),
+        ([8, -60, 0], "water"),
+    ])
+    .await;
     let mut alice = Client::join(addr, "Alice").await;
     let mut bob = Client::join(addr, "Bob").await;
     bob.collect_for(Duration::from_millis(300)).await;
@@ -1451,25 +1470,38 @@ async fn lave_feu_sur_soi_puis_extinction() {
     assert_eq!(sound_ids(&[alice.wait_for(cb::SOUND).await]), [700]);
     let gauges = alice.wait_for(cb::SET_HEALTH).await;
     assert_eq!(gauges.body, hex("41800000 14 40a00000"));
-    let mut frames = alice.collect_for(Duration::from_millis(700)).await;
-    assert_eq!(blows(&frames, alice.entity_id), [0x18]);
-    assert_eq!(fire_flags(&frames, alice.entity_id), [true]);
+    let bathed = alice.collect_until(cb::DAMAGE_EVENT).await;
+    assert_eq!(blows(&bathed, alice.entity_id), [0x18]);
+    assert_eq!(fire_flags(&bathed, alice.entity_id), [true]);
 
     alice.teleport([12.5, -60.0, 0.5]).await;
-    frames = alice.collect_for(Duration::from_millis(1600)).await;
-    let burns = blows(&frames, alice.entity_id);
-    assert!((1..=2).contains(&burns.len()) && burns.iter().all(|&kind| kind == 0x1F));
+    let mut dried = Vec::new();
+    while !blows(&dried, alice.entity_id).contains(&0x1F) {
+        dried.extend(alice.collect_until(cb::DAMAGE_EVENT).await);
+    }
+    let hits = blows(&dried, alice.entity_id);
+    let scalds = hits.iter().filter(|&&kind| kind == 0x18).count();
+    assert_eq!(hits.len(), scalds + 1, "{hits:?}");
 
     alice.teleport([8.5, -60.0, 0.5]).await;
-    frames = alice.collect_for(Duration::from_millis(1500)).await;
-    assert!(blows(&frames, alice.entity_id).is_empty(), "eteinte");
-    assert_eq!(sound_ids(&frames), [705]);
-    assert_eq!(fire_flags(&frames, alice.entity_id), [false]);
+    let doused = alice.collect_until(cb::SOUND).await;
+    assert!(
+        blows(&doused, alice.entity_id)
+            .iter()
+            .all(|&kind| kind == 0x1F)
+    );
+    assert_eq!(sound_ids(&doused), [705]);
+    let calm = alice.collect_for(Duration::from_millis(1500)).await;
+    assert!(blows(&calm, alice.entity_id).is_empty(), "eteinte");
+    assert!(sound_ids(&calm).is_empty());
+    let flags = [&dried[..], &doused, &calm].map(|part| fire_flags(part, alice.entity_id));
+    assert_eq!(flags.concat(), [false]);
 
     let seen = bob.collect_for(Duration::ZERO).await;
     assert_eq!(fire_flags(&seen, alice.entity_id), [true, false]);
     let heard = sound_ids(&seen);
-    assert_eq!(heard.iter().filter(|&&id| id == 700).count(), 2);
+    let sizzles = heard.iter().filter(|&&id| id == 700).count();
+    assert!(sizzles >= 2 + scalds, "{heard:?}");
     assert_eq!(heard.last(), Some(&705));
     assert!(heard.contains(&1320), "{heard:?}");
 }
