@@ -444,7 +444,7 @@ COMBAT_COMPONENTS = ["attribute_modifiers", "weapon", "attack_range", "piercing_
                      "damage_resistant", "rarity"]
 COMBAT_DEFAULTS = {"attribute_modifiers": [], "attack_animation": {}, "rarity": "common"}
 LOOT_FOLDERS = ["blocks", "chests"]
-LOOT_CREATURES = ["cow", "pig", "sheep", "chicken", "zombie", "spider", "creeper"]
+LOOT_CREATURES = ["cow", "pig", "sheep", "chicken", "zombie", "spider", "creeper", "skeleton"]
 LOOT_ENTRY_KEYS = {"entries", "children"}
 LOOT_CONDITION_KEYS = {"condition", "term", "terms"}
 LOOT_FUNCTION_KEYS = {"modifier", "on_pass", "on_fail"}

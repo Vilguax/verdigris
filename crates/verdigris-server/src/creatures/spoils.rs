@@ -238,6 +238,6 @@ mod tests {
                 count += 1;
             }
         }
-        assert_eq!((count, merged), (2100, 18));
+        assert_eq!((count, merged), (2400, 21));
     }
 }
