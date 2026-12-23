@@ -1436,11 +1436,11 @@ tests.
 - Preuves : 12 vies du jar, 2 490 ticks au bit près (`spider-hunts.json`), l'abandon au jour d'après l'exemple
   de la fiche (`spider_tests.rs`), 300 morts, 60 groupes d'apparition. `tests/creatures.rs` : une araignée
   grimpe un mur de trois blocs et mord le joueur perché dessus.
-- Écarts : pas de cavalière, elle viendra avec le squelette ; le tirage d'une sur cent est fait, mais pas ceux
-  du squelette, donc la suite du groupe diffère alors du jeu. Les effets d'apparition en difficile (vitesse,
-  force, régénération, invisibilité) sont tirés sans être appliqués : une créature n'a pas d'effets de potion
-  ici, le refus du poison non plus n'a donc rien à refuser. Le tatou n'existe pas, sa fuite ne sert qu'aux
-  tests.
+- Écarts : pas de cavalière ; la monture est prête (voir Montures), mais les tirages de son squelette restent à
+  faire, donc la suite du groupe diffère alors du jeu quand le tirage d'une sur cent sort. Les effets
+  d'apparition en difficile (vitesse, force, régénération, invisibilité) sont tirés sans être appliqués : une
+  créature n'a pas d'effets de potion ici, le refus du poison non plus n'a donc rien à refuser. Le tatou
+  n'existe pas, sa fuite ne sert qu'aux tests.
 
 ### Creeper (`fuse.rs`, `drives/swell.rs`)
 
@@ -1496,6 +1496,40 @@ tests.
 - Écarts : ni le vagabond, ni le loup, ni le golem, ni la tortue n'existent ; aucune créature ne gèle dans la
   poudreuse ; Halloween n'est pas mesuré.
 
+### Montures (`saddle.rs`, `carried.rs`, `passengers.rs`)
+
+- `Saddle` porte les deux bouts du lien, monture et cavalier, et l'espèce de la monture pour le butin. Un seul
+  cavalier par monture. `Herd::enter` fait naître un couple, la monture d'abord ; `seat` et `unseat` lient et
+  délient des deux côtés.
+- Ordre : la monture fait son tick entier, puis son cavalier fait le sien depuis son ancienne place, vitesse
+  nulle, et se pose sur elle. À sa propre place dans la liste, il ne regarde que s'il doit disparaître (`Gait`).
+- Siège : une table par espèce, vérifiée sur 216 couples du jar (`mount-seats.json`). Le corps suit la monture
+  si elle est une poule ou si le cavalier est un squelette ; sinon il garde le sien.
+- Conduite : pendant ses objectifs, le cavalier échange son chemin et son contrôle de déplacement avec ceux de
+  sa monture. Ce qu'il demande est donc suivi au tick d'après, à la vitesse de la monture. Regard et saut
+  restent les siens. Un chemin commencé avant de monter continue et guide la monture.
+- Une monture montée n'a plus que ses objectifs de cible, au plus tard cinq ticks après. Elle ne nage donc pas :
+  une poule montée coule (mesuré). Elle n'est plus poussée, et le couple ne se pousse pas entre lui.
+- Un attaquant monté frappe depuis la boîte de sa monture en largeur et la sienne en hauteur ; une lance montée
+  recule de 2 blocs de plus (mesuré, absent des fiches).
+- Fins : un cavalier mort reste assis ses 20 ticks pendant que la monture marche ; une monture morte le garde
+  20 ticks, puis il descend sur place et vit son tick. En paisible il part seul, la poule reste. Une chute ne le
+  blesse pas. Il ne disparaît pas de loin, mais part au même tick que sa monture.
+- Étouffement : les passagers comptent pour le tirage, pas pour le dégât. Un petit monté laisse les œufs de poule
+  au sol, pas ceux de tortue.
+- Réseau : `set_passengers` ferme le lot d'apparition de chacun des deux, part encore au premier passage, puis à
+  chaque changement. Le cavalier n'envoie que ses angles, et sa vitesse quand il est frappé ; à la descente, une
+  position exacte.
+- Sauvegarde : le cavalier est écrit dans `Passengers` de sa monture, à la place de celle-ci en x et z, et suit son
+  chunk. Un passager d'une espèce inconnue, ou en trop, reste tel quel dans les données de la monture.
+- Tous les paquets de position partent désormais avant le premier tick de créature, comme sur le jeu.
+- Preuves : 17 vies du jar, 3 410 ticks au bit près (`mount-rides.json`, `tools/RideProbe.java`), dont chasse, morts,
+  mare, chute, tunnel, bousculade, lance, araignée et cochon montés ; 13 montures dans les 1 000 groupes de
+  zombies, dont 5 poules déjà là.
+- Écarts : un joueur contre un couple est poussé après les créatures, alors que le jeu suit l'ordre d'arrivée
+  dans la section : dernier bit de la vitesse. Un cavalier dont le chunk n'est plus simulé suit quand même sa
+  monture (non mesuré). Un joueur ne monte rien, la laisse n'existe pas.
+
 ### Coût d'une poursuite
 
 - 2026-12-23, release, monde plat, un joueur, 200 créatures, temps par tick moyen puis au 99e centile :
@@ -1509,6 +1543,9 @@ tests.
 - Squelettes, resserrés sur 24 blocs pour que presque tous chassent (198 sur 200) : 1,0 et 1,6 ms flèches
   comprises, que le joueur coure ou non, 0,6 et 1,0 ms sans cible. Leurs flèches les touchent entre eux et ils
   se vengent, comme dans le jeu ; la mesure leur rend la vie à chaque tick, sinon ils s'entretuent.
+- Montures : rien de mesurable à population égale, sur les treize cas de cette mesure. Nuit remplie à dix joueurs,
+  six passages avant et six après : 1,71 et 1,74 ms à plat, 3,2 et 3,6 ms sur le relief, où la population tirée au
+  hasard fait varier un passage de 3,0 à 4,0 ms.
 
 ### Séquences aléatoires nommées (`sequences.rs`)
 
@@ -1528,9 +1565,10 @@ tests.
   60 groupes de la fiche tirage par tirage (`zombie-births.json`), puis 1 000 groupes tirés par `tools/BirthProbe.java` (`zombie-risings.json`) :
   2 500 zombies, 321 équipés, 216 enchantés, attributs, équipement et état final des deux aléas au bit
   près. Le squelette passe par les mêmes fonctions, avec son arc.
-- Petit sur une poule : la poule est créée avec sa propre apparition finale, au même tirage que le jeu,
-  mais rien ne la monte, faute de véhicule. Elle garde `IsChickenJockey` : pas de ponte, dix points
-  d'expérience, et elle disparaît comme un monstre. Une poule déjà là n'est pas montée non plus.
+- Petit sur une poule : un tirage sur vingt monte la première poule libre à portée, adulte ou poussin ; s'il
+  n'y en a pas, rien, sans second tirage. Sinon un tirage sur vingt crée une poule, avec sa propre apparition
+  finale. Elle garde `IsChickenJockey` : pas de ponte, dix points d'expérience, et elle disparaît comme un
+  monstre, même une fois son cavalier parti.
 - Halloween : le 31 octobre en temps universel, citrouille sur une tête nue. La fiche ne l'a pas mesuré.
 - À la génération (`nursery.rs`, appelé par `DecoratedGenerator::generate`, hors verrou) : aléa semé par
   la position du chunk, apparition finale dans un second aléa propre au chunk. Un chunk lu sur le disque
@@ -1584,6 +1622,7 @@ tests.
   d'origine et le nouveau partent dans le même lot. Un identifiant déjà présent n'entre pas deux fois.
 - `lot.rs` : le lot est d'abord écrit en entier dans `chunks.lot`, puis réparti. Une coupure avant laisse
   l'ancien état, une coupure après se termine au démarrage. Un lot illisible est mis de côté.
+- Un couple monté tient en un seul enregistrement, dans le chunk de la monture (voir Montures).
 - Les flèches vont dans la même liste que les créatures, sous leur nom vanilla : le format du chunk ne change
   pas. `Muster` porte les deux, `adopt` rend les flèches qu'il trouve à `Arrows::adopt`.
 - `saving.rs` : l'écriture périodique sort de la boucle de jeu, seul le relevé y reste (0,1 ms pour 1 000
