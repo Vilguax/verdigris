@@ -1,7 +1,8 @@
 use crate::arith::{floor_div_i32, floor_i32, jabs_f64, jmin_f64};
-use crate::df::eval::eval_point;
+use crate::df::eval::{Mode, eval_in, eval_point};
+use crate::df::memo::Memo;
 use crate::df::node::Node;
-use crate::df::volume::{Volume, eval_point_ctx};
+use crate::df::volume::Volume;
 use crate::sources::PositionalFactory;
 
 pub const LAVA_LEVEL: i32 = -54;
@@ -140,7 +141,7 @@ pub struct AquiferScratch {
     sqz: usize,
     surfaces: Vec<i32>,
     y_saut: i32,
-    footprint: Volume,
+    memo: Memo,
 }
 
 impl Default for AquiferScratch {
@@ -166,7 +167,7 @@ impl AquiferScratch {
             sqz: 0,
             surfaces: Vec::new(),
             y_saut: 0,
-            footprint: Volume::new([0, 0, 0], [1, 1, 1], [0, 0, 0]),
+            memo: Memo::new(),
         }
     }
 
@@ -203,7 +204,8 @@ impl AquiferScratch {
         let nvx = (x_max - x_min + 1) as usize;
         let nvy = (y_max - y_min + 1) as usize;
         let nvz = (z_max - z_min + 1) as usize;
-        self.footprint = Volume::new([x_min, y_min, z_min], [1, 1, 1], [nvx, nvy, nvz]);
+        let footprint = Volume::new([x_min, y_min, z_min], [1, 1, 1], [nvx, nvy, nvz]);
+        self.memo = Memo::over(footprint);
 
         let cx0 = 16i32.wrapping_mul(gx_min);
         let cx1 = 16i32.wrapping_mul(gx_max) + 9;
@@ -227,7 +229,7 @@ impl AquiferScratch {
             let qz = qz_min + 4 * iz as i32;
             for ix in 0..self.sqx {
                 let qx = qx_min + 4 * ix as i32;
-                let v = eval_point_ctx(&self.footprint, &f.surface_level, qx, 0, qz);
+                let v = eval_in(&mut self.memo, &f.surface_level, qx, 0, qz, Mode::Point);
                 let slot = ix + self.sqx * iz;
                 self.surfaces[slot] = floor_i32(f64::from(v));
             }
@@ -291,7 +293,7 @@ impl AquiferScratch {
         s
     }
 
-    fn ps(&self, f: &AquiferFunctions, x: i32, z: i32) -> i32 {
+    fn ps(&mut self, f: &AquiferFunctions, x: i32, z: i32) -> i32 {
         let qx = 4 * (x >> 2);
         let qz = 4 * (z >> 2);
         let ix = (qx - self.qx_min) / 4;
@@ -299,12 +301,13 @@ impl AquiferScratch {
         if ix >= 0 && iz >= 0 && (ix as usize) < self.sqx && (iz as usize) < self.sqz {
             self.surfaces[ix as usize + self.sqx * iz as usize]
         } else {
-            floor_i32(f64::from(eval_point_ctx(
-                &self.footprint,
+            floor_i32(f64::from(eval_in(
+                &mut self.memo,
                 &f.surface_level,
                 qx,
                 0,
                 qz,
+                Mode::Point,
             )))
         }
     }
@@ -351,29 +354,30 @@ impl AquiferScratch {
         sous_mer: bool,
     ) -> Status {
         let [xc, yc, zc] = c;
-        let (w_tot, w_part) = if eval_point_ctx(&self.footprint, &f.exclusion, xc, yc, zc) > 0.0 {
-            (-1.0f64, -1.0f64)
-        } else {
-            let delta = (s_min + 8) - yc;
-            let kappa = if !sous_mer {
-                0.0f64
+        let (w_tot, w_part) =
+            if eval_in(&mut self.memo, &f.exclusion, xc, yc, zc, Mode::Point) > 0.0 {
+                (-1.0f64, -1.0f64)
             } else {
-                let t = f64::from(delta) / 64.0;
-                if t < 0.0 {
-                    1.0
-                } else if t > 1.0 {
-                    0.0
+                let delta = (s_min + 8) - yc;
+                let kappa = if !sous_mer {
+                    0.0f64
                 } else {
-                    1.0 + t * (0.0 - 1.0)
-                }
+                    let t = f64::from(delta) / 64.0;
+                    if t < 0.0 {
+                        1.0
+                    } else if t > 1.0 {
+                        0.0
+                    } else {
+                        1.0 + t * (0.0 - 1.0)
+                    }
+                };
+                let mut v = f64::from(eval_point(&f.floodedness, xc, yc, zc));
+                v = if v < -1.0 { -1.0 } else { jmin_f64(v, 1.0) };
+                let u = (kappa - 1.0) / (0.0 - 1.0);
+                let sigma_tot = -0.3 + u * (0.8 - (-0.3));
+                let sigma_part = -0.8 + u * (0.4 - (-0.8));
+                (v - sigma_tot, v - sigma_part)
             };
-            let mut v = f64::from(eval_point(&f.floodedness, xc, yc, zc));
-            v = if v < -1.0 { -1.0 } else { jmin_f64(v, 1.0) };
-            let u = (kappa - 1.0) / (0.0 - 1.0);
-            let sigma_tot = -0.3 + u * (0.8 - (-0.3));
-            let sigma_part = -0.8 + u * (0.4 - (-0.8));
-            (v - sigma_tot, v - sigma_part)
-        };
         let level = if w_tot > 0.0 {
             g.level
         } else if w_part > 0.0 {

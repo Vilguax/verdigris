@@ -117,6 +117,17 @@ en `y = 0`), ce qui garantit l'égalité volume == point.
 pas de pool). Les nœuds binaires réutilisent le `Vec` de l'opérande gauche comme
 tampon de sortie ; aucune allocation par bloc ni par point.
 
+## Mémoire des nœuds de cache (`df/memo.rs`)
+- Chaque nœud `cache` porte une case (`Cached.slot`). Deux nœuds au même JSON et à la même
+  graine reçoivent la même case (`build::slot_of`) : densité, aquifère et règles de matériaux
+  se partagent leurs valeurs au lieu de les recalculer chacun.
+- `Memo` garde une valeur par case, avec le lieu exact qui l'a produite (x, y, z, mode,
+  emprise). Un lieu différent rate et recalcule : un résultat ne peut pas venir d'un autre bloc.
+- `Cached.flat` marque les entrées sans `y` et sans `interpolated` : leur lieu est ramené à la
+  colonne. Ne pas l'étendre à un nœud qui contient `interpolated`, dont la valeur dépend du mode.
+- `eval` garde le comportement sans mémoire (`Memo::forgetful`), utile aux tests vectoriels.
+- `RangeChoice` en volume n'évalue pas une branche qu'aucun point ne choisit.
+
 ## Phase 1b — aquifères (spec 05)
 
 ### Activation explicite (D1, [HYP])
@@ -147,7 +158,7 @@ Implémentation : ni interning `Arc<Node>`, ni pré-chauffage par évaluation vo
 (une première version pré-chauffait un `VolumeContext` par un eval volume 16×H×16
 de `exclusion`/`density` par chunk — correct mais ~×60 trop lent, les nœuds 2D
 étant réévalués à chaque y, d'où un timeout de la porte). À la place,
-`df::volume::eval_point_ctx` reçoit le footprint du chunk (`AquiferScratch.footprint`,
+`df::eval::eval_in` reçoit un `Memo` qui connaît l'emprise du chunk (`AquiferScratch.memo`,
 posé par `prepare`) et, à chaque nœud `cache`, si la position est dans le footprint,
 évalue l'entrée en mode VOLUME sur ce seul point (`eval(input, Mode::Volume)`) ;
 sinon il poursuit en mode point. La valeur volume d'un nœud non interpolé ne
@@ -156,7 +167,7 @@ d'`interpolated`, cet eval volume ponctuel reproduit bit à bit la valeur que va
 a mise en cache lors du remplissage, sans allocation ni redondance en y. Hors
 footprint, vanilla rate aussi le cache et recalcule en point : identique. Les quatre
 bruits de l'aquifère (`barrier`, `floodedness`, `spread`, `lava`) restent en mode
-point pur (§2.2), jamais routés par `eval_point_ctx`.
+point pur (§2.2), jamais routés par cette mémoire.
 
 ### Surfaces préremplies (D2)
 `AquiferScratch::prepare` calcule le rectangle complet des quarts couvrant à la
@@ -220,9 +231,12 @@ boucle de décision ; tables préallouées et réutilisées entre chunks.
 - H4 : quantification `q` via chemin f32 (`(v*10000f32) as i64`), troncature vers
   zéro, NaN→0, saturation (comportement de `as`). `q_entry` (arrondi f64) vérifié
   égal à `q(f32)` sur les 39 valeurs distinctes.
-- H5 : recherche par balayage complet des 7594 boîtes (autorisé §4.6). L'arbre
-  n'est construit que pour fournir `rang(e)` ; la règle de départage §4.4 reste
-  indépendante d'un éventuel index spatial.
+- H5 : recherche par index spatial (`search::Index`) : boîtes triées par rang, groupées par
+  19 sur plusieurs niveaux, un groupe étant sauté dès que sa boîte englobante n'est pas
+  strictement plus proche que le meilleur trouvé. Le départage §4.4 tient à deux points :
+  partir de la distance du dernier résultat, et n'accepter qu'une distance strictement
+  inférieure dans l'ordre des rangs. `search_agrees_with_a_full_scan` compare l'index au
+  balayage des 7594 boîtes, égalités comprises.
 - H6 : requêtes ponctuelles (§1.7), biome des carvers (§1.8) et zoom bloc
   reportés ; l'API (`SearchState` découplé des tables) les accueillera sans
   refonte.
@@ -249,8 +263,9 @@ forment une permutation.
 Les 6 fonctions climatiques (temperature, vegetation, continents, erosion, depth,
 ridges) sont évaluées cellule par cellule via `eval_point` aux coordonnées bloc
 (16cx+4qx, -64+4qy, 16cz+4qz), ce qui reproduit l'échantillonnage point de
-vanilla et évite les écarts volume/point documentés en 1a. Coût par cellule
-négligeable devant le balayage des 7594 boîtes ; aucune allocation par cellule.
+vanilla et évite les écarts volume/point documentés en 1a. Seules les fonctions qui
+dépendent de la hauteur (`varies_with_height`) sont relues à chaque cellule, les autres une
+fois par colonne. Aucune allocation par cellule.
 Cible = [qT,qH,qC,qE,qD,qW,0], 7e composante (offset) toujours 0.
 
 ## Ordre de remplissage et dernier résultat
@@ -306,9 +321,22 @@ de l'ordre de +/- quelques 10^4 à 10^5 ; 7 termes au carré restent largement s
 i64::MAX. Pas de wrapping nécessaire.
 
 ## Perf
-Balayage complet 7594 boîtes x 1536 cellules par chunk. Temps par chunk à relever
-avec `GenMetrics` côté serveur. Piste reportée si trop lent : index spatial sur
-l'arbre déjà construit, sans toucher §4.4.
+Terrain d'un chunk (densité, aquifères, matériaux, grottes, biomes), un seul thread,
+2026-12-23, release, même machine :
+
+| étape | ms par chunk |
+|---|---|
+| balayage des 7594 boîtes pour chacune des 1536 cellules | 137 |
+| index spatial des biomes | 62,8 |
+| mémoire des nœuds de cache | 15,7 |
+| biome lu à la demande dans les règles, filons par tranches de 64 blocs | 12,0 |
+
+Contrôle : empreinte des 2048 chunks de 8 régions sur 2 graines identique avant et après,
+et 946 chunks reçus par un client (décor et lumière compris) identiques octet pour octet.
+Reste mesuré, non traité : la décoration coûte 3,3 ms par chunk sous un verrou unique, dont
+la moitié hors des éléments eux-mêmes (recherches par nom dans `decorate_chunk_filtered`,
+hachage de `(x, z)` à chaque lecture de bloc). Mettre en cache la liste des biomes voisins
+n'a rien rapporté.
 
 # Notes — règles de matériaux de l'overworld (spec 07, phase 1c)
 

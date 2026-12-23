@@ -134,7 +134,7 @@ pub enum Node {
     BlendOffset,
     BlendDensity(Box<Node>),
     Beardifier,
-    Cache(Box<Node>),
+    Cache(Box<Cached>),
     Interpolated {
         input: Box<Node>,
         cell_size_xz: i32,
@@ -159,6 +159,13 @@ pub enum Node {
         metric: Metric,
     },
     EndOuterIslands,
+}
+
+#[derive(Clone, Debug)]
+pub struct Cached {
+    pub input: Node,
+    pub slot: usize,
+    pub flat: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,7 +193,7 @@ impl Node {
                 cell_height,
                 ..
             } => Some((density, upper_bound, *lower_bound, *cell_height)),
-            Node::Cache(inner) => inner.find_top_surface_parts(),
+            Node::Cache(cached) => cached.input.find_top_surface_parts(),
             _ => None,
         }
     }
@@ -244,7 +251,8 @@ impl Node {
             Node::OldBlended(b) => b.interval(),
             Node::BlendAlpha => Interval::new(0.0, 1.0),
             Node::BlendOffset | Node::Beardifier => Interval::new(f32::NEG_INFINITY, f32::INFINITY),
-            Node::BlendDensity(x) | Node::Cache(x) | Node::Slice { input: x, .. } => x.interval(),
+            Node::BlendDensity(x) | Node::Slice { input: x, .. } => x.interval(),
+            Node::Cache(cached) => cached.input.interval(),
             Node::Interpolated { input, .. } => input.interval(),
             Node::FindTopSurface { interval, .. } => *interval,
             Node::DistanceToPoint { .. } => Interval::new(0.0, f32::INFINITY),

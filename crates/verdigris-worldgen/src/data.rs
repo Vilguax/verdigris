@@ -141,6 +141,7 @@ impl WorldgenData {
             noises.insert(key, Arc::new(stack));
         }
         Ok(Assets {
+            seed,
             noises,
             blended_params: *self.registry.blended(),
             blended: Arc::new(instantiated.old_blended),

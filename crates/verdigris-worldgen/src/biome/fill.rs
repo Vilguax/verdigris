@@ -3,8 +3,11 @@ use std::sync::Arc;
 use crate::biome::cache::{BiomeGridCache, DEFAULT_BIOME_CACHE_CAPACITY};
 use crate::biome::quantize::q;
 use crate::biome::search::{BiomeTree, SearchState};
-use crate::df::eval::eval_point;
+use crate::df::axes::axes;
+use crate::df::eval::{Mode, eval_in};
+use crate::df::memo::Memo;
 use crate::df::node::Node;
+use crate::df::volume::contains_interpolated;
 
 pub const QUART: i32 = 4;
 
@@ -15,6 +18,7 @@ pub struct BiomeSource {
     erosion: Node,
     depth: Node,
     ridges: Node,
+    varies_with_height: [bool; 6],
     tree: &'static BiomeTree,
     min_y: i32,
     height: usize,
@@ -58,6 +62,15 @@ impl BiomeSource {
         height: usize,
         capacity: usize,
     ) -> Self {
+        let varies_with_height = [
+            &temperature,
+            &vegetation,
+            &continents,
+            &erosion,
+            &depth,
+            &ridges,
+        ]
+        .map(|function| axes(function).has_y() || contains_interpolated(function));
         BiomeSource {
             temperature,
             vegetation,
@@ -65,6 +78,7 @@ impl BiomeSource {
             erosion,
             depth,
             ridges,
+            varies_with_height,
             tree: BiomeTree::embedded(),
             min_y,
             height,
@@ -88,30 +102,35 @@ impl BiomeSource {
         self.quart_y_count() * 16
     }
 
-    fn target(&self, x: i32, y: i32, z: i32) -> [i64; 7] {
+    fn climate(&self) -> [&Node; 6] {
         [
-            q(eval_point(&self.temperature, x, y, z)),
-            q(eval_point(&self.vegetation, x, y, z)),
-            q(eval_point(&self.continents, x, y, z)),
-            q(eval_point(&self.erosion, x, y, z)),
-            q(eval_point(&self.depth, x, y, z)),
-            q(eval_point(&self.ridges, x, y, z)),
-            0,
+            &self.temperature,
+            &self.vegetation,
+            &self.continents,
+            &self.erosion,
+            &self.depth,
+            &self.ridges,
         ]
     }
 
     pub fn targets(&self, cx: i32, cz: i32) -> Vec<[i64; 7]> {
         let x0 = 16i32.wrapping_mul(cx);
         let z0 = 16i32.wrapping_mul(cz);
-        let qy_count = self.quart_y_count();
-        let mut out = vec![[0i64; 7]; qy_count * 16];
-        for qy in 0..qy_count {
-            for qz in 0..4usize {
-                for qx in 0..4usize {
-                    let bx = x0 + QUART * qx as i32;
-                    let by = self.min_y + QUART * qy as i32;
-                    let bz = z0 + QUART * qz as i32;
-                    out[qy * 16 + qz * 4 + qx] = self.target(bx, by, bz);
+        let mut memo = Memo::new();
+        let mut out = vec![[0i64; 7]; self.cell_count()];
+        for column in 0..16usize {
+            let x = x0 + QUART * (column % 4) as i32;
+            let z = z0 + QUART * (column / 4) as i32;
+            for (d, function) in self.climate().into_iter().enumerate() {
+                let mut known = None;
+                for qy in 0..self.quart_y_count() {
+                    let y = self.min_y + QUART * qy as i32;
+                    let value = known
+                        .unwrap_or_else(|| q(eval_in(&mut memo, function, x, y, z, Mode::Point)));
+                    if !self.varies_with_height[d] {
+                        known = Some(value);
+                    }
+                    out[qy * 16 + column][d] = value;
                 }
             }
         }
@@ -120,13 +139,16 @@ impl BiomeSource {
 
     pub fn biome_at_point(&self, state: &mut SearchState, x: i32, y: i32, z: i32) -> u16 {
         state.reset();
-        let target = self.target(x, y, z);
+        let mut memo = Memo::new();
+        let mut target = [0i64; 7];
+        for (slot, function) in target.iter_mut().zip(self.climate()) {
+            *slot = q(eval_in(&mut memo, function, x, y, z, Mode::Point));
+        }
         self.tree.search(state, &target)
     }
 
     fn fill_grid_computed(&self, cx: i32, cz: i32, state: &mut SearchState, out: &mut [u16]) {
-        let x0 = 16i32.wrapping_mul(cx);
-        let z0 = 16i32.wrapping_mul(cz);
+        let targets = self.targets(cx, cz);
         let qy_count = self.quart_y_count();
         let sections = qy_count.div_ceil(4);
         for section in 0..sections {
@@ -137,12 +159,8 @@ impl BiomeSource {
                         continue;
                     }
                     for qz in 0..4usize {
-                        let bx = x0 + QUART * qx as i32;
-                        let by = self.min_y + QUART * qy as i32;
-                        let bz = z0 + QUART * qz as i32;
-                        let target = self.target(bx, by, bz);
-                        let biome = self.tree.search(state, &target);
-                        out[qy * 16 + qz * 4 + qx] = biome;
+                        let cell = qy * 16 + qz * 4 + qx;
+                        out[cell] = self.tree.search(state, &targets[cell]);
                     }
                 }
             }

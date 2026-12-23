@@ -1,13 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 
 use crate::blended::{BlendedParams, OldBlendedNoise};
+use crate::df::axes::axes;
 use crate::df::node::{
-    Axis, Gradient, Metric, Node, Noise, Spline, SplinePoint, SplineValue, Tiling,
+    Axis, Cached, Gradient, Metric, Node, Noise, Spline, SplinePoint, SplineValue, Tiling,
 };
+use crate::df::volume::contains_interpolated;
 use crate::octaves::OctaveStack;
 use crate::sources::PositionalFactory;
 
@@ -55,6 +57,7 @@ impl fmt::Display for BuildError {
 impl std::error::Error for BuildError {}
 
 pub struct Assets {
+    pub seed: i64,
     pub noises: HashMap<String, Arc<OctaveStack>>,
     pub blended_params: BlendedParams,
     pub blended: Arc<OldBlendedNoise>,
@@ -66,6 +69,14 @@ pub struct Builder<'a> {
     assets: &'a Assets,
     stack: Vec<String>,
     pub minmax_eliminated: usize,
+}
+
+fn slot_of(seed: i64, function: &Map<String, Value>) -> usize {
+    static SLOTS: Mutex<BTreeMap<(i64, String), usize>> = Mutex::new(BTreeMap::new());
+    let text = serde_json::to_string(function).unwrap_or_default();
+    let mut slots = SLOTS.lock().unwrap();
+    let next = slots.len();
+    *slots.entry((seed, text)).or_insert(next)
 }
 
 fn normalize_id(id: &str) -> &str {
@@ -220,7 +231,12 @@ impl<'a> Builder<'a> {
             "blend_density" => Ok(Node::BlendDensity(Box::new(self.input(obj, &id)?))),
             "beardifier" => Ok(Node::Beardifier),
             "cache" | "flat_cache" | "cache_2d" | "cache_once" | "cache_all_in_cell" => {
-                Ok(Node::Cache(Box::new(self.input(obj, &id)?)))
+                let input = self.input(obj, &id)?;
+                Ok(Node::Cache(Box::new(Cached {
+                    slot: slot_of(self.assets.seed, obj),
+                    flat: !axes(&input).has_y() && !contains_interpolated(&input),
+                    input,
+                })))
             }
             "interpolated" => self.build_interpolated(obj, &id),
             "slice" => self.build_slice(obj, &id),

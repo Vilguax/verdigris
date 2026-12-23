@@ -1,6 +1,7 @@
 pub mod compile;
 pub mod special;
 
+use std::cell::LazyCell;
 use std::sync::Arc;
 
 use crate::arith::{floor_i32, jabs_f64, jmin_f64, l};
@@ -16,6 +17,7 @@ pub use compile::{CCond, CRule, MaterialError, OreKind, OreVein};
 pub(crate) use special::cold_enough_to_snow;
 pub use special::{FrozenNoise, Simplex, SimplexStack, TemperatureModifier, zoom_seed};
 
+const ORE_SLAB: usize = 64;
 const ZOOM_A: i64 = 6_364_136_223_846_793_005;
 const ZOOM_B: i64 = 1_442_695_040_888_963_407;
 
@@ -113,7 +115,7 @@ pub fn build_bands(
     t
 }
 
-struct BlockCtx {
+struct BlockCtx<F> {
     x: i32,
     z: i32,
     y: i32,
@@ -127,7 +129,7 @@ struct BlockCtx {
     m: i32,
     gx: i32,
     gz: i32,
-    biome: u16,
+    biome: LazyCell<u16, F>,
 }
 
 struct OreBufs<'a> {
@@ -172,20 +174,7 @@ impl MaterialRules {
             out.blocks[idx] = self.block_index(out.categories[idx]);
         }
 
-        let vol = Volume::new(
-            [x0, min_y, z0],
-            [1, 1, 1],
-            [CHUNK_WIDTH, height, CHUNK_WIDTH],
-        );
-        let cd = eval_volume_with(&mut out.ctx, &self.copper_density, &vol)?;
-        out.ore_copper.clear();
-        out.ore_copper.extend_from_slice(&cd);
-        let id = eval_volume_with(&mut out.ctx, &self.iron_density, &vol)?;
-        out.ore_iron.clear();
-        out.ore_iron.extend_from_slice(&id);
-        let rd = eval_volume_with(&mut out.ctx, &self.richness, &vol)?;
-        out.ore_rich.clear();
-        out.ore_rich.extend_from_slice(&rd);
+        self.fill_ores([x0, min_y, z0], out)?;
 
         out.biome_grids.resize(9 * cells, 0);
         for dz in -1i32..=1 {
@@ -291,8 +280,10 @@ impl MaterialRules {
                         Category::Stone => {
                             a += 1;
                             let bn = out.bn[j];
-                            let biome =
-                                self.biome_at(&out.biome_grids, cells, cx, cz, qy_count, x, y, z);
+                            let grids = &out.biome_grids;
+                            let biome = LazyCell::new(|| {
+                                self.biome_at(grids, cells, cx, cz, qy_count, x, y, z)
+                            });
                             let ctx = BlockCtx {
                                 x,
                                 z,
@@ -343,6 +334,31 @@ impl MaterialRules {
             }
         }
 
+        Ok(())
+    }
+
+    fn fill_ores(&self, origin: [i32; 3], out: &mut ChunkTerrain) -> Result<(), VolumeError> {
+        for low in (0..self.height).step_by(ORE_SLAB) {
+            let slab = Volume::new(
+                [origin[0], origin[1] + low as i32, origin[2]],
+                [1, 1, 1],
+                [CHUNK_WIDTH, ORE_SLAB.min(self.height - low), CHUNK_WIDTH],
+            );
+            for (function, ores) in [
+                (&self.copper_density, &mut out.ore_copper),
+                (&self.iron_density, &mut out.ore_iron),
+                (&self.richness, &mut out.ore_rich),
+            ] {
+                ores.resize(out.blocks.len(), 0.0);
+                let values = eval_volume_with(&mut out.ctx, function, &slab)?;
+                for (part, column) in values
+                    .chunks_exact(slab.sizes[1])
+                    .zip(ores.chunks_exact_mut(self.height))
+                {
+                    column[low..low + part.len()].copy_from_slice(part);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -594,7 +610,12 @@ impl MaterialRules {
         grids[goff + qy_idx * 16 + gz * 4 + gx]
     }
 
-    fn eval_rule(&self, rule: &CRule, ctx: &BlockCtx, bufs: &OreBufs) -> Option<u16> {
+    fn eval_rule<F: FnOnce() -> u16>(
+        &self,
+        rule: &CRule,
+        ctx: &BlockCtx<F>,
+        bufs: &OreBufs,
+    ) -> Option<u16> {
         match rule {
             CRule::Sequence(seq) => {
                 for r in seq {
@@ -628,7 +649,7 @@ impl MaterialRules {
         }
     }
 
-    fn eval_ore(&self, ov: &OreVein, ctx: &BlockCtx, bufs: &OreBufs) -> Option<u16> {
+    fn eval_ore<F>(&self, ov: &OreVein, ctx: &BlockCtx<F>, bufs: &OreBufs) -> Option<u16> {
         let idx = (ctx.y - self.min_y) as usize + (ctx.lx + CHUNK_WIDTH * ctx.lz) * self.height;
         let density = match ov.kind {
             OreKind::Copper => bufs.copper[idx],
@@ -654,9 +675,9 @@ impl MaterialRules {
         Some(ov.filler)
     }
 
-    fn eval_cond(&self, cond: &CCond, ctx: &BlockCtx) -> bool {
+    fn eval_cond<F: FnOnce() -> u16>(&self, cond: &CCond, ctx: &BlockCtx<F>) -> bool {
         match cond {
-            CCond::Biome(mask) => (*mask >> ctx.biome) & 1 != 0,
+            CCond::Biome(mask) => (*mask >> *ctx.biome) & 1 != 0,
             CCond::Not(inner) => !self.eval_cond(inner, ctx),
             CCond::NoiseThreshold {
                 stack,
@@ -720,7 +741,7 @@ impl MaterialRules {
             CCond::Hole => ctx.d <= 0,
             CCond::AbovePreliminarySurface => ctx.y >= ctx.m,
             CCond::Temperature => {
-                let climate = self.biome_temps[ctx.biome as usize];
+                let climate = self.biome_temps[*ctx.biome as usize];
                 let pos = (ctx.x, ctx.y, ctx.z);
                 cold_enough_to_snow(&self.frozen, &self.temp_simplex, climate, pos)
             }

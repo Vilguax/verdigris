@@ -111,8 +111,8 @@ pub fn axes(node: &Node) -> Axes {
         | Node::Squeeze(input)
         | Node::Clamp { input, .. }
         | Node::BlendDensity(input)
-        | Node::Cache(input)
         | Node::Interpolated { input, .. } => axes(input),
+        Node::Cache(cached) => axes(&cached.input),
         Node::Lerp {
             alpha,
             first,

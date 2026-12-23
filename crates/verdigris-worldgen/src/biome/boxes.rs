@@ -29,16 +29,18 @@ impl ParamBox {
 }
 
 pub fn dist(bx: &ParamBox, target: &[i64; DIMENSIONS]) -> i64 {
+    gap(&bx.a, &bx.b, target)
+}
+
+pub(crate) fn gap(
+    low: &[i64; DIMENSIONS],
+    high: &[i64; DIMENSIONS],
+    target: &[i64; DIMENSIONS],
+) -> i64 {
     let mut sum = 0i64;
-    for (d, &t) in target.iter().enumerate() {
-        let gap = if t < bx.a[d] {
-            bx.a[d] - t
-        } else if t > bx.b[d] {
-            t - bx.b[d]
-        } else {
-            0
-        };
-        sum += gap * gap;
+    for d in 0..DIMENSIONS {
+        let outside = (low[d] - target[d]).max(target[d] - high[d]).max(0);
+        sum += outside * outside;
     }
     sum
 }
