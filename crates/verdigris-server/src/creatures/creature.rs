@@ -1,5 +1,6 @@
 use verdigris_protocol::collision::Aabb;
 
+use super::coat::Coat;
 use super::mind::{Limbs, Mind};
 use super::random::Random;
 use super::species::{Build, Species, Voice};
@@ -35,6 +36,13 @@ pub(crate) enum Note {
     },
     Drop(&'static str),
     Experience(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Marks {
+    pub(crate) coat: Coat,
+    pub(crate) left_handed: bool,
+    pub(crate) reach: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -94,6 +102,7 @@ pub(crate) struct Creature {
     pub(crate) idle: i32,
     pub(crate) lasting: bool,
     pub(crate) shoved: bool,
+    pub(crate) marks: Marks,
 }
 
 pub(crate) fn wrap(degrees: f32) -> f32 {
@@ -188,6 +197,11 @@ impl Creature {
             idle: 0,
             lasting: true,
             shoved: false,
+            marks: Marks {
+                coat: species.attire.plain(),
+                left_handed: false,
+                reach: None,
+            },
         }
     }
 
@@ -208,11 +222,7 @@ impl Creature {
     }
 
     pub(crate) fn voice(&self) -> &'static Voice {
-        if self.is_young() {
-            &self.species.young_voice
-        } else {
-            &self.species.voice
-        }
+        self.species.voice(self.is_young(), self.marks.coat.tone)
     }
 
     pub(crate) fn bounds(&self) -> Aabb {

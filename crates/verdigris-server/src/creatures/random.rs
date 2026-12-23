@@ -1,5 +1,25 @@
 use verdigris_worldgen::lcg::Lcg;
 
+pub(crate) trait Dice {
+    fn bounded(&mut self, bound: i32) -> i32;
+    fn float(&mut self) -> f32;
+    fn double(&mut self) -> f64;
+}
+
+impl Dice for Random {
+    fn bounded(&mut self, bound: i32) -> i32 {
+        Random::bounded(self, bound)
+    }
+
+    fn float(&mut self) -> f32 {
+        Random::float(self)
+    }
+
+    fn double(&mut self) -> f64 {
+        Random::double(self)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Random {
     source: Lcg,

@@ -3,11 +3,15 @@ use verdigris_protocol::survival::{
 };
 use verdigris_protocol::{EntityDataValue, Pose};
 
+use super::coat::{Attire, Coat};
 use super::creature::Creature;
+use super::species::Species;
 use crate::vitals::MAX_AIR;
 
 const POSE_INDEX: u8 = 6;
+const HABIT_INDEX: u8 = 15;
 const YOUNG_INDEX: u8 = 16;
+const LEFT_HANDED: i8 = 2;
 const UNSET_HEALTH: f32 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,16 +21,24 @@ pub(crate) struct Guise {
     dying: bool,
     health: f32,
     young: bool,
+    left_handed: bool,
+    attire: &'static Attire,
+    coat: Coat,
 }
 
 impl Guise {
-    pub(crate) const PLAIN: Guise = Guise {
-        alight: false,
-        air: MAX_AIR,
-        dying: false,
-        health: UNSET_HEALTH,
-        young: false,
-    };
+    pub(crate) fn plain(species: &'static Species) -> Self {
+        Guise {
+            alight: false,
+            air: MAX_AIR,
+            dying: false,
+            health: UNSET_HEALTH,
+            young: false,
+            left_handed: false,
+            attire: &species.attire,
+            coat: species.attire.plain(),
+        }
+    }
 
     pub(crate) fn of(creature: &Creature) -> Self {
         Guise {
@@ -35,6 +47,9 @@ impl Guise {
             dying: !creature.is_alive(),
             health: creature.health,
             young: creature.is_young(),
+            left_handed: creature.marks.left_handed,
+            attire: &creature.species.attire,
+            coat: creature.marks.coat,
         }
     }
 
@@ -67,6 +82,11 @@ impl Guise {
                 EntityDataValue::Float(self.health),
             ),
             (
+                self.left_handed != before.left_handed,
+                HABIT_INDEX,
+                EntityDataValue::Byte(if self.left_handed { LEFT_HANDED } else { 0 }),
+            ),
+            (
                 self.young != before.young,
                 YOUNG_INDEX,
                 EntityDataValue::Bool(self.young),
@@ -74,6 +94,15 @@ impl Guise {
         ]
         .into_iter()
         .filter_map(|(changed, index, value)| changed.then_some((index, value)))
+        .chain(self.worn(before))
         .collect()
+    }
+
+    fn worn(&self, before: &Guise) -> impl Iterator<Item = (u8, EntityDataValue)> {
+        let old = before.attire.data(&before.coat);
+        let new = self.attire.data(&self.coat);
+        new.into_iter()
+            .zip(old)
+            .filter_map(|(new, old)| new.filter(|_| new != old))
     }
 }

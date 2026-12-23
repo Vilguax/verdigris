@@ -1,0 +1,167 @@
+use super::coat::Climate;
+use super::creature::Creature;
+use super::random::Dice;
+
+pub(crate) const NEWBORN_AGE: i32 = -24_000;
+const YOUNG_ODDS: f32 = 0.05;
+const LEFT_ODDS: f32 = 0.05;
+const REACH_SPREAD: f64 = 0.114_850_000_000_000_01;
+
+pub(crate) fn arrive(creature: &mut Creature, climate: Climate, first: bool, dice: &mut impl Dice) {
+    creature.marks.coat = creature.species.attire.pick(climate, dice);
+    if !first && dice.float() <= YOUNG_ODDS {
+        creature.age = NEWBORN_AGE;
+    }
+    creature.marks.reach = Some(REACH_SPREAD * (dice.double() - dice.double()));
+    creature.marks.left_handed = dice.float() < LEFT_ODDS;
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+    use verdigris_protocol::{EntityDataValue, network_data, set_entity_data_payload};
+
+    use super::super::coat::{Attire, SKINS};
+    use super::super::guise::Guise;
+    use super::super::random::Random;
+    use super::super::species::{COW, PIG, SHEEP, Species, species_of_name};
+    use super::*;
+
+    const BIRTHS: &str = include_str!("../../../../tests-data/creature-births.json");
+
+    const COLORS: [&str; 16] = [
+        "white",
+        "orange",
+        "magenta",
+        "light_blue",
+        "yellow",
+        "lime",
+        "pink",
+        "gray",
+        "light_gray",
+        "cyan",
+        "purple",
+        "blue",
+        "brown",
+        "green",
+        "red",
+        "black",
+    ];
+
+    fn biome(name: &str) -> u16 {
+        let registry = network_data()
+            .registries
+            .iter()
+            .find(|registry| registry.id == "minecraft:worldgen/biome")
+            .unwrap();
+        let name = format!("minecraft:{name}");
+        let index = registry.entries.iter().position(|entry| *entry == name);
+        index.unwrap() as u16
+    }
+
+    fn redraw(dice: &mut Random, draw: &str) {
+        let (call, drawn) = draw.split_once('=').unwrap();
+        match call.trim_end_matches(')').split_once('(').unwrap() {
+            ("entier", bound) => {
+                assert_eq!(
+                    dice.bounded(bound.parse().unwrap()),
+                    drawn.parse::<i32>().unwrap()
+                );
+            }
+            ("float", _) => assert_eq!(dice.float(), drawn.parse::<f32>().unwrap()),
+            ("double", _) => assert_eq!(dice.double(), drawn.parse::<f64>().unwrap()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn les_96_groupes_releves_sur_le_jar_se_rejouent() {
+        let births: Vec<Value> = serde_json::from_str(BIRTHS).unwrap();
+        assert_eq!(births.len(), 96);
+        let mut count = 0;
+        for group in &births {
+            let text = |value: &Value| value.as_str().unwrap().to_owned();
+            let species = species_of_name(&text(&group["kind"])).unwrap();
+            let climate = Climate::of(biome(&text(&group["biome"])));
+            let seed = group["seed"].as_i64().unwrap();
+            let mut dice = Random::seeded(seed);
+            for (rank, born) in group["born"].as_array().unwrap().iter().enumerate() {
+                let own = Random::seeded(0);
+                let mut creature = Creature::new(species, [0.0; 3], 0.0, own);
+                arrive(&mut creature, climate, rank == 0, &mut dice);
+                let marks = creature.marks;
+                assert_eq!(i64::from(creature.age), born["age"].as_i64().unwrap());
+                assert_eq!(marks.reach, text(&born["reach"]).parse().ok());
+                assert_eq!(marks.left_handed, born["left"].as_bool().unwrap());
+                match &species.attire {
+                    Attire::Skinned { tones, .. } => {
+                        assert_eq!(SKINS[usize::from(marks.coat.skin)], born["skin"]);
+                        assert_eq!(tones[usize::from(marks.coat.tone)], born["tone"]);
+                    }
+                    Attire::Woolly => {
+                        assert_eq!(COLORS[usize::from(marks.coat.wool)], born["wool"]);
+                    }
+                }
+                count += 1;
+            }
+            let mut reference = Random::seeded(seed);
+            for draw in group["draws"].as_array().unwrap() {
+                redraw(&mut reference, draw.as_str().unwrap());
+            }
+            assert_eq!(dice.state(), reference.state());
+        }
+        assert!(count > 150, "{count}");
+    }
+
+    fn shown(species: &'static Species, act: fn(&mut Creature)) -> Vec<u8> {
+        let mut creature = Creature::new(species, [0.0; 3], 0.0, Random::seeded(0));
+        act(&mut creature);
+        let changes = Guise::of(&creature).changes(&Guise::plain(species));
+        let known: Vec<(u8, EntityDataValue)> = changes
+            .into_iter()
+            .filter(|(index, _)| *index > 9)
+            .collect();
+        let mut payload = set_entity_data_payload(0, &known);
+        payload.remove(0);
+        payload.pop();
+        payload
+    }
+
+    #[test]
+    fn seules_les_valeurs_differentes_du_defaut_partent() {
+        assert!(shown(&COW, |_| {}).is_empty());
+        assert!(shown(&PIG, |_| {}).is_empty());
+        assert!(shown(&SHEEP, |_| {}).is_empty());
+        assert_eq!(shown(&COW, |cow| cow.marks.coat.skin = 0), [0x12, 0x17, 0]);
+        assert_eq!(
+            shown(&SHEEP, |sheep| {
+                sheep.marks.coat.wool = 14;
+                sheep.marks.coat.shorn = true;
+            }),
+            [0x12, 0, 0x1e]
+        );
+        assert_eq!(
+            shown(&PIG, |pig| {
+                pig.age = -1;
+                pig.marks.left_handed = true;
+                pig.marks.coat.skin = 2;
+                pig.marks.coat.tone = 0;
+            }),
+            [15, 0, 2, 16, 8, 1, 19, 28, 2, 20, 29, 0]
+        );
+    }
+
+    #[test]
+    fn le_climat_suit_les_tags_de_biome() {
+        for (name, climate) in [
+            ("plains", Climate::Temperate),
+            ("snowy_plains", Climate::Cold),
+            ("taiga", Climate::Cold),
+            ("desert", Climate::Warm),
+            ("savanna", Climate::Warm),
+            ("swamp", Climate::Temperate),
+        ] {
+            assert_eq!(Climate::of(biome(name)), climate, "{name}");
+        }
+    }
+}

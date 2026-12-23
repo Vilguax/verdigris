@@ -11,6 +11,12 @@ pub const SERIALIZER_ITEM_STACK: u8 = 7;
 pub const SERIALIZER_BOOLEAN: u8 = 8;
 pub const SERIALIZER_BLOCK_POS: u8 = 10;
 pub const SERIALIZER_POSE: u8 = 20;
+pub const SERIALIZER_COW_VARIANT: u8 = 23;
+pub const SERIALIZER_COW_SOUND_VARIANT: u8 = 24;
+pub const SERIALIZER_PIG_VARIANT: u8 = 28;
+pub const SERIALIZER_PIG_SOUND_VARIANT: u8 = 29;
+pub const SERIALIZER_CHICKEN_VARIANT: u8 = 30;
+pub const SERIALIZER_CHICKEN_SOUND_VARIANT: u8 = 31;
 pub const SERIALIZER_HUMANOID_ARM: u8 = 42;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +43,7 @@ pub enum EntityDataValue {
     Pose(Pose),
     HumanoidArm(HumanoidArm),
     BlockPos(BlockPos),
+    Registered { serializer: u8, id: i32 },
 }
 
 impl EntityDataValue {
@@ -49,6 +56,7 @@ impl EntityDataValue {
             EntityDataValue::Pose(_) => SERIALIZER_POSE,
             EntityDataValue::HumanoidArm(_) => SERIALIZER_HUMANOID_ARM,
             EntityDataValue::BlockPos(_) => SERIALIZER_BLOCK_POS,
+            EntityDataValue::Registered { serializer, .. } => *serializer,
         }
     }
 
@@ -61,6 +69,7 @@ impl EntityDataValue {
             EntityDataValue::Pose(pose) => write_var_int(*pose as i32, buf),
             EntityDataValue::HumanoidArm(arm) => write_var_int(*arm as i32, buf),
             EntityDataValue::BlockPos(pos) => write_i64(pos.to_long(), buf),
+            EntityDataValue::Registered { id, .. } => write_var_int(*id, buf),
         }
     }
 }

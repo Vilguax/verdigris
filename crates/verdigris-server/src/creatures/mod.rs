@@ -1,3 +1,5 @@
+mod arrival;
+mod coat;
 mod contact;
 mod creature;
 mod drives;
@@ -33,3 +35,5 @@ mod walker;
 mod wander;
 
 pub(crate) use roster::Creatures;
+pub(crate) use roster::egg::species_of_egg;
+pub(crate) use species::Species;

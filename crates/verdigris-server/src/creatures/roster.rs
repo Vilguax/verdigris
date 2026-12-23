@@ -1,3 +1,5 @@
+pub(crate) mod egg;
+
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tracing::debug;
@@ -161,7 +163,7 @@ impl Store {
             link.active =
                 link.presence
                     .update_viewers(&creature.shown(), watchers, self.tick, |id| {
-                        guise_frame(id, &guise, &Guise::PLAIN)
+                        guise_frame(id, &guise, &Guise::plain(creature.species))
                     });
         }
     }

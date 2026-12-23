@@ -1,3 +1,9 @@
+use verdigris_protocol::entitydata::{
+    SERIALIZER_CHICKEN_SOUND_VARIANT, SERIALIZER_CHICKEN_VARIANT, SERIALIZER_COW_SOUND_VARIANT,
+    SERIALIZER_COW_VARIANT, SERIALIZER_PIG_SOUND_VARIANT, SERIALIZER_PIG_VARIANT,
+};
+
+use super::coat::{Attire, Slot};
 use super::habits::{self, Habits};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -7,7 +13,7 @@ pub(crate) struct Build {
     pub(crate) eye: f32,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct Voice {
     pub(crate) idle: &'static str,
     pub(crate) hurt: &'static str,
@@ -15,32 +21,89 @@ pub(crate) struct Voice {
     pub(crate) step: &'static str,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct Species {
     pub(crate) name: &'static str,
     pub(crate) adult: Build,
     pub(crate) young: Build,
     pub(crate) health: f32,
     pub(crate) volume: f32,
-    pub(crate) voice: Voice,
-    pub(crate) young_voice: Voice,
+    pub(crate) voices: &'static [Voice],
+    pub(crate) young_voice: Option<Voice>,
     pub(crate) flutters: bool,
     pub(crate) habits: &'static Habits,
+    pub(crate) attire: Attire,
 }
 
-const COW_VOICE: Voice = Voice {
-    idle: "minecraft:entity.cow.ambient",
-    hurt: "minecraft:entity.cow.hurt",
-    death: "minecraft:entity.cow.death",
-    step: "minecraft:entity.cow.step",
-};
+impl Species {
+    pub(crate) fn voice(&'static self, young: bool, tone: u8) -> &'static Voice {
+        match &self.young_voice {
+            Some(voice) if young => voice,
+            _ => self
+                .voices
+                .get(usize::from(tone))
+                .unwrap_or(&self.voices[0]),
+        }
+    }
+}
 
-const SHEEP_VOICE: Voice = Voice {
+const COW_VOICES: [Voice; 2] = [
+    Voice {
+        idle: "minecraft:entity.cow.ambient",
+        hurt: "minecraft:entity.cow.hurt",
+        death: "minecraft:entity.cow.death",
+        step: "minecraft:entity.cow.step",
+    },
+    Voice {
+        idle: "minecraft:entity.cow_moody.ambient",
+        hurt: "minecraft:entity.cow_moody.hurt",
+        death: "minecraft:entity.cow_moody.death",
+        step: "minecraft:entity.cow_moody.step",
+    },
+];
+
+const PIG_VOICES: [Voice; 3] = [
+    Voice {
+        idle: "minecraft:entity.pig_big.ambient",
+        hurt: "minecraft:entity.pig_big.hurt",
+        death: "minecraft:entity.pig_big.death",
+        step: "minecraft:entity.pig.step",
+    },
+    Voice {
+        idle: "minecraft:entity.pig.ambient",
+        hurt: "minecraft:entity.pig.hurt",
+        death: "minecraft:entity.pig.death",
+        step: "minecraft:entity.pig.step",
+    },
+    Voice {
+        idle: "minecraft:entity.pig_mini.ambient",
+        hurt: "minecraft:entity.pig_mini.hurt",
+        death: "minecraft:entity.pig_mini.death",
+        step: "minecraft:entity.pig.step",
+    },
+];
+
+const SHEEP_VOICES: [Voice; 1] = [Voice {
     idle: "minecraft:entity.sheep.ambient",
     hurt: "minecraft:entity.sheep.hurt",
     death: "minecraft:entity.sheep.death",
     step: "minecraft:entity.sheep.step",
-};
+}];
+
+const CHICKEN_VOICES: [Voice; 2] = [
+    Voice {
+        idle: "minecraft:entity.chicken.ambient",
+        hurt: "minecraft:entity.chicken.hurt",
+        death: "minecraft:entity.chicken.death",
+        step: "minecraft:entity.chicken.step",
+    },
+    Voice {
+        idle: "minecraft:entity.chicken_picky.ambient",
+        hurt: "minecraft:entity.chicken_picky.hurt",
+        death: "minecraft:entity.chicken_picky.death",
+        step: "minecraft:entity.chicken.step",
+    },
+];
 
 pub(crate) static COW: Species = Species {
     name: "minecraft:cow",
@@ -56,10 +119,22 @@ pub(crate) static COW: Species = Species {
     },
     health: 10.0,
     volume: 0.4,
-    voice: COW_VOICE,
-    young_voice: COW_VOICE,
+    voices: &COW_VOICES,
+    young_voice: None,
     flutters: false,
     habits: &habits::COW,
+    attire: Attire::Skinned {
+        skin: Slot {
+            index: 18,
+            serializer: SERIALIZER_COW_VARIANT,
+        },
+        tone: Slot {
+            index: 19,
+            serializer: SERIALIZER_COW_SOUND_VARIANT,
+        },
+        tones: &["classic", "moody"],
+        usual: 0,
+    },
 };
 
 pub(crate) static PIG: Species = Species {
@@ -76,20 +151,27 @@ pub(crate) static PIG: Species = Species {
     },
     health: 10.0,
     volume: 1.0,
-    voice: Voice {
-        idle: "minecraft:entity.pig.ambient",
-        hurt: "minecraft:entity.pig.hurt",
-        death: "minecraft:entity.pig.death",
-        step: "minecraft:entity.pig.step",
-    },
-    young_voice: Voice {
+    voices: &PIG_VOICES,
+    young_voice: Some(Voice {
         idle: "minecraft:entity.baby_pig.ambient",
         hurt: "minecraft:entity.baby_pig.hurt",
         death: "minecraft:entity.baby_pig.death",
         step: "minecraft:entity.baby_pig.step",
-    },
+    }),
     flutters: false,
     habits: &habits::PIG,
+    attire: Attire::Skinned {
+        skin: Slot {
+            index: 19,
+            serializer: SERIALIZER_PIG_VARIANT,
+        },
+        tone: Slot {
+            index: 20,
+            serializer: SERIALIZER_PIG_SOUND_VARIANT,
+        },
+        tones: &["big", "classic", "mini"],
+        usual: 1,
+    },
 };
 
 pub(crate) static SHEEP: Species = Species {
@@ -106,10 +188,11 @@ pub(crate) static SHEEP: Species = Species {
     },
     health: 8.0,
     volume: 1.0,
-    voice: SHEEP_VOICE,
-    young_voice: SHEEP_VOICE,
+    voices: &SHEEP_VOICES,
+    young_voice: None,
     flutters: false,
     habits: &habits::SHEEP,
+    attire: Attire::Woolly,
 };
 
 pub(crate) static CHICKEN: Species = Species {
@@ -126,20 +209,27 @@ pub(crate) static CHICKEN: Species = Species {
     },
     health: 4.0,
     volume: 1.0,
-    voice: Voice {
-        idle: "minecraft:entity.chicken.ambient",
-        hurt: "minecraft:entity.chicken.hurt",
-        death: "minecraft:entity.chicken.death",
-        step: "minecraft:entity.chicken.step",
-    },
-    young_voice: Voice {
+    voices: &CHICKEN_VOICES,
+    young_voice: Some(Voice {
         idle: "minecraft:entity.baby_chicken.ambient",
         hurt: "minecraft:entity.baby_chicken.hurt",
         death: "minecraft:entity.baby_chicken.death",
         step: "minecraft:entity.baby_chicken.step",
-    },
+    }),
     flutters: true,
     habits: &habits::CHICKEN,
+    attire: Attire::Skinned {
+        skin: Slot {
+            index: 18,
+            serializer: SERIALIZER_CHICKEN_VARIANT,
+        },
+        tone: Slot {
+            index: 19,
+            serializer: SERIALIZER_CHICKEN_SOUND_VARIANT,
+        },
+        tones: &["classic", "picky"],
+        usual: 0,
+    },
 };
 
 static ALL: [&Species; 4] = [&COW, &PIG, &SHEEP, &CHICKEN];
@@ -151,12 +241,13 @@ pub(crate) fn species_of_name(name: &str) -> Option<&'static Species> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use verdigris_protocol::{SOUND_EVENT_REGISTRY, static_registry_id};
+    use crate::creatures::coat::SKINS;
+    use verdigris_protocol::{SOUND_EVENT_REGISTRY, network_data, static_registry_id};
 
     #[test]
     fn chaque_son_existe() {
         for species in ALL {
-            for voice in [&species.voice, &species.young_voice] {
+            for voice in species.voices.iter().chain(&species.young_voice) {
                 for name in [voice.idle, voice.hurt, voice.death, voice.step] {
                     assert!(
                         static_registry_id(SOUND_EVENT_REGISTRY, name).is_some(),
@@ -165,6 +256,29 @@ mod tests {
                 }
             }
             assert!(static_registry_id("minecraft:entity_type", species.name).is_some());
+        }
+    }
+
+    #[test]
+    fn les_rangs_de_variante_et_de_voix_sont_ceux_du_registre() {
+        for species in ALL {
+            let Attire::Skinned { tones, .. } = species.attire else {
+                continue;
+            };
+            assert_eq!(species.voices.len(), tones.len());
+            for (names, suffix) in [(&SKINS[..], "variant"), (tones, "sound_variant")] {
+                let id = format!("{}_{suffix}", species.name);
+                let registry = network_data()
+                    .registries
+                    .iter()
+                    .find(|registry| registry.id == id)
+                    .unwrap();
+                let known: Vec<String> = names
+                    .iter()
+                    .map(|name| format!("minecraft:{name}"))
+                    .collect();
+                assert_eq!(registry.entries, known);
+            }
         }
     }
 }

@@ -7,6 +7,7 @@ use verdigris_protocol::{
     block_of_state, is_air, item_id_of_name, static_registry_id, tag_ids,
 };
 
+use crate::creatures::{Species, species_of_egg};
 use crate::dice::Luck;
 use crate::placement::{Placement, offset};
 use crate::player::{ActionResult, PlayerState, write_tracked};
@@ -60,6 +61,11 @@ pub(crate) enum Deed {
         pos: BlockPos,
         sound: &'static str,
         roots: Option<BlockPos>,
+    },
+    Hatched {
+        pos: BlockPos,
+        face: Direction,
+        species: &'static Species,
     },
 }
 
@@ -152,6 +158,10 @@ impl PlayerState {
         if item_id_of_name("minecraft:bone_meal") == Some(item) {
             return self.fertilize(world, packet, face);
         }
+        if let Some(species) = species_of_egg(item) {
+            self.deed = Some(Deed::Hatched { pos, face, species });
+            return Some(acknowledged(packet));
+        }
         let work = work_of(world, pos, face, item)?;
         let (mut changed, mut lost) = (Vec::new(), Vec::new());
         let written = write_tracked(
@@ -189,12 +199,16 @@ impl PlayerState {
             self.inventory.consume_one(self.inventory.selected);
         }
         self.deed = Some(Deed::Fertilized { pos, face });
-        Some(ActionResult::Respond {
-            updates: Vec::new(),
-            changed: Vec::new(),
-            lost: Vec::new(),
-            ack: packet.sequence,
-        })
+        Some(acknowledged(packet))
+    }
+}
+
+fn acknowledged(packet: &UseItemOn) -> ActionResult {
+    ActionResult::Respond {
+        updates: Vec::new(),
+        changed: Vec::new(),
+        lost: Vec::new(),
+        ack: packet.sequence,
     }
 }
 
@@ -232,6 +246,13 @@ pub(crate) async fn publish(
     match deed {
         Deed::Fertilized { pos, face } => {
             session.registry.chores.add(Chore::Fertilize { pos, face });
+        }
+        Deed::Hatched { pos, face, species } => {
+            let creatures = &session.registry.creatures;
+            let hatched = creatures.hatch(session.world, species, pos, face);
+            if hatched.is_some() && session.player.mode == GameMode::Survival {
+                session.player.inventory.consume_one(selected);
+            }
         }
         Deed::Worked { pos, sound, roots } => {
             play_at(session, pos, sound);
