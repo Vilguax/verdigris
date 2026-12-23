@@ -70,6 +70,8 @@ mod playerdata;
 mod portal;
 mod presence;
 mod properties;
+#[cfg(test)]
+mod quiver;
 mod ray;
 mod raycast;
 mod rcon;
