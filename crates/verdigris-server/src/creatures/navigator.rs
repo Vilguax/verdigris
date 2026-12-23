@@ -180,7 +180,7 @@ impl Navigator {
         {
             return Some(route.clone());
         }
-        let range = creature.species.habits.range.max(SHORTEST_RANGE);
+        let range = creature.range().max(SHORTEST_RANGE);
         let search = Search {
             goal,
             reach,

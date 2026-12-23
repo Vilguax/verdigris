@@ -108,6 +108,7 @@ async fn read_frames(mut stream: OwnedReadHalf, frames: UnboundedSender<Frame>) 
 struct Beast {
     uuid: [u8; 16],
     kind: i32,
+    first: [f64; 3],
     pos: [f64; 3],
     looks: Option<Vec<u8>>,
 }
@@ -145,10 +146,12 @@ impl Sight {
         if frame.id == play::ADD_ENTITY {
             let (kind, used) = read_var_int(&body[16..]).unwrap().unwrap();
             if animals().contains(&kind) {
+                let first = place(&body[16 + used..]);
                 let beast = Beast {
                     uuid: body[..16].try_into().unwrap(),
                     kind,
-                    pos: place(&body[16 + used..]),
+                    first,
+                    pos: first,
                     looks: None,
                 };
                 assert!(self.beasts.insert(entity, beast).is_none());
@@ -323,7 +326,7 @@ async fn find_again(root: &Root, left: &HashMap<[u8; 16], Beast>) {
     for (uuid, before) in left {
         let after = &found[uuid];
         assert_eq!((after.kind, &after.looks), (before.kind, &before.looks));
-        let away = (0..3).map(|axis| (after.pos[axis] - before.pos[axis]).powi(2));
+        let away = (0..3).map(|axis| (after.first[axis] - before.pos[axis]).powi(2));
         let away = away.sum::<f64>().sqrt();
         assert!(away < STROLL, "{before:?} {after:?}");
     }
@@ -354,7 +357,7 @@ async fn un_animal_sorti_de_son_oeuf_est_la_apres_un_redemarrage() {
     let sheep = animals()[2];
     let hatched = |sight: &Sight| {
         let mut beasts = sight.dressed().into_values();
-        beasts.any(|it| it.kind == sheep && it.pos == [2.5, -60.0, 2.5])
+        beasts.any(|it| it.kind == sheep && it.first == [2.5, -60.0, 2.5])
     };
     client.see("le mouton de l'œuf", hatched).await;
     let left = client.farewell(realm).await;

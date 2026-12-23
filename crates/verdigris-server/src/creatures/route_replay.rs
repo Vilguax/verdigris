@@ -13,6 +13,7 @@ use super::walker::{Survey, Walker};
 
 const PATHS: &str = include_str!("../../../../tests-data/creature-paths.json");
 const GATES: &str = include_str!("../../../../tests-data/creature-gates.json");
+const REACHES: &str = include_str!("../../../../tests-data/creature-reaches.json");
 static MONSTER: Reluctance = Reluctance::COMMON;
 static ANIMAL: Reluctance = Reluctance::ANIMAL;
 static CHICKEN: Reluctance = Reluctance::ANIMAL.but(Footing::Water, 0.0);
@@ -88,6 +89,7 @@ fn ask(
     }
     let mut animal = Creature::new(species, walker.pos, 0.0, Random::seeded(0));
     animal.on_ground = walker.on_ground;
+    animal.marks.reach = case["bonus"].as_str().map(read);
     animal.water = f64::from(u8::from(walker.wet));
     Some(Navigator::default().plot(&animal, terrain, target, reach))
 }
@@ -113,11 +115,13 @@ fn compare(rank: usize, case: &Value) -> Result<usize, String> {
             "{rank} : cible {target:?} mal ramenee vers {goal:?}"
         ));
     }
-    let range = if case["kind"] == "zombie" { 35.0 } else { 16.0 };
+    let base = if case["kind"] == "zombie" { 35.0 } else { 16.0 };
+    let bonus: f64 = case["bonus"].as_str().map(read).unwrap_or_default();
+    let range = (base + base * bonus).max(16.0);
     let search = Search {
         goal,
         reach,
-        longest: range,
+        longest: range as f32,
         most_nodes: (range * 16.0) as i32,
     };
     let mut survey = Survey::new(&terrain, &walker);
@@ -162,9 +166,10 @@ fn chaque_chemin_releve_sur_le_jeu_est_retrouve_noeud_par_noeud() {
         assert_eq!(known[1].as_f64(), Some(f64::from(MONSTER.of(footing))));
     }
     let gates: Value = serde_json::from_str(GATES).unwrap();
-    let cases = [&data, &gates].map(|file| file["paths"].as_array().unwrap().as_slice());
+    let reaches: Value = serde_json::from_str(REACHES).unwrap();
+    let cases = [&data, &gates, &reaches].map(|file| file["paths"].as_array().unwrap().as_slice());
     let cases = cases.concat();
-    assert_eq!(cases.len(), 230);
+    assert_eq!(cases.len(), 310);
     let outcomes: Vec<_> = cases
         .iter()
         .enumerate()

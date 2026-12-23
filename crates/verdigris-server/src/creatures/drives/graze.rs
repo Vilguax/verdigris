@@ -77,7 +77,7 @@ impl Drive for Graze {
         let state = being.scene.state(at);
         being.scene.notes.push(Note::Broken { at, state });
         being.scene.terrain.place(at, left);
-        being.body.sheared = false;
+        being.body.marks.coat.shorn = false;
         if being.body.is_young() {
             let age = (being.body.age + GROWTH).min(0);
             being.body.set_age(age, being.scene.terrain);

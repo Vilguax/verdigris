@@ -16,6 +16,7 @@ use crate::presence::distance_squared;
 use crate::registry::PlayerRegistry;
 use crate::simulation::level::Level;
 use crate::simulation::probe;
+use crate::simulation::sky::Sky;
 use crate::spawn_position;
 use crate::teleport::next_rand;
 
@@ -175,7 +176,7 @@ impl Store {
         probe(world, |level| {
             let mut site = Site {
                 world: level.world(),
-                ground: Ground::new(level.world()),
+                ground: Ground::new(level.world(), Sky::default()),
                 level,
                 crowd,
                 respawn,

@@ -15,6 +15,7 @@ const REACH_BASE: f64 = 16.0;
 const REACH_BONUS: &str = "minecraft:random_spawn_bonus";
 const SHARE_OF_BASE: &str = "add_multiplied_base";
 const AGE_STEP: i32 = 1200;
+const LAYING: &str = "EggLayTime";
 
 pub(crate) struct Record {
     pub(crate) creature: Creature,
@@ -41,7 +42,7 @@ impl Stamp {
         [creature.yaw, creature.pitch]
             .map(f32::to_bits)
             .hash(&mut hasher);
-        (creature.age, creature.love, creature.dying).hash(&mut hasher);
+        (creature.age, creature.love, creature.egg, creature.dying).hash(&mut hasher);
         (creature.burning, creature.air).hash(&mut hasher);
         creature.fall.to_bits().hash(&mut hasher);
         creature.velocity.map(f64::to_bits).hash(&mut hasher);
@@ -183,6 +184,9 @@ pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) ->
     if let Some(reach) = creature.marks.reach {
         root.set("attributes", attributes(reach));
     }
+    if creature.species.habits.lays {
+        root.set(LAYING, Tag::Int(creature.egg));
+    }
     dress(&mut root, &creature.species.attire, &creature.marks.coat);
     root.fill_from(rest.clone());
     encode_nbt(&root).ok()
@@ -220,6 +224,9 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
     creature.dying = dying.clamp(0, VANISH_TICKS as i32);
     creature.age = whole(&mut root, "Age").unwrap_or_default();
     creature.love = whole(&mut root, "InLove").unwrap_or_default().max(0);
+    if species.habits.lays {
+        creature.egg = whole(&mut root, LAYING).unwrap_or(creature.egg);
+    }
     creature.marks.left_handed = flag(&mut root, "LeftHanded");
     creature.marks.reach = root.remove("attributes").as_ref().and_then(reach_of);
     creature.marks.coat = undress(&mut root, &species.attire);
@@ -254,6 +261,7 @@ mod tests {
         creature.dying = 4;
         creature.age = -12_345;
         creature.love = 90;
+        creature.egg = if species.habits.lays { 8127 } else { 0 };
         creature.marks.left_handed = true;
         creature.marks.reach = Some(-0.040_946_592_128_067_28);
         let coat = &mut creature.marks.coat;
@@ -293,7 +301,7 @@ mod tests {
     #[test]
     fn un_champ_inconnu_traverse_la_sauvegarde() {
         let mut rest = Compound::new();
-        rest.set("EggLayTime", Tag::Int(8127));
+        rest.set("IsChickenJockey", Tag::Byte(1));
         rest.set("Age", Tag::Int(1));
         let bytes = write(&lived(&CHICKEN), UUID, &rest).unwrap();
         let record = restored(&bytes);

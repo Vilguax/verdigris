@@ -608,6 +608,7 @@ mod tests {
                 creature.idle = 601;
                 creature.dice = Random::seeded(3);
             });
+            dull(&registry);
             registry.set_position(1, GROUND[0] + away, -60.0, 0.5, true);
             run(&registry, &world, LONG);
             let store = registry.creatures.lock();
@@ -747,13 +748,17 @@ mod tests {
         }
         for slot in 0..2 {
             let mut store = registry.creatures.lock();
-            store.herd.get_mut(slot).unwrap().love = 600;
+            let cow = store.herd.get_mut(slot).unwrap();
+            cow.love = 600;
+            (cow.marks.coat.skin, cow.marks.coat.tone) = (2, 1);
         }
         let born = (0..300).any(|_| {
             run(&registry, &world, 1);
             registry.creatures.lock().herd.len() == 3
         });
         assert!(born);
+        let coat = registry.creatures.lock().herd.get(2).unwrap().marks.coat;
+        assert_eq!((coat.skin, coat.tone), (2, 0));
         seen(&mut channels);
         run(&registry, &world, 1);
         let shown = seen(&mut channels);

@@ -14,7 +14,6 @@ pub(crate) struct Habits {
     pub(crate) floats: bool,
     pub(crate) reluctance: Reluctance,
     pub(crate) lays: bool,
-    pub(crate) blends: bool,
     pub(crate) urges: fn() -> Vec<(i32, Urge)>,
 }
 
@@ -25,7 +24,6 @@ const ANIMAL: Habits = Habits {
     floats: true,
     reluctance: Reluctance::ANIMAL,
     lays: false,
-    blends: false,
     urges: Vec::new,
 };
 
@@ -66,7 +64,6 @@ pub(crate) static PIG: Habits = Habits {
 
 pub(crate) static SHEEP: Habits = Habits {
     speed: 0.23_f32 as f64,
-    blends: true,
     urges: || {
         vec![
             (0, Swim.into()),

@@ -91,6 +91,12 @@ impl Random {
     pub(crate) fn state(&self) -> u64 {
         self.source.state()
     }
+
+    pub(crate) fn skip(&mut self, draws: usize) {
+        for _ in 0..draws {
+            self.source.next_float();
+        }
+    }
 }
 
 #[cfg(test)]

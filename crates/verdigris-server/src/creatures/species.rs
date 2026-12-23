@@ -21,7 +21,7 @@ pub(crate) struct Voice {
     pub(crate) step: &'static str,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct Species {
     pub(crate) name: &'static str,
     pub(crate) adult: Build,
@@ -33,6 +33,12 @@ pub(crate) struct Species {
     pub(crate) flutters: bool,
     pub(crate) habits: &'static Habits,
     pub(crate) attire: Attire,
+}
+
+impl PartialEq for Species {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
 }
 
 impl Species {

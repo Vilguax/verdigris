@@ -17,6 +17,7 @@ use super::terrain::{Ground, is_clear};
 use crate::item_physics::cell;
 use crate::simulation::level::Level;
 use crate::simulation::probe;
+use crate::simulation::sky::Sky;
 
 const TRIES: usize = 4;
 const STRAY: i32 = 5;
@@ -151,7 +152,7 @@ pub(crate) fn populate(
     let born = probe(&world, |level| {
         let mut nursery = Nursery {
             column,
-            ground: Ground::new(level.world()),
+            ground: Ground::new(level.world(), Sky::default()),
             level,
             corner,
             biome,

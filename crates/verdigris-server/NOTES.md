@@ -1248,11 +1248,18 @@ tests.
   `creature-paths.json` depuis les relevés.
 - `route_replay.rs` : 150 recherches de chemin, et 80 départs dans une barrière ou une porte
   (`creature-gates.json`, relevé par `tools/PathProbe.java 80 1`), nœud par nœud avec malus et coûts.
+  80 autres vers des cibles lointaines (`creature-reaches.json`, `80 7 loin`) : la portée tirée à la
+  naissance change la longueur maximale du chemin. Elle change aussi le nombre de nœuds visités, mais
+  aucun terrain essayé n'a départagé ce second point.
+- Naissance (`Attire::inherit`) : le petit prend la variante d'un des parents, jamais sa voix. Deux laines
+  qui se mélangent ne tirent rien ; sinon le tirage vient du niveau pour le mouton, du parent pour les
+  autres.
 - Suivi : 160 blocs, tous les 3 ticks, ou aussitôt après une poussée, un coup ou un changement de
   métadonnées (`Presence::lively`).
 - Une créature vit dès qu'un joueur est à portée de simulation, même si son chunk n'est pas encore
   envoyé : il n'en reçoit alors que les sons.
-- Écarts : pas de butin, d'expérience à la mort, de traite, de tonte ni de nourrissage ;
+- Écarts : un joueur ne peut ni frapper une créature ni cliquer dessus (traite, tonte, nourrissage) ;
+  pas de butin ni d'expérience à la mort ;
   `update_attributes` n'est pas envoyé ; ticks de gel, pluie et décalage des bambous ignorés ; un bloc
   changé par une créature n'alerte les autres qu'au tick suivant.
 - À vérifier sur un vrai serveur : un joueur pousse ici la créature une fois par tick, au tour de la

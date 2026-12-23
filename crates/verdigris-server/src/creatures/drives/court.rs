@@ -1,5 +1,6 @@
 use verdigris_protocol::survival::ENTITY_EVENT_LOVE_HEARTS;
 
+use crate::creatures::arrival::NEWBORN_AGE;
 use crate::creatures::creature::{Creature, Note};
 use crate::creatures::herd::Kin;
 use crate::creatures::mind::Being;
@@ -14,7 +15,6 @@ const LONGEST: i32 = 60;
 const COURTSHIP: i32 = 30;
 const TOUCHING_SQUARED: f64 = 9.0;
 const PARENT_AGE: i32 = 6000;
-const NEWBORN_AGE: i32 = -24000;
 const MOST_POINTS: i32 = 7;
 
 #[derive(Debug, Clone)]
@@ -83,14 +83,14 @@ impl Drive for Court {
 
 fn breed<T: Terrain>(being: &mut Being<'_, '_, T>, kin: &mut Kin) {
     let Being { body, scene, .. } = being;
-    if body.species.habits.blends {
-        scene.dice.boolean();
-    } else {
-        body.dice.boolean();
-    }
+    let mine = body.marks.coat;
+    let theirs = scene.herd.find(kin).map_or(mine, |one| one.marks.coat);
+    let attire = &body.species.attire;
+    let coat = attire.inherit([mine, theirs], &mut body.dice, scene.dice);
     let dice = Random::seeded(next_rand(scene.seeds) as i64);
     let mut newborn = Creature::new(body.species, body.pos, 0.0, dice);
     newborn.age = NEWBORN_AGE;
+    newborn.marks.coat = coat;
     body.set_age(PARENT_AGE, scene.terrain);
     body.love = 0;
     if scene.herd.find(kin).is_some()

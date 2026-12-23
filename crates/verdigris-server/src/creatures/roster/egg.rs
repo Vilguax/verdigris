@@ -10,6 +10,7 @@ use super::super::terrain::{Ground, Terrain, obstacles, slide_all, traits};
 use super::Creatures;
 use crate::placement::offset;
 use crate::simulation::probe;
+use crate::simulation::sky::Sky;
 use crate::teleport::next_rand;
 
 pub(crate) fn species_of_egg(item: i32) -> Option<&'static Species> {
@@ -36,7 +37,7 @@ impl Creatures {
         clicked: BlockPos,
         face: Direction,
     ) -> Option<i32> {
-        let ground = Ground::new(world);
+        let ground = Ground::new(world, Sky::default());
         let solid = traits(ground.state([clicked.x, clicked.y, clicked.z])).shaped;
         let target = if solid {
             offset(clicked, face)

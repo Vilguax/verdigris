@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use verdigris_protocol::{EntityDataValue, tag_ids};
 
-use super::random::Dice;
+use super::random::{Dice, Random};
 
 const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
 const COLD_BIOMES: &str = "minecraft:spawns_cold_variant_farm_animals";
@@ -13,11 +13,33 @@ const WOOL_ODDS: i32 = 100;
 const PINK_ODDS: i32 = 500;
 
 const WHITE: u8 = 0;
+const ORANGE: u8 = 1;
+const MAGENTA: u8 = 2;
+const LIGHT_BLUE: u8 = 3;
+const YELLOW: u8 = 4;
+const LIME: u8 = 5;
 const PINK: u8 = 6;
 const GRAY: u8 = 7;
 const LIGHT_GRAY: u8 = 8;
+const CYAN: u8 = 9;
+const PURPLE: u8 = 10;
+const BLUE: u8 = 11;
 const BROWN: u8 = 12;
+const GREEN: u8 = 13;
+const RED: u8 = 14;
 const BLACK: u8 = 15;
+
+const BLENDS: [([u8; 2], u8); 9] = [
+    ([BLACK, WHITE], GRAY),
+    ([GRAY, WHITE], LIGHT_GRAY),
+    ([BLUE, WHITE], LIGHT_BLUE),
+    ([GREEN, WHITE], LIME),
+    ([RED, WHITE], PINK),
+    ([RED, YELLOW], ORANGE),
+    ([BLUE, GREEN], CYAN),
+    ([BLUE, RED], PURPLE),
+    ([PURPLE, PINK], MAGENTA),
+];
 
 pub(crate) const SKINS: [&str; 3] = ["cold", "temperate", "warm"];
 
@@ -110,6 +132,35 @@ impl Attire {
         }
     }
 
+    pub(crate) fn inherit(
+        &self,
+        [mine, theirs]: [Coat; 2],
+        own: &mut Random,
+        shared: &mut Random,
+    ) -> Coat {
+        let plain = self.plain();
+        match self {
+            Attire::Skinned { .. } => Coat {
+                skin: if own.boolean() {
+                    mine.skin
+                } else {
+                    theirs.skin
+                },
+                ..plain
+            },
+            Attire::Woolly => Coat {
+                wool: blend(mine.wool, theirs.wool).unwrap_or_else(|| {
+                    if shared.boolean() {
+                        mine.wool
+                    } else {
+                        theirs.wool
+                    }
+                }),
+                ..plain
+            },
+        }
+    }
+
     pub(crate) fn data(&self, coat: &Coat) -> [Option<(u8, EntityDataValue)>; 2] {
         match self {
             Attire::Skinned { skin, tone, .. } => {
@@ -122,6 +173,11 @@ impl Attire {
             }
         }
     }
+}
+
+fn blend(mine: u8, theirs: u8) -> Option<u8> {
+    let made = |(pair, _): &&([u8; 2], u8)| *pair == [mine, theirs] || *pair == [theirs, mine];
+    BLENDS.iter().find(made).map(|(_, blend)| *blend)
 }
 
 fn fleece(climate: Climate, dice: &mut impl Dice) -> u8 {
@@ -137,5 +193,58 @@ fn fleece(climate: Climate, dice: &mut impl Dice) -> u8 {
         15..18 => fourth,
         _ if dice.bounded(PINK_ODDS) == PINK_ODDS - 1 => PINK,
         _ => usual,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::species::{COW, SHEEP};
+    use super::*;
+
+    fn heir(attire: &Attire, parents: [Coat; 2], seed: i64) -> (Coat, [bool; 2]) {
+        let fresh = Random::seeded(seed);
+        let (mut own, mut shared) = (fresh.clone(), fresh.clone());
+        let coat = attire.inherit(parents, &mut own, &mut shared);
+        (
+            coat,
+            [own, shared].map(|dice| dice.state() != fresh.state()),
+        )
+    }
+
+    #[test]
+    fn deux_laines_qui_se_melangent_ne_tirent_rien() {
+        let sheep = SHEEP.attire.plain();
+        for ([first, second], blend) in BLENDS {
+            for [mine, theirs] in [[first, second], [second, first]] {
+                let parents = [mine, theirs].map(|wool| Coat { wool, ..sheep });
+                let (coat, drawn) = heir(&SHEEP.attire, parents, 1);
+                assert_eq!((coat.wool, drawn), (blend, [false; 2]));
+            }
+        }
+    }
+
+    #[test]
+    fn sinon_un_parent_est_tire_au_sort() {
+        let shorn = Coat {
+            wool: BROWN,
+            shorn: true,
+            ..SHEEP.attire.plain()
+        };
+        let sheep = [shorn, Coat { wool: RED, ..shorn }];
+        let cows = [0, 2].map(|skin| Coat {
+            skin,
+            tone: 1,
+            ..COW.attire.plain()
+        });
+        let mut found = [[0; 2]; 2];
+        for seed in (0..64).map(|rank| rank << 40) {
+            let (coat, drawn) = heir(&SHEEP.attire, sheep, seed);
+            assert_eq!((coat.shorn, drawn), (false, [false, true]));
+            found[0][usize::from(coat.wool == RED)] += 1;
+            let (coat, drawn) = heir(&COW.attire, cows, seed);
+            assert_eq!((coat.tone, drawn), (0, [true, false]));
+            found[1][usize::from(coat.skin == 2)] += 1;
+        }
+        assert!(found.as_flattened().iter().all(|&count| count > 10));
     }
 }

@@ -84,7 +84,6 @@ pub(crate) struct Creature {
     pub(crate) age: i32,
     pub(crate) love: i32,
     pub(crate) egg: i32,
-    pub(crate) sheared: bool,
     pub(crate) health: f32,
     pub(crate) burning: i32,
     pub(crate) air: i32,
@@ -179,7 +178,6 @@ impl Creature {
             age: 0,
             love: 0,
             egg,
-            sheared: false,
             health: species.health,
             burning: 0,
             air: MAX_AIR,
@@ -203,6 +201,11 @@ impl Creature {
                 reach: None,
             },
         }
+    }
+
+    pub(crate) fn range(&self) -> f64 {
+        let base = self.species.habits.range;
+        base + base * self.marks.reach.unwrap_or_default()
     }
 
     pub(crate) fn is_young(&self) -> bool {

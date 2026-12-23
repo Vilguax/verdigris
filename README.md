@@ -155,7 +155,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/MiningProbe.java` | Sonde qui interroge le `server.jar` officiel sur le minage et écrit `tests-data/oracle-minage` (mêmes bibliothèques que `PhysicsProbe`, un dossier de sortie en argument) |
 | `tools/CarrierProbe.java` | Sonde qui pose puis casse dans le `server.jar` officiel chaque bloc qui garde les composants de son objet et écrit `tests-data/oracle-porteurs/porteurs.tsv` (mêmes bibliothèques que `PhysicsProbe`, un fichier de sortie en argument) |
 | `tools/OrbProbe.java` | Sonde qui fait avancer des orbes d'expérience du `server.jar` officiel, tick par tick, dans les situations de `orb-physics-cases.json` et écrit `orb-physics.json` |
-| `tools/PathProbe.java` | Sonde qui fait chercher un chemin à des créatures du `server.jar` officiel parties d'une barrière ou d'une porte, dans des terrains tirés au hasard, et écrit `creature-gates.json` (fichier de sortie, nombre de cas et graine en arguments, `--add-opens java.base/java.lang=ALL-UNNAMED` à la machine Java, dans un dossier vide) |
+| `tools/PathProbe.java` | Sonde qui fait chercher un chemin à des créatures du `server.jar` officiel parties d'une barrière ou d'une porte, dans des terrains tirés au hasard, et écrit `creature-gates.json` ou, avec `loin` en quatrième argument, `creature-reaches.json` (fichier de sortie, nombre de cas et graine d'abord, `--add-opens java.base/java.lang=ALL-UNNAMED` à la machine Java, dans un dossier vide) |
 | `tools/creature_vectors.py` | Met en forme les vies et les chemins de créatures relevés sur le jeu : `creature-lives.json` et `creature-paths.json` |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
 | `crates/verdigris-protocol/data/26.3/flammability.json` | Chances d'allumage et de combustion des 254 blocs inflammables de la 26.3 |
@@ -165,6 +165,7 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tests-data/creature-lives.json` | Vies de 72 animaux relevées tick par tick sur le jeu : position, vitesse, corps, santé, feu, objectifs, chemin suivi et graines |
 | `tests-data/creature-paths.json` | 150 recherches de chemin de huit créatures relevées sur le jeu, nœud par nœud avec type, malus et coûts |
 | `tests-data/creature-gates.json` | 80 recherches de chemin parties d'une barrière, d'un muret ou d'une porte, même format |
+| `tests-data/creature-reaches.json` | 80 recherches de chemin vers des cibles lointaines, portée de naissance comprise, même format |
 | `tests-data/creature-births.json` | 96 groupes d'animaux qui apparaissent sur le jeu : tirages, variante, voix, laine, âge et portée |
 | `tests-data/creature-nurseries.json` | Animaux de 1 176 chunks neufs d'un monde vanilla, graine 20261029 |
 | `tests-data/item-current.json` | Trajectoires et usure d'objets dans 57 courants et contacts, serveur officiel |
