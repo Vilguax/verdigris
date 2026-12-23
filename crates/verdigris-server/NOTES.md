@@ -1323,6 +1323,8 @@ tests.
   (main nue et six armes, enchantements, sprint, critique, balayage, masse, estoc, coups partiels, morts).
   Santé, vitesse, feu, délai, crédit et aléa sont comparés au bit près par `roster/struck_replay.rs`.
   `tests-data/creature-deaths.json` : 1 200 morts, objets, orbes et état des aléas.
+- Mesuré en release parmi 1 000 animaux : 1,2 µs par blessure, 8,2 µs par mort, 1,1 µs pour chercher les
+  cibles d'un balayage (`cout_d_un_coup`, comme `cout_d_un_tick`).
 - Écarts : `DeathLootTable` est gardé mais pas lu ; aucune statistique n'existe dans Verdigris, donc ni
   coup ni mort n'est compté ; une explosion ne blesse pas une créature ; `mob_drops` attend les règles de
   jeu.

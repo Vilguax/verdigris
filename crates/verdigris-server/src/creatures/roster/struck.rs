@@ -106,7 +106,7 @@ mod tests {
     use super::*;
     use crate::assault::Manner;
     use crate::enchants::Enchants;
-    use crate::melee::deliver;
+    use crate::melee::{brushed, deliver};
     use crate::presence::scene::scene;
     use crate::vitals::{Attacker, DamageSource};
 
@@ -189,6 +189,8 @@ mod tests {
             let [name, gesture] = [name, gesture].map(|name| format!("minecraft:{name}"));
             let (registry, _world, _channels) = scene(1);
             let id = raise(&registry, &name, &gesture);
+            let seen = registry.creatures.target(id).unwrap().entity_type;
+            assert_eq!(static_registry_id(ENTITY_TYPE_REGISTRY, &name), Some(seen));
             let before = registry.items.stacks().len();
             strike(&registry, id, 1.0);
             assert_eq!(registry.items.stacks().len(), before);
@@ -247,5 +249,33 @@ mod tests {
         strike(&registry, pig, 50.0);
         assert_eq!(registry.items.stacks(), left);
         assert_eq!(registry.orbs.points(), points);
+    }
+
+    #[test]
+    #[ignore = "mesure de cout, a lancer en release avec --ignored --nocapture"]
+    fn cout_d_un_coup() {
+        let (registry, _world, _channels) = scene(2);
+        let spawn = |index: usize| {
+            let kind = ["cow", "pig", "sheep", "chicken"][index % 4];
+            let side = |rank: usize| rank as f64 * 1.5 - 24.0;
+            let pos = [side(index % 32), -60.0, side(index / 32)];
+            let name = format!("minecraft:{kind}");
+            registry.spawn_creature(&name, pos).unwrap()
+        };
+        let herd: Vec<i32> = (0..1000).map(spawn).collect();
+        for (label, amount) in [("blessure", 1.0), ("mort", 50.0), ("déjà morte", 1.0)] {
+            let start = std::time::Instant::now();
+            for id in &herd {
+                strike(&registry, *id, amount);
+            }
+            let mean = start.elapsed().as_secs_f64() * 1.0e6 / herd.len() as f64;
+            println!("{label} : {mean:.1} us par coup");
+        }
+        let struck = registry.creatures.target(herd[500]).unwrap();
+        let start = std::time::Instant::now();
+        let near = (0..herd.len()).map(|_| brushed(&registry, 1, struck.feet, &struck).len());
+        let found = near.sum::<usize>() / herd.len();
+        let mean = start.elapsed().as_secs_f64() * 1.0e6 / herd.len() as f64;
+        println!("balayage, {found} cibles : {mean:.1} us par recherche");
     }
 }
