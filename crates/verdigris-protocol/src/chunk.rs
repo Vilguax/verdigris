@@ -229,6 +229,7 @@ pub struct ChunkColumn {
     pub(crate) block_entities: BTreeMap<(u8, u8, i32), BlockEntity>,
     pub ticks: SavedTicks,
     pub creatures: Vec<Vec<u8>>,
+    pub inhabited: i64,
 }
 
 impl ChunkColumn {
@@ -238,6 +239,7 @@ impl ChunkColumn {
             block_entities: BTreeMap::new(),
             ticks: SavedTicks::default(),
             creatures: Vec::new(),
+            inhabited: 0,
         }
     }
 
@@ -247,6 +249,7 @@ impl ChunkColumn {
             block_entities: BTreeMap::new(),
             ticks: SavedTicks::default(),
             creatures: Vec::new(),
+            inhabited: 0,
         }
     }
 

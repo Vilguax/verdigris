@@ -73,11 +73,11 @@ struct Store {
     reshaped: Vec<[i32; 3]>,
     scratch: Scratch,
     emptied: HashSet<ChunkPos>,
+    wild: bool,
 }
 
 pub(crate) struct Creatures {
     store: Mutex<Store>,
-    wild: bool,
 }
 
 fn look_of(creature: &Creature) -> Look {
@@ -363,13 +363,13 @@ impl Creatures {
                 reshaped: Vec::new(),
                 scratch: Scratch::default(),
                 emptied: HashSet::new(),
+                wild: false,
             }),
-            wild: false,
         }
     }
 
     pub(crate) fn go_wild(&mut self) {
-        self.wild = true;
+        self.lock().wild = true;
     }
 
     fn lock(&self) -> MutexGuard<'_, Store> {

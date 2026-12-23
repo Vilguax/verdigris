@@ -19,7 +19,8 @@ use crate::ticks::{HIGHEST_PRIORITY, LOWEST_PRIORITY, SavedTick, SavedTicks};
 use crate::varint::write_var_int;
 
 pub const MAGIC: [u8; 4] = *b"VRDG";
-pub const FORMAT_VERSION: u16 = 7;
+pub const FORMAT_VERSION: u16 = 8;
+pub const CREATURES_FORMAT_VERSION: u16 = 7;
 pub const CARRIED_FORMAT_VERSION: u16 = 6;
 pub const GENERATED_FORMAT_VERSION: u16 = 5;
 pub const TICKS_FORMAT_VERSION: u16 = 4;
@@ -101,6 +102,7 @@ pub fn encode_chunk(column: &ChunkColumn) -> Vec<u8> {
     write_ticks(&column.ticks.fluids, &mut body);
     write_generated(column, &mut body);
     write_carried(column, &mut body);
+    write_i64(column.inhabited, &mut body);
 
     let mut out = Vec::new();
     out.extend_from_slice(&MAGIC);
@@ -211,6 +213,9 @@ pub fn read_chunk(bytes: &[u8]) -> Result<ReadChunk, ChunkFileError> {
         if version >= CARRIED_FORMAT_VERSION {
             read_carried(&mut body_reader, &mut column)?;
         }
+        if version >= FORMAT_VERSION {
+            column.inhabited = body_reader.read_i64()?.max(0);
+        }
         if body_reader.remaining() != 0 {
             return Err(ChunkFileError::Corrupt(
                 "octets restants en fin de chunk".to_owned(),
@@ -218,7 +223,7 @@ pub fn read_chunk(bytes: &[u8]) -> Result<ReadChunk, ChunkFileError> {
         }
     }
     let mut lost_creatures = None;
-    if version >= FORMAT_VERSION {
+    if version >= CREATURES_FORMAT_VERSION {
         match read_creatures(stored) {
             Ok(creatures) => column.creatures = creatures,
             Err(err) => lost_creatures = Some(err),
@@ -835,7 +840,7 @@ mod tests {
         let mut base = ChunkColumn::empty(4);
         base.sections[0].states[block_index(0, 0, 0)] = chest;
         let full = inflate_body(&encode_chunk(&base));
-        full[..full.len() - 5].to_vec()
+        full[..full.len() - 5 - size_of::<i64>()].to_vec()
     }
 
     fn decode_tail(version: u16, tail: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
@@ -845,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn u7_round_trips_block_entities_and_writes_version_seven() {
+    fn u7_round_trips_block_entities_and_writes_version_eight() {
         let chest = block_states_of_name("minecraft:chest").unwrap().start as u16;
         let stone = item_id_of_name("minecraft:stone").unwrap();
         let eye = item_id_of_name("minecraft:ender_eye").unwrap();
@@ -859,7 +864,7 @@ mod tests {
 
         let encoded = encode_chunk(&column);
         assert_eq!(encoded[4], 0x00);
-        assert_eq!(encoded[5], 0x07);
+        assert_eq!(encoded[5], 0x08);
         assert_eq!(decode_chunk(&encoded).unwrap(), column);
 
         let body = inflate_body(&encoded);
@@ -869,6 +874,7 @@ mod tests {
         expected.extend([0, 0, 26]);
         write_var_int(eye, &mut expected);
         expected.extend([1, 0, 0, 0, 0, 0, 0]);
+        expected.extend([0; 8]);
         assert!(body.ends_with(&expected), "corps = {body:02x?}");
     }
 
@@ -903,7 +909,7 @@ mod tests {
         assert_eq!(decoded.block_entities().count(), 0);
         assert_eq!(decoded.state_at(0, 0, 0), chest);
 
-        for found in [0, 8] {
+        for found in [0, 9] {
             let mut unknown = encode_chunk(&column);
             unknown[5] = found as u8;
             assert_eq!(
@@ -929,16 +935,19 @@ mod tests {
         assert_eq!(decode_chunk(&encode_chunk(&column)).unwrap(), column);
     }
 
-    #[test]
-    fn planned_ticks_round_trip_in_order() {
-        let tick = |x, y, kind, delay, priority| SavedTick {
+    fn tick(x: u8, y: i16, kind: u16, delay: i32, priority: i8) -> SavedTick {
+        SavedTick {
             x,
             y,
             z: 15 - x,
             kind,
             delay,
             priority,
-        };
+        }
+    }
+
+    #[test]
+    fn planned_ticks_round_trip_in_order() {
         let mut column = ChunkColumn::empty(4);
         column.ticks = SavedTicks {
             blocks: vec![tick(5, 63, 200, 34, 0), tick(1, -64, 1, -7, -3)],
@@ -955,8 +964,10 @@ mod tests {
         assert!(decode_tail(TICKS_FORMAT_VERSION, &[0]).is_err());
         assert!(decode_tail(GENERATED_FORMAT_VERSION, &[0, 0, 0, 0]).is_ok());
         assert!(decode_tail(GENERATED_FORMAT_VERSION, &[0, 0, 0]).is_err());
-        assert!(decode_tail(FORMAT_VERSION, &[0, 0, 0, 0, 0]).is_ok());
-        assert!(decode_tail(FORMAT_VERSION, &[0, 0, 0, 0]).is_err());
+        assert!(decode_tail(CREATURES_FORMAT_VERSION, &[0, 0, 0, 0, 0]).is_ok());
+        assert!(decode_tail(CREATURES_FORMAT_VERSION, &[0, 0, 0, 0]).is_err());
+        assert!(decode_tail(FORMAT_VERSION, &[0; 13]).is_ok());
+        assert!(decode_tail(FORMAT_VERSION, &[0; 12]).is_err());
     }
 
     #[test]
@@ -1052,7 +1063,7 @@ mod tests {
         let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x00, 0x00, 0x00, 0x00];
         tail.extend_from_slice(&[1, 0x00, 0xff, 0xc0]);
         tail.extend_from_slice(&refused);
-        let read = decode_tail(FORMAT_VERSION, &tail).unwrap();
+        let read = decode_tail(CREATURES_FORMAT_VERSION, &tail).unwrap();
         let entity = read.block_entity(0, MIN_Y, 0).unwrap();
         assert!(entity.carried().is_empty());
     }
@@ -1061,6 +1072,38 @@ mod tests {
         let mut column = sample_column();
         column.creatures = vec![vec![7; 300], Vec::new(), vec![1, 2, 3]];
         column
+    }
+
+    fn settled_column() -> ChunkColumn {
+        let mut column = dressed_column();
+        column.sections[7].states[block_index(4, 5, 6)] = 1;
+        column.ticks = SavedTicks {
+            blocks: vec![tick(5, 63, 200, 34, 0), tick(1, -64, 1, -7, -3)],
+            fluids: vec![tick(3, 319, 4, 29, 3)],
+        };
+        column.creatures = vec![vec![7; 300], Vec::new(), vec![1, 2, 3]];
+        column
+    }
+
+    #[test]
+    fn a_version_seven_chunk_is_read_whole() {
+        let stored = include_bytes!("../../../tests-data/chunk-v7.bin");
+        assert_eq!(stored[5], 7);
+        let read = read_chunk(stored).unwrap();
+        assert_eq!(read.lost_creatures, None);
+        assert_eq!(read.column, settled_column());
+        let rewritten = encode_chunk(&read.column);
+        assert_eq!(read_chunk(&rewritten).unwrap(), read);
+    }
+
+    #[test]
+    fn inhabited_time_round_trips_and_is_never_negative() {
+        let mut column = settled_column();
+        for (stored, read) in [(1, 1), (3_600_000_000, 3_600_000_000), (-5, 0)] {
+            column.inhabited = stored;
+            let back = decode_chunk(&encode_chunk(&column)).unwrap();
+            assert_eq!(back.inhabited, read);
+        }
     }
 
     #[test]
@@ -1073,10 +1116,13 @@ mod tests {
 
     #[test]
     fn an_older_chunk_has_no_creatures() {
-        let mut encoded = encode_chunk(&inhabited_column());
-        for version in [LEGACY_FORMAT_VERSION, CARRIED_FORMAT_VERSION] {
-            encoded[5] = version as u8;
-            let read = read_chunk(&encoded).unwrap();
+        let encoded = encode_chunk(&inhabited_column());
+        let zone = deflate(&creature_list(&inhabited_column().creatures));
+        let body = inflate_body(&encoded);
+        for (version, added) in [(LEGACY_FORMAT_VERSION, 0), (CARRIED_FORMAT_VERSION, 8)] {
+            let mut older = wrap_body(version, &body[..body.len() - added]);
+            older.extend_from_slice(&zone);
+            let read = read_chunk(&older).unwrap();
             assert_eq!(read.lost_creatures, None);
             assert_eq!(read.column, sample_column());
         }
@@ -1244,7 +1290,7 @@ mod tests {
     fn version_three_to_five_chunks_are_still_read() {
         let column = cooking_column();
         let mut body = inflate_body(&encode_chunk(&column));
-        assert_eq!(body.pop(), Some(0));
+        assert_eq!(body.split_off(body.len() - 9), [0; 9]);
         let read = decode_chunk(&wrap_body(GENERATED_FORMAT_VERSION, &body));
         assert_eq!(read.unwrap(), column);
         assert_eq!(body.pop(), Some(0));
@@ -1356,7 +1402,7 @@ mod tests {
         let decode = |dressed: &[u8]| {
             let mut tail = vec![0x01, 0x00, 0xff, 0xc0, 0x01, 0x00, 0x00, 0x00, 0x00];
             tail.extend_from_slice(dressed);
-            decode_tail(FORMAT_VERSION, &tail)
+            decode_tail(CREATURES_FORMAT_VERSION, &tail)
         };
         let here = [0x00, 0xff, 0xc0];
         let mark = |place: [u8; 3], components: &ItemComponents| {
@@ -1445,7 +1491,7 @@ mod tests {
         let mut bare = cooking_column();
         bare.remove_block_entity(0, MIN_Y, 0);
         let mut prefix = inflate_body(&encode_chunk(&bare));
-        assert_eq!(prefix.split_off(prefix.len() - 5), [0; 5]);
+        assert_eq!(prefix.split_off(prefix.len() - 13), [0; 13]);
         let decode = |cases: &[u8], state: &[u8]| {
             let mut body = prefix.clone();
             body.extend([0x01, 0x00, 0xff, 0xc0, 0x00]);

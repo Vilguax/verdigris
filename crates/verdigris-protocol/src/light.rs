@@ -109,6 +109,7 @@ mod tests {
     fn solid_column() -> ChunkColumn {
         ChunkColumn {
             creatures: Vec::new(),
+            inhabited: 0,
             sections: (0..SECTION_COUNT)
                 .map(|_| Section {
                     states: [SOLID; LIGHT_SECTION_VALUES],

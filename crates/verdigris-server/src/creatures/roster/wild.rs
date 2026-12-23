@@ -27,6 +27,7 @@ const TOO_CLOSE: f64 = 24.0;
 const GROUPS: usize = 3;
 const CLUSTER: usize = 4;
 const STEP: i32 = 6;
+const WRITTEN_EVERY: i64 = 6000;
 
 struct Category {
     cap: usize,
@@ -77,6 +78,13 @@ impl Crowd {
             }
         }
         chunks
+    }
+
+    fn hosted(&self, world: &World, around: &BTreeSet<ChunkPos>) -> Vec<ChunkPos> {
+        let near = around.iter().copied();
+        near.filter(|chunk| self.onlookers.iter().any(|it| it.hosts(*chunk)))
+            .filter(|chunk| self.simulates(*chunk) && world.is_chunk_loaded(chunk.0, chunk.1))
+            .collect()
     }
 
     fn simulates(&self, chunk: ChunkPos) -> bool {
@@ -135,6 +143,22 @@ fn chunk_of(pos: [f64; 3]) -> ChunkPos {
     (chunk_coord(pos[0]), chunk_coord(pos[2]))
 }
 
+fn inhabit(world: &World, chunks: &[ChunkPos]) {
+    for (x, z) in chunks {
+        let Some(column) = world.loaded_chunk(*x, *z) else {
+            continue;
+        };
+        let mut column = column.lock().unwrap();
+        column.inhabited = column.inhabited.saturating_add(1);
+        let shift = i64::from(x.wrapping_mul(31).wrapping_add(*z));
+        let due = column.inhabited.wrapping_add(shift) % WRITTEN_EVERY == 0;
+        drop(column);
+        if due {
+            world.mark_dirty(*x, *z);
+        }
+    }
+}
+
 impl Store {
     fn homes(&self, category: &Category) -> Vec<ChunkPos> {
         (0..self.herd.len())
@@ -147,8 +171,11 @@ impl Store {
 
     fn populate(&mut self, world: &World, crowd: &Crowd, time: i64) {
         let around = crowd.neighborhood();
+        let mut chunks = crowd.hosted(world, &around);
+        inhabit(world, &chunks);
         let mut due = Vec::new();
-        for category in CATEGORIES.iter().filter(|it| time % it.period == 0) {
+        let timely = CATEGORIES.iter().filter(|it| time % it.period == 0);
+        for category in timely.filter(|_| self.wild) {
             let homes = self.homes(category);
             let loaded = homes.iter().filter(|home| crowd.sees(**home)).count();
             if loaded < category.cap * around.len() / LONE_NEIGHBORHOOD {
@@ -162,11 +189,6 @@ impl Store {
         if due.is_empty() {
             return;
         }
-        let mut chunks: Vec<ChunkPos> = around
-            .into_iter()
-            .filter(|chunk| crowd.onlookers.iter().any(|it| it.hosts(*chunk)))
-            .filter(|chunk| crowd.simulates(*chunk) && world.is_chunk_loaded(chunk.0, chunk.1))
-            .collect();
         for last in (2..=chunks.len()).rev() {
             chunks.swap(last - 1, self.dice.bounded(last as i32) as usize);
         }
@@ -301,14 +323,6 @@ impl Store {
 
 impl Creatures {
     pub(super) fn populate(&self, registry: &PlayerRegistry, world: &World) {
-        let time = registry.time_snapshot().0;
-        if !self.wild
-            || CATEGORIES
-                .iter()
-                .all(|category| time % category.period != 0)
-        {
-            return;
-        }
         let onlookers: Vec<Onlooker> = registry.with_watchers(|watchers| {
             let present = watchers.iter().filter(|watcher| watcher.attracts_orbs);
             present
@@ -325,6 +339,7 @@ impl Creatures {
             onlookers,
             view: registry.distances().view,
         };
+        let time = registry.time_snapshot().0;
         self.lock().populate(world, &crowd, time);
     }
 }
@@ -333,12 +348,14 @@ impl Creatures {
 mod tests {
     use std::collections::HashSet;
 
+    use serde_json::Value;
     use verdigris_protocol::default_state_of_name;
 
     use super::*;
     use crate::presence::scene::scene;
 
     const FAR: i32 = 10;
+    const NIGHTS: &str = include_str!("../../../../../tests-data/creature-nights.json");
 
     fn wild(places: &[[f64; 3]]) -> (PlayerRegistry, World) {
         let (mut registry, world, _channels) = scene(places.len() as i32);
@@ -403,6 +420,59 @@ mod tests {
         assert_eq!(store.homes(&CATEGORIES[0]).len(), 2);
         store.herd.get_mut(0).unwrap().care.kept = true;
         assert_eq!(store.homes(&CATEGORIES[0]), [(0, 0)]);
+    }
+
+    #[test]
+    fn le_temps_habite_se_compte_dans_les_memes_chunks_que_le_jar() {
+        let nights: Value = serde_json::from_str(NIGHTS).unwrap();
+        let mut total = 0;
+        for case in nights["homes"].as_array().unwrap() {
+            let player = &case["players"][0];
+            let [x, z] = [0, 1].map(|side| player[side].as_f64().unwrap());
+            let (registry, world) = wild(&[[x, -60.0, z]]);
+            if player[2].as_bool().unwrap() {
+                registry.set_gamemode(1, 3);
+            }
+            rounds(&registry, &world, 3);
+            let from = case["from"].as_i64().unwrap() as i32;
+            let rows = case["rows"].as_str().unwrap().split(' ');
+            let mut lived = BTreeSet::new();
+            for (row, z) in rows.zip(from..) {
+                let marks = row.chars().zip(from..);
+                lived.extend(marks.filter(|(mark, _)| *mark == '#').map(|(_, x)| (x, z)));
+            }
+            let whole = (-15..=15).flat_map(|x| (-15..=15).map(move |z| (x, z)));
+            let counted = whole.filter(|(x, z)| {
+                let column = world.loaded_chunk(*x, *z);
+                let time = column.map_or(0, |column| column.lock().unwrap().inhabited);
+                assert!(time == 0 || time == 3, "{time}");
+                time == 3
+            });
+            assert_eq!(counted.collect::<BTreeSet<_>>(), lived, "{case}");
+            total += lived.len();
+        }
+        assert_eq!(total, 796);
+    }
+
+    #[test]
+    fn le_temps_habite_s_ecrit_toutes_les_cinq_minutes_sans_a_coup() {
+        let world = World::flat().unwrap();
+        let chunks: Vec<ChunkPos> = (-8..=8)
+            .flat_map(|x| (-8..=8).map(move |z| (x, z)))
+            .collect();
+        for (x, z) in &chunks {
+            world.chunk(*x, *z);
+        }
+        world.take_dirty();
+        let mut written = Vec::new();
+        for _ in 0..WRITTEN_EVERY {
+            inhabit(&world, &chunks);
+            let saved = world.take_dirty();
+            assert!(saved.len() <= 1, "{}", saved.len());
+            written.extend(saved.into_iter().map(|(x, z, _)| (x, z)));
+        }
+        written.sort();
+        assert_eq!(written, chunks);
     }
 
     #[test]

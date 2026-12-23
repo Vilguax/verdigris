@@ -211,7 +211,10 @@
 
 ## Fichier de chunk (block entities, D6/D9/D10)
 
-- Le format disque est en version 7 : le corps compressé de la version 6, inchangé, puis un second flux
+- Le format disque est en version 8 : la version 7, plus le temps habité du chunk en `i64` gros-boutiste
+  à la fin du corps, avant le flux des créatures. Un nombre négatif est lu comme 0. Une version 7 se lit
+  sans perte, avec un temps habité nul : `tests-data/chunk-v7.bin` est un fichier écrit par cette version.
+- Version 7 : le corps compressé de la version 6, inchangé, puis un second flux
   zlib pour les créatures. `VarInt` du nombre, puis par créature sa longueur en `VarInt` et son composé
   NBT. `read_chunk` rend les blocs même si ce second flux est abîmé ou coupé (`lost_creatures`) : une
   créature ne coûte jamais un bloc.
@@ -243,7 +246,7 @@
   en `VarInt`, un `VarInt` du nombre de cases non vides, puis chaque case non vide
   en ordre croissant sous la forme case `u8`, objet `VarInt`, quantité `VarInt`.
   Les cases vides sont omises. L'ordre des entrées suit la clé locale x, z, puis y.
-- `decode_chunk` lit toujours les versions 1 à 7, sans ticks avant la 4. Une version 1 rend une colonne
+- `decode_chunk` lit toujours les versions 1 à 8, sans ticks avant la 4. Une version 1 rend une colonne
   sans aucune block entity, même si un état conteneur est présent : c'est le monde
   qui recrée la block entity en mémoire au chargement (D6). Toute autre version
   rend `WrongFormatVersion { found }`.
@@ -255,7 +258,7 @@
   `Corrupt` ; un corps coupé donne `Truncated` ou `Corrupt`. Un état conteneur
   sans entrée n'est pas une erreur, la réparation au chargement s'en charge.
 - Pas de migration sur disque : un fichier v1 propre est lu tel quel et n'est
-  jamais réécrit par la seule lecture. Il ne passe en v7 que lorsqu'une écriture
+  jamais réécrit par la seule lecture. Il ne passe en v8 que lorsqu'une écriture
   d'état, de contenu ou de tick resalit le chunk, puis via `flush_dirty`.
 
 ## Apparitions par biome (`spawns.json`, `spawns.rs`)

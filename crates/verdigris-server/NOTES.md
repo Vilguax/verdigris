@@ -1350,6 +1350,11 @@ tests.
   règle. `habitat.rs` porte la place et la règle des animaux. Activée par `with_natural_spawning`, que
   seul `run_configured` appelle. 26.3 n'a pas de clé `spawn-animals`, et la règle `spawn_mobs` attend
   les règles de jeu.
+- Temps habité (`inhabit`) : chaque tick, +1 pour les chunks chargés dont le centre est à moins de 128
+  blocs d'un joueur non spectateur. Les 796 chunks relevés autour de cinq positions
+  (`creature-nights.json`, `tools/SpawnProbe.java`) sont les mêmes. Un chunk que rien d'autre ne modifie
+  n'est écrit que toutes les 6 000 unités, à un tick propre à sa position : une coupure lui fait perdre
+  au plus cinq minutes de compte.
 - Œufs (`roster/egg.rs`) : les quatre animaux, au clic droit sur un bloc.
 - Écarts : la liste des chunks part triée, vanilla suit une table de hachage ; elle n'est mélangée que si
   une catégorie est essayée ; un chunk n'est jamais déchargé, donc seules comptent les créatures à portée
