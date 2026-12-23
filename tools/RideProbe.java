@@ -37,6 +37,7 @@ import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.animal.chicken.Chicken;
 import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LightLayer;
@@ -49,7 +50,7 @@ public class RideProbe {
     static final long EPOCH = 100000;
     static final int WIDE = 20;
     static final String[] COLUMNS = {"x", "y", "z", "vx", "vy", "vz", "lacet", "tangage", "tete", "corps", "sol/collision/eau", "chute", "graine_creature", "entree_droite", "entree_avant", "vitesse", "sante", "feu", "graine_niveau", "inactivite",
-        "objectifs", "etat", "age", "oeuf", "cible", "agressif", "monture", "chemin"};
+        "objectifs", "etat", "age", "oeuf", "cible", "agressif", "monture", "tire", "chemin"};
     static ServerLevel level;
     static MinecraftServer server;
     static ServerPlayer player;
@@ -67,7 +68,13 @@ public class RideProbe {
 
     record Hit(int tick, int slot, float amount, boolean byPlayer) {}
 
-    record Ride(String name, String difficulty, int hour, int ticks, double[] from, double[] by, String mode, List<String> blocks, List<Beast> herd, List<Hit> hits, boolean later) { Ride(String name, String difficulty, int hour, int ticks, double[] from, double[] by, String mode, List<String> blocks, List<Beast> herd, List<Hit> hits) { this(name, difficulty, hour, ticks, from, by, mode, blocks, herd, hits, false); } }
+    record Swap(int tick, int slot, String held) {}
+
+    record Ride(String name, String difficulty, int hour, int ticks, double[] from, double[] by, String mode, List<String> blocks, List<Beast> herd, List<Hit> hits, boolean later, List<Swap> swaps) {
+        Ride(String name, String difficulty, int hour, int ticks, double[] from, double[] by, String mode, List<String> blocks, List<Beast> herd, List<Hit> hits) { this(name, difficulty, hour, ticks, from, by, mode, blocks, herd, hits, false, List.of()); }
+        Ride boardedLater() { return new Ride(name, difficulty, hour, ticks, from, by, mode, blocks, herd, hits, true, swaps); }
+        Ride swapping(Swap... more) { return new Ride(name, difficulty, hour, ticks, from, by, mode, blocks, herd, hits, later, List.of(more)); }
+    }
 
     static Object hidden(Object owner, Class<?> type, String name) throws Exception {
         Field field = type.getDeclaredField(name);
@@ -154,8 +161,8 @@ public class RideProbe {
             "" + at.x, "" + at.y, "" + at.z, "" + by.x, "" + by.y, "" + by.z, "" + one.getYRot(), "" + one.getXRot(), "" + one.yHeadRot, "" + one.yBodyRot,
             (one.onGround() ? "1" : "0") + (one.horizontalCollision ? "1" : "0") + (one.isInWater() ? "1" : "0"), "" + one.fallDistance, seed(one), "" + one.xxa, "" + one.zza, "" + one.getSpeed(),
             "" + one.getHealth(), "" + one.getRemainingFireTicks(), levelSeed(), "" + one.getNoActionTime(), active.toString(),
-            switch (stride.toString()) { case "WAIT" -> "attente"; case "MOVE_TO" -> "aller"; case "JUMPING" -> "saut"; default -> stride.toString(); },
-            "" + (one instanceof AgeableMob aged ? aged.getAge() : 0), "" + (one instanceof Chicken bird ? bird.eggTime : 0), slot(herd, one.getTarget()), one.isAggressive() ? "1" : "0", slot(herd, one.getVehicle()), route};
+            switch (stride.toString()) { case "WAIT" -> "attente"; case "MOVE_TO" -> "aller"; case "JUMPING" -> "saut"; case "STRAFE" -> "cote"; default -> stride.toString(); },
+            "" + (one instanceof AgeableMob aged ? aged.getAge() : 0), "" + (one instanceof Chicken bird ? bird.eggTime : 0), slot(herd, one.getTarget()), one.isAggressive() ? "1" : "0", slot(herd, one.getVehicle()), one.isUsingItem() ? "" + one.getTicksUsingItem() : "-", route};
     }
 
     static String shorten(String[] now, String[] before) {
@@ -230,6 +237,8 @@ public class RideProbe {
             + ",\"seed\":" + one.seed() + ",\"id\":" + one.parity() + ",\"held\":" + (one.held() == null ? "null" : "\"" + one.held() + "\"") + ",\"health\":" + (one.health() == 0.0f ? "null" : one.health()) + "}";
     }
 
+    static ItemStack held(String item) { return new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:" + item))); }
+
     static String live(Ride ride) throws Exception {
         on(() -> { clear(); raze(); order("difficulty " + ride.difficulty()); order("time set " + ride.hour()); build(ride.blocks()); player.snapTo(ride.from()[0], ride.from()[1], ride.from()[2], 0.0f, 0.0f); player.setGameMode(GameType.byName(ride.mode())); return null; });
         Thread.sleep(700);
@@ -247,7 +256,7 @@ public class RideProbe {
                 if (one instanceof Zombie zombie && beast.small()) zombie.setBaby(true);
                 if (one instanceof AgeableMob aged) aged.setAge(beast.age());
                 if (one instanceof Chicken bird) bird.eggTime = 9000;
-                if (beast.held() != null) one.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:" + beast.held()))));
+                if (beast.held() != null) one.setItemSlot(EquipmentSlot.MAINHAND, held(beast.held()));
                 if (beast.health() > 0.0f) one.setHealth(beast.health());
                 herd.add(one);
                 level.addFreshEntity(one);
@@ -265,6 +274,8 @@ public class RideProbe {
             for (int slot = 0; slot < herd.size(); slot++) { before.add(new String[COLUMNS.length]); java.util.Arrays.fill(before.get(slot), ""); rows.add(new StringJoiner(",", "[", "]")); }
             int[] left = new int[herd.size()];
             int boarded = 0, strolled = 0;
+            StringJoiner shots = new StringJoiner(",", "[", "]"), swaps = new StringJoiner(",", "[", "]");
+            for (Swap swap : ride.swaps()) swaps.add("[" + swap.tick() + "," + swap.slot() + ",\"" + swap.held() + "\"]");
             for (int now = 1; now <= ride.ticks(); now++) {
                 ((ServerLevelData) level.getLevelData()).setGameTime(EPOCH + now);
                 player.snapTo(ride.from()[0] + ride.by()[0] * now, ride.from()[1] + ride.by()[1] * now, ride.from()[2] + ride.by()[2] * now, 0.0f, 0.0f);
@@ -275,7 +286,11 @@ public class RideProbe {
                     strolled = herd.get(0).getNavigation().isInProgress() ? strolled + 1 : 0;
                     if (strolled == 6) { boarded = now; ((Chicken) herd.get(0)).setChickenJockey(true); if (!herd.get(1).startRiding(herd.get(0), false, false)) throw new IllegalStateException("refus"); }
                 }
+                for (Swap swap : ride.swaps()) if (swap.tick() == now) herd.get(swap.slot()).setItemSlot(EquipmentSlot.MAINHAND, held(swap.held()));
                 for (Mob one : herd) visit(one);
+                List<Entity> flying = new ArrayList<>();
+                for (Entity one : level.getAllEntities()) if (one instanceof AbstractArrow) flying.add(one);
+                for (Entity one : flying) { shots.add("[" + now + ",\"" + one.getX() + " " + one.getY() + " " + one.getZ() + "\"]"); one.discard(); }
                 for (int slot = 0; slot < herd.size(); slot++) {
                     if (left[slot] > 0) continue;
                     if (herd.get(slot).isRemoved()) { left[slot] = now; continue; }
@@ -292,7 +307,7 @@ public class RideProbe {
             System.err.println("VIE " + ride.name() + " partis " + java.util.Arrays.toString(left) + " " + level.getRandom().getClass().getSimpleName() + " " + herd.get(0).getRandom().getClass().getSimpleName());
             clear();
             return "{\"name\":\"" + ride.name() + "\",\"difficulty\":\"" + ride.difficulty() + "\",\"hour\":" + ride.hour() + ",\"length\":" + ride.ticks() + ",\"level_seed\":" + ride.name().hashCode() + ",\"floor\":\"stone\"," + scenery
-                + ",\"player\":[\"" + from[0] + " " + from[1] + " " + from[2] + "\",\"" + by[0] + " " + by[1] + " " + by[2] + "\",\"" + ride.mode() + "\"],\"boards\":" + boarded + ",\"hits\":" + hits + ",\"herd\":" + beasts + ",\"left\":" + java.util.Arrays.toString(left) + ",\n\"ticks\":" + ticks + "}";
+                + ",\"player\":[\"" + from[0] + " " + from[1] + " " + from[2] + "\",\"" + by[0] + " " + by[1] + " " + by[2] + "\",\"" + ride.mode() + "\"],\"boards\":" + boarded + ",\"hits\":" + hits + ",\"swaps\":" + swaps + ",\"shots\":" + shots + ",\"herd\":" + beasts + ",\"left\":" + java.util.Arrays.toString(left) + ",\n\"ticks\":" + ticks + "}";
         });
     }
 
@@ -300,6 +315,10 @@ public class RideProbe {
 
     static List<Beast> pair(double x, double y, double z, float yaw, long seed, int parity) {
         return List.of(Beast.of("chicken", x, y, z).yaw(yaw).seeded(seed, parity), Beast.of("zombie", x, y, z).yaw(yaw).little().on(0).seeded(seed * 31 + 7, parity + 1));
+    }
+
+    static List<Beast> cavalry(double x, double y, double z, float yaw, long seed, int parity, String held) {
+        return List.of(Beast.of("spider", x, y, z).yaw(yaw).seeded(seed, parity), Beast.of("skeleton", x, y, z).yaw(yaw).on(0).held(held).seeded(seed * 31 + 7, parity + 1));
     }
 
     static List<Beast> with(List<Beast> first, Beast... more) { List<Beast> all = new ArrayList<>(first); all.addAll(List.of(more)); return all; }
@@ -322,8 +341,19 @@ public class RideProbe {
         all.add(new Ride("coups", "hard", 18000, 160, new double[] {0.5, 64.0, 7.5}, STILL, "survival", List.of(), pair(0.5, 64.0, 0.5, 0.0f, 23, 24), List.of(new Hit(30, 1, 2.0f, true), new Hit(55, 0, 1.0f, true), new Hit(56, 1, 1.0f, true), new Hit(90, 1, 3.0f, false), new Hit(110, 1, 30.0f, true))));
         all.add(new Ride("sur une araignee", "normal", 18000, 200, new double[] {4.5, 64.0, 11.5}, STILL, "survival", List.of("stone -3 64 4 8 65 4"), List.of(Beast.of("spider", 0.5, 64.0, -3.5).seeded(24, 26), Beast.of("zombie", 0.5, 64.0, -3.5).on(0).seeded(240, 27)), List.of(new Hit(150, 1, 100.0f, false))));
         all.add(new Ride("sur un cochon", "normal", 18000, 200, new double[] {0.5, 64.0, 9.5}, STILL, "survival", List.of("stone -2 64 -4 2 68 0"), List.of(Beast.of("pig", 0.5, 69.0, -2.5).seeded(25, 28), Beast.of("zombie", 0.5, 69.0, -2.5).little().on(0).seeded(250, 29)), List.of()));
-        all.add(new Ride("poule deja en route", "normal", 18000, 260, new double[] {6.5, 64.0, 12.5}, STILL, "survival", List.of(), List.of(Beast.of("chicken", 0.5, 64.0, 0.5).seeded(26, 30), Beast.of("zombie", 2.5, 64.0, -5.5).little().on(0).seeded(260, 31)), List.of(), true));
+        all.add(new Ride("poule deja en route", "normal", 18000, 260, new double[] {6.5, 64.0, 12.5}, STILL, "survival", List.of(), List.of(Beast.of("chicken", 0.5, 64.0, 0.5).seeded(26, 30), Beast.of("zombie", 2.5, 64.0, -5.5).little().on(0).seeded(260, 31)), List.of()).boardedLater());
         all.add(new Ride("au loin", "normal", 18000, 30, new double[] {0.5, 64.0, 100.5}, new double[] {0.0, 0.0, 2.0}, "survival", List.of(), pair(0.5, 64.0, 0.5, 0.0f, 27, 32), List.of()));
+        all.add(new Ride("cavaliere", "normal", 18000, 300, new double[] {3.5, 64.0, 14.5}, STILL, "survival", List.of(), cavalry(0.5, 64.0, -3.5, 45.0f, 31, 40, "bow"), List.of()));
+        all.add(new Ride("cavaliere et joueur en marche", "hard", 18000, 260, new double[] {-8.5, 64.0, 9.5}, new double[] {0.08, 0.0, -0.03}, "survival", List.of("stone_slab 2 64 -3 4 64 6", "stone 6 64 -6 7 64 5", "oak_fence -2 64 0 -2 64 4"), cavalry(1.5, 64.0, -5.5, 200.0f, 32, 43, "bow"), List.of()));
+        all.add(new Ride("cavaliere a l epee", "normal", 18000, 180, new double[] {2.5, 64.0, 12.5}, STILL, "survival", List.of(), cavalry(0.5, 64.0, 0.5, 0.0f, 33, 44, "iron_sword"), List.of()));
+        all.add(new Ride("cavaliere et mur", "normal", 18000, 240, new double[] {0.5, 64.0, 13.5}, STILL, "survival", List.of("stone -6 64 3 6 66 4", "water -3 63 -2 3 63 0"), cavalry(0.5, 64.0, -5.5, 0.0f, 34, 47, "bow"), List.of()));
+        all.add(new Ride("squelette tue", "normal", 18000, 200, new double[] {0.5, 64.0, 11.5}, STILL, "survival", List.of(), cavalry(0.5, 64.0, 0.5, 0.0f, 35, 48, "bow"), List.of(new Hit(40, 1, 3.0f, true), new Hit(70, 1, 100.0f, true))));
+        all.add(new Ride("araignee tuee", "normal", 18000, 240, new double[] {0.5, 64.0, 11.5}, STILL, "survival", List.of(), cavalry(0.5, 64.0, 0.5, 0.0f, 36, 51, "bow"), List.of(new Hit(45, 0, 2.0f, true), new Hit(80, 0, 100.0f, true))));
+        all.add(new Ride("cavaliere au soleil", "normal", 6000, 260, new double[] {0.5, 64.0, 13.5}, STILL, "survival", List.of("stone -8 68 -8 8 68 1"), cavalry(0.5, 64.0, -2.5, 0.0f, 37, 52, "bow"), List.of(new Hit(90, 1, 1.0f, true))));
+        all.add(new Ride("cavaliere sans joueur", "normal", 6000, 260, new double[] {4.5, 64.0, 9.5}, STILL, "creative", List.of("stone -8 68 2 8 68 8"), cavalry(0.5, 64.0, -6.5, 0.0f, 38, 55, "bow"), List.of()));
+        all.add(new Ride("arc change", "hard", 18000, 260, new double[] {0.5, 64.0, 10.5}, STILL, "survival", List.of(), cavalry(0.5, 64.0, -1.5, 0.0f, 39, 56, "bow"), List.of()).swapping(new Swap(75, 1, "iron_sword"), new Swap(150, 1, "bow")));
+        all.add(new Ride("arc repris en route", "normal", 18000, 200, new double[] {0.5, 64.0, 5.5}, new double[] {0.05, 0.0, 0.14}, "survival", List.of(), cavalry(0.5, 64.0, -5.5, 0.0f, 40, 59, "iron_sword"), List.of(new Hit(2, 1, 1.0f, true))).swapping(new Swap(37, 1, "bow"), new Swap(64, 1, "iron_sword"), new Swap(90, 1, "bow")));
+        all.add(new Ride("squelette sous les poutres", "normal", 18000, 260, new double[] {0.5, 64.0, 10.5}, STILL, "survival", List.of("stone 2 65 -4 3 65 6", "stone -3 65 -4 -2 65 6"), List.of(Beast.of("skeleton", 0.5, 64.0, 0.5).held("bow").seeded(41, 62)), List.of()));
         return all;
     }
 

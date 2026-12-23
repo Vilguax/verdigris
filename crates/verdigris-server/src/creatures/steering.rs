@@ -3,10 +3,8 @@ use verdigris_protocol::mth::{atan2_degrees, cos_wide, sin_wide};
 use verdigris_protocol::physics_tables::block_has_tag;
 
 use super::creature::{Creature, held, toward};
-use super::footing::{Footing, top_of};
-use super::navigator::walker_of;
+use super::footing::{Footing, footing_at, top_of};
 use super::terrain::{Terrain, traits};
-use super::walker::footing_for;
 use crate::item_physics::cell;
 
 const ARRIVED_SQUARED: f64 = 2.500_000_3e-7_f32 as f64;
@@ -104,7 +102,7 @@ impl Steering {
             cell(y),
             cell(z + f64::from(along * cosine + aside * sine)),
         ];
-        if footing_for(&walker_of(creature), terrain, to) != Footing::Walkable {
+        if footing_at(terrain, to) != Footing::Walkable {
             (ahead, across) = (1.0, 0.0);
         }
         (creature.pace, creature.forward, creature.sideways) = (pace, ahead, across);

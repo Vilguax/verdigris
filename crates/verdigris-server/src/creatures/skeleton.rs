@@ -87,8 +87,10 @@ impl Creature {
             return;
         };
         let Mind { urges, limbs, .. } = &mut *mind;
+        scene.herd.trade_paths(self, limbs);
         let body = &mut *self;
         urges.disarm(&mut Being { body, limbs, scene });
+        scene.herd.trade_paths(self, limbs);
         self.mind = Some(mind);
     }
 }
@@ -296,17 +298,26 @@ pub(crate) mod tests {
 
     #[test]
     fn un_casque_qui_casse_au_soleil_interrompt_l_arc() {
-        let mut life = archer(Difficulty::Normal, &[(MAIN_HAND, "bow")]);
-        life.moment = Moment::calm(Difficulty::Normal, 6_000);
-        let mut helmet = piece("golden_helmet").unwrap();
-        let most = helmet.item.components.max_damage(helmet.item.item);
-        helmet.item.components = helmet.item.components.with_damage(most - 1);
-        life.creature.wear(HEAD, Some(helmet));
-        let broken = (0..2_000).any(|_| {
-            life.pass();
-            life.creature.gear.at(HEAD).is_none()
-        });
-        assert!(broken && life.creature.rearmed);
+        let mut cut = 0;
+        for seed in 0..20 {
+            let mut life = archer(Difficulty::Normal, &[(MAIN_HAND, "bow")]);
+            life.creature.dice = Random::seeded(seed);
+            life.moment = Moment::calm(Difficulty::Normal, 6_000);
+            let mut helmet = piece("golden_helmet").unwrap();
+            let most = helmet.item.components.max_damage(helmet.item.item);
+            helmet.item.components = helmet.item.components.with_damage(most - 1);
+            life.creature.wear(HEAD, Some(helmet));
+            let mut held = None;
+            let broken = (0..2_000).any(|_| {
+                held = life.creature.hunt.drawn;
+                life.pass();
+                life.creature.gear.at(HEAD).is_none()
+            });
+            assert!(broken);
+            assert_eq!(life.creature.hunt.drawn, None);
+            cut += i32::from(held.is_some_and(|ticks| ticks < 20));
+        }
+        assert!(cut > 2, "{cut}");
     }
 
     #[test]

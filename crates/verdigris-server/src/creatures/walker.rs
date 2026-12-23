@@ -57,10 +57,6 @@ pub(crate) struct Survey<'a, T> {
     pub(crate) nodes: Vec<Node>,
 }
 
-pub(crate) fn footing_for(walker: &Walker, terrain: &impl Terrain, at: [i32; 3]) -> Footing {
-    Survey::new(terrain, walker).read(at)
-}
-
 impl<'a, T: Terrain> Survey<'a, T> {
     pub(crate) fn new(terrain: &'a T, walker: &'a Walker) -> Self {
         let here = walker.pos.map(cell);

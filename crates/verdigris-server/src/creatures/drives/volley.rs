@@ -96,7 +96,7 @@ impl Drive for Volley {
             let ahead = if self.backward { -LEAN } else { LEAN };
             let across = if self.clockwise { LEAN } else { -LEAN };
             being.limbs.steering.sidle(ahead, across);
-            being.body.face(mark.eye, TURN);
+            being.face(mark.eye, TURN);
         } else {
             being.limbs.gaze.aim(mark.eye, TURN, TURN);
         }

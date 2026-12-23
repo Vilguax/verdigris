@@ -57,7 +57,12 @@ impl<T: Terrain> Being<'_, '_, T> {
     }
 
     pub(crate) fn follow(&mut self, to: [f64; 3], pace: f64) {
-        if let Some(route) = self.plot(to, REACH) {
+        let climbs = self.legs().species.habits.arachnid;
+        let reach = if climbs { 0 } else { REACH };
+        if climbs {
+            self.limbs.navigator.pace = pace;
+        }
+        if let Some(route) = self.plot(to, reach) {
             self.set_out(Some(route), pace);
         }
     }
@@ -73,6 +78,21 @@ impl<T: Terrain> Being<'_, '_, T> {
 
     pub(crate) fn reaches(&self, mark: &Mark) -> bool {
         self.scene.herd.reaches(self.body, mark)
+    }
+
+    pub(crate) fn face(&mut self, at: [f64; 3], turn: f32) {
+        let steed = self.scene.herd.steed_of(self.body);
+        if let Some(steed) = steed.and_then(|slot| self.scene.herd.get_mut(slot)) {
+            steed.face(at, turn);
+        }
+        self.body.face(at, turn);
+    }
+
+    fn legs(&self) -> &Creature {
+        let steed = self.scene.herd.steed_of(self.body);
+        steed
+            .and_then(|slot| self.scene.herd.get(slot))
+            .unwrap_or(self.body)
     }
 
     fn plot(&mut self, to: [f64; 3], reach: i32) -> Option<Route> {

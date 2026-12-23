@@ -216,6 +216,7 @@ fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     if creature.is_alive() {
         creature.bask(scene);
         creature.glean(scene);
+        creature.rearm(scene);
         grow(creature, scene);
     }
     if creature.age != 0 {
