@@ -101,7 +101,10 @@ fn breed<T: Terrain>(being: &mut Being<'_, '_, T>, kin: &mut Kin) {
         scene.herd.put_back(kin.slot, partner);
     }
     scene.notes.push(Note::Status(ENTITY_EVENT_LOVE_HEARTS));
-    let points = body.dice.bounded(MOST_POINTS) + 1;
-    scene.notes.push(Note::Experience(points));
+    scene.notes.push(Note::Orb {
+        at: body.pos,
+        value: body.dice.bounded(MOST_POINTS) + 1,
+        lane: None,
+    });
     scene.herd.add(newborn);
 }

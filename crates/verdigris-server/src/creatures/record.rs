@@ -3,8 +3,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use verdigris_protocol::nbtfile::{Compound, Tag, TagList, decode_nbt, encode_nbt};
 
 use super::coat::{Attire, Coat, SKINS};
-use super::creature::Creature;
+use super::creature::{Creature, Credit};
+use super::health::{MOST_CREDIT, MOST_FLINCH};
 use super::random::Random;
+use super::saddle::Saddle;
 use super::species::species_of_name;
 use crate::vitals::{DROWNING_AIR, MAX_AIR, VANISH_TICKS};
 
@@ -16,6 +18,9 @@ const REACH_BONUS: &str = "minecraft:random_spawn_bonus";
 const SHARE_OF_BASE: &str = "add_multiplied_base";
 const AGE_STEP: i32 = 1200;
 const LAYING: &str = "EggLayTime";
+const FLINCH: &str = "HurtTime";
+const HURT_BY: &str = "last_hurt_by_player";
+const HURT_BY_TIME: &str = "last_hurt_by_player_memory_time";
 
 pub(crate) struct Record {
     pub(crate) creature: Creature,
@@ -38,12 +43,14 @@ impl Stamp {
         creature.age.div_euclid(AGE_STEP).hash(&mut hasher);
         (creature.love > 0, creature.burning > 0).hash(&mut hasher);
         (coat.skin, coat.tone, coat.wool, coat.shorn).hash(&mut hasher);
+        creature.saddle.is_some().hash(&mut hasher);
         let steady = hasher.finish();
         [creature.yaw, creature.pitch]
             .map(f32::to_bits)
             .hash(&mut hasher);
         (creature.age, creature.love, creature.egg, creature.dying).hash(&mut hasher);
-        (creature.burning, creature.air).hash(&mut hasher);
+        (creature.burning, creature.air, creature.flinch).hash(&mut hasher);
+        creature.credit.hash(&mut hasher);
         creature.fall.to_bits().hash(&mut hasher);
         creature.velocity.map(f64::to_bits).hash(&mut hasher);
         Stamp {
@@ -160,6 +167,19 @@ fn numbers<const N: usize>(root: &mut Compound, key: &str) -> Option<[f64; N]> {
         .then_some(numbers)
 }
 
+fn identity(root: &mut Compound, key: &str) -> Option<u128> {
+    match root.remove(key)? {
+        Tag::IntArray(parts) => joined(&parts),
+        _ => None,
+    }
+}
+
+fn credit(root: &mut Compound) -> Option<Credit> {
+    let left = whole(root, HURT_BY_TIME)?.min(MOST_CREDIT);
+    let player = identity(root, HURT_BY)?;
+    (left > 0).then_some(Credit { player, left })
+}
+
 pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) -> Option<Vec<u8>> {
     let short = |value: i32| Tag::Short(value.clamp(0, i32::from(i16::MAX)) as i16);
     let mut root = Compound::new();
@@ -176,7 +196,15 @@ pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) ->
     root.set("Fire", short(creature.burning));
     root.set("Air", Tag::Short(creature.air as i16));
     root.set("Health", Tag::Float(creature.health));
+    root.set(FLINCH, short(creature.flinch));
     root.set("DeathTime", short(creature.dying));
+    if let Some(Credit { player, left }) = creature.credit {
+        root.set(HURT_BY, Tag::IntArray(split(player)));
+        root.set(HURT_BY_TIME, Tag::Int(left));
+    }
+    if let Some(saddle) = creature.saddle {
+        saddle.write(&mut root, rest);
+    }
     root.set("Age", Tag::Int(creature.age));
     root.set("InLove", Tag::Int(creature.love));
     let left = i8::from(creature.marks.left_handed);
@@ -220,6 +248,9 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
         .map_or(species.health, |health| {
             (health as f32).clamp(0.0, species.health)
         });
+    creature.flinch = whole(&mut root, FLINCH).map_or(0, |ticks| ticks.clamp(0, MOST_FLINCH));
+    creature.credit = credit(&mut root);
+    creature.saddle = Saddle::read(&mut root);
     let dying = whole(&mut root, "DeathTime").unwrap_or_default();
     creature.dying = dying.clamp(0, VANISH_TICKS as i32);
     creature.age = whole(&mut root, "Age").unwrap_or_default();
@@ -230,10 +261,7 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
     creature.marks.left_handed = flag(&mut root, "LeftHanded");
     creature.marks.reach = root.remove("attributes").as_ref().and_then(reach_of);
     creature.marks.coat = undress(&mut root, &species.attire);
-    let uuid = match root.remove("UUID") {
-        Some(Tag::IntArray(parts)) => joined(&parts),
-        _ => None,
-    };
+    let uuid = identity(&mut root, "UUID");
     Some(Record {
         creature,
         uuid,
@@ -259,6 +287,12 @@ mod tests {
         creature.air = 120;
         creature.health = 3.5;
         creature.dying = 4;
+        creature.flinch = 7;
+        creature.credit = Some(Credit {
+            player: 0x1234_5678_9abc_def0_0fed_cba9_8765_4321,
+            left: 62,
+        });
+        creature.saddle = (species.name == PIG.name).then_some(Saddle { chance: 2.0 });
         creature.age = -12_345;
         creature.love = 90;
         creature.egg = if species.habits.lays { 8127 } else { 0 };
@@ -295,6 +329,8 @@ mod tests {
             assert_eq!(after.marks.left_handed, before.marks.left_handed);
             assert_eq!(after.marks.reach, before.marks.reach);
             assert_eq!(after.marks.coat, before.marks.coat);
+            assert_eq!(after.saddle, before.saddle);
+            assert_eq!((after.flinch, after.credit), (before.flinch, before.credit));
         }
     }
 
@@ -320,6 +356,56 @@ mod tests {
         let ints = [0x5929_478f_u32, 0x856f_4c0f, 0x99c7_9036, 0x1e5c_be10];
         let ints = ints.map(|part| part as i32).to_vec();
         assert_eq!(root.get("UUID"), Some(&Tag::IntArray(ints)));
+        assert_eq!(root.get("HurtTime"), Some(&Tag::Short(7)));
+        let left = root.get("last_hurt_by_player_memory_time");
+        assert_eq!(left, Some(&Tag::Int(62)));
+        let player = [0x1234_5678_u32, 0x9abc_def0, 0x0fed_cba9, 0x8765_4321];
+        let player = Tag::IntArray(player.map(|part| part as i32).to_vec());
+        assert_eq!(root.get("last_hurt_by_player"), Some(&player));
+    }
+
+    #[test]
+    fn la_selle_cohabite_avec_le_reste_de_l_equipement() {
+        let inside = |tag: Option<&Tag>, key: &str| {
+            let slots = tag.unwrap().as_compound().unwrap();
+            slots.get(key).cloned()
+        };
+        let mut others = Compound::new();
+        others.set("body", Tag::Int(1));
+        let mut rest = Compound::new();
+        rest.set("equipment", Tag::Compound(others));
+        let mut pig = lived(&PIG);
+        let bytes = write(&pig, UUID, &rest).unwrap();
+        let root = decode_nbt(&bytes).unwrap();
+        let worn = inside(root.get("equipment"), "saddle").unwrap();
+        assert_eq!(
+            inside(Some(&worn), "id"),
+            Some(Tag::text("minecraft:saddle"))
+        );
+        assert_eq!(inside(root.get("equipment"), "body"), Some(Tag::Int(1)));
+        let chance = inside(root.get("drop_chances"), "saddle");
+        assert_eq!(chance, Some(Tag::Float(2.0)));
+        let record = restored(&bytes);
+        assert_eq!((record.creature.saddle, &record.rest), (pig.saddle, &rest));
+        pig.saddle = Some(Saddle { chance: 0.085 });
+        let bytes = write(&pig, UUID, &rest).unwrap();
+        assert_eq!(decode_nbt(&bytes).unwrap().get("drop_chances"), None);
+        assert_eq!(restored(&bytes).creature.saddle, pig.saddle);
+    }
+
+    #[test]
+    fn un_credit_incomplet_ou_epuise_est_oublie() {
+        let bytes = write(&lived(&COW), UUID, &Compound::new()).unwrap();
+        for (key, tag) in [
+            ("last_hurt_by_player", Tag::Int(1)),
+            ("last_hurt_by_player_memory_time", Tag::Int(0)),
+        ] {
+            let mut root = decode_nbt(&bytes).unwrap();
+            root.set(key, tag);
+            let record = restored(&encode_nbt(&root).unwrap());
+            assert_eq!(record.creature.credit, None);
+            assert!(record.rest.is_empty());
+        }
     }
 
     #[test]

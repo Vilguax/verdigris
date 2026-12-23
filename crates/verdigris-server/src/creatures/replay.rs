@@ -3,20 +3,19 @@ use verdigris_protocol::damage::{GENERIC, PLAYER_ATTACK};
 use verdigris_protocol::item_id_of_name;
 
 use super::creature::Creature;
-use super::health::hurt;
+use super::health::{Hit, hurt};
 use super::herd::Herd;
 use super::random::Random;
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
+use super::spoils::Toll;
 use super::stage::{Stage, point, read};
 use super::steering::Stride;
 use super::step::{Fate, tick};
-use crate::vitals::{Attacker, DamageSource};
+use crate::sequences::Sequences;
 
 const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
 const COLUMNS: usize = 26;
-const EXPERIENCE_SPREAD: i32 = 3;
-const CREDIT: i64 = 100;
 const FIRST_ID: i64 = 1_000_000;
 const EPOCH: i64 = 100_000;
 const EYE_HEIGHT: f32 = 1.62;
@@ -83,8 +82,8 @@ struct Life {
     terrain: Stage,
     herd: Herd,
     players: Vec<Passerby>,
-    credit: i64,
     seeds: u64,
+    sequences: Sequences,
 }
 
 impl Life {
@@ -141,44 +140,31 @@ impl Life {
                     solid: false,
                 })
                 .collect(),
-            credit: 0,
             seeds: 1,
-        }
-    }
-
-    fn reward(&mut self, was_alive: bool) {
-        self.credit -= 1;
-        let dies = was_alive && !self.creature.is_alive();
-        if dies && self.credit > 0 && !self.creature.is_young() {
-            self.creature.dice.bounded(EXPERIENCE_SPREAD);
+            sequences: Sequences::default(),
         }
     }
 
     fn strike(&mut self, hit: &Value, now: i64) {
         self.creature.now = EPOCH + now;
         let amount = hit[1].as_f64().unwrap() as f32;
-        let source = match hit[2].as_u64() {
-            Some(player) => DamageSource {
-                kind: PLAYER_ATTACK,
-                cause: Some(Attacker {
-                    entity_id: 0,
-                    is_player: true,
-                }),
-                direct: Some(0),
-                position: Some(self.players[player as usize].pos),
+        let hit = match hit[2].as_u64() {
+            Some(player) => Hit {
+                origin: Some(self.players[player as usize].pos),
+                by: Some(u128::from(player)),
+                ..Hit::of(PLAYER_ATTACK, amount)
             },
-            None => DamageSource::environment(GENERIC),
+            None => Hit::of(GENERIC, amount),
         };
-        if source.cause.is_some() {
-            self.credit = CREDIT + 1;
-        }
-        let was_alive = self.creature.is_alive();
-        hurt(&mut self.creature, &source, amount, &mut Vec::new());
-        self.reward(was_alive);
+        let mut toll = Toll {
+            notes: &mut Vec::new(),
+            dice: &mut self.level,
+            sequences: &self.sequences,
+        };
+        hurt(&mut self.creature, &hit, &mut toll);
     }
 
     fn step(&mut self, now: i64) -> Fate {
-        let was_alive = self.creature.is_alive();
         let mut notes = Vec::new();
         let mut scene = Scene {
             terrain: &self.terrain,
@@ -188,11 +174,10 @@ impl Life {
             notes: &mut notes,
             scratch: &mut Scratch::default(),
             seeds: &mut self.seeds,
+            sequences: &self.sequences,
             now: EPOCH + now,
         };
-        let fate = tick(&mut self.creature, &mut scene);
-        self.reward(was_alive);
-        fate
+        tick(&mut self.creature, &mut scene)
     }
 
     fn row(&self) -> Vec<String> {
@@ -267,7 +252,6 @@ fn replay(record: &Value, columns: &[String]) -> Outcome {
             let (from, by) = (point(&moved[0]), point(&moved[1]));
             player.pos = std::array::from_fn(|axis| from[axis] + by[axis] * now as f64);
         }
-        let was_alive = life.creature.is_alive();
         for hit in record["hits"].as_array().unwrap() {
             if hit[0].as_i64() == Some(now) {
                 life.strike(hit, now);
@@ -275,10 +259,6 @@ fn replay(record: &Value, columns: &[String]) -> Outcome {
         }
         life.step(now);
         let expected = wanted.normal();
-        if was_alive && !life.creature.is_alive() {
-            let seed = u64::from_str_radix(&expected[18], 16).unwrap();
-            life.level = Random::seeded((seed ^ 0x5_DEEC_E66D) as i64);
-        }
         let found = life.row();
         if found != expected {
             let gaps: Vec<String> = (0..COLUMNS)

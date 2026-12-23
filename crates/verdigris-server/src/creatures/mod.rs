@@ -25,9 +25,11 @@ mod roster;
 mod route;
 #[cfg(test)]
 mod route_replay;
+mod saddle;
 mod scene;
 mod sight;
 mod species;
+mod spoils;
 #[cfg(test)]
 mod stage;
 mod steering;

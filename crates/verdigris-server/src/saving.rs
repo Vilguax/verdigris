@@ -79,7 +79,16 @@ impl Saver {
         let (world, store) = (Arc::clone(&self.world), Arc::clone(&self.store));
         let players = Arc::clone(&self.players);
         let muster = players.creatures.muster(&world, whole);
-        spawn_blocking(move || write_out(&world, &store, Some(&players.creatures), muster).1)
+        spawn_blocking(move || {
+            let failed = write_out(&world, &store, Some(&players.creatures), muster).1;
+            match players.sequences.save() {
+                Ok(()) => failed,
+                Err(err) => {
+                    error!(erreur = %err, "écriture des séquences aléatoires échouée");
+                    failed + 1
+                }
+            }
+        })
     }
 
     pub(crate) fn start(&mut self) {

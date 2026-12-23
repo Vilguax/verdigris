@@ -30,6 +30,7 @@ use crate::orb_physics::Magnet;
 use crate::player::{EYE_HEIGHT, SNEAKING_EYE_HEIGHT};
 use crate::playerdata::PlayerStore;
 use crate::presence::distance_squared;
+use crate::sequences::Sequences;
 use crate::simulation::RANDOM_TICK_SPEED;
 use crate::simulation::tnt::Primer;
 use crate::smash::Wave;
@@ -506,6 +507,7 @@ pub struct PlayerRegistry {
     pub(crate) login: LoginPolicy,
     pub(crate) primers: Mutex<Vec<Primer>>,
     pub(crate) chores: Chores,
+    pub(crate) sequences: Sequences,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -561,6 +563,7 @@ impl PlayerRegistry {
             login: LoginPolicy::default(),
             primers: Mutex::default(),
             chores: Chores::default(),
+            sequences: Sequences::default(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,

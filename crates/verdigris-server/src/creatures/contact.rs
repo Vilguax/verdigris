@@ -4,15 +4,14 @@ use verdigris_protocol::collision::{
 use verdigris_protocol::damage::{CACTUS, CAMPFIRE, HOT_FLOOR, IN_FIRE, LAVA, SWEET_BERRY_BUSH};
 
 use super::creature::{Creature, Leg, Note};
-use super::health::hurt;
+use super::health::{Hit, hurt};
 use super::scene::Scene;
+use super::spoils::Toll;
 use super::terrain::{EPSILON, Terrain, Touch, axis_order, cells, traits};
 use crate::current::rise;
 use crate::item_physics::{cell, fluid_height};
 use crate::surroundings::is_hot_floor;
-use crate::vitals::{
-    CONTACT_FIRE_TICKS, DamageSource, HOT_FLOOR_DAMAGE, LAVA_DAMAGE, LAVA_FIRE_TICKS,
-};
+use crate::vitals::{CONTACT_FIRE_TICKS, HOT_FLOOR_DAMAGE, LAVA_DAMAGE, LAVA_FIRE_TICKS};
 
 const SHRINK: f64 = 1.0e-5_f32 as f64;
 const MOST_STEPS: usize = 16;
@@ -101,8 +100,8 @@ pub(crate) fn touch_blocks<T: Terrain>(creature: &mut Creature, scene: &mut Scen
 fn step_on<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     let floor = scene.state(creature.beneath(FLOOR_DEPTH, scene.terrain));
     if is_hot_floor(floor) {
-        let source = DamageSource::environment(HOT_FLOOR);
-        hurt(creature, &source, HOT_FLOOR_DAMAGE, scene.notes);
+        let hit = Hit::of(HOT_FLOOR, HOT_FLOOR_DAMAGE);
+        hurt(creature, &hit, &mut scene.toll());
     } else if block_contact(floor) == BlockContact::Slime {
         let speed = creature.velocity[1].abs();
         if speed < SOFT_WALK {
@@ -145,22 +144,20 @@ fn cross<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, trail: &
         if !creature.is_alive() {
             return;
         }
-        apply(creature, element, scene.notes);
+        apply(creature, element, &mut scene.toll());
     }
 }
 
-fn apply(creature: &mut Creature, element: Element, notes: &mut Vec<Note>) {
+fn apply(creature: &mut Creature, element: Element, toll: &mut Toll<'_>) {
     match element {
         Element::Fire(strength) => {
             creature.burning = creature.burning.max(CONTACT_FIRE_TICKS);
-            let source = DamageSource::environment(IN_FIRE);
-            hurt(creature, &source, strength as f32, notes);
+            hurt(creature, &Hit::of(IN_FIRE, strength as f32), toll);
         }
         Element::Lava => {
             creature.burning = creature.burning.max(LAVA_FIRE_TICKS);
-            let source = DamageSource::environment(LAVA);
-            if hurt(creature, &source, LAVA_DAMAGE, notes) {
-                notes.push(Note::Sound {
+            if hurt(creature, &Hit::of(LAVA, LAVA_DAMAGE), toll) {
+                toll.notes.push(Note::Sound {
                     name: "minecraft:entity.generic.burn",
                     volume: 0.4,
                     pitch: 2.0 + creature.dice.float() * 0.4,
@@ -317,12 +314,7 @@ fn enter<T: Terrain>(
     let state = scene.state(at);
     let found = traits(state);
     let mut prick = |creature: &mut Creature, kind: i32, amount: f32| {
-        hurt(
-            creature,
-            &DamageSource::environment(kind),
-            amount,
-            scene.notes,
-        );
+        hurt(creature, &Hit::of(kind, amount), &mut scene.toll());
     };
     match found.touch {
         Touch::Nothing => {}

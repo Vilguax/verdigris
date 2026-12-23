@@ -26,6 +26,7 @@ pub enum Enchant {
     Fortune,
     Impaling,
     Knockback,
+    Looting,
     ProjectileProtection,
     Protection,
     Respiration,
@@ -38,7 +39,7 @@ pub enum Enchant {
     Unbreaking,
 }
 
-const NAMES: [(Enchant, &str); 23] = [
+const NAMES: [(Enchant, &str); 24] = [
     (Enchant::AquaAffinity, "aqua_affinity"),
     (Enchant::BaneOfArthropods, "bane_of_arthropods"),
     (Enchant::BlastProtection, "blast_protection"),
@@ -52,6 +53,7 @@ const NAMES: [(Enchant, &str); 23] = [
     (Enchant::Fortune, "fortune"),
     (Enchant::Impaling, "impaling"),
     (Enchant::Knockback, "knockback"),
+    (Enchant::Looting, "looting"),
     (Enchant::ProjectileProtection, "projectile_protection"),
     (Enchant::Protection, "protection"),
     (Enchant::Respiration, "respiration"),
@@ -84,6 +86,10 @@ static ARMOR: LazyLock<&[i32]> =
     LazyLock::new(|| tag_ids(ITEM_REGISTRY, ARMOR_TAG).unwrap_or_default());
 
 impl Enchant {
+    pub(crate) fn of(id: i32) -> Option<Self> {
+        KNOWN.get(&id).copied()
+    }
+
     pub fn name(self) -> &'static str {
         NAMES
             .iter()

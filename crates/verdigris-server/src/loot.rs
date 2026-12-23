@@ -4,14 +4,15 @@ use std::sync::OnceLock;
 use serde_json::{Map, Value, json};
 use verdigris_protocol::carriers::{pot_sherds, state_onto_item};
 use verdigris_protocol::{
-    BLOCK_REGISTRY, ITEM_REGISTRY, ItemComponents, ItemStack, LootData, block_id_of_name,
-    block_loot_key, block_of_state, blocks_data, component_type_id, item_id_of_name, loot_data,
-    network_data, property_of, tag_ids,
+    BLOCK_REGISTRY, FurnaceKind, ITEM_REGISTRY, ItemComponents, ItemStack, LootData,
+    block_id_of_name, block_loot_key, block_of_state, blocks_data, component_type_id,
+    item_id_of_name, loot_data, network_data, property_of, tag_ids,
 };
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
 use crate::enchants::Enchant;
+use crate::loot_creature::{CreatureTest, Slain, Surplus};
 use crate::loot_items::{ItemEffect, Loot};
 use crate::mining::has_correct_tool;
 use crate::mining_gear::Tool;
@@ -133,6 +134,7 @@ enum Condition {
     Enchanted(Enchant, i32),
     ChanceByLevel(Enchant, Vec<f32>),
     Biome(Vec<i32>),
+    Creature(CreatureTest),
     SurvivesBlast,
 }
 
@@ -149,6 +151,8 @@ enum Effect {
     KeepDrawnMap,
     CopyComponents(Vec<i32>),
     CopyState(Vec<String>),
+    Smelted,
+    Looted(Surplus),
     WearInBlast,
 }
 
@@ -196,6 +200,7 @@ pub(crate) struct LootContext<'a> {
     pub(crate) biome: Option<i32>,
     pub(crate) carried: Option<&'a ItemComponents>,
     pub(crate) blast: Option<f32>,
+    pub(crate) slain: Option<&'a Slain<'a>>,
 }
 
 impl LootContext<'_> {
@@ -241,6 +246,7 @@ impl Condition {
                 chance.is_some_and(|chance| rng.unit() < *chance)
             }
             Condition::SurvivesBlast => context.survives(rng),
+            Condition::Creature(test) => context.slain.is_some_and(|slain| test.matches(slain)),
             Condition::Biome(biomes) => context.biome.is_some_and(|here| biomes.contains(&here)),
         }
     }
@@ -280,6 +286,16 @@ fn apply(modifiers: &[Modifier], loot: &mut Loot, context: &LootContext<'_>, rng
             Effect::CopyState(properties) => {
                 loot.components = state_onto_item(context.state, properties, &loot.components);
                 loot.count
+            }
+            Effect::Smelted => match FurnaceKind::Furnace.result_of(loot.item) {
+                Some(cooked) => {
+                    loot.item = cooked.item;
+                    loot.count * cooked.count
+                }
+                None => loot.count,
+            },
+            Effect::Looted(surplus) => {
+                loot.count + context.slain.map_or(0, |slain| surplus.roll(slain, rng))
             }
             Effect::WearInBlast => (0..loot.count).filter(|_| context.survives(rng)).count() as i32,
         };
@@ -571,10 +587,12 @@ impl Compiler<'_> {
             }
             "minecraft:entity_properties" => {
                 self.object(value, &["type", "entity", "predicate"])?;
-                self.object(self.field(value, "predicate")?, &[])?;
+                let predicate = self.field(value, "predicate")?;
                 match self.text(value, "entity")? {
-                    "this" => Ok(Condition::Always),
-                    entity => self.unknown("entité", entity),
+                    "this" if predicate == &json!({}) => Ok(Condition::Always),
+                    entity => {
+                        CreatureTest::compile(self, entity, predicate).map(Condition::Creature)
+                    }
                 }
             }
             "minecraft:all_of" => Ok(Condition::All(self.terms(value)?)),
@@ -688,6 +706,13 @@ impl Compiler<'_> {
                 Ok(Effect::Limit(min, max))
             }
             "minecraft:apply_bonus" => self.bonus(value),
+            "minecraft:furnace_smelt" => {
+                self.object(value, &["type", "condition"])?;
+                Ok(Effect::Smelted)
+            }
+            "minecraft:enchanted_count_increase" => {
+                Surplus::compile(self, value).map(Effect::Looted)
+            }
             "minecraft:explosion_decay" => Ok(Effect::WearInBlast),
             "minecraft:exploration_map" => Ok(Effect::Keep),
             "minecraft:copy_components" => {
@@ -934,6 +959,7 @@ pub fn block_drops(
         biome: None,
         carried,
         blast: None,
+        slain: None,
     };
     loot.stacks(&context, rng)
 }
@@ -953,6 +979,7 @@ pub fn blast_drops(
         biome: None,
         carried,
         blast,
+        slain: None,
     };
     loot.stacks(&context, rng)
 }
@@ -1056,6 +1083,7 @@ mod tests {
                     biome: None,
                     carried: None,
                     blast: None,
+                    slain: None,
                 };
                 loot().roll(&context, &mut rng, &mut drops);
                 for loot in drops {
@@ -1278,9 +1306,9 @@ mod tests {
             ),
             (
                 entry(json!({"type": "minecraft:item", "name": "minecraft:stone",
-                    "modifier": {"type": "minecraft:furnace_smelt"}})),
+                    "modifier": {"type": "minecraft:fill_player_head"}})),
                 "fonction",
-                "minecraft:furnace_smelt",
+                "minecraft:fill_player_head",
             ),
             (
                 entry(json!({"type": "minecraft:item", "name": "minecraft:stone",

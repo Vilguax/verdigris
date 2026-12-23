@@ -1,18 +1,19 @@
 use verdigris_protocol::collision::{Aabb, collision_boxes};
 use verdigris_protocol::damage::{CRAMMING, DROWN, IN_WALL, ON_FIRE, OUT_OF_WORLD};
 use verdigris_protocol::survival::{ENTITY_EVENT_DROWN_PARTICLES, ENTITY_EVENT_POOF};
+use verdigris_protocol::{ItemStack, item_id_of_name};
 
 use super::contact::touch_blocks;
-use super::creature::{Creature, Note, laying_time};
-use super::health::{SILENCE, hurt};
+use super::creature::{Creature, Credit, Note, laying_time};
+use super::health::{Hit, SILENCE, hurt};
 use super::immersion::soak;
 use super::mind::think;
 use super::motion::travel;
 use super::scene::Scene;
 use super::terrain::{Terrain, cells, traits};
 use crate::vitals::{
-    AIR_RECOVERY, DROWNING_AIR, DROWNING_DAMAGE, DamageSource, MAX_AIR, ON_FIRE_DAMAGE,
-    SUFFOCATION_DAMAGE, VANISH_TICKS, VOID_DAMAGE, VOID_Y,
+    AIR_RECOVERY, DROWNING_AIR, DROWNING_DAMAGE, MAX_AIR, ON_FIRE_DAMAGE, SUFFOCATION_DAMAGE,
+    VANISH_TICKS, VOID_DAMAGE, VOID_Y,
 };
 
 const NEAR_SQUARED: f64 = 32.0 * 32.0;
@@ -100,6 +101,7 @@ fn live<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
         breathe(creature, scene);
     }
     creature.guard = (creature.guard - 1).max(0);
+    creature.flinch = (creature.flinch - 1).max(0);
     creature.fresh = false;
     if !creature.is_alive() {
         creature.dying += 1;
@@ -109,6 +111,7 @@ fn live<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
         }
         return Fate::Stays;
     }
+    creature.credit = creature.credit.and_then(Credit::faded);
     let drawn = creature.dice.bounded(VOICE_ODDS);
     if drawn < creature.silence {
         creature.silence = SILENCE;
@@ -121,8 +124,7 @@ fn live<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) -> Fate {
 }
 
 fn suffer<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, kind: i32, amount: f32) {
-    let source = DamageSource::environment(kind);
-    hurt(creature, &source, amount, scene.notes);
+    hurt(creature, &Hit::of(kind, amount), &mut scene.toll());
 }
 
 fn is_stifled<T: Terrain>(creature: &Creature, scene: &Scene<'_, T>) -> bool {
@@ -205,7 +207,10 @@ fn lay<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     if creature.egg > 0 {
         return;
     }
-    scene.notes.push(Note::Drop("minecraft:egg"));
+    if let Some(egg) = item_id_of_name("minecraft:egg") {
+        let (at, stack) = (creature.pos, ItemStack::new(egg, 1));
+        scene.notes.push(Note::Drop { at, stack });
+    }
     scene.notes.push(Note::Sound {
         name: "minecraft:entity.chicken.egg",
         volume: 1.0,

@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -6,6 +7,8 @@ SOURCES = ["creatures-socle", "creature-vache", "creature-cochon", "creature-mou
 PLAIN = ["x", "y", "z", "vx", "vy", "vz", "lacet", "tangage", "tete", "corps", "sol/collision/eau", "chute",
          "graine_creature", "entree_droite", "entree_avant", "vitesse", "sante", "feu", "graine_niveau",
          "inactivite", "objectifs", "etat"]
+KINDS = {"creature-vache": "cow", "creature-cochon": "pig", "creature-mouton": "sheep", "creature-poule": "chicken"}
+DEATH_FLAGS = {"joueur": "p", "feu": "f", "bebe": "y", "selle": "s", "tondu": "t"}
 OWN = ["age", "amour", "oeuf"]
 LOWEST_LIGHT = 63
 
@@ -89,6 +92,16 @@ def path_record(case):
     }
 
 
+def death_record(death):
+    how = death["entree"]
+    levels = dict(re.findall(r"(\w+):(\d+)", how.get("arme", "")))
+    flags = "".join(letter for name, letter in DEATH_FLAGS.items() if how.get(name))
+    drawn = {source: " ".join(draw.split("=")[1] for draw in death["tirages"] if draw.startswith(source))
+             for source in ["Rc", "Rn"]}
+    return [how["graine"], flags, int(levels.get("looting", 0)), int(levels.get("fire_aspect", 0)),
+            how.get("couleur", ""), ",".join(death["sorti"]), drawn["Rc"], drawn["Rn"]]
+
+
 def write(path, head, name, records):
     lines = ",\n".join(json.dumps(record, separators=(",", ":")) for record in records)
     path.write_text(f'{{{head}"{name}":[\n{lines}\n]}}\n', encoding="utf-8", newline="\n")
@@ -105,6 +118,9 @@ def main():
     write(out / "creature-lives.json", f'"columns":{columns},', "lives", lives)
     malus = json.dumps(base["malus"], separators=(",", ":"))
     write(out / "creature-paths.json", f'"malus":{malus},', "paths", [path_record(case) for case in base["chemins"]])
+    deaths = [{"kind": KINDS[source], "salt": group["graine_sequence"], "deaths": [death_record(death) for death in group["morts"]]}
+              for source, record in records.items() for group in record.get("butin", [])]
+    write(out / "creature-deaths.json", "", "species", deaths)
 
 
 main()

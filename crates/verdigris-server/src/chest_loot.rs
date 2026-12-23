@@ -96,6 +96,7 @@ impl ChestLoot {
             biome: Some(biome),
             carried: None,
             blast: None,
+            slain: None,
         };
         let mut stacks = Vec::new();
         table.roll(&context, &mut rng, &mut |loot, _| {

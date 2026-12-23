@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use crate::blocks::{block_states_of_name, item_id_of_name};
 use crate::play::ItemStack;
-use crate::recipes::{CookingRecipe, Recipe, RecipeKind, recipe_book};
+use crate::recipes::{CookingRecipe, Recipe, RecipeKind, RecipeResult, recipe_book};
 use crate::static_registries::{BLOCK_ENTITY_TYPE_REGISTRY, static_registry_id};
 
 pub const FURNACE_SLOTS: usize = 3;
@@ -162,6 +162,10 @@ impl FurnaceKind {
 
     fn recipe(self, item: i32) -> Option<(&'static str, &'static CookingRecipe)> {
         self.table().recipes.get(&item).copied()
+    }
+
+    pub fn result_of(self, item: i32) -> Option<&'static RecipeResult> {
+        self.recipe(item).map(|(_, cooking)| &cooking.result)
     }
 
     fn burn_time(self, item: i32) -> i32 {

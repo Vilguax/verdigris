@@ -13,8 +13,8 @@ use verdigris_protocol::survival::{
     sound_payload,
 };
 use verdigris_protocol::{
-    BlockPos, ENTITY_TYPE_REGISTRY, ItemStack, SOUND_EVENT_REGISTRY, World, item_id_of_name,
-    set_entity_data_payload, static_registry_id,
+    BlockPos, ENTITY_TYPE_REGISTRY, SOUND_EVENT_REGISTRY, World, set_entity_data_payload,
+    static_registry_id,
 };
 
 use self::lodging::{ChunkPos, Lodging};
@@ -30,6 +30,7 @@ use super::step::{Fate, tick};
 use super::terrain::Ground;
 use crate::presence::{Look, Presence, distance_squared, surroundings_loaded};
 use crate::registry::{OutboundSender, PlayerRegistry, Watcher};
+use crate::sequences::Sequences;
 use crate::simulation::sky::Sky;
 use crate::simulation::{BREAK_EVENT, Effect, deliver};
 use crate::teleport::{next_rand, seed_rng};
@@ -50,11 +51,6 @@ struct Link {
     lodging: Lodging,
 }
 
-struct Gift {
-    from: [f64; 3],
-    note: Note,
-}
-
 struct Store {
     herd: Herd,
     links: Vec<Link>,
@@ -64,7 +60,7 @@ struct Store {
     listeners: Vec<Listener>,
     players: Vec<Passerby>,
     notes: Vec<Note>,
-    gifts: Vec<Gift>,
+    gifts: Vec<Note>,
     reshaped: Vec<[i32; 3]>,
     scratch: Scratch,
     emptied: HashSet<ChunkPos>,
@@ -91,14 +87,10 @@ fn guise_frame(id: i32, guise: &Guise, before: &Guise) -> Option<Arc<[u8]>> {
     )
 }
 
-fn hand_over(registry: &PlayerRegistry, Gift { from, note }: Gift) {
-    match note {
-        Note::Experience(points) => registry.orbs.award(from, points),
-        Note::Drop(name) => {
-            if let Some(item) = item_id_of_name(name) {
-                registry.items.pop(from, ItemStack::new(item, 1));
-            }
-        }
+fn hand_over(registry: &PlayerRegistry, gift: Note) {
+    match gift {
+        Note::Orb { at, value, lane } => registry.orbs.leave(at, value, lane),
+        Note::Drop { at, stack } => registry.items.pop(at, stack),
         Note::Broken {
             at: [x, y, z],
             state,
@@ -242,7 +234,7 @@ impl Store {
                         source.position,
                     ),
                 )),
-                note => self.gifts.push(Gift { from: pos, note }),
+                gift => self.gifts.push(gift),
             }
         }
     }
@@ -256,7 +248,7 @@ impl Store {
         }
     }
 
-    fn live(&mut self, world: &World, sky: Sky, now: i64) {
+    fn live(&mut self, world: &World, sky: Sky, now: i64, sequences: &Sequences) {
         let ground = Ground::new(world, sky);
         self.reroute(&ground, now);
         let mut left = false;
@@ -275,6 +267,7 @@ impl Store {
                     notes: &mut self.notes,
                     scratch: &mut self.scratch,
                     seeds: &mut self.rng,
+                    sequences,
                     now,
                 };
                 fate = tick(&mut creature, &mut scene);
@@ -353,7 +346,8 @@ impl Creatures {
             store
         });
         let (now, clock, _) = registry.time_snapshot();
-        store.live(world, Sky::at(clock - 1, registry.weather()), now);
+        let sky = Sky::at(clock - 1, registry.weather());
+        store.live(world, sky, now, &registry.sequences);
         let gifts = std::mem::take(&mut store.gifts);
         drop(store);
         for gift in gifts {
@@ -367,9 +361,12 @@ mod tests {
     use tokio::sync::mpsc::UnboundedReceiver;
     use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
     use verdigris_protocol::{
-        ENTITY_POSITION_SYNC_ID, MOVE_ENTITY_POS_ID, ROTATE_HEAD_ID, damage, read_var_int,
+        ENTITY_POSITION_SYNC_ID, ItemStack, MOVE_ENTITY_POS_ID, ROTATE_HEAD_ID, damage,
+        item_id_of_name, read_var_int,
     };
 
+    use super::super::health::{Hit, hurt};
+    use super::super::spoils::Toll;
     use super::*;
     use crate::presence::scene::{ids, packets, scene};
     use crate::registry::Outbound;
@@ -553,12 +550,13 @@ mod tests {
         dull(&registry);
         run(&registry, &world, 2);
         change(&registry, |creature| {
-            let fatal = crate::vitals::DamageSource::environment(damage::GENERIC);
-            let mut notes = Vec::new();
-            assert!(super::super::health::hurt(
-                creature, &fatal, 50.0, &mut notes
-            ));
-            assert_eq!(notes.last(), Some(&Note::Status(3)));
+            let mut toll = Toll {
+                notes: &mut Vec::new(),
+                dice: &mut Random::seeded(1),
+                sequences: &registry.sequences,
+            };
+            assert!(hurt(creature, &Hit::of(damage::GENERIC, 50.0), &mut toll));
+            assert_eq!(toll.notes.last(), Some(&Note::Status(3)));
         });
         seen(&mut channels);
         run(&registry, &world, 1);

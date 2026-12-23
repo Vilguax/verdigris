@@ -1,8 +1,10 @@
+use verdigris_protocol::ItemStack;
 use verdigris_protocol::collision::Aabb;
 
 use super::coat::Coat;
 use super::mind::{Limbs, Mind};
 use super::random::Random;
+use super::saddle::Saddle;
 use super::species::{Build, Species, Voice};
 use super::terrain::{EPSILON, Obstacle, Terrain, obstacles};
 use super::urges::Urges;
@@ -34,8 +36,15 @@ pub(crate) enum Note {
         at: [i32; 3],
         state: i32,
     },
-    Drop(&'static str),
-    Experience(i32),
+    Drop {
+        at: [f64; 3],
+        stack: ItemStack,
+    },
+    Orb {
+        at: [f64; 3],
+        value: i32,
+        lane: Option<i32>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +52,12 @@ pub(crate) struct Marks {
     pub(crate) coat: Coat,
     pub(crate) left_handed: bool,
     pub(crate) reach: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Credit {
+    pub(crate) player: u128,
+    pub(crate) left: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,6 +103,8 @@ pub(crate) struct Creature {
     pub(crate) burning: i32,
     pub(crate) air: i32,
     pub(crate) guard: i32,
+    pub(crate) flinch: i32,
+    pub(crate) credit: Option<Credit>,
     pub(crate) last_blow: f32,
     pub(crate) wound: Option<(i32, i64)>,
     pub(crate) now: i64,
@@ -101,6 +118,7 @@ pub(crate) struct Creature {
     pub(crate) idle: i32,
     pub(crate) lasting: bool,
     pub(crate) shoved: bool,
+    pub(crate) saddle: Option<Saddle>,
     pub(crate) marks: Marks,
 }
 
@@ -133,6 +151,13 @@ fn bounds_of(build: &Build, [x, y, z]: [f64; 3]) -> Aabb {
 
 pub(crate) fn laying_time(dice: &mut Random) -> i32 {
     dice.bounded(LAYING_PERIOD) + LAYING_PERIOD
+}
+
+impl Credit {
+    pub(crate) fn faded(self) -> Option<Self> {
+        let left = self.left - 1;
+        (left > 0).then_some(Credit { left, ..self })
+    }
 }
 
 impl Creature {
@@ -182,6 +207,8 @@ impl Creature {
             burning: 0,
             air: MAX_AIR,
             guard: 0,
+            flinch: 0,
+            credit: None,
             last_blow: 0.0,
             wound: None,
             now: 0,
@@ -195,6 +222,7 @@ impl Creature {
             idle: 0,
             lasting: true,
             shoved: false,
+            saddle: None,
             marks: Marks {
                 coat: species.attire.plain(),
                 left_handed: false,

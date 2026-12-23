@@ -24,7 +24,7 @@ const AWARD_LIFT: f64 = 0.4;
 const AWARD_MERGE_REACH: f64 = 0.5;
 const MERGE_REACH: f64 = 0.5;
 const MERGE_PERIOD: i32 = 20;
-const MERGE_STRIDE: i32 = 40;
+pub(crate) const MERGE_STRIDE: i32 = 40;
 
 struct Orb {
     presence: Presence,
@@ -53,7 +53,7 @@ pub struct Absorbed {
     pub emptied: bool,
 }
 
-fn split(points: i32) -> Vec<i32> {
+pub(crate) fn split(points: i32) -> Vec<i32> {
     let mut left = points;
     let mut values = Vec::new();
     for value in VALUES {
@@ -93,12 +93,11 @@ impl Store {
         );
     }
 
-    fn award(&mut self, pos: [f64; 3], value: i32) {
+    fn leave(&mut self, pos: [f64; 3], value: i32, lane: Option<i32>) {
         let around = Aabb { min: pos, max: pos }.inflate([AWARD_MERGE_REACH; 3]);
-        let lane = (next_rand(&mut self.rng) % MERGE_STRIDE as u64) as i32;
         let twin = self.orbs.iter_mut().find(|(id, orb)| {
             orb.value == value
-                && (**id - lane) % MERGE_STRIDE == 0
+                && lane.is_some_and(|lane| (**id - lane) % MERGE_STRIDE == 0)
                 && around.intersects(&orb.drift.body.bounds())
         });
         if let Some((_, orb)) = twin {
@@ -231,8 +230,13 @@ impl ExperienceOrbs {
     pub fn award(&self, pos: [f64; 3], points: i32) {
         let mut store = self.lock();
         for value in split(points) {
-            store.award(pos, value);
+            let lane = (next_rand(&mut store.rng) % MERGE_STRIDE as u64) as i32;
+            store.leave(pos, value, Some(lane));
         }
+    }
+
+    pub(crate) fn leave(&self, pos: [f64; 3], value: i32, lane: Option<i32>) {
+        self.lock().leave(pos, value, lane);
     }
 
     pub fn tick(&self, registry: &PlayerRegistry, world: &World) {

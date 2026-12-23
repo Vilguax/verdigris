@@ -2,25 +2,18 @@ use verdigris_protocol::{
     AIR_STATE, BlockPos, ItemStack, block_id_of_name, block_item_of_state, state_with,
 };
 use verdigris_worldgen::lcg::Lcg;
-use verdigris_worldgen::xoroshiro::{Xoroshiro, md5_words, mix13};
 
 use super::explosion::{Blast, Breaks, Shock, Target, Who};
 use super::level::Effect;
 use super::tests::{Scene, state};
 use super::tnt;
+use crate::sequences::sequence;
 use crate::surroundings::{Posture, Stance};
 
 const CENTER: [f64; 3] = [8.5, 64.06125, 8.5];
 
 fn block(x: i32, y: i32, z: i32) -> BlockPos {
     BlockPos { x, y, z }
-}
-
-fn sequence(name: &str, seed: i64) -> Xoroshiro {
-    let low = seed as u64 ^ 7640891576956012809;
-    let high = low.wrapping_add(-7046029254386353131i64 as u64);
-    let (first, second) = md5_words(name);
-    Xoroshiro::from_words(mix13(low ^ first), mix13(high ^ second))
 }
 
 fn blast(power: f32, breaks: Breaks) -> Blast {

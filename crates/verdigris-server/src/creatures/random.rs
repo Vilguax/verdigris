@@ -1,17 +1,19 @@
 use verdigris_worldgen::lcg::Lcg;
 use verdigris_worldgen::xoroshiro::Xoroshiro;
 
-pub(crate) trait Dice {
+use crate::dice;
+
+pub(crate) trait Dice: dice::Dice {
     fn bounded(&mut self, bound: i32) -> i32;
-    fn float(&mut self) -> f32;
-    fn double(&mut self) -> f64;
 }
 
 impl Dice for Random {
     fn bounded(&mut self, bound: i32) -> i32 {
         Random::bounded(self, bound)
     }
+}
 
+impl dice::Dice for Random {
     fn float(&mut self) -> f32 {
         Random::float(self)
     }
@@ -25,7 +27,9 @@ impl Dice for Xoroshiro {
     fn bounded(&mut self, bound: i32) -> i32 {
         self.next_int_bounded(bound)
     }
+}
 
+impl dice::Dice for Xoroshiro {
     fn float(&mut self) -> f32 {
         self.next_float()
     }

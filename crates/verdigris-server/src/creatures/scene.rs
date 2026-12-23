@@ -3,8 +3,10 @@ use verdigris_protocol::collision::Aabb;
 use super::creature::{Creature, Note};
 use super::herd::{Herd, Kin};
 use super::random::Random;
+use super::spoils::Toll;
 use super::terrain::{Obstacle, Terrain};
 use crate::presence::distance_squared;
+use crate::sequences::Sequences;
 
 const WIDTH: f32 = 0.6;
 const HEIGHT: f32 = 1.8;
@@ -52,10 +54,19 @@ pub(crate) struct Scene<'a, T> {
     pub(crate) notes: &'a mut Vec<Note>,
     pub(crate) scratch: &'a mut Scratch,
     pub(crate) seeds: &'a mut u64,
+    pub(crate) sequences: &'a Sequences,
     pub(crate) now: i64,
 }
 
 impl<T: Terrain> Scene<'_, T> {
+    pub(crate) fn toll(&mut self) -> Toll<'_> {
+        Toll {
+            notes: self.notes,
+            dice: self.dice,
+            sequences: self.sequences,
+        }
+    }
+
     pub(crate) fn state(&self, at: [i32; 3]) -> i32 {
         self.terrain.state(at)
     }

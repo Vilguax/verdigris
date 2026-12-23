@@ -1,29 +1,58 @@
 use verdigris_protocol::damage::{
     TAG_BYPASSES_COOLDOWN, TAG_NO_IMPACT, TAG_NO_KNOCKBACK, has_damage_tag,
 };
-use verdigris_protocol::survival::ENTITY_EVENT_DEATH;
 
-use super::creature::{Creature, Note};
+use super::creature::{Creature, Credit, Note};
+use super::spoils::{Toll, perish};
+use crate::enchants::Enchants;
+use crate::knockback::{BASE_KNOCKBACK, Push, pushed};
 use crate::vitals::{DamageSource, HURT_COOLDOWN, HURT_COOLDOWN_GUARD};
 
 pub(crate) const SILENCE: i32 = -120;
-const KNOCKBACK: f64 = 0.4_f32 as f64;
-const KNOCKBACK_LIFT: f64 = 0.4;
-const FAINTEST: f64 = 1.0e-5_f32 as f64;
+pub(crate) const MOST_FLINCH: i32 = 10;
+pub(crate) const MOST_CREDIT: i32 = 100;
 
-pub(crate) fn hurt(
-    creature: &mut Creature,
-    source: &DamageSource,
-    amount: f32,
-    notes: &mut Vec<Note>,
-) -> bool {
+pub(crate) struct Hit<'a> {
+    pub(crate) source: DamageSource,
+    pub(crate) amount: f32,
+    pub(crate) origin: Option<[f64; 3]>,
+    pub(crate) by: Option<u128>,
+    pub(crate) weapon: Option<&'a Enchants>,
+}
+
+impl Hit<'_> {
+    pub(crate) fn of(kind: i32, amount: f32) -> Self {
+        Hit {
+            source: DamageSource::environment(kind),
+            amount,
+            origin: None,
+            by: None,
+            weapon: None,
+        }
+    }
+}
+
+impl Creature {
+    pub(crate) fn knock(&mut self, force: f32, toward: [f64; 2]) {
+        let push = Push {
+            force: f64::from(force),
+            toward,
+        };
+        if let Some(velocity) = pushed(self.velocity, self.on_ground, &push, 0.0, &mut self.dice) {
+            self.velocity = velocity;
+        }
+    }
+}
+
+pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) -> bool {
     if !creature.is_alive() {
         return false;
     }
     creature.idle = 0;
-    let amount = amount.max(0.0);
+    let kind = hit.source.kind;
+    let amount = hit.amount.max(0.0);
     let guarded =
-        creature.guard > HURT_COOLDOWN_GUARD && !has_damage_tag(source.kind, TAG_BYPASSES_COOLDOWN);
+        creature.guard > HURT_COOLDOWN_GUARD && !has_damage_tag(kind, TAG_BYPASSES_COOLDOWN);
     if guarded && amount <= creature.last_blow {
         return false;
     }
@@ -31,49 +60,36 @@ pub(crate) fn hurt(
         amount - creature.last_blow
     } else {
         creature.guard = HURT_COOLDOWN;
+        creature.flinch = MOST_FLINCH;
         amount
     };
     creature.last_blow = amount;
-    creature.wound = Some((source.kind, creature.now));
+    creature.wound = Some((kind, creature.now));
     creature.love = 0;
     creature.health = (creature.health - felt).max(0.0);
+    if let Some(player) = hit.by {
+        let left = MOST_CREDIT;
+        creature.credit = Some(Credit { player, left });
+    }
     if !guarded {
-        notes.push(Note::Hurt(*source));
-        creature.shoved |= !has_damage_tag(source.kind, TAG_NO_IMPACT);
-        if !has_damage_tag(source.kind, TAG_NO_KNOCKBACK) {
-            knock_back(creature, source.position);
+        toll.notes.push(Note::Hurt(hit.source));
+        creature.shoved |= !has_damage_tag(kind, TAG_NO_IMPACT);
+        if !has_damage_tag(kind, TAG_NO_KNOCKBACK) {
+            let from = hit.origin.unwrap_or(creature.pos);
+            let toward = [0, 2].map(|axis| from[axis] - creature.pos[axis]);
+            creature.knock(BASE_KNOCKBACK, toward);
         }
         let voice = creature.voice();
-        if creature.is_alive() {
+        let note = if creature.is_alive() {
             creature.silence = SILENCE;
-            notes.push(creature.cry(voice.hurt));
+            creature.cry(voice.hurt)
         } else {
-            notes.push(creature.cry(voice.death));
-        }
+            creature.cry(voice.death)
+        };
+        toll.notes.push(note);
     }
     if !creature.is_alive() {
-        notes.push(Note::Status(ENTITY_EVENT_DEATH));
+        perish(creature, hit.weapon, toll);
     }
     true
-}
-
-fn knock_back(creature: &mut Creature, from: Option<[f64; 3]>) {
-    let (mut dx, mut dz) = from.map_or((0.0, 0.0), |from| {
-        (from[0] - creature.pos[0], from[2] - creature.pos[2])
-    });
-    while dx * dx + dz * dz < FAINTEST {
-        dx = (creature.dice.double() - creature.dice.double()) * 0.01;
-        dz = (creature.dice.double() - creature.dice.double()) * 0.01;
-    }
-    let length = (dx * dx + dz * dz).sqrt();
-    let [vx, vy, vz] = creature.velocity;
-    creature.velocity = [
-        vx / 2.0 - dx / length * KNOCKBACK,
-        if creature.on_ground {
-            KNOCKBACK_LIFT.min(vy / 2.0 + KNOCKBACK)
-        } else {
-            vy
-        },
-        vz / 2.0 - dz / length * KNOCKBACK,
-    ];
 }

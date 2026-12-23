@@ -5,14 +5,13 @@ use verdigris_protocol::is_air;
 use verdigris_protocol::mth::{cos_wide, sin_wide};
 
 use super::creature::{Creature, Leg, Note};
-use super::health::hurt;
+use super::health::{Hit, hurt};
 use super::immersion::soak;
 use super::scene::{Scene, Scratch};
 use super::terrain::{EPSILON, Terrain, cells, is_clear, obstacles, slide_all, traits};
 use crate::fall::{Landing, breaks_fall};
 use crate::item_physics::cell;
 use crate::raycast::cast_ray;
-use crate::vitals::DamageSource;
 
 const GRAVITY: f64 = 0.08;
 const AIR_DRAG: f32 = 0.98;
@@ -430,8 +429,8 @@ fn measure_fall<T: Terrain>(
     let landed = Landing::on(landing);
     let damage = landed.damage(height);
     if damage > 0.0 && !creature.species.flutters {
-        let source = DamageSource::environment(landed.kind);
-        hurt(creature, &source, damage as f32, scene.notes);
+        let hit = Hit::of(landed.kind, damage as f32);
+        hurt(creature, &hit, &mut scene.toll());
     }
 }
 

@@ -444,6 +444,7 @@ COMBAT_COMPONENTS = ["attribute_modifiers", "weapon", "attack_range", "piercing_
                      "damage_resistant", "rarity"]
 COMBAT_DEFAULTS = {"attribute_modifiers": [], "attack_animation": {}, "rarity": "common"}
 LOOT_FOLDERS = ["blocks", "chests"]
+LOOT_CREATURES = ["cow", "pig", "sheep", "chicken"]
 LOOT_ENTRY_KEYS = {"entries", "children"}
 LOOT_CONDITION_KEYS = {"condition", "term", "terms"}
 LOOT_FUNCTION_KEYS = {"modifier", "on_pass", "on_fail"}
@@ -655,6 +656,8 @@ def loot_doc(generated, static):
     for folder in LOOT_FOLDERS:
         for p in sorted((root / folder).rglob("*.json")):
             table(folder, p.relative_to(root).with_suffix("").as_posix())
+    for creature in LOOT_CREATURES:
+        table("entities", f"entities/{creature}")
 
     wall_blocks = {}
     for block in sorted(static["minecraft:block"]["entries"]):

@@ -50,6 +50,7 @@ mod listfile;
 mod login;
 mod login_control;
 mod loot;
+mod loot_creature;
 mod loot_items;
 mod lot;
 mod melee;
@@ -73,6 +74,7 @@ mod recipe_book;
 mod registry;
 mod respawn;
 mod saving;
+mod sequences;
 mod server_config;
 mod simulation;
 mod smash;
@@ -857,7 +859,9 @@ where
     F: Future<Output = ()>,
 {
     block_loot().map_err(std::io::Error::other)?;
+    loot_creature::creature_loot().map_err(std::io::Error::other)?;
     store.finish_lot()?;
+    players.sequences.open(store.base(), world.seed())?;
     let mut saver = saving::Saver::new(&world, &store, &players);
     info!(
         recettes = verdigris_protocol::recipe_book().recipes().len(),
