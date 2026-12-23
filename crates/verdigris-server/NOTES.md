@@ -1054,13 +1054,18 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   par un `Lunge` : une file de cibles frappées l'une après l'autre, la suivante partant à la réponse
   de la précédente, ce qui garde l'ordre des paquets de vanilla.
 - Les cibles sont les vivants dont la boîte coupe le segment du regard, arrêté par le premier bloc à
-  collision. À défaut, la boîte élargie de 0,125 compte aussi, mais seulement si le segment y entre par
-  l'extérieur (`Ray::pierces`, mesuré sur 1 500 estocs du jeu). Le mouvement connu de l'attaquant
+  collision (`ray.rs`). À défaut, la boîte élargie de 0,125 compte aussi, si le segment y entre par
+  l'extérieur et si, de ce point, un rayon vers le milieu de la cible atteint sa vraie boîte avant un mur
+  (`Ray::pierces`, retrouvé sur 24 000 visées du jeu, 2 000 versionnées). Le mouvement connu de l'attaquant
   l'allonge ; plus de 10 blocs en un paquet compte pour zéro, sinon un client falsifié choisirait sa portée
   et ses dégâts.
 - La victime est poussée même si elle refuse les dégâts (`Manner::Thrust`). `Slot::drift` porte le
   mouvement connu de chaque joueur, pour la vitesse relative de la charge.
 - Une cible poussée freine l'attaquant une fois, deux fois avec Recul (`Jab::recoil`).
+- Une cible touchée par la charge reste intouchable 10 ticks, même si le contact était trop lent pour la
+  blesser (`spear-charges.json`, 93 contacts dont 37 trop lents, `tools/SenseProbe.java` avec `charge 2000`).
+- `gaze` prend le lacet opposé avant la table des sinus : le jeu fait de même, et l'arrondi vers zéro de
+  l'indice donne une autre case pour un angle négatif.
 - Hypothèse : une charge coûte à l'attaquant le même épuisement qu'un estoc.
 
 ### Suivi de combat (`feud.rs`)
@@ -1445,8 +1450,7 @@ tests.
 - Lance : l'allonge gagnée est la vitesse courante projetée sur le regard de la tête, la vitesse du seuil est
   le déplacement du tick d'avant projeté sur le corps (mesuré sur 19 928 lignes de sonde). Une cible
   traversée trop lentement pour être blessée reste quand même intouchable 10 ticks.
-- À vérifier : `spear.rs` n'enregistre pas ce contact trop lent pour un joueur. Le relevé ne porte que sur
-  le zombie.
+  Même règle pour un joueur, dans le même code (`Charge::touch`).
 - Écart : les particules de l'œuf écrasé manquent.
 
 ### Araignée (`spider.rs`, `drives/pounce.rs`, `drives/flee.rs`)

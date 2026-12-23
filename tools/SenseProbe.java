@@ -26,6 +26,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -45,6 +46,7 @@ import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.storage.ServerLevelData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -426,8 +428,7 @@ public class SenseProbe {
         String[] before = {};
         String trail = "";
         for (int now = 0; now < plunge.ticks() && !one.isRemoved(); now++) {
-            net.minecraft.world.level.storage.ServerLevelData clock = (net.minecraft.world.level.storage.ServerLevelData) level.getLevelData();
-            clock.setGameTime(clock.getGameTime() + 1);
+            advance();
             one.checkDespawn();
             one.setOldPosAndRot();
             one.tickCount++;
@@ -474,6 +475,89 @@ public class SenseProbe {
             + String.join(",\n", lives) + "\n]}\n");
     }
 
+    static final String[] SPEARS = {"wooden_spear", "stone_spear", "copper_spear", "iron_spear", "golden_spear", "diamond_spear", "netherite_spear"};
+    static final double[] PACES = {0.0, 0.1, 0.22, 0.24, 0.26, 0.3, 0.6};
+
+    static void advance() {
+        ServerLevelData clock = (ServerLevelData) level.getLevelData();
+        clock.setGameTime(clock.getGameTime() + 1);
+    }
+
+    static ItemStack spear(String name) {
+        ItemStack spear = new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:" + name)));
+        player.setItemSlot(EquipmentSlot.MAINHAND, spear);
+        return player.getMainHandItem();
+    }
+
+    static String charge(Random dice, Mob one, String name, int steady, int restart, int ticks) {
+        spear(name);
+        player.stopUsingItem();
+        List<String> rows = new ArrayList<>();
+        for (int now = 0; now < ticks; now++) {
+            advance();
+            if (now == 0 || now == restart) {
+                player.stopUsingItem();
+                player.startUsingItem(InteractionHand.MAIN_HAND);
+            }
+            double pace = PACES[steady >= 0 ? steady : dice.nextInt(PACES.length)];
+            boolean near = steady >= 0 || dice.nextInt(6) != 0;
+            player.snapTo(0.5, FLOOR, 0.5, 0.0f, 0.0f);
+            player.setYHeadRot(0.0f);
+            player.setKnownMovement(new Vec3(0.0, 0.0, pace));
+            one.snapTo(near ? 0.5 : 6.5, FLOOR + 0.5, 3.5, 0.0f, 0.0f);
+            one.setDeltaMovement(Vec3.ZERO);
+            one.setHealth(one.getMaxHealth());
+            one.damageCooldownTime = 0;
+            boolean known = player.wasRecentlyStabbed(one, 10);
+            player.doTick();
+            float hurt = one.getMaxHealth() - one.getHealth();
+            boolean pushed = one.getDeltaMovement().lengthSqr() > 0.0;
+            rows.add("\"" + player.getTicksUsingItem() + " " + pace + " " + (near ? 1 : 0) + " " + (known ? 1 : 0) + " " + hurt + " " + (pushed ? 1 : 0) + " " + (player.wasRecentlyStabbed(one, 10) ? 1 : 0) + "\"");
+        }
+        return "{\"item\":\"" + name + "\",\"restart\":" + restart + ",\"ticks\":[" + String.join(",", rows) + "]}";
+    }
+
+    static String pierced(Random dice, Mob one, int parts, ItemStack spear) {
+        player.stopUsingItem();
+        player.startUsingItem(InteractionHand.MAIN_HAND);
+        float yaw = parts == 0 || dice.nextInt(4) == 0 ? dice.nextFloat() * 360.0f - 180.0f : 45.0f * (dice.nextInt(8) - 4);
+        float pitch = parts == 0 || dice.nextInt(4) == 0 ? dice.nextFloat() * 180.0f - 90.0f : 45.0f * (dice.nextInt(5) - 2);
+        Vec3 feet = place(dice, parts);
+        player.snapTo(feet.x, feet.y, feet.z, yaw, pitch);
+        player.setYHeadRot(yaw);
+        Vec3 eye = player.getEyePosition(), gaze = player.getViewVector(1.0f);
+        player.setKnownMovement(gaze.scale(0.4));
+        Vec3 mark = eye.add(gaze.scale(1.0 + dice.nextDouble() * 4.5)).add(dice.nextDouble() - 0.5, -0.7 + (dice.nextDouble() - 0.5) * 1.4, dice.nextDouble() - 0.5);
+        one.snapTo(mark.x, mark.y, mark.z, 0.0f, 0.0f);
+        one.setDeltaMovement(Vec3.ZERO);
+        one.setHealth(one.getMaxHealth());
+        one.damageCooldownTime = 0;
+        spear.setDamageValue(0);
+        spear.onUseTick(level, player, spear.getUseDuration(player) - 20);
+        return "[\"" + at(feet) + "\"," + yaw + "," + pitch + ",\"" + at(player.getKnownMovement()) + "\",\"" + at(mark) + "\"," + (player.wasRecentlyStabbed(one, 10) ? 1 : 0) + "]";
+    }
+
+    static void charges(Path out, int count) throws Exception {
+        clear();
+        Mob one = creature("cow");
+        one.setNoAi(true);
+        one.getAttribute(Attributes.MAX_HEALTH).setBaseValue(1000.0);
+        level.addFreshEntity(one);
+        Random dice = new Random(29);
+        List<String> charges = new ArrayList<>(), thrusts = new ArrayList<>();
+        for (int rank = 0; rank < PACES.length; rank++) charges.add(charge(dice, one, "iron_spear", rank, -1, 40));
+        for (String name : SPEARS) charges.add(charge(dice, one, name, -1, 60, 120));
+        String cells = terrain(dice);
+        ItemStack spear = spear("iron_spear");
+        int[] grids = {1, 2, 16, 0};
+        for (int rank = 0; rank < count; rank++) {
+            advance();
+            thrusts.add(pierced(dice, one, grids[rank % 8 == 7 ? 3 : rank % 3], spear));
+        }
+        one.discard();
+        Files.writeString(out, "{\"charges\":[\n" + String.join(",\n", charges) + "\n],\"cells\":" + cells + ",\n\"thrusts\":[\n" + String.join(",\n", thrusts) + "\n]}\n");
+    }
+
     static <T> T on(java.util.concurrent.Callable<T> work) throws Exception {
         AtomicReference<T> found = new AtomicReference<>();
         AtomicReference<Exception> lost = new AtomicReference<>();
@@ -509,6 +593,7 @@ public class SenseProbe {
                 switch (args[1]) {
                     case "rayons" -> rays(Path.of(args[0]), Integer.parseInt(args[2]));
                     case "postures" -> postures(Path.of(args[0]), Integer.parseInt(args[2]));
+                    case "charge" -> charges(Path.of(args[0]), Integer.parseInt(args[2]));
                     case "gel" -> {
                     }
                     default -> throw new IllegalArgumentException(args[1]);

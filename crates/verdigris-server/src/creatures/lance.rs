@@ -91,9 +91,6 @@ impl<T: Terrain> Scene<'_, T> {
             found
         });
         let ticks = lance.ticks;
-        lance
-            .contacts
-            .retain(|&(_, since)| ticks - since < kinetic.contact_cooldown);
         let charge = Charge {
             kinetic,
             enchants: &arms.enchants,
@@ -106,17 +103,9 @@ impl<T: Terrain> Scene<'_, T> {
         let knockback =
             body.attributes.value(Attribute::AttackKnockback) as f32 + arms.enchants.knockback();
         let mut touched = false;
-        for target in targets {
-            let prey = target.prey;
-            if lance.contacts.iter().any(|&(known, _)| known == prey) {
-                continue;
-            }
-            lance.contacts.push((prey, ticks));
-            let Some(jab) = charge.meet(target) else {
-                continue;
-            };
+        for jab in charge.touch(&mut lance.contacts, targets) {
             let jab = jab.pushing(knockback);
-            let accepted = self.deal(body, prey.into(), jab.amount(), jab.manner());
+            let accepted = self.deal(body, jab.prey().into(), jab.amount(), jab.manner());
             for _ in 0..jab.brakes() {
                 body.brake();
             }

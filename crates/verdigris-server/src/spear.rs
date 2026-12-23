@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 
-use verdigris_protocol::collision::{Aabb, collision_boxes};
+use verdigris_protocol::GameMode;
+use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::combat::ANIMATE_MAGIC_CRITICAL;
 use verdigris_protocol::combat_tables::{ChargeCondition, CombatTraits, Kinetic, combat_traits};
 use verdigris_protocol::survival::{entity_event_payload, packet_ids};
-use verdigris_protocol::{BlockPos, GameMode};
 
 use crate::assault::{Manner, Verdict};
 use crate::attributes::Attribute;
@@ -14,7 +14,8 @@ use crate::enchants::Enchants;
 use crate::knockback::{cosine, sine};
 use crate::melee::{self, Arms, Grip, PATIENCE, Span};
 use crate::motion::Motion;
-use crate::raycast::cast_ray;
+use crate::presence::distance_squared;
+use crate::ray::wall;
 use crate::registry::PlayerRegistry;
 use crate::strike::{charge, tempered};
 use crate::surroundings;
@@ -72,16 +73,26 @@ impl Ray {
         (enter <= leave).then_some(enter)
     }
 
-    fn pierces(&self, body: &Aabb, margin: f64) -> bool {
-        let brushed = || self.entry(&body.inflate([margin; 3]));
-        self.entry(body).is_some() || brushed().is_some_and(|enter| enter > 0.0)
+    fn pierces(&self, body: &Aabb, margin: f64, state: &impl Fn([i32; 3]) -> i32) -> bool {
+        if self.entry(body).is_some() {
+            return true;
+        }
+        let brushed = self.entry(&body.inflate([margin; 3]));
+        let Some(share) = brushed.filter(|share| *share > 0.0) else {
+            return false;
+        };
+        let from =
+            [0, 1, 2].map(|axis| self.from[axis] + share * (self.to[axis] - self.from[axis]));
+        let middle = [0, 1, 2].map(|axis| (body.min[axis] + body.max[axis]) / 2.0);
+        let to = wall(from, middle, state).map_or(middle, |wall| wall.point);
+        Ray { from, to }.entry(body).is_some()
     }
 }
 
 pub(crate) fn gaze(yaw: f32, pitch: f32) -> [f64; 3] {
     let [sin_yaw, cos_yaw, sin_pitch, cos_pitch] =
-        [sine(yaw), cosine(yaw), sine(pitch), cosine(pitch)].map(|value| value as f32);
-    [-sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch].map(f64::from)
+        [sine(-yaw), cosine(-yaw), sine(pitch), cosine(pitch)].map(|value| value as f32);
+    [sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch].map(f64::from)
 }
 
 pub(crate) fn along(movement: [f64; 3], gaze: [f64; 3]) -> f64 {
@@ -89,24 +100,18 @@ pub(crate) fn along(movement: [f64; 3], gaze: [f64; 3]) -> f64 {
 }
 
 fn open_length(eye: [f64; 3], gaze: [f64; 3], far: f64, state: &impl Fn([i32; 3]) -> i32) -> f64 {
-    let ray = Ray::along(eye, gaze, 0.0, far);
-    let met = |pos: BlockPos| {
-        let at = [pos.x, pos.y, pos.z];
-        let corner = at.map(f64::from);
-        collision_boxes(state(at))
-            .iter()
-            .filter_map(|part| ray.entry(&part.offset(corner)))
-            .min_by(f64::total_cmp)
-    };
-    let read = |pos| i32::from(met(pos).is_some());
-    cast_ray(eye, gaze, far, read, |found| found != 0)
-        .and_then(|hit| met(hit.pos))
-        .map_or(far, |share| share * far)
+    let end = Ray::along(eye, gaze, 0.0, far).to;
+    wall(eye, end, state).map_or(far, |wall| distance_squared(eye, wall.point).sqrt())
 }
 
-fn crossed(ray: &Ray, margin: f64, mut targets: Vec<Target>) -> Vec<Target> {
+fn crossed(
+    ray: &Ray,
+    margin: f64,
+    mut targets: Vec<Target>,
+    state: &impl Fn([i32; 3]) -> i32,
+) -> Vec<Target> {
     let entry = |target: &Target| ray.entry(&target.bounds().inflate([margin; 3]));
-    targets.retain(|target| ray.pierces(&target.bounds(), margin));
+    targets.retain(|target| ray.pierces(&target.bounds(), margin, state));
     targets.sort_by(|a, b| {
         entry(a)
             .unwrap_or_default()
@@ -162,7 +167,7 @@ pub(crate) fn pierced_among(
     }
     let ray = Ray::along(eye, gaze, span.min, far);
     let area = ray.bounds().inflate([span.margin + SEARCH_SLACK; 3]);
-    crossed(&ray, span.margin, within(&area))
+    crossed(&ray, span.margin, within(&area), state)
 }
 
 #[derive(Debug, Clone)]
@@ -194,6 +199,10 @@ impl Jab {
     pub(crate) fn pushing(self, knockback: f32) -> Self {
         let shove = knockback / 2.0;
         Jab { shove, ..self }
+    }
+
+    pub(crate) fn prey(&self) -> Prey {
+        self.target.prey
     }
 
     pub(crate) fn amount(&self) -> f32 {
@@ -241,6 +250,24 @@ fn meets(condition: Option<ChargeCondition>, ticks: i32, speed: f64, relative: f
 }
 
 impl Charge<'_> {
+    pub(crate) fn touch(
+        &self,
+        contacts: &mut Vec<(Prey, i32)>,
+        targets: Vec<Target>,
+    ) -> VecDeque<Jab> {
+        contacts.retain(|&(_, since)| self.ticks - since < self.kinetic.contact_cooldown);
+        let mut jabs = VecDeque::new();
+        for target in targets {
+            let prey = target.prey;
+            if contacts.iter().any(|&(known, _)| known == prey) {
+                continue;
+            }
+            contacts.push((prey, self.ticks));
+            jabs.extend(self.meet(target));
+        }
+        jabs
+    }
+
     fn meets(&self, condition: Option<ChargeCondition>, speed: f64, relative: f64) -> bool {
         let eased = condition.map(|wanted| ChargeCondition {
             min_speed: wanted.min_speed * self.ease,
@@ -250,7 +277,7 @@ impl Charge<'_> {
         meets(eased, self.ticks, speed, relative)
     }
 
-    pub(crate) fn meet(&self, target: Target) -> Option<Jab> {
+    fn meet(&self, target: Target) -> Option<Jab> {
         let pace = |movement| along(movement, self.gaze) * TICKS_PER_SECOND;
         let speed = pace(self.movement);
         let relative = (speed - pace(target.drift)).max(0.0);
@@ -380,18 +407,7 @@ pub(crate) async fn ram(
     };
     let targets = skewered(session, &traits, gaze);
     let contacts = &mut session.player.fighter.engagements.contacts;
-    contacts.retain(|&(_, since)| raised.ticks - since < kinetic.contact_cooldown);
-    let mut queue = VecDeque::new();
-    for target in targets {
-        if contacts.iter().any(|&(prey, _)| prey == target.prey) {
-            continue;
-        }
-        let prey = target.prey;
-        if let Some(jab) = charge.meet(target) {
-            contacts.push((prey, raised.ticks));
-            queue.push_back(jab);
-        }
-    }
+    let queue = charge.touch(contacts, targets);
     if queue.is_empty() {
         return false;
     }
@@ -490,7 +506,15 @@ async fn conclude(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+    use verdigris_protocol::{ItemComponents, item_id_of_name};
+
     use super::*;
+    use crate::creatures::stage::{point, read};
+    use crate::ray::tests::terrain;
+
+    const CHARGES: &str = include_str!("../../../tests-data/spear-charges.json");
+    const COW: Prey = Prey::Creature(1);
 
     const EYE: [f64; 3] = [0.5, 1.62, 0.5];
 
@@ -513,7 +537,7 @@ mod tests {
     #[test]
     fn segment_entre_deux_et_quatre_blocs_et_demi() {
         let ray = Ray::along(EYE, [0.0, 0.0, 1.0], 2.0, 4.5);
-        let touches = |x: f64, z: f64| ray.pierces(&body([x, 0.0, z]), 0.125);
+        let touches = |x: f64, z: f64| ray.pierces(&body([x, 0.0, z]), 0.125, &|_| 0);
         assert!(touches(0.5, 0.5 + 4.5 + 0.42) && !touches(0.5, 0.5 + 4.5 + 0.43));
         assert!(touches(0.5, 0.5 + 2.0 - 0.29) && !touches(0.5, 0.5 + 2.0 - 0.31));
         assert!(touches(0.5, 2.5), "départ dans la boîte");
@@ -533,6 +557,99 @@ mod tests {
         assert_eq!(open(stone, [1, 1, 3]), 4.5);
         assert_eq!(open(fence, [0, 1, 3]), 2.875);
         assert_eq!(open(fence, [0, 0, 3]), 4.5);
+    }
+
+    fn traits_of(name: &str) -> CombatTraits {
+        let spear = item_id_of_name(&format!("minecraft:{name}")).unwrap();
+        combat_traits(spear, &ItemComponents::EMPTY)
+    }
+
+    fn cow(feet: [f64; 3]) -> Target {
+        Target {
+            prey: COW,
+            entity_type: 0,
+            feet,
+            half: f64::from(0.9_f32) / 2.0,
+            height: f64::from(1.4_f32),
+            on_ground: true,
+            drift: [0.0; 3],
+            alive: true,
+            spectator: false,
+        }
+    }
+
+    #[test]
+    fn un_contact_trop_lent_retient_la_cible_dix_ticks_comme_sur_le_jar() {
+        let data: Value = serde_json::from_str(CHARGES).unwrap();
+        let (mut touches, mut slow, mut blows) = (0, 0, 0);
+        for record in data["charges"].as_array().unwrap() {
+            let name = record["item"].as_str().unwrap();
+            let kinetic = traits_of(name).kinetic.unwrap();
+            let enchants = Enchants::default();
+            let mut contacts = Vec::new();
+            for (now, row) in record["ticks"].as_array().unwrap().iter().enumerate() {
+                let words: Vec<&str> = row.as_str().unwrap().split(' ').collect();
+                let [used, pace] = [words[0], words[1]].map(read::<f64>);
+                let [near, _, _, pushed, known] = [2, 3, 4, 5, 6].map(|rank| words[rank] == "1");
+                if used == 1.0 {
+                    contacts.clear();
+                }
+                let charge = Charge {
+                    kinetic: &kinetic,
+                    enchants: &enchants,
+                    bare: 1.0,
+                    ease: 1.0,
+                    ticks: used as i32 - 1 - kinetic.delay,
+                    movement: [0.0, 0.0, pace],
+                    gaze: [0.0, 0.0, 1.0],
+                };
+                let targets = if near && charge.ticks >= 0 {
+                    vec![cow([0.5, 64.5, 3.5])]
+                } else {
+                    Vec::new()
+                };
+                let jabs = charge.touch(&mut contacts, targets);
+                let touched = contacts.last() == Some(&(COW, charge.ticks));
+                let told = jabs
+                    .front()
+                    .map_or((0.0, false), |jab| (jab.amount(), jab.lifts));
+                assert_eq!(told, (read(words[4]), pushed), "{name} {now} {row}");
+                assert_eq!(!contacts.is_empty(), known, "{name} {now} {row}");
+                touches += usize::from(touched);
+                slow += usize::from(touched && jabs.is_empty());
+                blows += usize::from(told.0 > 0.0);
+            }
+        }
+        assert_eq!((touches, slow, blows), (93, 37, 56));
+    }
+
+    #[test]
+    fn la_lance_traverse_les_memes_cibles_que_sur_le_jar_au_ras_des_blocs() {
+        let data: Value = serde_json::from_str(CHARGES).unwrap();
+        let state = terrain(&data);
+        let range = traits_of("iron_spear").range.unwrap();
+        let mut met = 0;
+        for case in data["thrusts"].as_array().unwrap() {
+            let mut eye = point(&case[0]);
+            eye[1] += f64::from(1.62_f32);
+            let [yaw, pitch] = [1, 2].map(|rank| case[rank].as_f64().unwrap() as f32);
+            let ahead = gaze(yaw, pitch);
+            let movement = point(&case[3]);
+            assert_eq!(movement, ahead.map(|side| side * 0.4), "{case}");
+            let span = Span {
+                min: f64::from(range.min),
+                max: f64::from(range.max) + along(movement, ahead).max(0.0),
+                margin: f64::from(range.margin),
+            };
+            let target = cow(point(&case[4]));
+            let found = pierced_among(eye, ahead, &span, &state, |area| {
+                let near = target.bounds().intersects(area);
+                near.then(|| target.clone()).into_iter().collect()
+            });
+            assert_eq!(!found.is_empty(), case[5] == 1, "{case}");
+            met += found.len();
+        }
+        assert_eq!(met, 1348);
     }
 
     #[test]
