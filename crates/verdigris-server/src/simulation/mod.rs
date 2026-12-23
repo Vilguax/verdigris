@@ -1,7 +1,7 @@
 mod bodies;
 mod bubbles;
 mod conditions;
-mod explosion;
+pub(crate) mod explosion;
 #[cfg(test)]
 mod explosion_tests;
 mod falling;
@@ -107,6 +107,24 @@ pub(crate) fn under<T>(world: &World, sky: Sky, look: impl FnOnce(&mut Level<'_>
     })
 }
 
+#[cfg(test)]
+pub(crate) fn rehearse(
+    world: &World,
+    targets: Vec<Target>,
+    rng: &mut Lcg,
+    loot: &mut Xoroshiro,
+    act: impl FnOnce(&mut Level<'_>),
+) -> Vec<Effect> {
+    let conditions = Conditions {
+        targets,
+        ..Conditions::default()
+    };
+    let sections = &mut TickingSections::default();
+    let mut level = Level::new(world, &conditions, sections, rng, loot);
+    act(&mut level);
+    level.effects
+}
+
 impl Simulation {
     pub(crate) fn new(distance: i32) -> Self {
         tokio::task::spawn_blocking(growth::prepare);
@@ -144,7 +162,7 @@ impl Simulation {
                 .collect()
         });
         let mut conditions = Conditions::of(registry);
-        if self.bodies.about_to_blow() {
+        if self.bodies.about_to_blow() || !conditions.blasts.is_empty() {
             conditions.targets = Target::all(registry);
         }
         let (now, clock, _) = registry.time_snapshot();
@@ -182,6 +200,9 @@ impl Simulation {
         level.sky = self.sky;
         for chore in self.chores.drain(..) {
             growth::perform(&mut level, chore);
+        }
+        for blast in &conditions.blasts {
+            self.bodies.blow(&mut level, blast);
         }
         world.ticks().now = now;
         for primer in &conditions.primers {

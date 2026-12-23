@@ -1,4 +1,7 @@
 mod aim;
+mod blasted;
+#[cfg(test)]
+mod blasted_replay;
 pub(crate) mod egg;
 pub(crate) mod gestures;
 pub(crate) mod lodging;
@@ -41,6 +44,7 @@ use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
 use super::step::{Fate, tick};
 use super::terrain::Ground;
+use crate::feud::Foe;
 use crate::item_entity::ItemEntities;
 use crate::melee;
 use crate::presence::{Look, Presence, distance_squared, surroundings_loaded};
@@ -85,6 +89,7 @@ struct Store {
     reshaped: Vec<[i32; 3]>,
     scratch: Scratch,
     emptied: HashSet<ChunkPos>,
+    departed: Vec<Foe>,
     wild: bool,
 }
 
@@ -419,11 +424,15 @@ impl Store {
             }
         }
         if left {
-            self.part_with_the_gone();
-            let links = &self.links;
-            self.herd.retain(|slot| !links[slot].gone);
-            self.links.retain(|link| !link.gone);
+            self.sweep();
         }
+    }
+
+    fn sweep(&mut self) {
+        self.part_with_the_gone();
+        let links = &self.links;
+        self.herd.retain(|slot| !links[slot].gone);
+        self.links.retain(|link| !link.gone);
     }
 }
 
@@ -445,6 +454,7 @@ impl Creatures {
                 reshaped: Vec::new(),
                 scratch: Scratch::default(),
                 emptied: HashSet::new(),
+                departed: Vec::new(),
                 wild: false,
             }),
         }

@@ -215,7 +215,7 @@ impl Bodies {
         }
     }
 
-    fn blow(&mut self, level: &mut Level<'_>, blast: &Blast) {
+    pub(super) fn blow(&mut self, level: &mut Level<'_>, blast: &Blast) {
         let still = |moving: &&Moving| moving.fate == Fate::Moving;
         let near: Vec<Target> = self.list.iter().filter(still).map(Moving::target).collect();
         for hit in blast.go_off(level, &near) {

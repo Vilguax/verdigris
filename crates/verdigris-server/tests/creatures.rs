@@ -44,6 +44,7 @@ const RECHARGED: Duration = Duration::from_millis(1500);
 const ADD_ENTITY: i32 = 0x01;
 const DAMAGE_EVENT: i32 = 0x19;
 const ENTITY_POSITION_SYNC: i32 = 0x23;
+const EXPLODE: i32 = 0x24;
 const LOGIN: i32 = 0x32;
 const MOVE_ENTITY_POS: i32 = 0x36;
 const MOVE_ENTITY_POS_ROT: i32 = 0x37;
@@ -607,6 +608,46 @@ async fn deux_creatures_superposees_s_ecartent_sous_les_yeux_des_joueurs() {
         let path = travelled(&found);
         assert!(path.iter().all(|pos| pos[1] > -60.0 && pos[2] == 9.5));
     }
+    world.close().await;
+}
+
+fn mentions(packet: &Packet, id: i32, words: &[&str]) -> bool {
+    let text = String::from_utf8_lossy(&packet.1);
+    packet.0 == id && words.iter().all(|word| text.contains(word))
+}
+
+#[tokio::test]
+async fn une_creature_qui_explose_tue_autour_d_elle_et_se_nomme() {
+    let world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    bob.play_in("creative").await;
+    alice.walk_to([8.5, -60.0, 6.5]).await;
+    bob.walk_to([8.5, -60.0, 12.5]).await;
+    let spawn = |name: &str, pos| world.players.spawn_creature(name, pos).unwrap();
+    let cow = spawn("minecraft:cow", [10.5, -60.0, 8.5]);
+    let source = spawn("minecraft:zombie", [8.5, -60.0, 8.5]);
+    for client in [&mut alice, &mut bob] {
+        client.follow(source, |found| !found.is_empty()).await;
+    }
+    assert!(world.players.detonate(source, true));
+
+    let words = [
+        "death.attack.explosion.player",
+        "Alice",
+        "entity.minecraft.zombie",
+    ];
+    let mut felt = Vec::new();
+    let named = |packet: &Packet| mentions(packet, PLAYER_COMBAT_KILL, &words);
+    let blown = |seen: &[Packet]| seen.iter().any(|(id, _)| *id == EXPLODE);
+    let over = |seen: &[Packet]| seen.iter().any(named) && blown(seen);
+    alice.watch(&mut felt, over).await;
+    let mut seen = Vec::new();
+    let told = |packet: &Packet| mentions(packet, SYSTEM_CHAT, &words);
+    let over = |seen: &[Packet]| seen.iter().any(told) && blown(seen) && has_died(seen, cow);
+    bob.watch(&mut seen, over).await;
+    assert!(!has_died(&seen, bob.entity_id));
+    assert!(!has_died(&seen, source), "la source part sans mourir");
     world.close().await;
 }
 

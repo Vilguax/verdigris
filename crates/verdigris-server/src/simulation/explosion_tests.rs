@@ -3,12 +3,15 @@ use verdigris_protocol::{
 };
 use verdigris_worldgen::lcg::Lcg;
 
+use super::Simulation;
 use super::explosion::{Blast, Breaks, Shock, Target, Who};
 use super::level::Effect;
 use super::tests::{Scene, state};
-use super::tnt;
+use super::tnt::{self, Primer};
+use crate::presence::scene::scene;
 use crate::sequences::sequence;
 use crate::surroundings::{Posture, Stance};
+use crate::vitals::Attacker;
 
 const CENTER: [f64; 3] = [8.5, 64.06125, 8.5];
 
@@ -24,6 +27,7 @@ fn blast(power: f32, breaks: Breaks) -> Blast {
         breaks,
         by: None,
         cause: None,
+        beheads: false,
     }
 }
 
@@ -198,6 +202,55 @@ fn lit_tnt_hops_and_blows_on_the_official_tick() {
             assert_eq!(effects, []);
         }
     }
+}
+
+#[test]
+fn a_player_is_paid_for_what_his_tnt_kills() {
+    for (author, paid) in [(1, true), (99, false)] {
+        let (registry, world, _channels) = scene(1);
+        let spawn = |x| registry.spawn_creature("minecraft:cow", [x, -60.0, 8.5]);
+        let [near, far] = [10.5, 15.0].map(|x| spawn(x).unwrap());
+        registry.primers.lock().unwrap().push(Primer {
+            at: block(8, -60, 8),
+            by: Attacker {
+                entity_id: author,
+                is_player: true,
+            },
+        });
+        let mut simulation = Simulation::seeded(1);
+        let mut ticks = 0;
+        while registry.creatures.target(near).unwrap().alive {
+            registry.tick_time();
+            simulation.tick(&registry, &world);
+            ticks += 1;
+            assert!(ticks <= 80);
+        }
+        assert_eq!(ticks, 80);
+        assert!(registry.creatures.target(far).unwrap().alive);
+        assert_eq!(registry.orbs.points() > 0, paid);
+    }
+}
+
+#[test]
+fn a_creature_blast_spares_its_source_and_waits_one_tick() {
+    let (registry, world, _channels) = scene(0);
+    let spawn = |x| registry.spawn_creature("minecraft:cow", [x, -60.0, 8.5]);
+    let [first, second] = [8.5, 9.5].map(|x| spawn(x).unwrap());
+    let at = registry.creatures.target(first).unwrap().feet;
+    let mut scene = Scene::new();
+    scene.conditions.targets = registry.creatures.exposed();
+    assert_eq!(scene.conditions.targets.len(), 2);
+    let effects = scene.act(|level| {
+        Blast::of_creature(first, at, false).go_off(level, &[]);
+    });
+    let hits = &shock(&effects).hits;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].who, Who::Creature(second));
+    assert!(registry.detonate(first, false));
+    assert!(registry.creatures.target(second).unwrap().alive);
+    Simulation::seeded(1).tick(&registry, &world);
+    assert!(!registry.creatures.target(second).unwrap().alive);
+    assert!(registry.blasts.lock().unwrap().is_empty());
 }
 
 #[test]

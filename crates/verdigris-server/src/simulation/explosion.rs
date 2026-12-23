@@ -14,7 +14,7 @@ use crate::item_physics::{Body, cell};
 use crate::loot::{blast_drops, block_loot};
 use crate::orb_physics::EYE_HEIGHT;
 use crate::placement::twin_to_break;
-use crate::raycast::cast_ray;
+use crate::ray::{cross, stopped};
 use crate::registry::{ControlMsg, Outbound, PlayerRegistry};
 use crate::vitals::{Attacker, DamageSource};
 
@@ -24,9 +24,9 @@ const WEAKENING: f32 = 0.225_000_01;
 const LIQUID_RESISTANCE: f32 = 100.0;
 const FAINTEST: f32 = 1.0e-5;
 const LARGEST_HEAP: i32 = 16;
-const TINY: f64 = 1.0e-7;
 const AUDIENCE: f64 = 64.0;
 const ITEM_EYES: f64 = 0.2125;
+const CREATURE_POWER: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Breaks {
@@ -43,6 +43,7 @@ pub(crate) struct Blast {
     pub(crate) breaks: Breaks,
     pub(crate) by: Option<i32>,
     pub(crate) cause: Option<Attacker>,
+    pub(crate) beheads: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,7 @@ pub(crate) enum Who {
     Item(i32),
     Orb(i32),
     Body(i32),
+    Creature(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,6 +77,7 @@ pub(crate) struct Shock {
     pub(crate) cells: i32,
     pub(crate) crater: bool,
     pub(crate) source: DamageSource,
+    pub(crate) beheads: bool,
     pub(crate) hits: Vec<Hit>,
 }
 
@@ -100,6 +103,7 @@ impl Target {
         players
             .chain(items.map(|(id, body)| small(Who::Item(id), &body, ITEM_EYES)))
             .chain(orbs.map(|(id, body)| small(Who::Orb(id), &body, f64::from(EYE_HEIGHT))))
+            .chain(registry.creatures.exposed())
             .collect()
     }
 }
@@ -113,9 +117,10 @@ impl Shock {
                 }
                 Who::Item(id) => registry.items.batter(id, hit.amount, hit.push),
                 Who::Orb(id) => registry.orbs.batter(id, hit.amount, hit.push),
-                Who::Body(_) => {}
+                Who::Body(_) | Who::Creature(_) => {}
             }
         }
+        registry.creatures.batter(registry, &self);
         let explosion = Explosion {
             center: self.center,
             power: self.power,
@@ -131,6 +136,21 @@ impl Shock {
 }
 
 impl Blast {
+    pub(crate) fn of_creature(id: i32, center: [f64; 3], charged: bool) -> Self {
+        Blast {
+            center,
+            power: CREATURE_POWER * if charged { 2.0 } else { 1.0 },
+            fire: false,
+            breaks: Breaks::Worn,
+            by: Some(id),
+            cause: Some(Attacker {
+                entity_id: id,
+                is_player: false,
+            }),
+            beheads: charged,
+        }
+    }
+
     fn source(&self) -> DamageSource {
         let kind = match (self.by, self.cause) {
             (Some(_), Some(_)) => PLAYER_EXPLOSION,
@@ -285,7 +305,9 @@ impl Blast {
         let (mut hits, mut shoves) = (Vec::new(), Vec::new());
         if self.power >= FAINTEST {
             let conditions = level.conditions;
-            for target in conditions.targets.iter().chain(near) {
+            let own = self.by.map(Who::Creature);
+            let others = conditions.targets.iter().chain(near);
+            for target in others.filter(|target| Some(target.who) != own) {
                 if let Some(hit) = self.strike(level, target) {
                     match hit.who {
                         Who::Body(_) => shoves.push(hit),
@@ -306,6 +328,7 @@ impl Blast {
             cells: cells.len() as i32,
             crater: self.breaks != Breaks::Nothing && self.power >= 2.0,
             source: self.source(),
+            beheads: self.beheads,
             hits,
         }));
         shoves
@@ -329,35 +352,12 @@ fn length([x, y, z]: [f64; 3]) -> f64 {
     (x * x + y * y + z * z).sqrt()
 }
 
-fn crosses(shape: &Aabb, from: [f64; 3], path: [f64; 3]) -> bool {
-    let (mut enters, mut leaves) = (0.0f64, 1.0f64);
-    for axis in 0..3 {
-        let (low, high) = (shape.min[axis] - from[axis], shape.max[axis] - from[axis]);
-        if path[axis].abs() < TINY {
-            if low >= 0.0 || high <= 0.0 {
-                return false;
-            }
-            continue;
-        }
-        let (near, far) = (low / path[axis], high / path[axis]);
-        enters = enters.max(near.min(far));
-        leaves = leaves.min(near.max(far));
-    }
-    enters < leaves
-}
-
 fn sees(level: &mut Level<'_>, from: [f64; 3], to: [f64; 3]) -> bool {
-    let path = between(from, to);
-    let level = std::cell::RefCell::new(level);
-    let blocked = |at: BlockPos| {
-        let state = i32::from(level.borrow_mut().state(at));
-        let corner = [at.x, at.y, at.z].map(f64::from);
-        let hit = collision_boxes(state)
-            .iter()
-            .any(|shape| crosses(&shape.offset(corner), from, path));
-        i32::from(hit)
+    let blocked = |[x, y, z]: [i32; 3]| {
+        let parts = collision_boxes(i32::from(level.state(BlockPos { x, y, z })));
+        stopped(parts, [x, y, z].map(f64::from), from, to)
     };
-    cast_ray(from, path, length(path), blocked, |hit| hit != 0).is_none()
+    cross(from, to, blocked).is_none()
 }
 
 fn exposure(level: &mut Level<'_>, center: [f64; 3], bounds: &Aabb) -> f32 {

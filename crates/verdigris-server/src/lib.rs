@@ -68,6 +68,7 @@ mod playerdata;
 mod portal;
 mod presence;
 mod properties;
+mod ray;
 mod raycast;
 mod rcon;
 mod recipe_book;

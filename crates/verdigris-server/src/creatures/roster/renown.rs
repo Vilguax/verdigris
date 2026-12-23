@@ -3,12 +3,13 @@ use verdigris_protocol::{Component, HoverEvent, ItemStack};
 
 use super::super::gear::MAIN_HAND;
 use super::super::species::Species;
-use super::Creatures;
+use super::{Creatures, Store};
 use crate::feud::Foe;
 use crate::item_slot::stack_of;
 use crate::playerdata::dashed_uuid;
 
 const CUSTOM_NAME: &str = "CustomName";
+const MOST_DEPARTED: usize = 64;
 
 fn title(species: &Species, uuid: u128, rest: &Compound) -> Component {
     let own = rest.get(CUSTOM_NAME).and_then(Component::from_nbt);
@@ -26,18 +27,32 @@ fn title(species: &Species, uuid: u128, rest: &Compound) -> Component {
     name
 }
 
-impl Creatures {
-    pub(crate) fn foe(&self, id: i32) -> Option<Foe> {
-        let store = self.lock();
-        let slot = store.slot_of(id)?;
-        let link = store.links.get(slot)?;
-        let species = store.herd.get(slot)?.species;
+impl Store {
+    fn foe(&self, id: i32) -> Option<Foe> {
+        let slot = self.slot_of(id)?;
+        let link = self.links.get(slot)?;
+        let species = self.herd.get(slot)?.species;
         let uuid = link.presence.uuid();
         Some(Foe {
             uuid,
             title: title(species, uuid, &link.lodging.rest),
             beast: Some(id),
         })
+    }
+
+    pub(super) fn keep_name_of(&mut self, id: i32) {
+        if let Some(foe) = self.foe(id) {
+            self.departed.truncate(MOST_DEPARTED - 1);
+            self.departed.insert(0, foe);
+        }
+    }
+}
+
+impl Creatures {
+    pub(crate) fn foe(&self, id: i32) -> Option<Foe> {
+        let store = self.lock();
+        let departed = || store.departed.iter().find(|foe| foe.beast == Some(id));
+        store.foe(id).or_else(|| departed().cloned())
     }
 
     pub(crate) fn mainhand_of(&self, id: i32) -> Option<ItemStack> {

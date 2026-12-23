@@ -92,6 +92,7 @@ impl Tnt {
             breaks: Breaks::Whole,
             by: Some(id),
             cause: self.owner,
+            beheads: false,
         })
     }
 }

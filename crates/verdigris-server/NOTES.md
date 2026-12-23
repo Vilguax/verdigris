@@ -517,8 +517,8 @@ protocole. Le générateur `flat` reste inchangé.
   dépose un `Primer` dans `registry.primers`, lu au tick suivant. Prise dans une explosion : mèche de
   10 à 29 ticks, sans son ni objet. Brûlée : 80 ticks.
 - Écarts : pas de redstone, de `unstable=true`, de projectile en feu ni de règles de jeu sur la TNT et
-  les explosions ; un seul générateur de butin au lieu d'un par table. L'exposition d'une entité suit
-  la formule relevée, sans comparaison directe avec le serveur officiel.
+  les explosions ; un seul générateur de butin au lieu d'un par table. Le recul d'un joueur ignore
+  `explosion_knockback_resistance`.
 - Coût en release : 1 à 2 ms pour une TNT, 11 ms au pire tick pour un tas de 64, 107 ms au pire (7 ms
   en moyenne) pour un tas de 1000, qui fait donc perdre quelques ticks.
 - Manquent : la sauvegarde des corps en l'air et de la TNT allumée (perdus à l'arrêt), l'épaisseur des
@@ -1331,8 +1331,20 @@ tests.
 - Mesuré en release parmi 1 000 animaux : 1,2 µs par blessure, 8,2 µs par mort, 1,1 µs pour chercher les
   cibles d'un balayage (`cout_d_un_coup`, comme `cout_d_un_tick`).
 - Écarts : `DeathLootTable` est gardé mais pas lu ; aucune statistique n'existe dans Verdigris, donc ni
-  coup ni mort n'est compté ; une explosion ne blesse pas une créature ; `mob_drops` attend les règles de
-  jeu.
+  coup ni mort n'est compté ; `mob_drops` attend les règles de jeu.
+
+### Explosions sur les créatures (`roster/blasted.rs`)
+
+- Une créature est une cible comme un joueur (`Who::Creature`) : exposition mesurée jusqu'à ses yeux, dégâts
+  par `hurt`, donc protections, butin et expérience, puis poussée même si le coup est refusé. Le joueur qui a
+  allumé la TNT a le crédit de la mort. Une créature chargée fait tomber une tête, une seule par explosion.
+- `PlayerRegistry::detonate(id, chargée)` fait exploser une créature : elle disparaît sans mourir, et le
+  souffle part au début du tick suivant, puissance 3 ou 6, dégâts `player_explosion`, butin des blocs usé.
+  Son nom reste connu après son départ pour le message de mort (64 derniers).
+- `tests-data/creature-blasts.json` : 14 explosions relevées sur le jeu, rejouées par `blasted_replay.rs`.
+  42 voisins (santé exacte), 35 tas d'objets et l'état de l'aléa du niveau après chacune. Treize cratères
+  sur 14 sont identiques ; dans le dernier, vanilla fait tomber un tapis privé d'appui, pas Verdigris.
+- Écarts : `mob_griefing`, `mob_explosion_drop_decay` et `mob_drops` n'existent pas encore.
 
 ### Cible et poursuite (`quarry.rs`, `drives/`)
 

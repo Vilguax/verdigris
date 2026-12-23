@@ -32,6 +32,7 @@ use crate::playerdata::PlayerStore;
 use crate::presence::distance_squared;
 use crate::sequences::Sequences;
 use crate::simulation::RANDOM_TICK_SPEED;
+use crate::simulation::explosion::Blast;
 use crate::simulation::tnt::Primer;
 use crate::smash::Wave;
 use crate::surroundings::{Posture, Stance};
@@ -513,6 +514,7 @@ pub struct PlayerRegistry {
     pub(crate) creatures: Creatures,
     pub(crate) login: LoginPolicy,
     pub(crate) primers: Mutex<Vec<Primer>>,
+    pub(crate) blasts: Mutex<Vec<Blast>>,
     pub(crate) chores: Chores,
     pub(crate) sequences: Sequences,
     slots: Mutex<HashMap<u128, Slot>>,
@@ -569,6 +571,7 @@ impl PlayerRegistry {
             creatures: Creatures::new(),
             login: LoginPolicy::default(),
             primers: Mutex::default(),
+            blasts: Mutex::default(),
             chores: Chores::default(),
             sequences: Sequences::default(),
             slots: Mutex::new(HashMap::new()),
@@ -1623,6 +1626,13 @@ impl PlayerRegistry {
 
     pub fn spawn_creature(&self, name: &str, pos: [f64; 3]) -> Option<i32> {
         self.creatures.spawn(name, pos)
+    }
+
+    pub fn detonate(&self, creature: i32, charged: bool) -> bool {
+        let blast = self.creatures.detonate(creature, charged);
+        let mut blasts = self.blasts.lock().unwrap();
+        blasts.extend(blast);
+        blast.is_some()
     }
 
     pub fn chat_targets(&self) -> Vec<OutboundSender> {

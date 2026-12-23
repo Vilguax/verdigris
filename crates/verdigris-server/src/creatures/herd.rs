@@ -162,6 +162,13 @@ impl Herd {
         });
     }
 
+    pub(crate) fn in_order(&self) -> Vec<usize> {
+        let mut homes: Vec<_> = self.sections.iter().collect();
+        homes.sort_by_key(|([x, y, z], _)| (*x, *z as u32, *y as u32));
+        let places = homes.into_iter().flat_map(|(_, places)| places);
+        places.map(|place| place.slot).collect()
+    }
+
     pub(crate) fn around(&self, area: &Aabb, found: &mut Vec<usize>) {
         found.clear();
         for x in spread(area.min[0], area.max[0]) {
@@ -206,6 +213,7 @@ mod tests {
         herd.add(cow(-1.0, 2.0));
         herd.add(cow(1.0, 3.0));
         assert_eq!(found(&herd, 5.0), [2, 1, 3, 0]);
+        assert_eq!(herd.in_order(), [2, 1, 3, 0]);
     }
 
     #[test]
@@ -221,6 +229,7 @@ mod tests {
             herd.put_back(0, first);
         }
         assert_eq!(found(&herd, 5.0), [2, 0]);
+        assert_eq!(herd.in_order(), [2, 0, 1]);
         herd.retain(|slot| slot != 1);
         assert_eq!(herd.len(), 2);
         assert_eq!(found(&herd, 5.0), [1, 0]);
