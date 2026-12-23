@@ -253,7 +253,7 @@ Un joueur, vue 10, 473 chunks, du login au dernier chunk :
 
 | variante | terrain neuf | terrain déjà généré |
 |---|---|---|
-| génération d'avant | 26 s | non mesuré |
+| génération d'avant | 23,7 s | non mesuré |
 | génération nouvelle, chunks un par un | 3,9 s | 0,54 s |
 | génération nouvelle, préparation en parallèle | 3,1 s | 0,07 s |
 
