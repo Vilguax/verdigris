@@ -146,7 +146,9 @@ mod tests {
                 born.is_some()
             };
             assert_eq!(used, told[2] == "Success", "{told}");
-            let born = creatures.lock().herd.len() - 1;
+            let store = creatures.lock();
+            let kinds = (0..store.herd.len()).map(|slot| store.herd.get(slot).unwrap().species);
+            let born = kinds.filter(|kind| **kind == ZOMBIE).count() - 1;
             assert_eq!(born as i64, told[4].as_i64().unwrap(), "{told}");
         }
     }
