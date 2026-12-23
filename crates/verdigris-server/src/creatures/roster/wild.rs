@@ -392,7 +392,7 @@ mod tests {
     use verdigris_worldgen::WorldGenerator;
 
     use super::*;
-    use crate::creatures::species::{SPIDER, ZOMBIE};
+    use crate::creatures::species::{SKELETON, SPIDER, ZOMBIE};
     use crate::decoration::DecoratedGenerator;
     use crate::generator::{DEFAULT_SEED, GenMetrics};
     use crate::presence::scene::scene;
@@ -402,6 +402,7 @@ mod tests {
     const FAR: i32 = 10;
     const NIGHTS: &str = include_str!("../../../../../tests-data/creature-nights.json");
     const SPIDER_NIGHTS: &str = include_str!("../../../../../tests-data/spider-nights.json");
+    const SKELETON_NIGHTS: &str = include_str!("../../../../../tests-data/skeleton-nights.json");
     const WATCHER: [f64; 3] = [40.5, -60.0, 8.5];
 
     fn wild(places: &[[f64; 3]]) -> (PlayerRegistry, World) {
@@ -622,6 +623,7 @@ mod tests {
 
     static ZOMBIES: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| only(&ZOMBIE));
     static SPIDERS: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| only(&SPIDER));
+    static SKELETONS: LazyLock<Vec<SpawnGroup>> = LazyLock::new(|| only(&SKELETON));
 
     static ONLY_ZOMBIES: Category = Category {
         groups: |_| &ZOMBIES,
@@ -630,6 +632,11 @@ mod tests {
 
     static ONLY_SPIDERS: Category = Category {
         groups: |_| &SPIDERS,
+        ..MONSTERS
+    };
+
+    static ONLY_SKELETONS: Category = Category {
+        groups: |_| &SKELETONS,
         ..MONSTERS
     };
 
@@ -754,6 +761,7 @@ mod tests {
     fn les_nuits_ressemblent_a_celles_du_jar() {
         compare_nights(NIGHTS, &ONLY_ZOMBIES, 60);
         compare_nights(SPIDER_NIGHTS, &ONLY_SPIDERS, 60);
+        compare_nights(SKELETON_NIGHTS, &ONLY_SKELETONS, 60);
     }
 
     #[test]
@@ -761,11 +769,11 @@ mod tests {
     fn les_nuits_ressemblent_a_celles_du_jar_sur_4000_ticks() {
         compare_nights(NIGHTS, &ONLY_ZOMBIES, 4000);
         compare_nights(SPIDER_NIGHTS, &ONLY_SPIDERS, 4000);
+        compare_nights(SKELETON_NIGHTS, &ONLY_SKELETONS, 4000);
     }
 
-    #[test]
-    fn une_araignee_ne_nait_ni_contre_l_eau_ni_contre_une_autre() {
-        let told: Value = serde_json::from_str(SPIDER_NIGHTS).unwrap();
+    fn compare_ponds(source: &str, category: &'static Category) {
+        let told: Value = serde_json::from_str(source).unwrap();
         let ponds = &told["ponds"];
         let rows: Vec<Vec<u32>> = serde_json::from_value(ponds["around"].clone()).unwrap();
         let step = rows.len() as i32;
@@ -779,7 +787,7 @@ mod tests {
         }
         let mut around = vec![vec![0; rows.len()]; rows.len()];
         let mut together = 0;
-        broods(&registry, &world, &ONLY_SPIDERS, 60, |born| {
+        broods(&registry, &world, category, 60, |born| {
             for one in born {
                 let [x, _, z] = one.feet().map(|side| side.rem_euclid(step) as usize);
                 around[z][x] += 1;
@@ -793,6 +801,12 @@ mod tests {
             rows.iter().map(row).collect()
         };
         assert_eq!(bare(&around), bare(&rows), "{around:?}");
+    }
+
+    #[test]
+    fn un_monstre_ne_nait_ni_dans_l_eau_ni_contre_un_autre() {
+        compare_ponds(SPIDER_NIGHTS, &ONLY_SPIDERS);
+        compare_ponds(SKELETON_NIGHTS, &ONLY_SKELETONS);
     }
 
     fn measured(world: &World, registry: &PlayerRegistry, sections: &mut TickingSections) {
