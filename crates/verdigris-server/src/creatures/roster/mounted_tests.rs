@@ -183,6 +183,24 @@ fn le_cavalier_suit_sa_monture_sans_dire_sa_place() {
 }
 
 #[test]
+fn seul_un_coup_fait_dire_la_vitesse_du_cavalier() {
+    let mut pair = pair(1);
+    pair.run(1);
+    pair.told(0);
+    let spoken = |told: Vec<String>| told.iter().filter(|one| *one == "vitesse petit").count();
+    for _ in 0..20 {
+        pair.change(RIDER, |rider| rider.pushed(0.05, 0.0));
+        pair.run(1);
+        assert_eq!(spoken(pair.told(0)), 0);
+    }
+    pair.wound(RIDER, 1.0);
+    pair.run(1);
+    assert_eq!(spoken(pair.told(0)), 1);
+    pair.run(5);
+    assert_eq!(spoken(pair.told(0)), 0);
+}
+
+#[test]
 fn un_cavalier_dans_un_chunk_endormi_suit_sa_monture() {
     let mut pair = pair(1);
     pair.registry = pair.registry.with_distances(2, 2);

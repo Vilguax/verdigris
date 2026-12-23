@@ -316,8 +316,8 @@ impl Store {
         let guise = Guise::of(creature);
         let attributes = creature.attributes.take_changes();
         let changed = guise != link.guise || !attributes.is_empty();
-        let shoved = std::mem::take(&mut creature.shoved);
-        let forced = changed || shoved;
+        let forced = std::mem::take(&mut creature.shoved) || changed;
+        let jolted = std::mem::take(&mut creature.jolted);
         let seated = creature.saddle.mount.is_some();
         link.presence.turn(look_of(creature));
         if seated {
@@ -331,7 +331,7 @@ impl Store {
                 .broadcast(guise_frame(id, &guise, &link.guise, &attributes));
             link.guise = guise;
         }
-        if seated && shoved {
+        if seated && jolted {
             link.presence.tell_motion(creature.velocity);
         }
     }

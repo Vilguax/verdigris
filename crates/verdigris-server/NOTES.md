@@ -1517,9 +1517,9 @@ tests.
   blesse pas. Il ne disparaît pas de loin, mais part au même tick que sa monture.
 - Étouffement : les passagers comptent pour le tirage, pas pour le dégât. Un petit monté laisse les œufs de poule
   au sol, pas ceux de tortue.
-- Réseau : `set_passengers` ferme le lot d'apparition de chacun des deux, part encore au premier passage, puis à
-  chaque changement. Le cavalier n'envoie que ses angles, et sa vitesse quand il est frappé ; à la descente, une
-  position exacte.
+- Réseau : `set_passengers` ferme le lot d'apparition de chacun des deux, part encore au premier passage, puis
+  à chaque changement. Le cavalier n'envoie que ses angles, et sa vitesse quand il est frappé (`jolted`),
+  jamais quand il est bousculé ; à la descente, une position exacte.
 - Sauvegarde : le cavalier est écrit dans `Passengers` de sa monture, à la place de celle-ci en x et z, et suit son
   chunk. Un passager d'une espèce inconnue, ou en trop, reste tel quel dans les données de la monture.
 - Tous les paquets de position partent désormais avant le premier tick de créature, comme sur le jeu.

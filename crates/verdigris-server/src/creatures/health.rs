@@ -129,7 +129,9 @@ pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) 
     }
     if !guarded {
         toll.notes.push(Note::Hurt(hit.source));
-        creature.shoved |= !has_damage_tag(kind, TAG_NO_IMPACT);
+        let jolted = !has_damage_tag(kind, TAG_NO_IMPACT);
+        creature.shoved |= jolted;
+        creature.jolted |= jolted;
         if !has_damage_tag(kind, TAG_NO_KNOCKBACK) {
             let from = hit.origin.unwrap_or(creature.pos);
             let toward = [0, 2].map(|axis| from[axis] - creature.pos[axis]);
