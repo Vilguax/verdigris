@@ -211,7 +211,11 @@
 
 ## Fichier de chunk (block entities, D6/D9/D10)
 
-- Le format disque est en version 6 : la version 5, plus une liste finale des composants portés par les
+- Le format disque est en version 7 : le corps compressé de la version 6, inchangé, puis un second flux
+  zlib pour les créatures. `VarInt` du nombre, puis par créature sa longueur en `VarInt` et son composé
+  NBT. `read_chunk` rend les blocs même si ce second flux est abîmé ou coupé (`lost_creatures`) : une
+  créature ne coûte jamais un bloc.
+- Version 6 : la version 5, plus une liste finale des composants portés par les
   blocs posés. `VarInt` du nombre, puis par entrée l'octet de position, le `y` en `i16` et les composants au
   format du paquet créatif. Bloc sans entité, doublon, liste vide, type retiré, ou composant que le bloc
   range ailleurs (`container` et `container_loot` d'un conteneur, `block_state`, `block_entity_data`)
@@ -239,7 +243,7 @@
   en `VarInt`, un `VarInt` du nombre de cases non vides, puis chaque case non vide
   en ordre croissant sous la forme case `u8`, objet `VarInt`, quantité `VarInt`.
   Les cases vides sont omises. L'ordre des entrées suit la clé locale x, z, puis y.
-- `decode_chunk` lit toujours les versions 1 à 6, sans ticks avant la 4. Une version 1 rend une colonne
+- `decode_chunk` lit toujours les versions 1 à 7, sans ticks avant la 4. Une version 1 rend une colonne
   sans aucune block entity, même si un état conteneur est présent : c'est le monde
   qui recrée la block entity en mémoire au chargement (D6). Toute autre version
   rend `WrongFormatVersion { found }`.
@@ -251,8 +255,14 @@
   `Corrupt` ; un corps coupé donne `Truncated` ou `Corrupt`. Un état conteneur
   sans entrée n'est pas une erreur, la réparation au chargement s'en charge.
 - Pas de migration sur disque : un fichier v1 propre est lu tel quel et n'est
-  jamais réécrit par la seule lecture. Il ne passe en v6 que lorsqu'une écriture
+  jamais réécrit par la seule lecture. Il ne passe en v7 que lorsqu'une écriture
   d'état, de contenu ou de tick resalit le chunk, puis via `flush_dirty`.
+
+## Apparitions par biome (`spawns.json`, `spawns.rs`)
+
+- `biome_spawns(biome)` donne la chance de peupler un chunk neuf et les groupes de la catégorie
+  `creature` : espèce, poids, effectif. Un effectif fixe a deux bornes égales, et ne coûte aucun tirage.
+- `datagen.py` s'arrête si un biome utilise une forme d'effectif qu'il ne connaît pas.
 
 ## Blocs porteurs (`carriers.rs`)
 

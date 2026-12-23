@@ -15,6 +15,7 @@ Un client 26.3 vanilla :
 - casse et pose des blocs à portée ; en survie, la casse prend le temps de l'outil et l'use, les autres joueurs voient les fissures et le butin tombe au sol ; Efficacité, Fortune, Toucher de soie et Affinité aquatique agissent ;
 - trouve dans les donjons et les puits du désert les coffres, générateurs et sables suspects de vanilla ; un coffre se remplit à la première ouverture ou à la casse, avec les mêmes objets aux mêmes cases (les générateurs montrent leur créature sans la faire apparaître, la brosse manque) ;
 - a de la vie, de la faim et de la saturation : chutes, noyade, suffocation, lave, feu et vide blessent, un joueur bien nourri se soigne, la mort jette l'inventaire au sol avec une part de l'expérience et le bouton Réapparaître remet en jeu ;
+- croise des vaches, cochons, moutons et poules, posés avec le terrain comme en vanilla ou nés plus tard dans l'herbe, chacun avec sa variante ; ils restent là après un redémarrage, et leurs œufs d'apparition marchent (ils ne se déplacent pas encore) ;
 - gagne de l'expérience : les minerais et les générateurs de monstres lâchent des orbes qui volent vers lui, et `/experience` (ou `/xp`) en donne, en fixe et en lit ; la barre est gardée d'une session à l'autre ;
 - utilise la molette (`pick_item_from_block`, 0x24) : l'objet correspondant à l'état du bloc visé est recherché dans l'inventaire principal suivi (36 cases, index 0 à 8 pour la barre, 9 à 35 pour la réserve) ; selon le cas la case choisie change, une occurrence en réserve est échangée, ou l'objet est ajouté en créatif, puis le serveur émet les `container_set_slot` (0x14) utiles dans l'ordre croissant des index avec un compteur d'état par joueur, suivis d'un `set_held_slot` (0x6B) ;
 - met à jour son inventaire en créatif via `set_creative_mode_slot` pour les cases menu 9 à 44 ;
@@ -164,6 +165,8 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tests-data/creature-lives.json` | Vies de 72 animaux relevées tick par tick sur le jeu : position, vitesse, corps, santé, feu, objectifs, chemin suivi et graines |
 | `tests-data/creature-paths.json` | 150 recherches de chemin de huit créatures relevées sur le jeu, nœud par nœud avec type, malus et coûts |
 | `tests-data/creature-gates.json` | 80 recherches de chemin parties d'une barrière, d'un muret ou d'une porte, même format |
+| `tests-data/creature-births.json` | 96 groupes d'animaux qui apparaissent sur le jeu : tirages, variante, voix, laine, âge et portée |
+| `tests-data/creature-nurseries.json` | Animaux de 1 176 chunks neufs d'un monde vanilla, graine 20261029 |
 | `tests-data/item-current.json` | Trajectoires et usure d'objets dans 57 courants et contacts, serveur officiel |
 | `tests-data/falling-bodies.json` | Trajectoires de TNT et de blocs tombants dans 35 scènes chacune, serveur officiel |
 | `tests-data/fluids.json` | Écoulements dans 144 arènes, serveur officiel, graine 26 |

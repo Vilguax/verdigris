@@ -1218,8 +1218,9 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 ## Créatures (`creatures/`)
 
 Vache, cochon, mouton et poule : tick de corps, déplacement, blocs traversés, eau et lave, poussée,
-dégâts, mort, disparition, paquets, objectifs, navigation et naissance. Rien ne fait encore apparaître de
-créature en jeu ; `registry.spawn_creature(nom, position)` est l'unique entrée.
+dégâts, mort, disparition, paquets, objectifs, navigation, naissance, apparition et sauvegarde.
+`registry.spawn_creature(nom, position)` pose une créature nue, sans apparition finale : il sert aux
+tests.
 
 - `roster.rs` : registre du monde et paquets. Un tick montre d'abord l'état du tick précédent, puis fait
   vivre. Le verrou des joueurs n'est tenu que pendant `meet` (spectateurs et positions). `herd.rs` range
@@ -1251,12 +1252,52 @@ créature en jeu ; `registry.spawn_creature(nom, position)` est l'unique entrée
   métadonnées (`Presence::lively`).
 - Une créature vit dès qu'un joueur est à portée de simulation, même si son chunk n'est pas encore
   envoyé : il n'en reçoit alors que les sons.
-- Écarts : pas de butin, d'expérience à la mort, de traite, de tonte, de nourrissage ni de sauvegarde ;
+- Écarts : pas de butin, d'expérience à la mort, de traite, de tonte ni de nourrissage ;
   `update_attributes` n'est pas envoyé ; ticks de gel, pluie et décalage des bambous ignorés ; un bloc
   changé par une créature n'alerte les autres qu'au tick suivant.
 - À vérifier sur un vrai serveur : un joueur pousse ici la créature une fois par tick, au tour de la
   créature. Dans le relevé, les joueurs de la sonde touchent des animaux sans jamais les pousser :
   `replay.rs` les déclare donc non solides (`Passerby::solid`).
+- Disparition : `step.rs`, au début du tick. Un animal ne disparaît pas mais fait le tirage de l'oubli
+  dans son propre aléa dès que son inactivité dépasse 600.
 - Coût (2026-12-23, release, deux joueurs, monde plat, animaux qui pensent) : 0,2 ms par tick pour 100,
   1,1 ms pour 500, 5,8 ms pour 2000 ; 2,3 ms pour 500 tous attirés par un aliment. `cargo test --release
   -p verdigris-server cout_d_un_tick -- --ignored --nocapture`.
+
+### Apparition
+
+- Apparition finale (`arrival.rs`, `coat.rs`) : variante selon le biome, voix, laine, petit, portée,
+  gaucher. `tests-data/creature-births.json` rejoue 96 groupes du jar, 192 créatures : tirages, résultats
+  et état final de l'aléa identiques.
+- À la génération (`nursery.rs`, appelé par `DecoratedGenerator::generate`, hors verrou) : aléa semé par
+  la position du chunk, apparition finale dans un second aléa propre au chunk. Un chunk lu sur le disque
+  n'en reçoit pas, un monde plat non plus (comme vanilla, relevé sur 81 chunks).
+- `tests-data/creature-nurseries.json` : 1 176 chunks d'un monde du jar, 1 168 identiques. Les huit autres
+  sont nommés dans le test : six ont une végétation différente, deux une espèce absente qui décale la
+  suite. Le test complet est `les_troupeaux_de_vanilla_sont_tous_la`, avec `--ignored` (80 s).
+- Naturelle (`roster/wild.rs`) : `CATEGORIES` donne plafond, période, portée, espèces, liste du biome et
+  règle. `habitat.rs` porte la place et la règle des animaux. Activée par `with_natural_spawning`, que
+  seul `run_configured` appelle. 26.3 n'a pas de clé `spawn-animals`, et la règle `spawn_mobs` attend
+  les règles de jeu.
+- Œufs (`roster/egg.rs`) : les quatre animaux, au clic droit sur un bloc.
+- Écarts : la liste des chunks part triée, vanilla suit une table de hachage ; elle n'est mélangée que si
+  une catégorie est essayée ; un chunk n'est jamais déchargé, donc seules comptent les créatures à portée
+  de vue ; une espèce du biome sans modèle ici perd son groupe ; la lumière d'un chunk neuf est calculée
+  sans ses voisins.
+- Avant d'ajouter une espèce large d'un bloc ou plus : refuser un liquide dans sa boîte. Avec moins d'un
+  bloc, les deux cases vérifiées suffisent.
+- Coût (2026-12-23, release) : 0,1 ms pour un essai naturel (un joueur, tous les 400 ticks), 4 ms pour
+  400 chunks neufs qui en prennent 3 500 à générer.
+
+### Sauvegarde
+
+- `record.rs` écrit une créature en NBT sous les noms de vanilla. Un champ inconnu est gardé tel quel et
+  réécrit.
+- `roster/lodging.rs` : à chaque écriture, une créature va dans le chunk où elle se trouve. Son chunk
+  d'origine et le nouveau partent dans le même lot. Un identifiant déjà présent n'entre pas deux fois.
+- `lot.rs` : le lot est d'abord écrit en entier dans `chunks.lot`, puis réparti. Une coupure avant laisse
+  l'ancien état, une coupure après se termine au démarrage. Un lot illisible est mis de côté.
+- `saving.rs` : l'écriture périodique sort de la boucle de jeu, seul le relevé y reste (0,1 ms pour 1 000
+  créatures sans changement, 2,6 ms si toutes sont à écrire). Un tour encore en cours fait sauter le
+  suivant. Position, santé, variante ou minute d'âge salissent un chunk ; l'orientation et le reste
+  attendent l'arrêt ou le changement suivant.
