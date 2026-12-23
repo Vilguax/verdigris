@@ -1,14 +1,18 @@
+use serde_json::Value;
+use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::{
     AIR_STATE, BlockPos, ItemStack, block_id_of_name, block_item_of_state, state_with,
 };
 use verdigris_worldgen::lcg::Lcg;
 
 use super::Simulation;
-use super::explosion::{Blast, Breaks, Shock, Target, Who};
+use super::explosion::{Blast, Breaks, Shock, Target, Who, exposure};
 use super::level::Effect;
 use super::tests::{Scene, state};
 use super::tnt::{self, Primer};
+use crate::creatures::stage::point;
 use crate::presence::scene::scene;
+use crate::ray::tests::{RAYS, terrain};
 use crate::sequences::sequence;
 use crate::surroundings::{Posture, Stance};
 use crate::vitals::Attacker;
@@ -134,6 +138,23 @@ fn player(uuid: u128, feet: [f64; 3]) -> Target {
         aim: stance.eye(),
         bounds: stance.bounds(),
     }
+}
+
+#[test]
+fn shelter_from_a_blast_is_the_official_share_even_along_block_edges() {
+    let data: Value = serde_json::from_str(RAYS).unwrap();
+    let state = terrain(&data);
+    let shares = data["shares"].as_array().unwrap();
+    for case in shares {
+        let [center, min, max] = [0, 1, 2].map(|rank| point(&case[rank]));
+        let share: f32 = case[3].as_str().unwrap().parse().unwrap();
+        assert_eq!(
+            exposure(&state, center, &Aabb { min, max }),
+            share,
+            "{case}"
+        );
+    }
+    assert_eq!(shares.len(), 150);
 }
 
 #[test]

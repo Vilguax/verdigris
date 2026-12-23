@@ -1,4 +1,4 @@
-use verdigris_protocol::collision::{Aabb, collision_boxes};
+use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::damage::{EXPLOSION, PLAYER_EXPLOSION};
 use verdigris_protocol::level_packets::Explosion;
 use verdigris_protocol::mth::Direction;
@@ -14,7 +14,7 @@ use crate::item_physics::{Body, cell};
 use crate::loot::{blast_drops, block_loot};
 use crate::orb_physics::EYE_HEIGHT;
 use crate::placement::twin_to_break;
-use crate::ray::{cross, stopped};
+use crate::ray::wall;
 use crate::registry::{ControlMsg, Outbound, PlayerRegistry};
 use crate::vitals::{Attacker, DamageSource};
 
@@ -221,7 +221,8 @@ impl Blast {
             return None;
         }
         let aim = between(self.center, target.aim);
-        let force = (1.0 - far) * f64::from(exposure(level, self.center, &target.bounds));
+        let state = |[x, y, z]: [i32; 3]| i32::from(level.state(BlockPos { x, y, z }));
+        let force = (1.0 - far) * f64::from(exposure(state, self.center, &target.bounds));
         let norm = length(aim);
         let push = if norm > 0.0 {
             aim.map(|part| part / norm * force)
@@ -351,15 +352,11 @@ fn length([x, y, z]: [f64; 3]) -> f64 {
     (x * x + y * y + z * z).sqrt()
 }
 
-fn sees(level: &mut Level<'_>, from: [f64; 3], to: [f64; 3]) -> bool {
-    let blocked = |[x, y, z]: [i32; 3]| {
-        let parts = collision_boxes(i32::from(level.state(BlockPos { x, y, z })));
-        stopped(parts, [x, y, z].map(f64::from), from, to)
-    };
-    cross(from, to, blocked).is_none()
-}
-
-fn exposure(level: &mut Level<'_>, center: [f64; 3], bounds: &Aabb) -> f32 {
+pub(super) fn exposure(
+    mut state: impl FnMut([i32; 3]) -> i32,
+    center: [f64; 3],
+    bounds: &Aabb,
+) -> f32 {
     let size = between(bounds.min, bounds.max);
     let pace = size.map(|size| 1.0 / (size * 2.0 + 1.0));
     let margin = pace.map(|pace| (1.0 - (1.0 / pace).floor() * pace) / 2.0);
@@ -374,7 +371,7 @@ fn exposure(level: &mut Level<'_>, center: [f64; 3], bounds: &Aabb) -> f32 {
             for z in along(2) {
                 let from = [x + margin[0], y, z + margin[2]];
                 points += 1;
-                seen += i32::from(sees(level, from, center));
+                seen += i32::from(wall(from, center, &mut state).is_none());
             }
         }
     }

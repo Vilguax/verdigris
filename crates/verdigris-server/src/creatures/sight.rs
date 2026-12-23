@@ -1,54 +1,14 @@
-use verdigris_protocol::BlockPos;
-use verdigris_protocol::collision::{Aabb, collision_boxes};
-
 use super::scene::Passerby;
 use super::terrain::Terrain;
 use crate::presence::distance_squared;
-use crate::raycast::cast_ray;
+use crate::ray::wall;
 
 const FARTHEST: f64 = 128.0;
 const NEAREST_RANGE: f64 = 2.0;
-const EDGE: f64 = 1.0e-7;
-const INSIDE: f64 = 0.001;
-
-fn strikes(part: &Aabb, from: [f64; 3], path: [f64; 3]) -> bool {
-    let start: [f64; 3] = std::array::from_fn(|axis| from[axis] + INSIDE * path[axis]);
-    if (0..3).all(|axis| (part.min[axis]..part.max[axis]).contains(&start[axis])) {
-        return true;
-    }
-    (0..3).any(|axis| {
-        if path[axis].abs() <= EDGE {
-            return false;
-        }
-        let face = if path[axis] > 0.0 {
-            part.min[axis]
-        } else {
-            part.max[axis]
-        };
-        let reached = (face - from[axis]) / path[axis];
-        reached > 0.0
-            && reached < 1.0
-            && (0..3).filter(|&other| other != axis).all(|other| {
-                let at = from[other] + reached * path[other];
-                at > part.min[other] - EDGE && at < part.max[other] + EDGE
-            })
-    })
-}
 
 pub(crate) fn sees(terrain: &impl Terrain, from: [f64; 3], to: [f64; 3]) -> bool {
-    let length = distance_squared(from, to).sqrt();
-    if length > FARTHEST {
-        return false;
-    }
-    let path = std::array::from_fn(|axis| to[axis] - from[axis]);
-    let blocked = |at: BlockPos| {
-        let corner = [at.x, at.y, at.z].map(f64::from);
-        let hit = collision_boxes(terrain.state([at.x, at.y, at.z]))
-            .iter()
-            .any(|part| strikes(&part.offset(corner), from, path));
-        i32::from(hit)
-    };
-    cast_ray(from, path, length, blocked, |hit| hit != 0).is_none()
+    distance_squared(from, to).sqrt() <= FARTHEST
+        && wall(from, to, |at| terrain.state(at)).is_none()
 }
 
 pub(crate) fn nearest_player(
@@ -70,4 +30,30 @@ pub(crate) fn nearest_player(
         }
     }
     best.map(|(_, player)| player)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::creatures::stage::{Stage, point};
+    use crate::ray::tests::RAYS;
+
+    #[test]
+    fn une_creature_voit_ce_qu_elle_voit_sur_le_jar_meme_au_ras_des_aretes() {
+        let data: Value = serde_json::from_str(RAYS).unwrap();
+        let stage = Stage::new("stone", &json!({}));
+        for cell in data["cells"].as_array().unwrap() {
+            let [x, y, z, state] = [0, 1, 2, 3].map(|rank| cell[rank].as_i64().unwrap() as i32);
+            stage.place([x, y, z], state);
+        }
+        let [looks, limits] = ["looks", "limits"].map(|key| data[key].as_array().unwrap());
+        let both = looks.iter().chain(limits);
+        let gaps: Vec<&Value> = both
+            .filter(|look| sees(&stage, point(&look[0]), point(&look[1])) != (look[2] == 1))
+            .collect();
+        assert!(gaps.is_empty(), "{} : {gaps:?}", gaps.len());
+        assert_eq!((looks.len(), limits.len()), (1500, 5));
+    }
 }

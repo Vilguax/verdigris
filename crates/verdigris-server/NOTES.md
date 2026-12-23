@@ -1336,6 +1336,10 @@ tests.
 
 ### Explosions sur les créatures (`roster/blasted.rs`)
 
+- Un seul tracé contre les collisions, `ray::wall`, pour la vue d'une créature, les flèches et l'exposition à
+  une explosion. Le segment est allongé de 1e-7 fois sa longueur à chaque bout : un rayon posé sur une arête
+  visite aussi la case d'avant. Mesuré sur 300 000 rayons du jeu, au bit près, dont 3 150 gardés
+  (`sight-rays.json`). `raycast.rs` reste pour le regard d'un joueur et les chutes.
 - Une créature est une cible comme un joueur (`Who::Creature`) : exposition mesurée jusqu'à ses yeux, dégâts
   par `hurt`, donc protections, butin et expérience, puis poussée même si le coup est refusé. Le joueur qui a
   allumé la TNT a le crédit de la mort. Une créature chargée fait tomber une tête, une seule par explosion.

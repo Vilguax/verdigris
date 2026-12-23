@@ -11,7 +11,7 @@ use crate::item_physics::{Body, Build, cell, fluid_depth, slide_on_honey};
 use crate::knockback::normalized;
 use crate::passage::{Element, MOST_STEPS, Pending, SHRINK, is_drenched, walk};
 use crate::presence::distance_squared;
-use crate::ray::{cross, stopped, touched};
+use crate::ray::{touched, wall};
 use crate::target::{Prey, Target};
 use crate::vitals::{CONTACT_FIRE_TICKS, LAVA_FIRE_TICKS};
 
@@ -154,14 +154,11 @@ fn is_held(around: &Aabb, field: &impl Field) -> bool {
 }
 
 fn aim_at(field: &impl Field, from: [f64; 3], to: [f64; 3]) -> Goal {
-    let hit = cross(from, to, |at| {
-        let parts = collision_boxes(field.state(at));
-        stopped(parts, at.map(f64::from), from, to).map(|point| Goal {
-            at: point,
-            wall: Some(at),
-        })
-    });
-    hit.unwrap_or(Goal { at: to, wall: None })
+    let hit = wall(from, to, |at| field.state(at));
+    Goal {
+        at: hit.map_or(to, |hit| hit.point),
+        wall: hit.map(|hit| hit.at),
+    }
 }
 
 impl Arrow {

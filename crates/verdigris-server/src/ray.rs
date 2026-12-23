@@ -1,9 +1,15 @@
-use verdigris_protocol::collision::Aabb;
+use verdigris_protocol::collision::{Aabb, collision_boxes};
 
 use crate::item_physics::cell;
 
 const EDGE: f64 = 1.0e-7;
 const INSIDE: f64 = 0.001;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Wall {
+    pub(crate) at: [i32; 3],
+    pub(crate) point: [f64; 3],
+}
 
 fn between(from: [f64; 3], to: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|axis| to[axis] - from[axis])
@@ -44,12 +50,7 @@ pub(crate) fn touched(part: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64;
     Some(along(from, path, share))
 }
 
-pub(crate) fn stopped(
-    parts: &[Aabb],
-    corner: [f64; 3],
-    from: [f64; 3],
-    to: [f64; 3],
-) -> Option<[f64; 3]> {
+fn stopped(parts: &[Aabb], corner: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
     let path = between(from, to);
     let [x, y, z] = path;
     if parts.is_empty() || x * x + y * y + z * z < EDGE {
@@ -70,7 +71,7 @@ pub(crate) fn stopped(
     nearest.map(|share| along(from, path, share))
 }
 
-pub(crate) fn cross<R>(
+fn cross<R>(
     from: [f64; 3],
     to: [f64; 3],
     mut visit: impl FnMut([i32; 3]) -> Option<R>,
@@ -79,8 +80,8 @@ pub(crate) fn cross<R>(
         return None;
     }
     let path = between(from, to);
-    let start = along(from, path, EDGE);
-    let end = along(to, path, -EDGE);
+    let start = along(from, path, -EDGE);
+    let end = along(to, path, EDGE);
     let path = between(start, end);
     let mut at = start.map(cell);
     if let Some(found) = visit(at) {
@@ -117,10 +118,31 @@ pub(crate) fn cross<R>(
     None
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) fn wall(
+    from: [f64; 3],
+    to: [f64; 3],
+    mut state: impl FnMut([i32; 3]) -> i32,
+) -> Option<Wall> {
+    cross(from, to, |at| {
+        let parts = collision_boxes(state(at));
+        stopped(parts, at.map(f64::from), from, to).map(|point| Wall { at, point })
+    })
+}
 
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::collections::HashMap;
+
+    use serde_json::Value;
+
+    use super::*;
+    use crate::creatures::stage::point;
+
+    pub(crate) const RAYS: &str = include_str!("../../../tests-data/sight-rays.json");
+
+    const STOPS: usize = 1642;
+    const GROUND: i32 = 63;
+    const STONE_STATE: i32 = 1;
     const CUBE: Aabb = Aabb {
         min: [0.0; 3],
         max: [1.0; 3],
@@ -135,10 +157,48 @@ mod tests {
         found
     }
 
+    pub(crate) fn terrain(data: &Value) -> impl Fn([i32; 3]) -> i32 + use<> {
+        let cells: HashMap<[i32; 3], i32> = data["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|cell| [0, 1, 2, 3].map(|rank| cell[rank].as_i64().unwrap() as i32))
+            .map(|[x, y, z, state]| ([x, y, z], state))
+            .collect();
+        move |at| {
+            let ground = if at[1] == GROUND { STONE_STATE } else { 0 };
+            cells.get(&at).copied().unwrap_or(ground)
+        }
+    }
+
     #[test]
-    fn un_rayon_pose_sur_une_frontiere_reste_du_bon_cote() {
-        assert_eq!(visited([1.0, 0.5, 0.5], [0.5, 0.5, 0.5]), [[0, 0, 0]]);
-        assert_eq!(visited([0.5, 0.5, 0.5], [1.0, 0.5, 0.5]), [[0, 0, 0]]);
+    fn chaque_rayon_du_jar_s_arrete_au_meme_point() {
+        let data: Value = serde_json::from_str(RAYS).unwrap();
+        let state = terrain(&data);
+        let looks = data["looks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|look| (look, 3));
+        let rays = data["rays"].as_array().unwrap().iter().map(|ray| (ray, 2));
+        let mut stops = 0;
+        for (ray, rank) in looks.chain(rays) {
+            let told = Some(&ray[rank]).filter(|told| *told != "").map(point);
+            let found = wall(point(&ray[0]), point(&ray[1]), &state);
+            assert_eq!(found.map(|wall| wall.point), told, "{ray}");
+            stops += usize::from(told.is_some());
+        }
+        assert_eq!(stops, STOPS);
+    }
+
+    #[test]
+    fn un_rayon_pose_sur_une_frontiere_touche_aussi_la_case_d_avant() {
+        let both = [[1, 0, 0], [0, 0, 0]];
+        assert_eq!(visited([1.0, 0.5, 0.5], [0.5, 0.5, 0.5]), both);
+        assert_eq!(
+            visited([0.5, 0.5, 0.5], [1.0, 0.5, 0.5]),
+            [[0, 0, 0], [1, 0, 0]]
+        );
         let through = [[0, 0, 0], [1, 0, 0], [2, 0, 0]];
         assert_eq!(visited([0.5, 0.5, 0.5], [2.5, 0.5, 0.5]), through);
         assert_eq!(visited([0.5; 3], [0.5; 3]), [[0; 3]; 0]);
