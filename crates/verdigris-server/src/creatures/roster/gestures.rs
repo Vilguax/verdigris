@@ -451,6 +451,7 @@ mod tests {
             solid: true,
             hunted: true,
             crouching: false,
+            drift: [0.0; 3],
         };
         let sequences = Sequences::default();
         let mut wanted = vec![String::new(); 10];

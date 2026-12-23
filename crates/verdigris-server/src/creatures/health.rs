@@ -6,7 +6,7 @@ use verdigris_protocol::damage::{
 use super::creature::{Creature, Credit, Note};
 use super::quarry::Quarry;
 use super::spoils::{Toll, perish};
-use crate::assault::{Assault, Verdict};
+use crate::assault::{Assault, Manner, Verdict};
 use crate::attributes::Attribute;
 use crate::enchants::Enchants;
 use crate::guard::{past_armor, past_enchantments};
@@ -80,7 +80,8 @@ pub(crate) fn withstand(
     toll: &mut Toll<'_>,
 ) -> Verdict {
     let (health, standing) = (creature.health, creature.is_alive());
-    let accepted = hurt(creature, hit, toll);
+    let harmless = hit.amount <= 0.0 && matches!(assault.manner, Manner::Thrust { .. });
+    let accepted = !harmless && hurt(creature, hit, toll);
     for force in assault.manner.shoves(standing, accepted) {
         creature.knock(force, behind(assault.yaw));
     }

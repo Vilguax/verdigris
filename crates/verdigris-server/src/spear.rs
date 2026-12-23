@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use verdigris_protocol::collision::{Aabb, collision_boxes};
 use verdigris_protocol::combat::ANIMATE_MAGIC_CRITICAL;
-use verdigris_protocol::combat_tables::{ChargeCondition, CombatTraits, combat_traits};
+use verdigris_protocol::combat_tables::{ChargeCondition, CombatTraits, Kinetic, combat_traits};
 use verdigris_protocol::survival::{entity_event_payload, packet_ids};
 use verdigris_protocol::{BlockPos, GameMode};
 
@@ -25,7 +25,7 @@ use crate::{Framing, Session, broadcast_swing};
 
 pub(crate) const STAB: i32 = 8;
 
-const ENTITY_EVENT_LANCED: i8 = 2;
+pub(crate) const ENTITY_EVENT_LANCED: i8 = 2;
 const TICKS_PER_SECOND: f64 = 20.0;
 const SEARCH_SLACK: f64 = 1.0;
 
@@ -84,7 +84,7 @@ pub(crate) fn gaze(yaw: f32, pitch: f32) -> [f64; 3] {
     [-sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch].map(f64::from)
 }
 
-fn along(movement: [f64; 3], gaze: [f64; 3]) -> f64 {
+pub(crate) fn along(movement: [f64; 3], gaze: [f64; 3]) -> f64 {
     (0..3).map(|axis| movement[axis] * gaze[axis]).sum()
 }
 
@@ -135,22 +135,34 @@ pub(crate) fn pierced(
     span: &Span,
     state: &impl Fn([i32; 3]) -> i32,
 ) -> Vec<Target> {
+    pierced_among(eye, gaze, span, state, |area| {
+        let mut targets = registry.targets_within(area);
+        let pvp = registry.pvp();
+        targets.retain(|target| {
+            let open = match target.prey {
+                Prey::Player(uuid) => pvp && uuid != author,
+                Prey::Creature(_) => true,
+            };
+            open && target.alive && !target.spectator
+        });
+        targets
+    })
+}
+
+pub(crate) fn pierced_among(
+    eye: [f64; 3],
+    gaze: [f64; 3],
+    span: &Span,
+    state: &impl Fn([i32; 3]) -> i32,
+    within: impl FnOnce(&Aabb) -> Vec<Target>,
+) -> Vec<Target> {
     let far = open_length(eye, gaze, span.max, state);
     if far < span.min {
         return Vec::new();
     }
     let ray = Ray::along(eye, gaze, span.min, far);
     let area = ray.bounds().inflate([span.margin + SEARCH_SLACK; 3]);
-    let mut targets = registry.targets_within(&area);
-    let pvp = registry.pvp();
-    targets.retain(|target| {
-        let open = match target.prey {
-            Prey::Player(uuid) => pvp && uuid != author,
-            Prey::Creature(_) => true,
-        };
-        open && target.alive && !target.spectator
-    });
-    crossed(&ray, span.margin, targets)
+    crossed(&ray, span.margin, within(&area))
 }
 
 #[derive(Debug, Clone)]
@@ -195,13 +207,72 @@ impl Jab {
         }
     }
 
+    pub(crate) fn lifts(&self) -> bool {
+        self.lifts
+    }
+
     pub(crate) fn recoil(&self, motion: &mut Motion) {
-        if self.lifts {
+        for _ in 0..self.brakes() {
             motion.brake();
         }
-        if self.lifts && self.shove > 0.0 {
-            motion.brake();
+    }
+
+    pub(crate) fn brakes(&self) -> usize {
+        usize::from(self.lifts) + usize::from(self.lifts && self.shove > 0.0)
+    }
+}
+
+pub(crate) struct Charge<'a> {
+    pub(crate) kinetic: &'a Kinetic,
+    pub(crate) enchants: &'a Enchants,
+    pub(crate) bare: f32,
+    pub(crate) ease: f32,
+    pub(crate) ticks: i32,
+    pub(crate) movement: [f64; 3],
+    pub(crate) gaze: [f64; 3],
+}
+
+fn meets(condition: Option<ChargeCondition>, ticks: i32, speed: f64, relative: f64) -> bool {
+    condition.is_some_and(|wanted| {
+        ticks <= wanted.max_ticks
+            && speed >= f64::from(wanted.min_speed)
+            && relative >= f64::from(wanted.min_relative_speed)
+    })
+}
+
+impl Charge<'_> {
+    fn meets(&self, condition: Option<ChargeCondition>, speed: f64, relative: f64) -> bool {
+        let eased = condition.map(|wanted| ChargeCondition {
+            min_speed: wanted.min_speed * self.ease,
+            min_relative_speed: wanted.min_relative_speed * self.ease,
+            ..wanted
+        });
+        meets(eased, self.ticks, speed, relative)
+    }
+
+    pub(crate) fn meet(&self, target: Target) -> Option<Jab> {
+        let pace = |movement| along(movement, self.gaze) * TICKS_PER_SECOND;
+        let speed = pace(self.movement);
+        let relative = (speed - pace(target.drift)).max(0.0);
+        let lifts = self.meets(self.kinetic.knockback, speed, relative);
+        let hurts = self.meets(self.kinetic.damage, speed, relative);
+        if !lifts && !hurts {
+            return None;
         }
+        let (base, bonus) = if hurts {
+            let base = self.bare + (relative * f64::from(self.kinetic.multiplier)).floor() as f32;
+            let sharp = self.enchants.sharpen(base, target.entity_type);
+            (base, sharp - base)
+        } else {
+            (0.0, 0.0)
+        };
+        Some(Jab {
+            target,
+            base,
+            bonus,
+            lifts,
+            shove: 0.0,
+        })
     }
 }
 
@@ -277,14 +348,6 @@ pub(crate) async fn thrust(
     press_on(stream, framing, session, Lunge::new(arms, style, queue)).await
 }
 
-fn meets(condition: Option<ChargeCondition>, ticks: i32, speed: f64, relative: f64) -> bool {
-    condition.is_some_and(|wanted| {
-        ticks <= wanted.max_ticks
-            && speed >= f64::from(wanted.min_speed)
-            && relative >= f64::from(wanted.min_relative_speed)
-    })
-}
-
 pub(crate) async fn ram(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -303,11 +366,18 @@ pub(crate) async fn ram(
     else {
         return false;
     };
-    let ticks = raised.ticks - kinetic.delay;
     let gaze = gaze(player.yaw, player.pitch);
-    let pace = |movement| along(movement, gaze) * TICKS_PER_SECOND;
-    let speed = pace(player.fighter.motion.known());
+    let movement = player.fighter.motion.known();
     let arms = Arms::of(session, Some(grip), &traits);
+    let charge = Charge {
+        kinetic,
+        enchants: &arms.enchants,
+        bare: Attribute::AttackDamage.base() as f32,
+        ease: 1.0,
+        ticks: raised.ticks - kinetic.delay,
+        movement,
+        gaze,
+    };
     let targets = skewered(session, &traits, gaze);
     let contacts = &mut session.player.fighter.engagements.contacts;
     contacts.retain(|&(_, since)| raised.ticks - since < kinetic.contact_cooldown);
@@ -316,27 +386,11 @@ pub(crate) async fn ram(
         if contacts.iter().any(|&(prey, _)| prey == target.prey) {
             continue;
         }
-        let relative = (speed - pace(target.drift)).max(0.0);
-        let lifts = meets(kinetic.knockback, ticks, speed, relative);
-        let hurts = meets(kinetic.damage, ticks, speed, relative);
-        if !lifts && !hurts {
-            continue;
+        let prey = target.prey;
+        if let Some(jab) = charge.meet(target) {
+            contacts.push((prey, raised.ticks));
+            queue.push_back(jab);
         }
-        contacts.push((target.prey, raised.ticks));
-        let (base, bonus) = if hurts {
-            let base = Attribute::AttackDamage.base() as f32
-                + (relative * f64::from(kinetic.multiplier)).floor() as f32;
-            (base, arms.enchants.sharpen(base, target.entity_type) - base)
-        } else {
-            (0.0, 0.0)
-        };
-        queue.push_back(Jab {
-            target,
-            base,
-            bonus,
-            lifts,
-            shove: 0.0,
-        });
     }
     if queue.is_empty() {
         return false;

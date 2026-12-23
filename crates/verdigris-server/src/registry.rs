@@ -471,6 +471,7 @@ pub struct Watcher<'a> {
     pub z: f64,
     pub eye_height: f32,
     pub sneaking: bool,
+    pub drift: [f64; 3],
     pub attracts_orbs: bool,
     pub hunted: bool,
     pub alive: bool,
@@ -1584,6 +1585,7 @@ impl PlayerRegistry {
                     EYE_HEIGHT as f32
                 },
                 sneaking: slot.sneaking,
+                drift: slot.drift,
                 attracts_orbs: !is_spectator(slot.game_mode),
                 hunted: is_vulnerable(slot.game_mode),
                 alive: slot.meta.vitals.health > 0.0,

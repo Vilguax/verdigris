@@ -4,6 +4,7 @@ use verdigris_protocol::combat_tables::{SwingStyle, combat_traits};
 use super::creature::{Creature, Note};
 use super::gear::MAIN_HAND;
 use super::herd::Kin;
+use super::lance::Lance;
 use super::mind::Being;
 use super::scene::{Passerby, Scene};
 use super::sight::sees;
@@ -49,6 +50,7 @@ pub(crate) struct Hunt {
     pub(crate) struck: i32,
     pub(crate) fierce: bool,
     pub(crate) call: Option<Quarry>,
+    pub(crate) lance: Option<Lance>,
     pub(crate) swinging_until: i32,
 }
 
@@ -252,6 +254,7 @@ pub(crate) mod tests {
             solid: false,
             hunted: true,
             crouching: false,
+            drift: [0.0; 3],
         }
     }
 

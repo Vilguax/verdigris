@@ -15,6 +15,7 @@ mod habits;
 mod health;
 mod herd;
 mod immersion;
+mod lance;
 mod mind;
 mod motion;
 mod navigator;

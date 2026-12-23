@@ -1,5 +1,6 @@
 use verdigris_protocol::survival::{
-    DATA_INDEX_AIR, DATA_INDEX_HEALTH, DATA_INDEX_SHARED_FLAGS, SHARED_FLAG_ON_FIRE,
+    DATA_INDEX_AIR, DATA_INDEX_HEALTH, DATA_INDEX_LIVING_FLAGS, DATA_INDEX_SHARED_FLAGS,
+    LIVING_FLAG_USING_ITEM, SHARED_FLAG_ON_FIRE,
 };
 use verdigris_protocol::{EntityDataValue, Pose};
 
@@ -23,6 +24,7 @@ pub(crate) struct Guise {
     alight: bool,
     air: i32,
     dying: bool,
+    couched: bool,
     health: f32,
     young: bool,
     locked: bool,
@@ -40,6 +42,7 @@ impl Guise {
             alight: false,
             air: MAX_AIR,
             dying: false,
+            couched: false,
             health: UNSET_HEALTH,
             young: false,
             locked: false,
@@ -57,6 +60,7 @@ impl Guise {
             alight: creature.burning > 0,
             air: creature.air,
             dying: !creature.is_alive(),
+            couched: creature.hunt.lance.is_some(),
             health: creature.health,
             young: creature.is_young(),
             locked: creature.care.locked,
@@ -81,6 +85,11 @@ impl Guise {
         } else {
             Pose::Standing
         };
+        let using = if self.couched {
+            LIVING_FLAG_USING_ITEM
+        } else {
+            0
+        };
         [
             (
                 self.alight != before.alight,
@@ -96,6 +105,11 @@ impl Guise {
                 self.dying != before.dying,
                 POSE_INDEX,
                 EntityDataValue::Pose(pose),
+            ),
+            (
+                self.couched != before.couched,
+                DATA_INDEX_LIVING_FLAGS,
+                EntityDataValue::Byte(using as i8),
             ),
             (
                 self.health != before.health,
@@ -135,5 +149,26 @@ impl Guise {
         new.into_iter()
             .zip(old)
             .filter_map(|(new, old)| new.filter(|_| new != old))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::lance::Lance;
+    use super::super::random::Random;
+    use super::super::species::ZOMBIE;
+    use super::*;
+
+    #[test]
+    fn la_lance_couchee_et_les_bras_leves_se_montrent() {
+        let mut zombie = Creature::new(&ZOMBIE, [0.5, 64.0, 0.5], 0.0, Random::seeded(1));
+        zombie.marks.left_handed = true;
+        let calm = Guise::of(&zombie);
+        zombie.hunt.lance = Some(Lance::default());
+        zombie.hunt.fierce = true;
+        let armed = Guise::of(&zombie);
+        let byte = |index, value| (index, EntityDataValue::Byte(value));
+        assert_eq!(armed.changes(&calm), [byte(8, 1), byte(15, 6)]);
+        assert_eq!(calm.changes(&armed), [byte(8, 0), byte(15, 2)]);
     }
 }

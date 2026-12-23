@@ -1,4 +1,7 @@
+use std::f32::consts::{FRAC_PI_2, SQRT_2};
+
 use verdigris_protocol::collision::FluidKind;
+use verdigris_protocol::mth::atan2;
 use verdigris_protocol::physics_tables::{is_legacy_solid, is_solid_render};
 use verdigris_protocol::{WORLD_MAX_Y, WORLD_MIN_Y, state_to_block};
 
@@ -68,10 +71,46 @@ pub(crate) fn random_spot(
     reach: i32,
     rise: i32,
 ) -> Option<[f64; 3]> {
+    best_spot(creature, terrain, aim, |dice| {
+        Some([reach, rise, reach].map(|most| f64::from(stray(dice, most))))
+    })
+}
+
+pub(crate) fn spot_away(
+    creature: &mut Creature,
+    terrain: &impl Terrain,
+    foe: [f64; 3],
+    [least, most]: [f64; 2],
+    rise: i32,
+) -> Option<[f64; 3]> {
+    let mut away = [0, 2].map(|axis| creature.pos[axis] - foe[axis]);
+    if away == [0.0; 2] {
+        away = away.map(|_| creature.dice.double() - 0.5);
+    }
+    let ahead = atan2(away[1], away[0]) - f64::from(FRAC_PI_2);
+    best_spot(creature, terrain, Aim::Land, |dice| {
+        let spread = 2.0 * dice.float() - 1.0;
+        let angle = ahead + f64::from(spread) * f64::from(FRAC_PI_2);
+        let part = dice.double().sqrt();
+        let distance = (least + part * (most - least)) * f64::from(SQRT_2);
+        let (x, z) = (-distance * angle.sin(), distance * angle.cos());
+        let within = x.abs() <= most && z.abs() <= most;
+        within.then(|| [x.floor(), f64::from(stray(dice, rise)), z.floor()])
+    })
+}
+
+fn best_spot(
+    creature: &mut Creature,
+    terrain: &impl Terrain,
+    aim: Aim,
+    mut stray: impl FnMut(&mut Random) -> Option<[f64; 3]>,
+) -> Option<[f64; 3]> {
     let mut best: Option<(f32, [i32; 3])> = None;
     for _ in 0..TRIES {
-        let away = [reach, rise, reach].map(|most| stray(&mut creature.dice, most));
-        let at = std::array::from_fn(|axis| cell(creature.pos[axis] + f64::from(away[axis])));
+        let Some(away) = stray(&mut creature.dice) else {
+            continue;
+        };
+        let at = std::array::from_fn(|axis| cell(creature.pos[axis] + away[axis]));
         let Some(at) = settle(creature, terrain, aim, at) else {
             continue;
         };

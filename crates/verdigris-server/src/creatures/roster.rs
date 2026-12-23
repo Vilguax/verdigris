@@ -247,6 +247,7 @@ impl Store {
                     solid: watcher.alive,
                     hunted: watcher.hunted,
                     crouching: watcher.sneaking,
+                    drift: watcher.drift,
                 });
             }
         }

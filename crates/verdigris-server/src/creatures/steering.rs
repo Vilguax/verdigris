@@ -102,6 +102,15 @@ impl Steering {
     }
 }
 
+impl Creature {
+    pub(crate) fn face(&mut self, at: [f64; 3], turn: f32) {
+        let eye = self.eye();
+        let [dx, dy, dz]: [f64; 3] = std::array::from_fn(|axis| at[axis] - eye[axis]);
+        self.pitch = toward(self.pitch, -heading(dy, (dx * dx + dz * dz).sqrt()), turn);
+        self.yaw = toward(self.yaw, heading(dz, dx) - EAST, turn);
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Gaze {
     at: [f64; 3],

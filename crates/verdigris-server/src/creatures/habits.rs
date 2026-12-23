@@ -1,6 +1,6 @@
 use super::drives::{
-    Avenge, Batter, Brawl, Court, Crave, Game, Gape, Graze, Lure, PATIENCE, Panic, Stalk, Stomp,
-    Stroll, Swim, Trail, Watch,
+    Avenge, Batter, Brawl, Court, Crave, Game, Gape, Graze, Joust, Lure, PATIENCE, Panic, Stalk,
+    Stomp, Stroll, Swim, Trail, Watch,
 };
 use super::footing::{Footing, Reluctance};
 use super::urges::Urge;
@@ -158,6 +158,7 @@ pub(crate) static ZOMBIE: Habits = Habits {
             (4, Stomp::new(1.0).into()),
             (8, Watch::new(FAR_WATCH_RANGE).into()),
             (8, Gape::default().into()),
+            (2, Joust::new(1.0).into()),
             (3, Brawl::new(1.0).into()),
             (7, Stroll::new(1.0).into()),
             (1, Batter::default().into()),

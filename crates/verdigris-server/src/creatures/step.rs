@@ -44,12 +44,14 @@ pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
     if is_forgotten(creature, scene) {
         return Fate::Leaves;
     }
+    let drift = creature.drift();
     creature.earlier = creature.pos;
     creature.lived = creature.lived.wrapping_add(1);
     creature.now = scene.now;
     creature.difficulty = scene.difficulty;
     let fate = live(creature, scene);
     if fate == Fate::Stays {
+        scene.ram(creature, drift);
         act(creature, scene);
     }
     creature.turn_trunk();

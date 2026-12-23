@@ -26,6 +26,7 @@ pub(crate) struct Passerby {
     pub(crate) solid: bool,
     pub(crate) hunted: bool,
     pub(crate) crouching: bool,
+    pub(crate) drift: [f64; 3],
 }
 
 impl Passerby {
