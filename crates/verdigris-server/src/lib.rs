@@ -51,6 +51,7 @@ mod login;
 mod login_control;
 mod loot;
 mod loot_items;
+mod lot;
 mod melee;
 mod menu;
 mod mining;
@@ -71,6 +72,7 @@ mod rcon;
 mod recipe_book;
 mod registry;
 mod respawn;
+mod saving;
 mod server_config;
 mod simulation;
 mod smash;
@@ -838,24 +840,7 @@ where
 }
 
 pub fn flush_dirty(world: &World, store: &ChunkStore) -> usize {
-    flush_chunks(world, store).0
-}
-
-fn flush_chunks(world: &World, store: &ChunkStore) -> (usize, usize) {
-    let pending = world.take_dirty();
-    let (mut written, mut failed) = (0, 0);
-    for (x, z, column) in pending {
-        match store.save_chunk(x, z, &column) {
-            Ok(()) => written += 1,
-            Err(err) => {
-                error!(x, z, erreur = %err, "écriture de chunk échouée, remis en attente");
-                world.mark_dirty(x, z);
-                failed += 1;
-            }
-        }
-    }
-    info!(chunks_ecrits = written, "flush");
-    (written, failed)
+    saving::write_out(world, store, None, creatures::Muster::of_blocks(world)).0
 }
 
 async fn run_core<F>(
@@ -871,6 +856,8 @@ where
     F: Future<Output = ()>,
 {
     block_loot().map_err(std::io::Error::other)?;
+    store.finish_lot()?;
+    let mut saver = saving::Saver::new(&world, &store, &players);
     info!(
         recettes = verdigris_protocol::recipe_book().recipes().len(),
         "recettes chargées"
@@ -919,7 +906,7 @@ where
             },
             _ = ticker.tick() => {
                 if players.core.autosave() {
-                    flush_dirty(&world, &store);
+                    saver.start();
                 }
                 tokio::spawn(persistence::request_saves(&players).finish());
             }
@@ -940,8 +927,7 @@ where
             }
             Some(request) = requests.recv() => match request {
                 CoreRequest::SaveChunks(done) => {
-                    let (_, failed) = flush_chunks(&world, &store);
-                    let _ = done.send(failed == 0);
+                    let _ = done.send(saver.save_all().await);
                 }
                 CoreRequest::Stop => break,
             },
@@ -952,7 +938,7 @@ where
 
     info!("arrêt demandé, flush final");
     persistence::disconnect_all(&players).await;
-    flush_dirty(&world, &store);
+    saver.save_all().await;
     Ok(())
 }
 

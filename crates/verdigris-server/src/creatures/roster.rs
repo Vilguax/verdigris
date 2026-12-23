@@ -1,5 +1,7 @@
 pub(crate) mod egg;
+pub(crate) mod lodging;
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tracing::debug;
@@ -13,11 +15,13 @@ use verdigris_protocol::{
     set_entity_data_payload, static_registry_id,
 };
 
+use self::lodging::{ChunkPos, Lodging};
 use super::creature::{Creature, Note};
 use super::guise::Guise;
 use super::herd::Herd;
 use super::mind::reroute;
 use super::random::Random;
+use super::record::FARTHEST;
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
 use super::step::{Fate, tick};
@@ -30,7 +34,6 @@ use crate::teleport::{next_rand, seed_rng};
 use crate::{frame_arc, push_frame};
 
 const EARSHOT: f64 = 16.0;
-const FARTHEST: f64 = 3.0e7;
 
 struct Listener {
     pos: [f64; 3],
@@ -42,6 +45,7 @@ struct Link {
     guise: Guise,
     active: bool,
     gone: bool,
+    lodging: Lodging,
 }
 
 struct Gift {
@@ -61,6 +65,7 @@ struct Store {
     gifts: Vec<Gift>,
     reshaped: Vec<[i32; 3]>,
     scratch: Scratch,
+    emptied: HashSet<ChunkPos>,
 }
 
 pub(crate) struct Creatures {
@@ -130,6 +135,7 @@ impl Store {
                 guise: Guise::of(creature),
                 active: false,
                 gone: false,
+                lodging: Lodging::default(),
             });
         }
     }
@@ -281,6 +287,7 @@ impl Store {
             }
         }
         if left {
+            self.part_with_the_gone();
             let links = &self.links;
             self.herd.retain(|slot| !links[slot].gone);
             self.links.retain(|link| !link.gone);
@@ -304,6 +311,7 @@ impl Creatures {
                 gifts: Vec::new(),
                 reshaped: Vec::new(),
                 scratch: Scratch::default(),
+                emptied: HashSet::new(),
             }),
         }
     }
@@ -329,6 +337,7 @@ impl Creatures {
     }
 
     pub(crate) fn tick(&self, registry: &PlayerRegistry, world: &World) {
+        self.lock().adopt(world);
         let mut store = registry.with_watchers(|watchers| {
             let mut store = self.lock();
             store.meet(watchers);
@@ -346,8 +355,6 @@ impl Creatures {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use tokio::sync::mpsc::UnboundedReceiver;
     use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
     use verdigris_protocol::{

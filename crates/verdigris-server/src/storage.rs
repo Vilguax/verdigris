@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tracing::error;
-use verdigris_protocol::{ChunkColumn, ChunkLoader, decode_chunk, encode_chunk};
+use verdigris_protocol::{ChunkColumn, ChunkLoader, ReadChunk, encode_chunk, read_chunk};
+
+use crate::creatures::is_readable;
 
 pub const WORLD_ENV: &str = "VERDIGRIS_WORLD";
 pub const DEFAULT_WORLD_DIR: &str = "world";
@@ -71,14 +73,38 @@ impl ChunkStore {
                 return LoadOutcome::Rejected;
             }
         };
-        match decode_chunk(&bytes) {
-            Ok(column) => LoadOutcome::Loaded(column),
+        match read_chunk(&bytes) {
+            Ok(read) => LoadOutcome::Loaded(self.mend(x, z, read)),
             Err(err) => {
                 error!(x, z, cause = %err, "chunk illisible, rejet");
                 self.reject(&path);
                 LoadOutcome::Rejected
             }
         }
+    }
+
+    fn mend(&self, x: i32, z: i32, read: ReadChunk) -> ChunkColumn {
+        let ReadChunk {
+            mut column,
+            lost_creatures,
+        } = read;
+        if let Some(cause) = &lost_creatures {
+            error!(x, z, %cause, "créatures du chunk illisibles, blocs gardés");
+        }
+        let stored = column.creatures.len();
+        column.creatures.retain(|creature| is_readable(creature));
+        let refused = stored - column.creatures.len();
+        if refused > 0 {
+            error!(x, z, refused, "créatures refusées, les autres gardées");
+        }
+        if lost_creatures.is_some() || refused > 0 {
+            let mended =
+                copy_aside(&self.chunk_path(x, z)).and_then(|_| self.save_chunk(x, z, &column));
+            if let Err(err) = mended {
+                error!(x, z, erreur = %err, "copie du chunk abîmé impossible");
+            }
+        }
+        column
     }
 
     fn reject(&self, path: &Path) {
@@ -264,6 +290,62 @@ mod tests {
         assert!(matches!(store.load_chunk(1, 1), LoadOutcome::Rejected));
         assert!(!path.exists(), "le .bin corrompu est renommé");
         assert!(rejected_path(&path).exists(), "le .rejete est présent");
+    }
+
+    fn inhabited() -> ChunkColumn {
+        let world = World::new(Box::new(FlatGenerator::new().unwrap()));
+        let creatures = crate::creatures::Creatures::new();
+        for name in ["minecraft:cow", "minecraft:chicken"] {
+            creatures.spawn(name, [4.5, -60.0, 4.5]).unwrap();
+        }
+        creatures.muster(&world, true).columns.remove(0).2
+    }
+
+    fn loaded(store: &ChunkStore) -> ChunkColumn {
+        match store.load_chunk(0, 0) {
+            LoadOutcome::Loaded(column) => column,
+            _ => panic!("chunk attendu rechargé"),
+        }
+    }
+
+    #[test]
+    fn damaged_creatures_are_copied_aside_and_the_blocks_stay() {
+        let store = ChunkStore::new(temp_base("creatures"));
+        let column = inhabited();
+        assert_eq!(column.creatures.len(), 2);
+        store.save_chunk(0, 0, &column).unwrap();
+        let path = store.chunk_path(0, 0);
+        let bytes = fs::read(&path).unwrap();
+        fs::write(&path, &bytes[..bytes.len() - 6]).unwrap();
+        let mut bare = column.clone();
+        bare.creatures.clear();
+        for _ in 0..2 {
+            assert_eq!(loaded(&store), bare);
+        }
+        assert_eq!(
+            dir_entries(&store.chunks_dir()),
+            ["0.0.bin", "0.0.bin.rejete"]
+        );
+        assert_eq!(
+            fs::read(rejected_path(&path)).unwrap(),
+            bytes[..bytes.len() - 6]
+        );
+    }
+
+    #[test]
+    fn a_refused_creature_leaves_alone() {
+        let store = ChunkStore::new(temp_base("refusee"));
+        let column = inhabited();
+        let mut crowded = column.clone();
+        crowded.creatures.insert(1, b"rien".to_vec());
+        store.save_chunk(0, 0, &crowded).unwrap();
+        for _ in 0..2 {
+            assert_eq!(loaded(&store), column);
+        }
+        assert_eq!(
+            dir_entries(&store.chunks_dir()),
+            ["0.0.bin", "0.0.bin.rejete"]
+        );
     }
 
     #[test]

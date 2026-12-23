@@ -228,6 +228,7 @@ pub struct ChunkColumn {
     pub sections: Vec<Section>,
     pub(crate) block_entities: BTreeMap<(u8, u8, i32), BlockEntity>,
     pub ticks: SavedTicks,
+    pub creatures: Vec<Vec<u8>>,
 }
 
 impl ChunkColumn {
@@ -236,6 +237,7 @@ impl ChunkColumn {
             sections: (0..SECTION_COUNT).map(|_| Section::air(biome)).collect(),
             block_entities: BTreeMap::new(),
             ticks: SavedTicks::default(),
+            creatures: Vec::new(),
         }
     }
 
@@ -244,6 +246,7 @@ impl ChunkColumn {
             sections,
             block_entities: BTreeMap::new(),
             ticks: SavedTicks::default(),
+            creatures: Vec::new(),
         }
     }
 

@@ -105,7 +105,7 @@ pub use chunk::{
     write_chunk_data, write_chunk_payload, write_heightmaps, write_paletted_container,
     write_section,
 };
-pub use chunkfile::{ChunkFileError, decode_chunk, encode_chunk};
+pub use chunkfile::{ChunkFileError, ReadChunk, decode_chunk, encode_chunk, read_chunk};
 pub use clientbound::{
     COMPRESSION_THRESHOLD, ENTITY_POSITION_SYNC_ID, EncodeError, EntityAppearance,
     MAX_NBT_STRING_BYTES, MAX_OUTBOUND_PACKET_LEN, MOVE_ENTITY_POS_ID, MOVE_ENTITY_POS_ROT_ID,

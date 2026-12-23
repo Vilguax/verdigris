@@ -128,6 +128,14 @@ impl Presence {
         self.id
     }
 
+    pub fn uuid(&self) -> u128 {
+        self.uuid
+    }
+
+    pub fn identify(&mut self, uuid: u128) {
+        self.uuid = uuid;
+    }
+
     pub fn turn(&mut self, look: Look) {
         self.look = look;
     }

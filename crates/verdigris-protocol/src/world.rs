@@ -126,6 +126,8 @@ pub struct Replaced {
     pub contents: Vec<ItemStack>,
 }
 
+pub type Settlers = HashMap<(i32, i32), Vec<Vec<u8>>>;
+
 struct WorldInner {
     cache: HashMap<(i32, i32), ChunkSlot>,
     dirty: HashSet<(i32, i32)>,
@@ -142,6 +144,7 @@ pub struct World {
     spilled: Mutex<Vec<(BlockPos, RecipesUsed)>>,
     edits: Mutex<Vec<BlockEdit>>,
     ticks: Mutex<WorldTicks>,
+    settlers: Mutex<Settlers>,
 }
 
 impl World {
@@ -160,6 +163,7 @@ impl World {
             spilled: Mutex::new(Vec::new()),
             edits: Mutex::default(),
             ticks: Mutex::default(),
+            settlers: Mutex::default(),
         }
     }
 
@@ -178,6 +182,7 @@ impl World {
             spilled: Mutex::new(Vec::new()),
             edits: Mutex::default(),
             ticks: Mutex::default(),
+            settlers: Mutex::default(),
         }
     }
 
@@ -246,6 +251,10 @@ impl World {
         if !asleep.is_empty() {
             self.ticks().restore((chunk_x, chunk_z), asleep);
         }
+        let settlers = std::mem::take(&mut column.creatures);
+        if !settlers.is_empty() {
+            self.settlers().insert((chunk_x, chunk_z), settlers);
+        }
         if column
             .block_entities()
             .any(|(_, _, _, entity)| entity.furnace().is_some())
@@ -311,6 +320,10 @@ impl World {
 
     pub fn ticks(&self) -> MutexGuard<'_, WorldTicks> {
         self.ticks.lock().unwrap()
+    }
+
+    pub fn settlers(&self) -> MutexGuard<'_, Settlers> {
+        self.settlers.lock().unwrap()
     }
 
     pub fn loaded_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<SharedChunk> {
@@ -623,6 +636,7 @@ impl World {
             {
                 let mut column = shared.lock().unwrap().clone();
                 column.ticks = self.ticks().save((x, z));
+                column.creatures = self.settlers().get(&(x, z)).cloned().unwrap_or_default();
                 out.push((x, z, column));
             }
         }

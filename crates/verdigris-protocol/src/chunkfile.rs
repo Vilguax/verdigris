@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use flate2::Compression;
-use flate2::read::ZlibDecoder;
+use flate2::bufread::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 
 use crate::blockentity::{BlockEntity, PendingLoot, block_entity_type, is_storable};
@@ -19,7 +19,8 @@ use crate::ticks::{HIGHEST_PRIORITY, LOWEST_PRIORITY, SavedTick, SavedTicks};
 use crate::varint::write_var_int;
 
 pub const MAGIC: [u8; 4] = *b"VRDG";
-pub const FORMAT_VERSION: u16 = 6;
+pub const FORMAT_VERSION: u16 = 7;
+pub const CARRIED_FORMAT_VERSION: u16 = 6;
 pub const GENERATED_FORMAT_VERSION: u16 = 5;
 pub const TICKS_FORMAT_VERSION: u16 = 4;
 pub const COMPONENTS_FORMAT_VERSION: u16 = 3;
@@ -108,10 +109,49 @@ pub fn encode_chunk(column: &ChunkColumn) -> Vec<u8> {
     write_var_int(game.len() as i32, &mut out);
     out.extend_from_slice(game);
     out.extend_from_slice(&deflate(&body));
+    out.extend_from_slice(&deflate(&creature_list(&column.creatures)));
     out
 }
 
+fn creature_list(creatures: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_var_int(creatures.len() as i32, &mut out);
+    for creature in creatures {
+        write_var_int(creature.len() as i32, &mut out);
+        out.extend_from_slice(creature);
+    }
+    out
+}
+
+fn read_creatures(stored: &[u8]) -> Result<Vec<Vec<u8>>, ChunkFileError> {
+    let (list, _) = inflate(stored)?;
+    let mut reader = Reader::new(&list);
+    let count = reader.read_var_int()?;
+    let mut creatures = Vec::new();
+    for _ in 0..count {
+        let len = usize::try_from(reader.read_var_int()?)
+            .map_err(|_| ChunkFileError::Corrupt("longueur de créature négative".to_owned()))?;
+        creatures.push(reader.read_bytes(len)?.to_vec());
+    }
+    if count < 0 || reader.remaining() != 0 {
+        return Err(ChunkFileError::Corrupt(
+            "liste de créatures invalide".to_owned(),
+        ));
+    }
+    Ok(creatures)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadChunk {
+    pub column: ChunkColumn,
+    pub lost_creatures: Option<ChunkFileError>,
+}
+
 pub fn decode_chunk(bytes: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
+    read_chunk(bytes).map(|read| read.column)
+}
+
+pub fn read_chunk(bytes: &[u8]) -> Result<ReadChunk, ChunkFileError> {
     let mut reader = Reader::new(bytes);
 
     let magic = reader.read_bytes(MAGIC.len())?;
@@ -141,7 +181,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
 
     let rest = reader.remaining();
     let compressed = reader.read_bytes(rest)?;
-    let body = inflate(compressed)?;
+    let (body, stored) = inflate(compressed)?;
 
     let mut body_reader = Reader::new(&body);
     let mut sections = Vec::with_capacity(SECTION_COUNT);
@@ -168,7 +208,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
         if version >= GENERATED_FORMAT_VERSION {
             read_generated(&mut body_reader, &mut column)?;
         }
-        if version >= FORMAT_VERSION {
+        if version >= CARRIED_FORMAT_VERSION {
             read_carried(&mut body_reader, &mut column)?;
         }
         if body_reader.remaining() != 0 {
@@ -177,7 +217,17 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<ChunkColumn, ChunkFileError> {
             ));
         }
     }
-    Ok(column)
+    let mut lost_creatures = None;
+    if version >= FORMAT_VERSION {
+        match read_creatures(stored) {
+            Ok(creatures) => column.creatures = creatures,
+            Err(err) => lost_creatures = Some(err),
+        }
+    }
+    Ok(ReadChunk {
+        column,
+        lost_creatures,
+    })
 }
 
 fn read_block_entities(
@@ -567,7 +617,7 @@ fn deflate(input: &[u8]) -> Vec<u8> {
         .expect("finalisation en mémoire infaillible")
 }
 
-fn inflate(input: &[u8]) -> Result<Vec<u8>, ChunkFileError> {
+fn inflate(input: &[u8]) -> Result<(Vec<u8>, &[u8]), ChunkFileError> {
     use std::io::Read;
     let mut decoder = ZlibDecoder::new(input).take(MAX_BODY_LEN as u64 + 1);
     let mut out = Vec::new();
@@ -579,7 +629,7 @@ fn inflate(input: &[u8]) -> Result<Vec<u8>, ChunkFileError> {
             "flux décompressé trop volumineux".to_owned(),
         ));
     }
-    Ok(out)
+    Ok((out, decoder.into_inner().into_inner()))
 }
 
 struct Reader<'a> {
@@ -733,10 +783,12 @@ mod tests {
     #[test]
     fn truncated_body_does_not_panic() {
         let encoded = encode_chunk(&sample_column());
-        let cut = &encoded[..encoded.len() - 1];
-        match decode_chunk(cut) {
-            Err(ChunkFileError::Corrupt(_)) | Err(ChunkFileError::Truncated) => {}
-            other => panic!("attendu Corrupt ou Truncated, obtenu {other:?}"),
+        let blocks = encoded.len() - deflate(&creature_list(&[])).len();
+        for end in [blocks - 1, blocks / 2] {
+            match decode_chunk(&encoded[..end]) {
+                Err(ChunkFileError::Corrupt(_)) | Err(ChunkFileError::Truncated) => {}
+                other => panic!("attendu Corrupt ou Truncated, obtenu {other:?}"),
+            }
         }
     }
 
@@ -793,7 +845,7 @@ mod tests {
     }
 
     #[test]
-    fn u7_round_trips_block_entities_and_writes_version_six() {
+    fn u7_round_trips_block_entities_and_writes_version_seven() {
         let chest = block_states_of_name("minecraft:chest").unwrap().start as u16;
         let stone = item_id_of_name("minecraft:stone").unwrap();
         let eye = item_id_of_name("minecraft:ender_eye").unwrap();
@@ -807,7 +859,7 @@ mod tests {
 
         let encoded = encode_chunk(&column);
         assert_eq!(encoded[4], 0x00);
-        assert_eq!(encoded[5], 0x06);
+        assert_eq!(encoded[5], 0x07);
         assert_eq!(decode_chunk(&encoded).unwrap(), column);
 
         let body = inflate_body(&encoded);
@@ -851,7 +903,7 @@ mod tests {
         assert_eq!(decoded.block_entities().count(), 0);
         assert_eq!(decoded.state_at(0, 0, 0), chest);
 
-        for found in [0, 7] {
+        for found in [0, 8] {
             let mut unknown = encode_chunk(&column);
             unknown[5] = found as u8;
             assert_eq!(
@@ -1003,6 +1055,62 @@ mod tests {
         let read = decode_tail(FORMAT_VERSION, &tail).unwrap();
         let entity = read.block_entity(0, MIN_Y, 0).unwrap();
         assert!(entity.carried().is_empty());
+    }
+
+    fn inhabited_column() -> ChunkColumn {
+        let mut column = sample_column();
+        column.creatures = vec![vec![7; 300], Vec::new(), vec![1, 2, 3]];
+        column
+    }
+
+    #[test]
+    fn creatures_round_trip_after_the_blocks() {
+        let column = inhabited_column();
+        let read = read_chunk(&encode_chunk(&column)).unwrap();
+        assert_eq!(read.lost_creatures, None);
+        assert_eq!(read.column, column);
+    }
+
+    #[test]
+    fn an_older_chunk_has_no_creatures() {
+        let mut encoded = encode_chunk(&inhabited_column());
+        for version in [LEGACY_FORMAT_VERSION, CARRIED_FORMAT_VERSION] {
+            encoded[5] = version as u8;
+            let read = read_chunk(&encoded).unwrap();
+            assert_eq!(read.lost_creatures, None);
+            assert_eq!(read.column, sample_column());
+        }
+    }
+
+    #[test]
+    fn a_damaged_creature_zone_never_costs_the_blocks() {
+        let encoded = encode_chunk(&inhabited_column());
+        let zone = deflate(&creature_list(&inhabited_column().creatures)).len();
+        let blocks = encoded.len() - zone;
+        let mut damaged: Vec<Vec<u8>> = (blocks..encoded.len())
+            .map(|end| encoded[..end].to_vec())
+            .collect();
+        for at in blocks..encoded.len() {
+            let mut flipped = encoded.clone();
+            flipped[at] ^= 0x10;
+            damaged.push(flipped);
+        }
+        let mut one_more = creature_list(&inhabited_column().creatures);
+        one_more.push(0);
+        for list in [one_more, vec![0xff, 0xff, 0xff, 0xff, 0x0f], vec![2, 1, 9]] {
+            damaged.push([&encoded[..blocks], &deflate(&list)].concat());
+        }
+        let (total, mut lost) = (damaged.len(), 0);
+        for bytes in damaged {
+            let read = read_chunk(&bytes).unwrap();
+            if read.lost_creatures.is_some() {
+                lost += 1;
+                assert_eq!(read.column, sample_column());
+            } else {
+                assert_eq!(read.column, inhabited_column());
+            }
+        }
+        assert!(lost + 1 >= total, "{lost} / {total}");
     }
 
     #[test]

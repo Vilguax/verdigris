@@ -19,7 +19,6 @@ const LIGHT_GRAY: u8 = 8;
 const BROWN: u8 = 12;
 const BLACK: u8 = 15;
 
-#[cfg(test)]
 pub(crate) const SKINS: [&str; 3] = ["cold", "temperate", "warm"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

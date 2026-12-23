@@ -16,6 +16,7 @@ mod navigator;
 mod navigator_tests;
 mod node;
 mod random;
+mod record;
 #[cfg(test)]
 mod replay;
 mod roster;
@@ -34,6 +35,8 @@ mod urges;
 mod walker;
 mod wander;
 
+pub(crate) use record::is_readable;
 pub(crate) use roster::Creatures;
 pub(crate) use roster::egg::species_of_egg;
+pub(crate) use roster::lodging::Muster;
 pub(crate) use species::Species;
