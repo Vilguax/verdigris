@@ -1,6 +1,8 @@
 #[path = "common/arrival.rs"]
 mod arrival;
+mod common;
 
+use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,18 +15,22 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, timeout};
 
 use verdigris_protocol::nbtfile::{Tag, decode_nbt_gzip};
+use verdigris_protocol::play::packet_ids::clientbound::{
+    LEVEL_CHUNK_WITH_LIGHT, REMOVE_ENTITIES, SET_TIME,
+};
 use verdigris_protocol::survival::packet_ids::clientbound::{ENTITY_EVENT, SOUND, SOUND_ENTITY};
 use verdigris_protocol::{
-    ENTITY_TYPE_REGISTRY, FlatGenerator, GameMode, ItemComponents, ItemStack, SOUND_EVENT_REGISTRY,
-    World, damage, decode_compressed_frame, decode_frame, encode_compressed_frame, encode_frame,
-    item_id_of_name, read_var_int, static_registry_id, write_item_stack, write_string, write_u16,
-    write_var_int,
+    BlockPos, ENTITY_TYPE_REGISTRY, FlatGenerator, GameMode, ItemComponents, ItemStack,
+    SOUND_EVENT_REGISTRY, World, damage, decode_compressed_frame, decode_frame,
+    default_state_of_name, encode_compressed_frame, encode_frame, item_id_of_name, read_var_int,
+    static_registry_id, write_item_stack, write_string, write_u16, write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty, run_with_registry,
 };
 
 use arrival::whole_view;
+use common::{NEAR, client_information};
 
 const THRESHOLD: usize = 256;
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -61,6 +67,7 @@ const LAST_POINT: i32 = 237;
 
 const ATTACK: i32 = 0x01;
 const CHAT_COMMAND: i32 = 0x07;
+const CLIENT_INFORMATION: i32 = 0x0E;
 const INTERACT: i32 = 0x1A;
 const MOVE_PLAYER_POS: i32 = 0x1E;
 const PLAYER_ACTION: i32 = 0x29;
@@ -97,19 +104,26 @@ impl TestWorld {
     }
 
     async fn ruled(pvp: bool) -> TestWorld {
+        TestWorld::prepared(|_| {}, |players| players.with_pvp(pvp)).await
+    }
+
+    async fn prepared(
+        build: impl FnOnce(&World),
+        rule: impl FnOnce(PlayerRegistry) -> PlayerRegistry,
+    ) -> TestWorld {
         let sequence = WORLDS.fetch_add(1, Ordering::Relaxed);
         let name = format!("verdigris-creatures-{}-{sequence}", std::process::id());
         let base = std::env::temp_dir().join(name);
         let store = ChunkStore::new(&base);
         let world = World::new(Box::new(FlatGenerator::new().unwrap()));
+        build(&world);
         flush_dirty(&world, &store);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let players = PlayerRegistry::with_permissions("Verdigris", 20, Vec::new(), 4)
             .with_gamemode(GameMode::Survival)
-            .with_pvp(pvp)
             .with_player_store(PlayerStore::new(&base));
-        let players = Arc::new(players);
+        let players = Arc::new(rule(players));
         let (stop, stopped) = oneshot::channel();
         let running = tokio::spawn(run_with_registry(
             listener,
@@ -181,6 +195,9 @@ impl Client {
         client.skip_uncompressed_frame().await;
         client.until(0x02).await;
         client.send(0x03, |_| {}).await;
+        client
+            .send(0x00, |body| body.extend(client_information(NEAR, 0, 1)))
+            .await;
         client.until(0x0F).await;
         client
             .send(0x07, |body| {
@@ -320,6 +337,33 @@ impl Client {
             body.push(1);
         })
         .await;
+    }
+
+    async fn command(&mut self, text: &str) {
+        self.send(CHAT_COMMAND, |body| write_string(text, body))
+            .await;
+    }
+
+    async fn look_far(&mut self) {
+        self.send(CLIENT_INFORMATION, |body| {
+            body.extend(client_information(FAR, 0, 1));
+        })
+        .await;
+    }
+
+    async fn observe(&mut self, sight: &mut Sight, done: impl Fn(&Sight) -> bool) {
+        let gather = async {
+            while !done(sight) {
+                sight.note(&self.next().await);
+            }
+        };
+        let finished = timeout(PATIENCE, gather).await.is_ok();
+        let (seen, gone) = (sight.zombies.len(), sight.gone.len());
+        let lands = sight.lands.len();
+        assert!(
+            finished,
+            "{lands} chunks, {seen} zombies vus, {gone} partis"
+        );
     }
 
     async fn give(&mut self, item: &str) {
@@ -903,5 +947,146 @@ async fn la_lance_traverse_deux_betes() {
         blows(near) && blows(far)
     };
     alice.watch(&mut seen, hurt).await;
+    world.close().await;
+}
+
+const FAR: i8 = 10;
+const LAMP_GAP: i32 = 20;
+const LAMP_REACH: i32 = 14;
+const LAST_LAMP: i32 = 180;
+const IN_SIGHT: f64 = 120.0;
+const TOO_CLOSE: f64 = 24.0;
+
+fn hang_lamps(world: &World) {
+    let glowstone = default_state_of_name("minecraft:glowstone").unwrap() as u16;
+    let line = || (-LAST_LAMP..=LAST_LAMP).step_by(LAMP_GAP as usize);
+    for (x, z) in line().flat_map(|x| line().map(move |z| (x, z))) {
+        world.place_state(BlockPos { x, y: -61, z }, glowstone, 0);
+    }
+}
+
+fn steps_to_a_lamp([x, _, z]: [f64; 3]) -> i32 {
+    let away = |side: f64| (side.floor() as i32).rem_euclid(LAMP_GAP);
+    let [x, z] = [away(x), away(z)];
+    x.min(LAMP_GAP - x) + z.min(LAMP_GAP - z)
+}
+
+fn distance(one: [f64; 3], other: [f64; 3]) -> f64 {
+    let squares = one
+        .iter()
+        .zip(other)
+        .map(|(one, other)| (one - other).powi(2));
+    squares.sum::<f64>().sqrt()
+}
+
+struct Sight {
+    pos: [f64; 3],
+    zombie: i32,
+    lands: HashSet<(i32, i32)>,
+    zombies: BTreeMap<i32, [f64; 3]>,
+    gone: HashSet<i32>,
+    calm: usize,
+}
+
+impl Sight {
+    fn from(pos: [f64; 3]) -> Sight {
+        Sight {
+            pos,
+            zombie: static_registry_id(ENTITY_TYPE_REGISTRY, "minecraft:zombie").unwrap(),
+            lands: HashSet::new(),
+            zombies: BTreeMap::new(),
+            gone: HashSet::new(),
+            calm: 0,
+        }
+    }
+
+    fn note(&mut self, (id, body): &Packet) {
+        match *id {
+            LEVEL_CHUNK_WITH_LIGHT => {
+                let side = |at: usize| i32::from_be_bytes(body[at..at + 4].try_into().unwrap());
+                self.lands.insert((side(0), side(4)));
+            }
+            ADD_ENTITY => {
+                let (entity, used) = read_var_int(body).unwrap().unwrap();
+                let (kind, width) = read_var_int(&body[used + 16..]).unwrap().unwrap();
+                if kind == self.zombie {
+                    let pos = place(&body[used + 16 + width..]);
+                    self.zombies.entry(entity).or_insert(pos);
+                    self.gone.remove(&entity);
+                    self.calm = 0;
+                }
+            }
+            REMOVE_ENTITIES => {
+                let (count, mut read) = read_var_int(body).unwrap().unwrap();
+                for _ in 0..count {
+                    let (entity, used) = read_var_int(&body[read..]).unwrap().unwrap();
+                    self.gone.insert(entity);
+                    read += used;
+                }
+            }
+            SET_TIME if self.zombies.keys().all(|id| self.gone.contains(id)) => self.calm += 1,
+            _ => {}
+        }
+    }
+
+    fn knows_the_land(&self) -> bool {
+        let near = |x: i32, z: i32| {
+            let middle = [x, z].map(|side| f64::from(side * 16 + 8));
+            distance([middle[0], self.pos[1], middle[1]], self.pos) < IN_SIGHT
+        };
+        let mut around = (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z)));
+        around.all(|(x, z)| !near(x, z) || self.lands.contains(&(x, z)))
+    }
+
+    fn born_near(&self, others: &[[f64; 3]]) -> BTreeMap<i32, [f64; 3]> {
+        let born = self.zombies.iter().map(|(id, pos)| (*id, *pos));
+        born.filter(|(_, pos)| others.iter().all(|other| distance(*pos, *other) < IN_SIGHT))
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn la_nuit_amene_des_zombies_dans_le_noir_et_la_paix_les_renvoie() {
+    const HERE: [f64; 3] = [0.5, -60.0, 0.5];
+    const THERE: [f64; 3] = [24.5, -60.0, 0.5];
+    const ENOUGH: usize = 40;
+    let world = TestWorld::prepared(hang_lamps, PlayerRegistry::with_natural_spawning).await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    let [mut hers, mut his] = [HERE, THERE].map(Sight::from);
+    alice.look_far().await;
+    bob.look_far().await;
+    tokio::join!(
+        alice.observe(&mut hers, Sight::knows_the_land),
+        bob.observe(&mut his, Sight::knows_the_land),
+    );
+    for sight in [&hers, &his] {
+        assert!(sight.zombies.is_empty(), "{:?}", sight.zombies);
+    }
+
+    for x in [8.5, 16.5, 24.5] {
+        bob.walk_to([x, THERE[1], THERE[2]]).await;
+    }
+    bob.command("time set midnight").await;
+    let crowded = |sight: &Sight| sight.born_near(&[sight.pos]).len() >= ENOUGH;
+    tokio::join!(
+        alice.observe(&mut hers, crowded),
+        bob.observe(&mut his, crowded),
+    );
+
+    alice.command("difficulty peaceful").await;
+    let calm = |sight: &Sight| sight.calm >= 3;
+    tokio::join!(alice.observe(&mut hers, calm), bob.observe(&mut his, calm),);
+    for sight in [&hers, &his] {
+        for pos in sight.born_near(&[sight.pos]).into_values() {
+            let away = [HERE, THERE].map(|player| distance(pos, player));
+            assert!(away.iter().all(|away| *away > TOO_CLOSE), "{pos:?}");
+            assert!(steps_to_a_lamp(pos) >= LAMP_REACH, "{pos:?}");
+            assert_eq!(pos[1], HERE[1]);
+        }
+    }
+    let shared = hers.born_near(&[HERE, THERE]);
+    assert!(!shared.is_empty());
+    assert_eq!(shared, his.born_near(&[HERE, THERE]));
     world.close().await;
 }

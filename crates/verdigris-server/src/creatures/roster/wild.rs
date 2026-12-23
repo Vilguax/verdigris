@@ -59,10 +59,6 @@ impl Category {
         time % self.period == 0 && !calm
     }
 
-    fn member(&self, group: &SpawnGroup) -> Option<&'static Species> {
-        species_of_name(&group.entity).filter(|species| species.nature == self.nature)
-    }
-
     fn suits(&self, site: &mut Site<'_, '_>, feet: BlockPos, dice: &mut Random) -> bool {
         match self.nature {
             Nature::Animal => is_pasture(site.level, feet),
@@ -301,7 +297,7 @@ impl Store {
                         break;
                     };
                     wanted = head_count(group, &mut self.dice);
-                    let Some(species) = category.member(group) else {
+                    let Some(species) = species_of_name(&group.entity) else {
                         break;
                     };
                     elected = Some(species);
@@ -425,6 +421,12 @@ mod tests {
         slots
             .filter_map(|slot| store.herd.get(slot).cloned())
             .collect()
+    }
+
+    fn clear(registry: &PlayerRegistry) {
+        let mut store = registry.creatures.lock();
+        store.herd.retain(|_| false);
+        store.links.clear();
     }
 
     fn rounds(registry: &PlayerRegistry, world: &World, count: usize) -> Vec<Creature> {
@@ -563,6 +565,21 @@ mod tests {
         assert!(rounds(&registry, &world, 40).is_empty());
         let (registry, world, _channels) = scene(1);
         assert!(rounds(&registry, &world, 40).is_empty());
+    }
+
+    #[test]
+    fn les_monstres_viennent_la_nuit_sauf_en_paisible() {
+        for (value, some) in [(Difficulty::Easy, true), (Difficulty::Peaceful, false)] {
+            let (registry, world) = wild(&[MIDDLE]);
+            registry.set_overworld_time(18_000);
+            registry.update_difficulty(|state| {
+                state.value = value;
+                true
+            });
+            let born = rounds(&registry, &world, 5);
+            let monsters = born.iter().any(|it| it.species.nature == Nature::Monster);
+            assert_eq!(monsters, some, "{value:?}");
+        }
     }
 
     #[test]
@@ -786,10 +803,30 @@ mod tests {
     #[test]
     fn la_reapparition_du_monde_reste_degagee() {
         let (registry, world) = wild(&[[60.5, -60.0, 0.5]]);
-        for creature in rounds(&registry, &world, 40) {
-            let away = distance_squared(creature.pos, [0.5, -59.5, 0.5]);
-            assert!(away >= 24.0 * 24.0, "{:?}", creature.pos);
+        registry.set_overworld_time(18_000);
+        for _ in 0..5 {
+            let born = rounds(&registry, &world, 8);
+            assert!(born.len() >= MONSTERS.cap, "{}", born.len());
+            for creature in born {
+                let away = distance_squared(creature.pos, [0.5, -59.5, 0.5]);
+                assert!(away >= 24.0 * 24.0, "{:?}", creature.pos);
+            }
+            clear(&registry);
         }
-        assert!(!herd(&registry).is_empty());
+    }
+
+    #[test]
+    fn un_monstre_loin_de_tous_mais_en_vue_compte_dans_le_plafond_global() {
+        for (others, some) in [(MONSTERS.cap - 1, true), (MONSTERS.cap, false)] {
+            let (registry, world) = wild(&[MIDDLE]);
+            registry.set_overworld_time(18_000);
+            for z in 0..others {
+                let pos = [150.5, -60.0, z as f64 - 35.5];
+                registry.creatures.spawn(ZOMBIE.name, pos).unwrap();
+            }
+            rounds(&registry, &world, 1);
+            let count = registry.creatures.lock().homes(&MONSTERS).len();
+            assert_eq!(count > others, some, "{others} {count}");
+        }
     }
 }

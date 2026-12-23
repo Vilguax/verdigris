@@ -102,3 +102,81 @@ pub(crate) fn head_count(group: &SpawnGroup, dice: &mut impl Dice) -> i32 {
         group.least + dice.bounded(group.most - group.least + 1)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use verdigris_protocol::default_state_of_name;
+
+    use super::super::arrival::Moment;
+    use super::*;
+    use crate::presence::scene::scene;
+    use crate::simulation::probe;
+    use crate::weather::Weather;
+
+    struct Rolls(Vec<i32>);
+
+    impl crate::dice::Dice for Rolls {
+        fn float(&mut self) -> f32 {
+            unreachable!()
+        }
+
+        fn double(&mut self) -> f64 {
+            unreachable!()
+        }
+    }
+
+    impl Dice for Rolls {
+        fn bounded(&mut self, bound: i32) -> i32 {
+            let roll = self.0.remove(0);
+            assert!((0..bound).contains(&roll));
+            roll
+        }
+    }
+
+    #[test]
+    fn un_monstre_veut_un_ciel_voile_aucun_bloc_qui_eclaire_et_peu_de_lumiere() {
+        const OPEN: BlockPos = BlockPos { x: 0, y: -60, z: 0 };
+        let (registry, world, _channels) = scene(1);
+        let put = |x, y, z, name: &str| {
+            let state = default_state_of_name(name).unwrap() as u16;
+            world.place_state(BlockPos { x, y, z }, state, 0);
+        };
+        put(20, -61, 0, "minecraft:glowstone");
+        for (x, y, z) in [
+            (-21, 0, 0),
+            (-19, 0, 0),
+            (-20, 0, 1),
+            (-20, 0, -1),
+            (-20, 1, 0),
+        ] {
+            put(x, y - 60, z, "minecraft:stone");
+        }
+        let [shut, edge, dim] = [-20, 7, 6].map(|x| BlockPos { x, ..OPEN });
+        let (clear, storm) = (Weather::Clear, Weather::Thunder);
+        for (clock, weather, feet, rolls, dark) in [
+            (18_000, clear, OPEN, &[14][..], false),
+            (18_000, clear, OPEN, &[15, 4], true),
+            (18_000, clear, OPEN, &[15, 3], false),
+            (18_000, storm, OPEN, &[15, 5], true),
+            (18_000, storm, OPEN, &[15, 4], false),
+            (6_000, storm, OPEN, &[15, 5], true),
+            (6_000, storm, OPEN, &[15, 4], false),
+            (6_000, clear, OPEN, &[31, 7], false),
+            (6_000, clear, shut, &[0, 0], true),
+            (18_000, clear, edge, &[31], false),
+            (18_000, clear, dim, &[31, 4], true),
+        ] {
+            registry.set_overworld_time(clock);
+            registry.swap_weather(weather);
+            let moment = Moment::now(&registry);
+            let mut dice = Rolls(rolls.to_vec());
+            probe(&world, |level| {
+                level.sky = moment.sky;
+                let found = is_dark(level, feet, moment.gloom, &mut dice);
+                assert_eq!(found, dark, "{clock} {weather:?} {feet:?} {rolls:?}");
+                assert_eq!(level.sky.darkness, moment.sky.darkness);
+            });
+            assert!(dice.0.is_empty(), "{rolls:?}");
+        }
+    }
+}
