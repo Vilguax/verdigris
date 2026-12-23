@@ -1,0 +1,18 @@
+{"pickups":[
+[null,null,[["stick",5,0]],"mainhand:5:stick:0:2.0,P",[]],
+[null,null,[["iron_sword",1,0],["wooden_sword",1,0],["diamond_sword",1,0]],"mainhand:1:diamond_sword:0:2.0,P",["1 iron_sword","1 wooden_sword"]],
+["iron_sword",null,[["wooden_sword",1,0],["stick",1,0]],"mainhand:1:iron_sword:0:0.085,",["1 stick","1 wooden_sword"]],
+[null,null,[["iron_helmet",1,0],["leather_helmet",1,0],["diamond_helmet",1,0]],"mainhand:1:leather_helmet:0:2.0,head:1:diamond_helmet:0:2.0,P",["1 iron_helmet"]],
+[null,null,[["glow_ink_sac",1,0],["egg",1,0]],"mainhand:1:egg:0:2.0,P",["1 glow_ink_sac"]],
+[null,"iron_helmet",[["leather_helmet",1,0]],"mainhand:1:leather_helmet:0:2.0,head:1:iron_helmet:0:0.085,P",[]],
+["iron_sword",null,[["iron_sword",1,10]],"mainhand:1:iron_sword:0:0.085,",["1 iron_sword"]],
+["stick","iron_helmet",[["leather_helmet",1,0],["iron_boots",1,0]],"mainhand:1:stick:0:0.085,feet:1:iron_boots:0:2.0,head:1:iron_helmet:0:0.085,P",["1 leather_helmet"]],
+[null,null,[["carved_pumpkin",1,0],["shield",1,0]],"offhand:1:shield:0:2.0,head:1:carved_pumpkin:0:2.0,P",[]],
+[null,null,[["dirt",2,0],["stone",1,0]],"mainhand:2:dirt:0:2.0,P",["1 stone"]],
+["iron_sword",null,[["diamond_sword",1,0]],"mainhand:1:diamond_sword:0:2.0,P",[]],
+["iron_sword",null,[["diamond_sword",1,0]],"mainhand:1:diamond_sword:0:2.0,P",[]],
+["iron_sword",null,[["diamond_sword",1,0]],"mainhand:1:diamond_sword:0:2.0,P",[]],
+["iron_sword",null,[["diamond_sword",1,0]],"mainhand:1:diamond_sword:0:2.0,P",[]],
+["iron_sword",null,[["diamond_sword",1,0]],"mainhand:1:diamond_sword:0:2.0,P",[]],
+["iron_sword",null,[["diamond_sword",1,0]],"mainhand:1:diamond_sword:0:2.0,P",[]]
+]}

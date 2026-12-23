@@ -263,6 +263,7 @@ mod tests {
     use crate::dice::tests::Script;
     use crate::difficulty::Difficulty;
     use crate::eating::Hand;
+    use crate::item_entity::ItemEntities;
     use crate::item_slot::slot_of;
     use crate::loot_creature::DYES;
     use crate::player::{ItemSlot, PlayerState};
@@ -501,6 +502,7 @@ mod tests {
                 difficulty: Difficulty::Normal,
                 now: 100_000 + now,
                 moment: &Moment::calm(Difficulty::Normal, 0),
+                litter: &ItemEntities::new(),
             };
             assert_eq!(tick(&mut creature, &mut scene), Fate::Stays, "{label}");
             let care = creature.care;

@@ -41,6 +41,7 @@ pub(crate) struct Habits {
     pub(crate) turns: bool,
     pub(crate) rallies: bool,
     pub(crate) spares_eggs: bool,
+    pub(crate) shuns: Option<&'static str>,
     pub(crate) hunts: fn() -> Vec<(i32, Urge)>,
     pub(crate) urges: fn() -> Vec<(i32, Urge)>,
 }
@@ -55,6 +56,7 @@ const ANIMAL: Habits = Habits {
     turns: false,
     rallies: false,
     spares_eggs: false,
+    shuns: None,
     hunts: Vec::new,
     urges: Vec::new,
 };
@@ -141,6 +143,7 @@ pub(crate) static ZOMBIE: Habits = Habits {
     turns: true,
     rallies: true,
     spares_eggs: true,
+    shuns: Some("minecraft:glow_ink_sac"),
     hunts: || {
         vec![
             (1, Avenge::new(ZOMBIES).into()),

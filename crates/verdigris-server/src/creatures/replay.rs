@@ -20,6 +20,7 @@ use super::strangers::anyone;
 use super::terrain::Terrain;
 use crate::attributes::Attribute;
 use crate::difficulty::Difficulty;
+use crate::item_entity::ItemEntities;
 use crate::player::ItemSlot;
 use crate::sequences::Sequences;
 
@@ -115,6 +116,7 @@ pub(crate) struct Life<T> {
     pub(crate) notes: Vec<Note>,
     pub(crate) strife: Strife,
     scratch: Scratch,
+    pub(crate) litter: ItemEntities,
 }
 
 impl Life<Stage> {
@@ -152,6 +154,7 @@ impl<T: Terrain> Life<T> {
             notes: Vec::new(),
             strife: Strife::default(),
             scratch: Scratch::default(),
+            litter: ItemEntities::new(),
         }
     }
 
@@ -282,6 +285,7 @@ impl<T: Terrain> Life<T> {
             difficulty: self.moment.difficulty,
             now: self.now,
             moment: &self.moment,
+            litter: &self.litter,
         };
         act(&mut self.creature, &mut scene)
     }
@@ -293,6 +297,10 @@ impl<T: Terrain> Life<T> {
     pub(crate) fn pass(&mut self) -> Fate {
         self.now += 1;
         self.step()
+    }
+
+    pub(crate) fn glean(&mut self) {
+        self.on_scene(Creature::glean);
     }
 
     fn own(&self, column: &str) -> String {

@@ -42,6 +42,7 @@ pub(crate) enum Note {
         at: [i32; 3],
         pitch: f32,
     },
+    Clad(String),
     Status(i8),
     Swing(SwingStyle),
     Hurt(DamageSource),

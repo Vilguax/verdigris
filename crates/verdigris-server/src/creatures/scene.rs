@@ -8,6 +8,7 @@ use super::random::Random;
 use super::spoils::Toll;
 use super::terrain::{Obstacle, Terrain};
 use crate::difficulty::Difficulty;
+use crate::item_entity::ItemEntities;
 use crate::presence::distance_squared;
 use crate::sequences::Sequences;
 
@@ -65,6 +66,7 @@ pub(crate) struct Scene<'a, T> {
     pub(crate) difficulty: Difficulty,
     pub(crate) now: i64,
     pub(crate) moment: &'a Moment,
+    pub(crate) litter: &'a ItemEntities,
 }
 
 impl<T: Terrain> Scene<'_, T> {

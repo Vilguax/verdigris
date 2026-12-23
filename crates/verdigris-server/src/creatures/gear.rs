@@ -21,7 +21,7 @@ pub(crate) const PLACES: [&str; 8] = [
     "mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle",
 ];
 const ARMOR: std::ops::RangeInclusive<usize> = FEET..=HEAD;
-const WORN: [WornSlot; 6] = [
+pub(crate) const WORN: [WornSlot; 6] = [
     WornSlot::MainHand,
     WornSlot::OffHand,
     WornSlot::Feet,

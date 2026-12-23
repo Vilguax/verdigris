@@ -11,6 +11,8 @@ use verdigris_protocol::{
 use crate::frame_arc;
 use crate::item_hazards::Wear;
 use crate::item_physics::{Body, ITEM_SIZE, cell, step};
+use crate::item_slot::slot_of;
+use crate::player::ItemSlot;
 use crate::presence::{Presence, distance_squared, surroundings_loaded, unit};
 use crate::registry::{PlayerRegistry, Watcher};
 use crate::teleport::{next_rand, seed_rng};
@@ -294,6 +296,11 @@ impl ItemEntities {
     }
 
     #[cfg(test)]
+    pub(crate) fn lay(&self, pos: [f64; 3], stack: ItemStack) {
+        self.lock().insert(pos, [0.0; 3], stack, 0);
+    }
+
+    #[cfg(test)]
     pub fn stacks(&self) -> Vec<ItemStack> {
         let store = self.lock();
         store
@@ -387,6 +394,34 @@ impl ItemEntities {
             })
             .map(|(&id, _)| id)
             .collect()
+    }
+
+    pub(crate) fn loose(&self, area: &Aabb) -> Vec<(i32, ItemSlot)> {
+        let store = self.lock();
+        let near = store
+            .items
+            .iter()
+            .filter(|(_, item)| item.pickup_delay == 0 && area.intersects(&item.body.bounds()));
+        near.filter_map(|(&id, item)| Some((id, slot_of(item.stack.clone())?)))
+            .collect()
+    }
+
+    pub(crate) fn seize(&self, id: i32, by: i32, count: i32) -> Option<ItemSlot> {
+        let mut store = self.lock();
+        let item = store.items.get_mut(&id)?;
+        let found = slot_of(item.stack.clone())?;
+        let count = count.min(found.count);
+        let left = found.count - count;
+        let taken = take_item_entity_payload(id, by, count);
+        item.presence
+            .broadcast(frame_arc(play_cb::TAKE_ITEM_ENTITY, &taken));
+        if left > 0 {
+            item.stack = found.with_count(left).into();
+            item.presence.broadcast(stack_frame(id, &item.stack));
+        } else {
+            store.remove(id);
+        }
+        Some(found.with_count(count))
     }
 
     pub fn take(

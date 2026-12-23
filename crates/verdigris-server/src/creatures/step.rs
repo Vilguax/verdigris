@@ -192,6 +192,7 @@ fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     creature.sparkle(scene.notes);
     if creature.is_alive() {
         creature.bask(scene);
+        creature.glean(scene);
         grow(creature, scene);
     }
     if creature.age != 0 {

@@ -15,6 +15,7 @@ const ARMOR_TAG: &str = "minecraft:enchantable/armor";
 pub enum Enchant {
     AquaAffinity,
     BaneOfArthropods,
+    BindingCurse,
     BlastProtection,
     Breach,
     Density,
@@ -40,9 +41,10 @@ pub enum Enchant {
     VanishingCurse,
 }
 
-const NAMES: [(Enchant, &str); 25] = [
+const NAMES: [(Enchant, &str); 26] = [
     (Enchant::AquaAffinity, "aqua_affinity"),
     (Enchant::BaneOfArthropods, "bane_of_arthropods"),
+    (Enchant::BindingCurse, "binding_curse"),
     (Enchant::BlastProtection, "blast_protection"),
     (Enchant::Breach, "breach"),
     (Enchant::Density, "density"),
@@ -105,10 +107,16 @@ pub struct Enchants(Vec<(Enchant, i32)>);
 
 impl Enchants {
     pub fn of(item: Option<&ItemSlot>) -> Self {
-        let value = item
-            .zip(*ENCHANTMENTS)
-            .and_then(|(item, ty)| item.components.get(ty));
+        let value = item.and_then(written_levels);
         value.and_then(read_levels).unwrap_or_default()
+    }
+
+    pub(crate) fn count_on(item: &ItemSlot) -> i32 {
+        let count = written_levels(item).map(read_var_int);
+        count
+            .and_then(Result::ok)
+            .flatten()
+            .map_or(0, |(count, _)| count)
     }
 
     pub fn level(&self, wanted: Enchant) -> i32 {
@@ -133,6 +141,10 @@ impl Enchants {
         };
         (0..points).filter(|_| dice.float() >= chance).count() as i32
     }
+}
+
+fn written_levels(item: &ItemSlot) -> Option<&[u8]> {
+    item.components.get((*ENCHANTMENTS)?)
 }
 
 fn read_levels(value: &[u8]) -> Option<Enchants> {
@@ -192,6 +204,15 @@ pub(crate) mod tests {
         assert_eq!(pick.level(Enchant::Fortune), 3);
         assert_eq!(pick.level(Enchant::SilkTouch), 0);
         assert_eq!(pick.iter().count(), 2);
+        let sword = item_id_of_name("minecraft:iron_sword").unwrap();
+        for levels in [
+            &[][..],
+            &[("mending", 1)],
+            &[("mending", 1), ("looting", 3)],
+        ] {
+            let count = Enchants::count_on(&enchanted(sword, levels));
+            assert_eq!(count, levels.len() as i32);
+        }
         assert_eq!(Enchants::of(None), Enchants::default());
         let registry = network_data().registry(ENCHANTMENT_REGISTRY).unwrap();
         for (enchant, name) in NAMES {

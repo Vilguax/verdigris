@@ -3,6 +3,7 @@ use verdigris_protocol::{EquipSlot, ItemComponents, ItemStack, component_type_id
 use crate::player::ItemSlot;
 
 const EQUIPPABLE: &str = "minecraft:equippable";
+const CUSTOM_NAME: &str = "minecraft:custom_name";
 
 impl ItemSlot {
     pub fn new(item: i32, count: i32) -> Self {
@@ -26,6 +27,10 @@ impl ItemSlot {
 
     pub fn max_stack(&self) -> i32 {
         self.components.max_stack_size(self.item)
+    }
+
+    pub fn is_named(&self) -> bool {
+        component_type_id(CUSTOM_NAME).is_some_and(|ty| self.components.get(ty).is_some())
     }
 
     pub fn is_stackable(&self) -> bool {

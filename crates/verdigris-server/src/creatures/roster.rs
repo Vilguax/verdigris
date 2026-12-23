@@ -41,6 +41,7 @@ use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
 use super::step::{Fate, tick};
 use super::terrain::Ground;
+use crate::item_entity::ItemEntities;
 use crate::melee;
 use crate::presence::{Look, Presence, distance_squared, surroundings_loaded};
 use crate::registry::{OutboundSender, PlayerRegistry, Watcher};
@@ -182,6 +183,7 @@ fn hand_over(registry: &PlayerRegistry, gift: Note) {
             deliver(registry, Effect::Event { kind, pos, data });
         }
         Note::Sound { .. }
+        | Note::Clad(_)
         | Note::EggCrack { .. }
         | Note::Status(_)
         | Note::Swing(_)
@@ -293,6 +295,10 @@ impl Store {
                     let sound = (name, *source, volume, pitch);
                     resound(&self.listeners, &mut self.rng, pos, sound);
                 }
+                Note::Clad(name) => {
+                    let sound = (name.as_str(), *source, 1.0, 1.0);
+                    resound(&self.listeners, &mut self.rng, pos, sound);
+                }
                 Note::EggCrack { at, pitch } => {
                     let sound = (EGG_CRACK, SOUND_SOURCE_BLOCKS, EGG_CRACK_VOLUME, pitch);
                     let middle = at.map(|side| f64::from(side) + 0.5);
@@ -359,7 +365,14 @@ impl Store {
         }
     }
 
-    fn live(&mut self, level: &mut Level<'_>, moment: Moment, now: i64, sequences: &Sequences) {
+    fn live(
+        &mut self,
+        level: &mut Level<'_>,
+        moment: Moment,
+        now: i64,
+        sequences: &Sequences,
+        litter: &ItemEntities,
+    ) {
         let world = level.world();
         let level = RefCell::new(level);
         let lamp = |[x, y, z]: [i32; 3], least| {
@@ -389,6 +402,7 @@ impl Store {
                     difficulty: moment.difficulty,
                     now,
                     moment: &moment,
+                    litter,
                 };
                 fate = tick(&mut creature, &mut scene);
                 self.tell(slot, creature.pos);
@@ -476,7 +490,7 @@ impl Creatures {
                 store
             });
             let now = registry.time_snapshot().0;
-            store.live(level, moment, now, &registry.sequences);
+            store.live(level, moment, now, &registry.sequences, &registry.items);
             let raids = std::mem::take(&mut store.strife.raids);
             (std::mem::take(&mut store.gifts), raids)
         });
