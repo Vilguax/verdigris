@@ -231,7 +231,9 @@ pub(crate) async fn attack(
         .unwrap_or_default();
     let target = session.registry.target(entity_id);
     let dropped = session.registry.items.bounds_of(entity_id);
-    let Some(bounds) = target.as_ref().map(Target::bounds).or(dropped) else {
+    let creature = session.registry.creatures.bounds_of(entity_id);
+    let known = target.as_ref().map(Target::bounds).or(dropped).or(creature);
+    let Some(bounds) = known else {
         debug!(entity_id, "attaque d'une cible inconnue ignorée");
         return false;
     };
@@ -240,7 +242,7 @@ pub(crate) async fn attack(
         debug!(entity_id, "attaque hors de portée ignorée");
         return false;
     }
-    if traits.piercing.is_some() {
+    if traits.piercing.is_some() || creature.is_some() {
         return false;
     }
     let Some(target) = target.filter(|target| target.uuid != session.uuid) else {

@@ -1,3 +1,4 @@
+mod aim;
 pub(crate) mod egg;
 pub(crate) mod lodging;
 mod wild;
