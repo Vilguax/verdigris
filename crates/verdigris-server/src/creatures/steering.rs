@@ -1,10 +1,13 @@
 use verdigris_protocol::block_of_state;
-use verdigris_protocol::mth::atan2_degrees;
+use verdigris_protocol::mth::{atan2_degrees, cos_wide, sin_wide};
 use verdigris_protocol::physics_tables::block_has_tag;
 
 use super::creature::{Creature, held, toward};
-use super::footing::top_of;
+use super::footing::{Footing, top_of};
+use super::navigator::walker_of;
 use super::terrain::{Terrain, traits};
+use super::walker::footing_for;
+use crate::item_physics::cell;
 
 const ARRIVED_SQUARED: f64 = 2.500_000_3e-7_f32 as f64;
 const SHARPEST_TURN: f32 = 90.0;
@@ -15,6 +18,8 @@ const HEAD_TURN: f32 = 10.0;
 const HEAD_TILT: f32 = 40.0;
 const NECK_TWIST: f32 = 75.0;
 const STEEPEST: f32 = 90.0;
+const SIDLE_PACE: f32 = 0.25;
+const DEGREE: f32 = std::f32::consts::PI / 180.0;
 const GLANCE_TICKS: i32 = 2;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -22,6 +27,7 @@ pub(crate) enum Stride {
     #[default]
     Rest,
     Seek,
+    Sidle,
     Leap,
 }
 
@@ -30,6 +36,7 @@ pub(crate) struct Steering {
     pub(crate) stride: Stride,
     to: [f64; 3],
     pace: f64,
+    lean: [f32; 2],
 }
 
 pub(crate) fn heading(ahead: f64, across: f64) -> f32 {
@@ -54,6 +61,11 @@ impl Steering {
         }
     }
 
+    pub(crate) fn sidle(&mut self, ahead: f32, across: f32) {
+        self.lean = [ahead, across];
+        self.stride = Stride::Sidle;
+    }
+
     pub(crate) fn tick(&mut self, creature: &mut Creature, terrain: &impl Terrain) -> bool {
         match self.stride {
             Stride::Rest => {
@@ -64,6 +76,11 @@ impl Steering {
                 self.stride = Stride::Rest;
                 self.approach(creature, terrain)
             }
+            Stride::Sidle => {
+                self.stride = Stride::Rest;
+                self.edge(creature, terrain);
+                false
+            }
             Stride::Leap => {
                 self.push(creature);
                 if creature.on_ground || creature.is_in_liquid() {
@@ -72,6 +89,25 @@ impl Steering {
                 false
             }
         }
+    }
+
+    fn edge(&self, creature: &mut Creature, terrain: &impl Terrain) {
+        let pace = SIDLE_PACE * creature.speed() as f32;
+        let [mut ahead, mut across] = self.lean;
+        let scale = pace / (ahead * ahead + across * across).sqrt().max(1.0);
+        let turned = f64::from(creature.yaw * DEGREE);
+        let (sine, cosine) = (sin_wide(turned), cos_wide(turned));
+        let (along, aside) = (ahead * scale, across * scale);
+        let [x, y, z] = creature.pos;
+        let to = [
+            cell(x + f64::from(aside * cosine - along * sine)),
+            cell(y),
+            cell(z + f64::from(along * cosine + aside * sine)),
+        ];
+        if footing_for(&walker_of(creature), terrain, to) != Footing::Walkable {
+            (ahead, across) = (1.0, 0.0);
+        }
+        (creature.pace, creature.forward, creature.sideways) = (pace, ahead, across);
     }
 
     fn push(&self, creature: &mut Creature) {

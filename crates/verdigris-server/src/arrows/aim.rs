@@ -2,7 +2,6 @@ use verdigris_protocol::mth::atan2_degrees;
 
 use crate::creatures::Random;
 use crate::knockback::normalized;
-use crate::target::Target;
 
 const SPREAD: f64 = 0.0172275;
 const STEEPEST: f32 = 90.0;
@@ -10,11 +9,10 @@ const TURN: f32 = 0.2;
 const HEART: f64 = 0.3333333333333333;
 const ARC: f64 = 0.2_f32 as f64;
 
-pub(crate) fn toward(from: [f64; 3], target: &Target) -> [f64; 3] {
-    let [x, y, z] = target.feet;
+pub(crate) fn toward(from: [f64; 3], ([x, y, z], height): ([f64; 3], f64)) -> [f64; 3] {
     let (dx, dz) = (x - from[0], z - from[2]);
     let level = (dx * dx + dz * dz).sqrt();
-    let dy = y + target.height * HEART - from[1];
+    let dy = y + height * HEART - from[1];
     [dx, dy + level * ARC, dz]
 }
 

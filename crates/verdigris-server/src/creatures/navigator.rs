@@ -37,6 +37,7 @@ pub(crate) struct Navigator {
     reach: i32,
     pub(crate) pace: f64,
     bearing: Option<[i32; 3]>,
+    pub(crate) shuns_sky: bool,
     clock: i32,
     checked: i32,
     checked_at: [f64; 3],
@@ -71,7 +72,7 @@ fn is_afoot(creature: &Creature) -> bool {
     creature.on_ground || creature.is_in_liquid()
 }
 
-fn walker_of(creature: &Creature) -> Walker {
+pub(crate) fn walker_of(creature: &Creature) -> Walker {
     let build = creature.build();
     let habits = creature.species.habits;
     Walker {
@@ -226,9 +227,24 @@ impl Navigator {
         if self.is_done() {
             return false;
         }
+        self.keep_covered(creature, terrain);
+        if self.is_done() {
+            return false;
+        }
         self.checked = self.clock;
         self.checked_at = tracked(creature, terrain);
         true
+    }
+
+    fn keep_covered(&mut self, creature: &Creature, terrain: &impl Terrain) {
+        let [x, y, z] = creature.pos;
+        if !self.shuns_sky || terrain.is_open([x, y + 0.5, z].map(cell)) {
+            return;
+        }
+        if let Some(route) = &mut self.route {
+            let covered = route.steps.iter().position(|step| terrain.is_open(step.at));
+            route.steps.truncate(covered.unwrap_or(route.steps.len()));
+        }
     }
 
     pub(crate) fn tick(

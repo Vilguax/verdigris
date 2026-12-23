@@ -1,6 +1,6 @@
 use super::drives::{
-    Avenge, Batter, Brawl, Court, Crave, Flee, Game, Gape, Graze, Joust, Lure, PATIENCE, Panic,
-    Pounce, Stalk, Stomp, Stroll, Swell, Swim, Trail, Watch,
+    Avenge, Batter, Brawl, Court, Crave, Flee, Game, Gape, Graze, Joust, Lure, Lurk, PATIENCE,
+    Panic, Pounce, Shelter, Stalk, Stomp, Stroll, Swell, Swim, Trail, Volley, Watch,
 };
 use super::footing::{Footing, Reluctance};
 use super::urges::Urge;
@@ -23,6 +23,7 @@ const HATCHLINGS: Game = Game::Beasts(&["minecraft:turtle"], |turtle| {
 const ARMADILLOS: &[&str] = &["minecraft:armadillo"];
 const OCELOTS: &[&str] = &["minecraft:ocelot"];
 const CATS: &[&str] = &["minecraft:cat"];
+const WOLVES: &[&str] = &["minecraft:wolf"];
 const CHICKEN_FOOD: Lure = Lure::Tag("minecraft:chicken_food");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +49,10 @@ pub(crate) struct Habits {
     pub(crate) spreads_fire: bool,
     pub(crate) arachnid: bool,
     pub(crate) swells: bool,
-    pub(crate) shuns: Option<&'static str>,
+    pub(crate) freezes: bool,
+    pub(crate) archer: bool,
+    pub(crate) shuns: Option<Lure>,
+    pub(crate) prefers: Option<Lure>,
     pub(crate) hunts: fn() -> Vec<(i32, Urge)>,
     pub(crate) urges: fn() -> Vec<(i32, Urge)>,
 }
@@ -66,7 +70,10 @@ const ANIMAL: Habits = Habits {
     spreads_fire: false,
     arachnid: false,
     swells: false,
+    freezes: false,
+    archer: false,
     shuns: None,
+    prefers: None,
     hunts: Vec::new,
     urges: Vec::new,
 };
@@ -154,7 +161,7 @@ pub(crate) static ZOMBIE: Habits = Habits {
     rallies: true,
     spares_eggs: true,
     spreads_fire: true,
-    shuns: Some("minecraft:glow_ink_sac"),
+    shuns: Some(Lure::Item("minecraft:glow_ink_sac")),
     hunts: || {
         vec![
             (1, Avenge::new(ZOMBIES).into()),
@@ -224,6 +231,37 @@ pub(crate) static CREEPER: Habits = Habits {
             (5, Stroll::new(0.8).into()),
             (6, Watch::new(FAR_WATCH_RANGE).into()),
             (6, Gape::default().into()),
+        ]
+    },
+    ..ANIMAL
+};
+
+pub(crate) static SKELETON: Habits = Habits {
+    floats: false,
+    reluctance: Reluctance::COMMON,
+    food: None,
+    freezes: true,
+    archer: true,
+    shuns: Some(Lure::Tag("minecraft:spears")),
+    prefers: Some(Lure::Tag("minecraft:skeleton_preferred_weapons")),
+    hunts: || {
+        vec![
+            (1, Avenge::new(&[]).into()),
+            (2, Stalk::new(Game::Players, Some(PATIENCE)).into()),
+            (3, Stalk::new(GOLEMS, Some(PATIENCE)).into()),
+            (3, Stalk::new(HATCHLINGS, Some(PATIENCE)).into()),
+        ]
+    },
+    urges: || {
+        vec![
+            (2, Lurk.into()),
+            (3, Shelter::new(1.0).into()),
+            (3, Flee::new(WOLVES).into()),
+            (5, Stroll::new(1.0).into()),
+            (6, Watch::new(FAR_WATCH_RANGE).into()),
+            (6, Gape::default().into()),
+            (4, Volley::new(1.0).into()),
+            (4, Brawl::steady(1.2).into()),
         ]
     },
     ..ANIMAL

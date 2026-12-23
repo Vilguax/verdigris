@@ -23,6 +23,7 @@ const WEARY_ODDS: i32 = 100;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Temper {
     Armed,
+    Steady,
     Dogged,
     Feigned,
 }
@@ -50,6 +51,13 @@ impl Brawl {
             rest: 0,
             seen_at: [0.0; 3],
             raised: 0,
+        }
+    }
+
+    pub(crate) fn steady(pace: f64) -> Self {
+        Brawl {
+            temper: Temper::Steady,
+            ..Brawl::new(pace)
         }
     }
 

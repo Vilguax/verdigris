@@ -55,8 +55,12 @@ impl Terrain for Stage {
         self.skylight(at).saturating_sub(self.darkness).max(glow)
     }
 
-    fn is_exposed(&self, _moment: &Moment, at: [i32; 3]) -> bool {
+    fn is_open(&self, at: [i32; 3]) -> bool {
         self.skylight(at) == FULL_LIGHT
+    }
+
+    fn is_exposed(&self, _moment: &Moment, at: [i32; 3]) -> bool {
+        self.is_open(at)
     }
 
     fn setting(&self, moment: &Moment, _at: [i32; 3]) -> Setting {

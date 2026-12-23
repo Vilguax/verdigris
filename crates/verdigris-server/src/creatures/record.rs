@@ -285,6 +285,12 @@ pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) ->
         root.set("powered", truth(fuse.charged));
         root.set("ignited", truth(fuse.lit));
     }
+    if creature.species.habits.freezes {
+        let fiend = &creature.fiend;
+        let frozen = if creature.powdered { fiend.wet } else { STEADY };
+        root.set("FreezingTime", Tag::Int(frozen));
+        root.set("StrayConversionTime", Tag::Int(fiend.turning));
+    }
     root.set("PersistenceRequired", truth(creature.care.kept));
     root.set("LeftHanded", truth(creature.marks.left_handed));
     root.set("CanPickUpLoot", truth(creature.marks.loots));
@@ -358,6 +364,10 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
             ..usual
         };
     }
+    if species.habits.freezes {
+        creature.fiend.wet = whole(&mut root, "FreezingTime").unwrap_or_default();
+        creature.fiend.turning = whole(&mut root, "StrayConversionTime").unwrap_or(STEADY);
+    }
     creature.care.kept = flag(&mut root, "PersistenceRequired");
     if species.habits.lays {
         creature.egg = whole(&mut root, LAYING).unwrap_or(creature.egg);
@@ -377,7 +387,9 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
 #[cfg(test)]
 mod tests {
     use super::super::gear::{Piece, SADDLE_PLACE};
-    use super::super::species::{CHICKEN, COW, CREEPER, PIG, SHEEP, SPIDER, Species, ZOMBIE};
+    use super::super::species::{
+        CHICKEN, COW, CREEPER, PIG, SHEEP, SKELETON, SPIDER, Species, ZOMBIE,
+    };
     use super::*;
     use crate::player::ItemSlot;
     use verdigris_protocol::item_id_of_name;
@@ -412,6 +424,10 @@ mod tests {
             creature.care.debt = 2_400;
             creature.care.locked = true;
             creature.love = 90;
+        } else if species.habits.freezes {
+            (creature.fiend.wet, creature.fiend.turning) = (140, 217);
+            creature.powdered = true;
+            creature.wear(0, Some(Piece::usual(item("bow"))));
         } else if species.habits.turns {
             creature.set_small(true);
             creature.fiend = Fiend {
@@ -451,7 +467,9 @@ mod tests {
 
     #[test]
     fn une_creature_revient_telle_quelle() {
-        for species in [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER, &CREEPER] {
+        for species in [
+            &COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER, &CREEPER, &SKELETON,
+        ] {
             let before = lived(species);
             let bytes = write(&before, UUID, &Compound::new()).unwrap();
             let Record {
@@ -474,6 +492,23 @@ mod tests {
             assert_eq!(after.care, before.care);
             assert_eq!(after.lasting, before.lasting);
             assert_eq!((after.flinch, after.credit), (before.flinch, before.credit));
+        }
+    }
+
+    #[test]
+    fn la_conversion_d_un_squelette_porte_ses_noms_et_ses_defauts() {
+        let bytes = write(&lived(&SKELETON), UUID, &Compound::new()).unwrap();
+        let mut root = decode_nbt(&bytes).unwrap();
+        let taken = ["FreezingTime", "StrayConversionTime"].map(|key| root.remove(key));
+        assert_eq!(taken, [140, 217].map(|ticks| Some(Tag::Int(ticks))));
+        assert_eq!((root.get("InWaterTime"), root.get("IsBaby")), (None, None));
+        let bare = restored(&encode_nbt(&root).unwrap()).creature.fiend;
+        assert_eq!((bare.wet, bare.turning), (0, -1));
+        let calm = Creature::new(&SKELETON, [0.5; 3], 0.0, Random::seeded(1));
+        let bytes = write(&calm, UUID, &Compound::new()).unwrap();
+        let root = decode_nbt(&bytes).unwrap();
+        for key in ["FreezingTime", "StrayConversionTime"] {
+            assert_eq!(root.get(key), Some(&Tag::Int(-1)), "{key}");
         }
     }
 

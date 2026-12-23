@@ -7,7 +7,8 @@ use super::coat::{Climate, Coat};
 use super::creature::Creature;
 use super::peril::Peril;
 use super::random::{Dice, Random};
-use super::species::{Nature, SPIDER, ZOMBIE};
+use super::skeleton::string;
+use super::species::{Nature, SKELETON, SPIDER, ZOMBIE};
 use super::spider::weave;
 use super::zombie::{is_halloween, rise};
 use crate::attributes::{Attribute, Modifier};
@@ -122,6 +123,9 @@ pub(crate) fn join(
     arrive(creature, setting.climate, first, dice);
     if *creature.species == ZOMBIE {
         return rise(creature, setting, &mut band.small, seeds, dice);
+    }
+    if *creature.species == SKELETON {
+        string(creature, setting, dice);
     }
     if *creature.species == SPIDER {
         weave(&setting.peril, first, dice);

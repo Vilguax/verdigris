@@ -14,6 +14,7 @@ use super::quarry::Quarry;
 use super::scene::Scene;
 use super::spoils::Toll;
 use super::terrain::Terrain;
+use crate::arrows::Shot;
 use crate::assault::{Assault, Manner};
 use crate::attributes::Attribute;
 use crate::enchants::Enchants;
@@ -37,6 +38,7 @@ pub(crate) struct Raid {
 #[derive(Debug, Default)]
 pub(crate) struct Strife {
     pub(crate) raids: Vec<Raid>,
+    pub(crate) shots: Vec<Shot>,
     pub(crate) echoes: Vec<(usize, Note)>,
 }
 

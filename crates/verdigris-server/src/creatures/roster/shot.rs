@@ -1,17 +1,14 @@
-use super::super::gear::MAIN_HAND;
 use super::super::health::{Hit, hurt};
 use super::super::quarry::Quarry;
 use super::super::spoils::Toll;
 use super::{Creatures, Store, hand_over};
 use crate::arrows::{Ruling, SCORCH_TICKS, Strike};
 use crate::attributes::Attribute;
-use crate::player::ItemSlot;
 use crate::registry::PlayerRegistry;
 use crate::target::Prey;
 use crate::vitals::DamageSource;
 
 const ELUSIVE: &str = "minecraft:enderman";
-const BELOW_EYE: f64 = 0.1_f32 as f64;
 
 impl Store {
     fn kind_of(&self, by: Option<Prey>) -> Option<i32> {
@@ -34,15 +31,6 @@ impl Creatures {
         let mut links = store.links.iter().filter(|link| !link.gone);
         let link = links.find(|link| link.presence.uuid() == uuid)?;
         Some(link.presence.id())
-    }
-
-    pub(crate) fn draw(&self, id: i32) -> Option<([f64; 3], Option<ItemSlot>)> {
-        let store = self.lock();
-        let archer = store.herd.get(store.slot_of(id)?)?;
-        let [x, y, z] = archer.pos;
-        let height = y + f64::from(archer.build().eye) - BELOW_EYE;
-        let bow = archer.gear.at(MAIN_HAND).map(|piece| piece.item.clone());
-        Some(([x, height, z], bow))
     }
 
     pub(crate) fn shoot(

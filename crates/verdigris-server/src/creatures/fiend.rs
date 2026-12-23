@@ -4,19 +4,19 @@ use super::creature::{Creature, Note};
 use super::gear::{HEAD, Piece};
 use super::scene::Scene;
 use super::species::Nature;
-use super::terrain::{Terrain, Touch, traits};
+use super::terrain::Terrain;
 use super::wander::brightness;
 use crate::item_physics::cell;
 
 const DAZZLED: i32 = 2;
-const DAZZLING: u8 = 12;
+pub(crate) const DAZZLING: u8 = 12;
 const SUNBURN_ODDS: f32 = 30.0;
 const SUNBURN_LEVEL: f32 = 0.4;
 const SUNBURN_TICKS: i32 = 160;
 const HELMET_WEAR: i32 = 2;
 const SOAKED: i32 = 600;
 const TURNING_TIME: i32 = 300;
-const TURNED_EVENT: i32 = 1040;
+const DROWNED_EVENT: i32 = 1040;
 pub(crate) const STEADY: i32 = -1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,15 +56,14 @@ impl Creature {
     pub(crate) fn bask<T: Terrain>(&mut self, scene: &mut Scene<'_, T>) {
         let eye = self.eye().map(cell);
         let terrain = scene.terrain;
-        if !self.species.undead || !scene.moment.sky.scorching || !terrain.is_lit(eye, DAZZLING) {
+        if !self.species.undead || !scene.moment.sky.scorching || !self.is_dazzled(terrain) {
             return;
         }
         let bright = brightness(terrain.light(eye));
         if self.dice.float() * SUNBURN_ODDS >= (bright - SUNBURN_LEVEL) * 2.0 {
             return;
         }
-        let powdered = traits(terrain.state(self.feet())).touch == Touch::PowderSnow;
-        if self.water > 0.0 || powdered || !terrain.is_exposed(scene.moment, eye) {
+        if self.water > 0.0 || self.powdered || !terrain.is_exposed(scene.moment, eye) {
             return;
         }
         let Some(mut helmet) = self.gear.at(HEAD).cloned() else {
@@ -79,32 +78,42 @@ impl Creature {
         if damage == item.components.damage() {
             return;
         }
-        item.components = item.components.with_damage(damage);
-        let spent = damage >= item.components.max_damage(item.item);
-        if spent {
+        if damage < item.components.max_damage(item.item) {
+            item.components = item.components.with_damage(damage);
+            self.refit(HEAD, Some(helmet));
+        } else {
             let snap = WornSlot::Head.break_event();
             scene.notes.push(Note::Status(snap));
+            self.wear(HEAD, None);
         }
-        self.wear(HEAD, (!spent).then_some(helmet));
     }
 
     pub(crate) fn drowns<T: Terrain>(&mut self, scene: &mut Scene<'_, T>) -> bool {
-        if !self.species.habits.turns || !self.is_alive() {
-            return false;
-        }
+        self.species.habits.turns
+            && self.is_alive()
+            && self.turns_by(self.eyes_wet, SOAKED, DROWNED_EVENT, scene)
+    }
+
+    pub(crate) fn turns_by<T: Terrain>(
+        &mut self,
+        exposed: bool,
+        longest: i32,
+        event: i32,
+        scene: &mut Scene<'_, T>,
+    ) -> bool {
         let fiend = &mut self.fiend;
-        if !self.eyes_wet {
+        if !exposed {
             (fiend.wet, fiend.turning) = (STEADY, STEADY);
         } else if fiend.is_turning() {
             fiend.turning -= 1;
             if !fiend.is_turning() {
-                let (kind, at) = (TURNED_EVENT, self.feet());
+                let (kind, at) = (event, self.feet());
                 scene.notes.push(Note::Event { kind, at, data: 0 });
                 return true;
             }
         } else {
             fiend.wet += 1;
-            if fiend.wet >= SOAKED {
+            if fiend.wet >= longest {
                 fiend.turning = TURNING_TIME;
             }
         }
@@ -194,6 +203,14 @@ mod tests {
                 "neige",
                 6_000,
                 &json!({"powder_snow": "0 64 0"}),
+                &none,
+                None,
+                false,
+            ),
+            (
+                "neige sur la tete",
+                6_000,
+                &json!({"powder_snow": "0 65 0"}),
                 &none,
                 None,
                 false,

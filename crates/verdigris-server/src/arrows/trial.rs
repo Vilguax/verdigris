@@ -208,7 +208,7 @@ fn la_difficulte_regle_les_degats_et_la_dispersion_d_une_creature() {
         (Difficulty::Normal, 6.0),
         (Difficulty::Hard, 2.0),
     ] {
-        let shot = Shot::of_creature(1, START, &target(1, 9.5), difficulty);
+        let shot = Shot::of_creature(1, START, ([0.5, 0.0, 9.5], 1.8), difficulty);
         assert_eq!((shot.spread, shot.rage), (spread, Some(difficulty)));
         let mut arrow = arrow(SOUTH);
         let mut dice = arrow.dice.clone();

@@ -46,8 +46,8 @@ static STRANGERS: [Species; 8] = [
         ..stranger("minecraft:husk", [0.6, 1.95, 1.74])
     },
     Species {
-        nature: Nature::Monster,
-        ..stranger("minecraft:skeleton", [0.6, 1.99, 1.74])
+        bases: &[(MaxHealth, 8.0)],
+        ..stranger("minecraft:wolf", [0.6, 0.85, 0.68])
     },
     Species {
         bases: &[(MaxHealth, 12.0)],

@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn une_espece_sans_petit_refuse_son_oeuf() {
-        for name in ["spider", "creeper"] {
+        for name in ["spider", "creeper", "skeleton"] {
             let (creatures, id) = housed(name);
             let store = &mut *creatures.lock();
             let egg = item_id_of_name(&format!("minecraft:{name}_spawn_egg")).unwrap();

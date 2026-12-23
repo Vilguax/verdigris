@@ -8,8 +8,9 @@ PLAIN = ["x", "y", "z", "vx", "vy", "vz", "lacet", "tangage", "tete", "corps", "
          "graine_creature", "entree_droite", "entree_avant", "vitesse", "sante", "feu", "graine_niveau",
          "inactivite", "objectifs", "etat"]
 KINDS = {"creature-vache": "cow", "creature-cochon": "pig", "creature-mouton": "sheep", "creature-poule": "chicken",
-         "creature-zombie": "zombie", "creature-araignee": "spider", "creature-creeper": "creeper"}
-MONSTERS = ["creature-zombie", "creature-araignee", "creature-creeper"]
+         "creature-zombie": "zombie", "creature-araignee": "spider", "creature-creeper": "creeper",
+         "creature-squelette": "skeleton"}
+MONSTERS = ["creature-zombie", "creature-araignee", "creature-creeper", "creature-squelette"]
 USUAL_BOUND = "3"
 DEATH_FLAGS = {"joueur": "p", "feu": "f", "bebe": "y", "selle": "s", "tondu": "t"}
 OWN = {"age": 0, "amour": 0, "oeuf": 0}
@@ -17,9 +18,11 @@ HUNTING = {"cible": "-", "agressif": 0, "tire": "-", "voisins": "-", "converti":
 PROWLING = {"cible": "-", "agressif": 0, "voisins": "-"}
 SWELLING = {"gonflement": "0/-1", "cible": "-", "agressif": 0}
 LOWEST_LIGHT = 63
+MIDNIGHT = 11
 PLACES = ["mainhand", "offhand", "feet", "legs", "chest", "head"]
 BIRTH_FLAGS = {"petit": "b", "portes": "d", "gaucher": "l", "ramasse": "p"}
 BIRTH_TOTALS = ["follow_range", "knockback_resistance", "spawn_reinforcements", "max_health"]
+ABSENT = {"total": 0.0}
 
 
 def text(values):
@@ -107,9 +110,9 @@ def hunt_record(name, life, columns, own=HUNTING):
         "held": given.get("objet"),
         "doors": bool(given.get("portes")),
         "calls": given.get("renfort"),
-        "difficulty": given["difficulte"],
+        "difficulty": given.get("difficulte", "normal"),
         "hour": given.get("heure", 6000),
-        "floor": given["nappe"],
+        "floor": given.get("nappe", "stone"),
         "blocks": grouped(given["b"]),
         "darkness": life.get("assombrissement", 0),
         "sky": lights(life.get("lumieres") or [], 0, lambda y: 15 if y > LOWEST_LIGHT else 0),
@@ -236,8 +239,8 @@ def birth_record(group):
             parts.append(draw[3:])
     born = []
     for one, own in zip(group["creatures"], draws, strict=True):
-        flags = "".join(letter for name, letter in BIRTH_FLAGS.items() if one[name])
-        totals = text([one["sante"], *(one["attributs"][name]["total"] for name in BIRTH_TOTALS)])
+        flags = "".join(letter for name, letter in BIRTH_FLAGS.items() if one.get(name))
+        totals = text([one["sante"], *(one["attributs"].get(name, ABSENT)["total"] for name in BIRTH_TOTALS)])
         gear = ",".join(worn_text(place, one["equipement"][place]) for place in PLACES if place in one["equipement"])
         born.append([flags, totals, gear, own])
     return [given["graineN"], given["graine"], given["diff"], text([group["m"]]), given["temps"], given["habite"],
@@ -270,6 +273,13 @@ def hunts(record):
     lives = [(f"vie {rank}", life) for rank, life in enumerate(record["vies"])]
     lives += [(name, record[name]) for name in ["porte", "oeuf", "lance"]]
     lives += [(f"noyade {rank}", life) for rank, life in enumerate(record["noyade"])]
+    return [hunt_record(name, life, columns) for name, life in lives]
+
+
+def volleys(record):
+    columns = record["format_ticks"]
+    lives = [(f"vie {rank}", life) for rank, life in enumerate(record["vies"])]
+    lives += [(f"poudreuse {rank}", {"assombrissement": MIDNIGHT, **life}) for rank, life in enumerate(record["poudreuse"])]
     return [hunt_record(name, life, columns) for name, life in lives]
 
 
@@ -313,6 +323,10 @@ def main():
     fuses = [fuse_record(f"vie {rank}", life, creeper["format_ticks"]) for rank, life in enumerate(creeper["vies"])]
     write(out / "creeper-hunts.json", heading(SWELLING), "lives", fuses)
     write(out / "creeper-births.json", "", "births", [flock_record(group) for group in creeper["naissances"]])
+    skeleton = monsters["creature-squelette"]
+    write(out / "skeleton-hunts.json", heading(HUNTING), "lives", volleys(skeleton))
+    write(out / "skeleton-births.json", "", "births", [birth_record(group) for group in skeleton["naissances"]])
+    write(out / "skeleton-pickups.json", "", "pickups", [pickup_record(case) for case in skeleton["ramassage"]])
 
 
 main()

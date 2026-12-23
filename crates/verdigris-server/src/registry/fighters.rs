@@ -123,18 +123,6 @@ impl PlayerRegistry {
         self.arrows.launch(self, shot)
     }
 
-    pub fn draw_bow(&self, creature: i32, victim: i32) -> Option<i32> {
-        let target = self.target(victim);
-        let target = target.or_else(|| self.creatures.target(victim))?;
-        let (from, weapon) = self.creatures.draw(creature)?;
-        let difficulty = self.difficulty().value;
-        let shot = Shot {
-            weapon,
-            ..Shot::of_creature(creature, from, &target, difficulty)
-        };
-        self.arrows.launch(self, shot)
-    }
-
     pub(crate) fn targets_within(&self, area: &Aabb) -> Vec<Target> {
         let mut found = self.targets();
         found.retain(|target| area.intersects(&target.bounds()));

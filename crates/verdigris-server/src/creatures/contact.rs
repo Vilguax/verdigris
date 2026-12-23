@@ -225,6 +225,7 @@ fn enter<T: Terrain>(
             }
         }
         Touch::PowderSnow => {
+            creature.powdered = true;
             if creature.feet() == at {
                 creature.stuck = Some(SNOW_GRIP);
             }

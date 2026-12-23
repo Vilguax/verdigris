@@ -85,7 +85,7 @@ impl Shot {
     pub(crate) fn of_creature(
         id: i32,
         from: [f64; 3],
-        target: &Target,
+        target: ([f64; 3], f64),
         difficulty: Difficulty,
     ) -> Self {
         let spread = (CLUMSINESS - PRACTICE * difficulty.id()) as f32;

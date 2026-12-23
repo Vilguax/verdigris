@@ -501,7 +501,7 @@ impl Creatures {
         let strays = self.lock().adopt(world);
         registry.arrows.adopt(strays);
         let moment = Moment::now(registry);
-        let (gifts, raids, blasts) = probe_with(world, sections, |level| {
+        let (gifts, strife, blasts) = probe_with(world, sections, |level| {
             level.sky = moment.sky;
             self.populate(registry, level, moment);
             let mut store = registry.with_watchers(|watchers| {
@@ -511,13 +511,16 @@ impl Creatures {
             });
             let now = registry.time_snapshot().0;
             store.live(level, moment, now, &registry.sequences, &registry.items);
-            let raids = std::mem::take(&mut store.strife.raids);
+            let strife = std::mem::take(&mut store.strife);
             let blasts = std::mem::take(&mut store.blasts);
-            (std::mem::take(&mut store.gifts), raids, blasts)
+            (std::mem::take(&mut store.gifts), strife, blasts)
         });
         registry.blasts.lock().unwrap().extend(blasts);
-        for raid in raids {
+        for raid in strife.raids {
             melee::deliver(registry, &raid.arms, raid.victim, raid.amount, raid.assault);
+        }
+        for shot in strife.shots {
+            registry.arrows.launch(registry, shot);
         }
         for gift in gifts {
             hand_over(registry, gift);
@@ -535,8 +538,9 @@ mod tests {
     };
 
     use super::super::creature::Credit;
-    use super::super::gear::{Piece, SADDLE};
+    use super::super::gear::{MAIN_HAND, Piece, SADDLE};
     use super::super::health::{Hit, hurt};
+    use super::super::outfit::piece;
     use super::super::spoils::{Toll, perish};
     use super::super::terrain::unlit;
     use super::*;
@@ -1289,39 +1293,66 @@ mod tests {
                 true,
             ),
             ("creepers et joueur immobile", "minecraft:creeper", 0, false),
+            ("squelettes sans cible", "minecraft:skeleton", 1, true),
+            (
+                "squelettes et joueur qui tourne",
+                "minecraft:skeleton",
+                0,
+                true,
+            ),
+            (
+                "squelettes et joueur immobile",
+                "minecraft:skeleton",
+                0,
+                false,
+            ),
         ] {
             let (registry, world, mut channels) = scene(1);
             registry.set_overworld_time(NIGHT);
             registry.set_gamemode(1, mode);
             let mut dice = Random::seeded(7);
+            let (spread, radius) = if name == "minecraft:skeleton" {
+                (24.0, 4.0)
+            } else {
+                (72.0, 16.0)
+            };
             for _ in 0..200 {
-                let mut side = || dice.double() * 72.0 - 31.0;
+                let mut side = || dice.double() * spread - spread / 2.0 + 5.0;
                 let pos = [side(), -60.0, side()];
                 registry.spawn_creature(name, pos).unwrap();
             }
             for slot in 0..200 {
                 let mut store = registry.creatures.lock();
-                store.herd.get_mut(slot).unwrap().fuse.length = i32::MAX;
+                let one = store.herd.get_mut(slot).unwrap();
+                one.fuse.length = i32::MAX;
+                if one.species.habits.archer {
+                    one.wear(MAIN_HAND, piece("bow"));
+                }
             }
             let mut costs = Vec::new();
             let mut chasing = 0;
             for now in 0..TICKS {
                 let angle = if turning { now as f64 / 80.0 } else { 0.0 };
-                let (x, z) = (4.5 + 16.0 * angle.cos(), 4.5 + 16.0 * angle.sin());
+                let (x, z) = (4.5 + radius * angle.cos(), 4.5 + radius * angle.sin());
                 registry.set_position(1, x, -60.0, z, true);
                 let start = std::time::Instant::now();
+                registry.arrows.tick(&registry, &world);
                 run(&registry, &world, 1);
                 costs.push(start.elapsed().as_secs_f64() * 1000.0);
                 packets(&mut channels[0]);
-                let store = registry.creatures.lock();
-                let hunting = |slot: &usize| store.herd.get(*slot).unwrap().hunt.quarry.is_some();
-                chasing = (0..store.herd.len()).filter(hunting).count();
+                let mut store = registry.creatures.lock();
+                for slot in 0..store.herd.len() {
+                    let one = store.herd.get_mut(slot).unwrap();
+                    one.health = one.most_health();
+                    chasing += usize::from(now >= 200 && one.hunt.quarry.is_some());
+                }
             }
             let costs = &mut costs[200..];
+            let (count, chasing) = (registry.creatures.lock().herd.len(), chasing / costs.len());
             costs.sort_by(f64::total_cmp);
             let mean = costs.iter().sum::<f64>() / costs.len() as f64;
             println!(
-                "200 {label}, {chasing} en chasse : moyenne {mean:.2} ms, mediane {:.2} ms, 99e centile {:.2} ms, pire {:.2} ms",
+                "{count} {label}, {chasing} en chasse : moyenne {mean:.2} ms, mediane {:.2} ms, 99e centile {:.2} ms, pire {:.2} ms",
                 costs[costs.len() / 2],
                 costs[costs.len() * 99 / 100],
                 costs[costs.len() - 1]

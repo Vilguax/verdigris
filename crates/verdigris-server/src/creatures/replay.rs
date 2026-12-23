@@ -14,7 +14,7 @@ use super::quarry::Quarry;
 use super::random::Random;
 use super::roster::blasted_replay::{SCRAMBLE, drawn, piles, stage};
 use super::scene::{Passerby, Scene, Scratch};
-use super::species::ZOMBIE;
+use super::species::{SKELETON, ZOMBIE};
 use super::spoils::Toll;
 use super::stage::{Stage, point, read};
 use super::steering::Stride;
@@ -35,13 +35,16 @@ const LIVES: &str = include_str!("../../../../tests-data/creature-lives.json");
 const HUNTS: &str = include_str!("../../../../tests-data/creature-hunts.json");
 const PROWLS: &str = include_str!("../../../../tests-data/spider-hunts.json");
 const FUSES: &str = include_str!("../../../../tests-data/creeper-hunts.json");
+const VOLLEYS: &str = include_str!("../../../../tests-data/skeleton-hunts.json");
 const SHARED_COLUMNS: usize = 22;
 const ZOMBIE_RANKS: [usize; 7] = [0, 1, 2, 3, 4, 6, 7];
+const SKELETON_RANKS: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 6];
 const FIRST_ID: i64 = 1_000_000;
 const EPOCH: i64 = 100_000;
 const EYE_HEIGHT: f32 = 1.62;
 const SAME: [&str; 2] = [".", ""];
 const SOAKED: i32 = 600;
+const FROZEN: i32 = 140;
 const UNKNOWN: &str = "?";
 const LEVEL_SEED: usize = 18;
 
@@ -329,7 +332,10 @@ impl<T: Terrain> Life<T> {
                 Quarry::Beast(kin) => (kin.id - 1).to_string(),
             })),
             "agressif" => i32::from(one.hunt.fierce).to_string(),
-            "tire" => or_dash(one.hunt.lance.as_ref().map(|lance| lance.ticks.to_string())),
+            "tire" => {
+                let lance = one.hunt.lance.as_ref().map(|lance| lance.ticks);
+                or_dash(one.hunt.drawn.or(lance).map(|ticks| ticks.to_string()))
+            }
             "voisins" => {
                 let others = (0..self.herd.len()).filter_map(|slot| self.herd.get(slot));
                 let hurt =
@@ -340,8 +346,12 @@ impl<T: Terrain> Life<T> {
                 or_dash((!told.is_empty()).then(|| told.join(",")))
             }
             "converti" => {
-                let soaked = one.fiend.wet >= SOAKED;
-                i32::from(soaked && !one.fiend.is_turning()).to_string()
+                let most = if one.species.habits.freezes {
+                    FROZEN
+                } else {
+                    SOAKED
+                };
+                i32::from(one.fiend.wet >= most && !one.fiend.is_turning()).to_string()
             }
             other => panic!("{other}"),
         }
@@ -374,6 +384,8 @@ impl<T: Terrain> Life<T> {
         let official = |rank: usize| {
             if *one.species == ZOMBIE {
                 ZOMBIE_RANKS[rank]
+            } else if *one.species == SKELETON {
+                SKELETON_RANKS[rank]
             } else {
                 rank
             }
@@ -423,6 +435,7 @@ impl<T: Terrain> Life<T> {
             match mind.limbs.steering.stride {
                 Stride::Rest => "attente",
                 Stride::Seek => "aller",
+                Stride::Sidle => "cote",
                 Stride::Leap => "saut",
             }
             .to_owned(),
@@ -537,4 +550,9 @@ fn chaque_tick_d_une_araignee_est_retrouve_au_bit_pres() {
 #[test]
 fn chaque_tick_d_un_creeper_est_retrouve_au_bit_pres_jusqu_a_son_explosion() {
     assert_eq!(replay_all(FUSES), (12, 1_441));
+}
+
+#[test]
+fn chaque_tick_d_un_squelette_est_retrouve_au_bit_pres() {
+    assert_eq!(replay_all(VOLLEYS), (14, 2_455));
 }

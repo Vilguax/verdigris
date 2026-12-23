@@ -1148,7 +1148,7 @@ fn distance(one: [f64; 3], other: [f64; 3]) -> f64 {
 
 struct Sight {
     pos: [f64; 3],
-    kinds: [i32; 3],
+    kinds: [i32; 4],
     lands: HashSet<(i32, i32)>,
     monsters: BTreeMap<i32, [f64; 3]>,
     gone: HashSet<i32>,
@@ -1159,8 +1159,13 @@ impl Sight {
     fn from(pos: [f64; 3]) -> Sight {
         Sight {
             pos,
-            kinds: ["minecraft:zombie", "minecraft:spider", "minecraft:creeper"]
-                .map(|name| static_registry_id(ENTITY_TYPE_REGISTRY, name).unwrap()),
+            kinds: [
+                "minecraft:zombie",
+                "minecraft:spider",
+                "minecraft:creeper",
+                "minecraft:skeleton",
+            ]
+            .map(|name| static_registry_id(ENTITY_TYPE_REGISTRY, name).unwrap()),
             lands: HashSet::new(),
             monsters: BTreeMap::new(),
             gone: HashSet::new(),

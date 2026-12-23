@@ -448,7 +448,43 @@ pub(crate) static CREEPER: Species = Species {
     attire: Attire::Bare,
 };
 
-static ALL: [&Species; 7] = [&COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER, &CREEPER];
+const SKELETON_VOICES: [Voice; 1] = [Voice {
+    idle: Some("minecraft:entity.skeleton.ambient"),
+    hurt: "minecraft:entity.skeleton.hurt",
+    death: "minecraft:entity.skeleton.death",
+    step: Some("minecraft:entity.skeleton.step"),
+    meal: None,
+}];
+
+const SKELETON_BUILD: Build = Build {
+    width: 0.6,
+    height: 1.99,
+    eye: 1.74,
+};
+
+pub(crate) static SKELETON: Species = Species {
+    name: "minecraft:skeleton",
+    adult: SKELETON_BUILD,
+    young: SKELETON_BUILD,
+    nature: Nature::Monster,
+    undead: true,
+    bases: &[
+        (MaxHealth, 20.0),
+        (MovementSpeed, 0.25),
+        (FollowRange, RANGE),
+        (AttackDamage, 2.0),
+    ],
+    volume: 1.0,
+    voices: &SKELETON_VOICES,
+    young_voice: None,
+    flutters: false,
+    habits: &habits::SKELETON,
+    attire: Attire::Bare,
+};
+
+static ALL: [&Species; 8] = [
+    &COW, &PIG, &SHEEP, &CHICKEN, &ZOMBIE, &SPIDER, &CREEPER, &SKELETON,
+];
 
 pub(crate) fn species_of_name(name: &str) -> Option<&'static Species> {
     ALL.into_iter().find(|species| species.name == name)

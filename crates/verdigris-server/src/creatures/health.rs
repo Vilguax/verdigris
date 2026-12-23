@@ -145,6 +145,7 @@ pub(crate) fn hurt(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) 
         toll.notes.push(note);
     }
     if !creature.is_alive() {
+        (creature.hunt.lance, creature.hunt.drawn) = (None, None);
         perish(creature, hit, toll);
     }
     creature.call_allies(hit.by);

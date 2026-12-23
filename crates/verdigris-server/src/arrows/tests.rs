@@ -418,12 +418,16 @@ fn une_fleche_sans_tireur_porte_son_propre_nom() {
 fn un_tir_de_creature_nomme_son_auteur() {
     let (registry, world, mut channels) = scene(1);
     let zombie = registry.spawn_creature("minecraft:zombie", VICTIM).unwrap();
-    let id = registry.draw_bow(zombie, 1).unwrap();
+    let height = VICTIM[1] + f64::from(1.74_f32) - f64::from(0.1_f32);
+    let from = [VICTIM[0], height, VICTIM[2]];
+    let target = registry.target(1).unwrap();
+    let aimed = (target.feet, target.height);
+    let shot = Shot::of_creature(zombie, from, aimed, Difficulty::Normal);
+    let id = registry.arrows.launch(&registry, shot).unwrap();
     look_at(&registry, id, |link| {
         let arrow = &link.arrow;
         assert_eq!((arrow.pickup, arrow.critical), (Pickup::Never, false));
-        let height = VICTIM[1] + f64::from(1.74_f32) - f64::from(0.1_f32);
-        assert_eq!(arrow.body.pos, [VICTIM[0], height, VICTIM[2]]);
+        assert_eq!(arrow.body.pos, from);
         assert!(arrow.damage != 2.0);
     });
     run(&registry, &world, 6);
@@ -434,8 +438,6 @@ fn un_tir_de_creature_nomme_son_auteur() {
     };
     assert_eq!(blows[0].source.cause, Some(author));
     assert_eq!(blows[0].assault.author, Prey::Creature(zombie));
-    assert_eq!(registry.draw_bow(zombie, 99), None);
-    assert_eq!(registry.draw_bow(99, 1), None);
 }
 
 #[test]

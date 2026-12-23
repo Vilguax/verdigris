@@ -9,6 +9,7 @@ use super::spoils::Toll;
 use super::terrain::{Obstacle, Terrain};
 use crate::difficulty::Difficulty;
 use crate::item_entity::ItemEntities;
+use crate::player::CROUCHING_HEIGHT;
 use crate::presence::distance_squared;
 use crate::sequences::Sequences;
 
@@ -35,12 +36,20 @@ impl Passerby {
         [x, y + f64::from(self.eye_height), z]
     }
 
+    pub(crate) fn height(&self) -> f64 {
+        if self.crouching {
+            CROUCHING_HEIGHT
+        } else {
+            f64::from(HEIGHT)
+        }
+    }
+
     pub(crate) fn bounds(&self) -> Aabb {
         let [x, y, z] = self.pos;
         let half = f64::from(WIDTH / 2.0);
         Aabb {
             min: [x - half, y, z - half],
-            max: [x + half, y + f64::from(HEIGHT), z + half],
+            max: [x + half, y + self.height(), z + half],
         }
     }
 }

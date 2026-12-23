@@ -107,10 +107,11 @@ public class BirthProbe {
         return found.toString();
     }
 
-    static String told(Zombie one, String ride) {
-        String flags = (one.isBaby() ? "b" : "") + (one.canBreakDoors() ? "d" : "") + (one.isLeftHanded() ? "l" : "") + (one.canPickUpLoot() ? "p" : "") + ride;
+    static String told(Mob one, String ride) {
+        double calls = one.getAttributes().hasAttribute(Attributes.SPAWN_REINFORCEMENTS_CHANCE) ? one.getAttributeValue(Attributes.SPAWN_REINFORCEMENTS_CHANCE) : 0.0;
+        String flags = (one.isBaby() ? "b" : "") + (one instanceof Zombie zombie && zombie.canBreakDoors() ? "d" : "") + (one.isLeftHanded() ? "l" : "") + (one.canPickUpLoot() ? "p" : "") + ride;
         return "[\"" + flags + "\",\"" + one.getHealth() + " " + one.getAttributeValue(Attributes.FOLLOW_RANGE) + " " + one.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE)
-            + " " + one.getAttributeValue(Attributes.SPAWN_REINFORCEMENTS_CHANCE) + " " + one.getAttributeValue(Attributes.MAX_HEALTH) + "\",\"" + worn(one) + "\",\"" + one.getRandom().nextLong() + "\"]";
+            + " " + calls + " " + one.getAttributeValue(Attributes.MAX_HEALTH) + "\",\"" + worn(one) + "\",\"" + one.getRandom().nextLong() + "\"]";
     }
 
     static List<Chicken> chickens() {
@@ -131,7 +132,7 @@ public class BirthProbe {
         return one;
     }
 
-    static String birth(long seed, Difficulty difficulty, long clock, long inhabited, float moon, int count, int decoys) {
+    static String birth(EntityType<? extends Mob> kind, long seed, Difficulty difficulty, long clock, long inhabited, float moon, int count, int decoys) {
         order("difficulty " + difficulty.getSerializedName());
         for (Chicken one : chickens()) one.discard();
         List<Chicken> before = new ArrayList<>();
@@ -145,7 +146,7 @@ public class BirthProbe {
         SpawnGroupData group = null;
         StringJoiner born = new StringJoiner(",", "[", "]");
         for (int rank = 0; rank < count; rank++) {
-            Zombie one = stood(EntityTypes.ZOMBIE, 0.0);
+            Mob one = stood(kind, 0.0);
             one.getRandom().setSeed(~seed + rank);
             group = one.finalizeSpawn(level, peril, EntitySpawnReason.NATURAL, group);
             String mount = "";
@@ -211,7 +212,7 @@ public class BirthProbe {
         return line;
     }
 
-    static void record(Path out) throws Exception {
+    static void record(Path out, EntityType<? extends Mob> kind) throws Exception {
         List<ServerPlayer> players = new ArrayList<>();
         on(() -> {
             server.tickRateManager().setFrozen(true);
@@ -227,12 +228,16 @@ public class BirthProbe {
             Difficulty[] steps = {Difficulty.HARD, Difficulty.HARD, Difficulty.HARD, Difficulty.NORMAL, Difficulty.EASY};
             long[] clocks = {3000000, 1512000, 600000, 3000000, 3000000};
             for (int seed = 1; seed <= 1000; seed++) {
-                int kind = seed % steps.length;
-                lines.add(birth(seed * SPREAD, steps[kind], clocks[kind], 900000L * (seed % 7), seed % 4 * 0.25f, 1 + seed % 4, seed % 3));
+                int step = seed % steps.length;
+                lines.add(birth(kind, seed * SPREAD, steps[step], clocks[step], 900000L * (seed % 7), seed % 4 * 0.25f, 1 + seed % 4, seed % 3));
             }
             for (Chicken one : chickens()) one.discard();
             return lines;
         });
+        if (kind != EntityTypes.ZOMBIE) {
+            Files.writeString(out, "{\"births\":[\n" + String.join(",\n", births) + "\n]}\n");
+            return;
+        }
         List<String> clicks = on(() -> {
             List<String> lines = new ArrayList<>();
             String[] levels = {"hard", "hard", "normal", "easy"};
@@ -260,7 +265,7 @@ public class BirthProbe {
         }
         level = server.overworld();
         try {
-            record(Path.of(args[0]));
+            record(Path.of(args[0]), args.length > 1 && args[1].equals("skeleton") ? EntityTypes.SKELETON : EntityTypes.ZOMBIE);
         } catch (Exception error) {
             error.printStackTrace();
         }

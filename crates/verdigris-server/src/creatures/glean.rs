@@ -1,9 +1,9 @@
 use std::cmp::{Ordering, Reverse};
 
 use verdigris_protocol::combat_tables::{WornSlot, combat_traits};
-use verdigris_protocol::item_id_of_name;
 
 use super::creature::{Creature, Note};
+use super::drives::Lure;
 use super::gear::{MAIN_HAND, Piece, WORN};
 use super::scene::Scene;
 use super::terrain::Terrain;
@@ -28,7 +28,11 @@ fn is_finer(new: &ItemSlot, old: &ItemSlot) -> bool {
     rank(new) > rank(old)
 }
 
-fn is_better(new: &ItemSlot, old: &ItemSlot, place: WornSlot) -> bool {
+fn is_better(new: &ItemSlot, old: &ItemSlot, place: WornSlot, prefers: Option<Lure>) -> bool {
+    let liked = |item: &ItemSlot| prefers.is_some_and(|lure| lure.tempts(item.item));
+    if liked(new) != liked(old) {
+        return liked(new);
+    }
     let merits: &[Attribute] = match place {
         WornSlot::OffHand => return false,
         WornSlot::MainHand => &[Attribute::AttackDamage],
@@ -50,8 +54,8 @@ impl Creature {
         }
         let area = self.bounds().inflate(REACH);
         for (id, found) in scene.litter.loose(&area) {
-            let shunned = self.species.habits.shuns.and_then(item_id_of_name);
-            if shunned != Some(found.item) {
+            let shuns = self.species.habits.shuns;
+            if !shuns.is_some_and(|lure| lure.tempts(found.item)) {
                 self.pick_up(scene, id, &found);
             }
         }
@@ -67,7 +71,8 @@ impl Creature {
         };
         let suits = |place: usize| {
             let worn = self.gear.at(place);
-            worn.is_none_or(|old| is_better(found, &old.item, WORN[place]))
+            let prefers = self.species.habits.prefers;
+            worn.is_none_or(|old| is_better(found, &old.item, WORN[place], prefers))
         };
         let place = if suits(own) {
             own
@@ -104,7 +109,7 @@ impl Creature {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
-    use verdigris_protocol::{component_type_id, item_name_of_id};
+    use verdigris_protocol::{component_type_id, item_id_of_name, item_name_of_id};
 
     use super::super::gear::{HEAD, PLACES};
     use super::super::replay::Life;
@@ -113,6 +118,7 @@ mod tests {
     use crate::enchants::tests::enchanted;
 
     const PICKUPS: &str = include_str!("../../../../tests-data/zombie-pickups.json");
+    const ARCHERS: &str = include_str!("../../../../tests-data/skeleton-pickups.json");
     const NEAR: [f64; 3] = [0.9, 64.0, 0.9];
 
     fn id(name: &str) -> i32 {
@@ -134,7 +140,11 @@ mod tests {
     }
 
     fn collector(worn: &[(usize, ItemSlot)]) -> Life<Stage> {
-        let mut life = Life::bare("zombie", [0.5, 64.0, 0.5]);
+        equipped("zombie", worn)
+    }
+
+    fn equipped(kind: &str, worn: &[(usize, ItemSlot)]) -> Life<Stage> {
+        let mut life = Life::bare(kind, [0.5, 64.0, 0.5]);
         life.creature.marks.loots = true;
         for (place, item) in worn {
             life.creature.wear(*place, Some(Piece::usual(item.clone())));
@@ -172,8 +182,13 @@ mod tests {
     }
 
     #[test]
-    fn les_16_ramassages_releves_sont_retrouves() {
-        let data: Value = serde_json::from_str(PICKUPS).unwrap();
+    fn les_19_ramassages_releves_sont_retrouves() {
+        assert_eq!(gather("zombie", PICKUPS), 16);
+        assert_eq!(gather("skeleton", ARCHERS), 3);
+    }
+
+    fn gather(kind: &str, source: &str) -> usize {
+        let data: Value = serde_json::from_str(source).unwrap();
         let cases = data["pickups"].as_array().unwrap();
         for case in cases {
             let worn: Vec<(usize, ItemSlot)> = [MAIN_HAND, HEAD]
@@ -181,21 +196,45 @@ mod tests {
                 .enumerate()
                 .filter_map(|(rank, place)| Some((place, some(case[rank].as_str()?, 1, 0))))
                 .collect();
-            let mut life = collector(&worn);
+            let mut life = equipped(kind, &worn);
             for found in case[2].as_array().unwrap() {
                 let [count, wear] = [1, 2].map(|rank| found[rank].as_i64().unwrap() as i32);
                 let item = some(found[0].as_str().unwrap(), count, wear);
                 life.litter.lay(NEAR, item.into());
             }
+            let (kept, around) = (case[3].as_str().unwrap(), &case[4]);
+            let falls = case[0].as_str().is_some_and(|held| {
+                let fallen = json!(format!("1 {held}"));
+                !kept.contains(held) && around.as_array().unwrap().contains(&fallen)
+            });
             life.creature.dice = (0..)
                 .map(super::super::random::Random::seeded)
-                .find(|dice| dice.clone().float() > 0.5)
+                .find(|dice| (dice.clone().float() < 0.185) == falls)
                 .unwrap();
             life.glean();
-            assert_eq!(told(&life), case[3].as_str().unwrap(), "{case}");
-            assert_eq!(json!(left(&life)), case[4], "{case}");
+            assert_eq!(told(&life), kept, "{case}");
+            assert_eq!(json!(left(&life)), *around, "{case}");
         }
-        assert_eq!(cases.len(), 16);
+        cases.len()
+    }
+
+    #[test]
+    fn un_squelette_prefere_l_arc_et_refuse_toute_lance() {
+        for (held, found, taken) in [
+            (None, "iron_spear", false),
+            (None, "wooden_spear", false),
+            (None, "iron_sword", true),
+            (Some("netherite_sword"), "bow", true),
+            (Some("bow"), "netherite_sword", false),
+            (Some("stick"), "crossbow", false),
+            (Some("bow"), "bow", false),
+        ] {
+            let worn = held.map(|held| (MAIN_HAND, some(held, 1, 0)));
+            let mut life = equipped("skeleton", worn.as_slice());
+            life.litter.lay(NEAR, some(found, 1, 0).into());
+            life.glean();
+            assert_eq!(life.creature.care.kept, taken, "{held:?} {found}");
+        }
     }
 
     fn named(item: ItemSlot) -> ItemSlot {

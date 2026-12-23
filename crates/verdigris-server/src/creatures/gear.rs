@@ -12,6 +12,7 @@ use crate::playerdata::{read_stack, write_stack};
 
 pub(crate) const SADDLE: &str = "minecraft:saddle";
 pub(crate) const MAIN_HAND: usize = 0;
+pub(crate) const OFF_HAND: usize = 1;
 pub(crate) const FEET: usize = 2;
 pub(crate) const LEGS: usize = 3;
 pub(crate) const CHEST: usize = 4;
@@ -158,6 +159,11 @@ fn slots_of(root: &mut Compound, key: &str) -> Compound {
 
 impl Creature {
     pub(crate) fn wear(&mut self, place: usize, piece: Option<Piece>) {
+        self.rearmed = true;
+        self.refit(place, piece);
+    }
+
+    pub(crate) fn refit(&mut self, place: usize, piece: Option<Piece>) {
         if let Some(worn) = WORN.get(place) {
             let item = piece.as_ref().map(|piece| &piece.item);
             self.attributes.equip(*worn, item);

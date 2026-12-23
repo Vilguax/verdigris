@@ -54,7 +54,12 @@ pub(crate) fn tick<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
         creature.turn_trunk();
         return Fate::Bursts;
     }
+    if creature.freezes(scene) {
+        creature.turn_trunk();
+        return Fate::Leaves;
+    }
     let fate = live(creature, scene);
+    creature.strain();
     if fate == Fate::Stays {
         scene.ram(creature, drift);
         act(creature, scene);
@@ -176,6 +181,7 @@ fn breathe<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
 
 fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     creature.dislikes_light(scene.terrain);
+    creature.rearm(scene);
     creature.jump_delay = (creature.jump_delay - 1).max(0);
     for speed in &mut creature.velocity {
         if speed.abs() < SLOWEST {
@@ -197,6 +203,7 @@ fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
         creature.jump_delay = 0;
     }
     travel(creature, scene);
+    creature.powdered = false;
     touch_blocks(creature, scene);
     shove_neighbors(creature, scene);
     creature.sparkle(scene.notes);

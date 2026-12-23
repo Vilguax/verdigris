@@ -42,6 +42,7 @@ mod route;
 mod route_replay;
 mod scene;
 mod sight;
+mod skeleton;
 mod species;
 mod spider;
 #[cfg(test)]

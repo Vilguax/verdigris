@@ -168,12 +168,9 @@ fn quarante_tirs_de_squelette_visent_au_bit_pres() {
     let shots = data["shots"].as_array().unwrap();
     for shot in shots {
         let difficulty = Difficulty::parse(shot[0].as_str().unwrap()).unwrap();
-        let target = Target {
-            height: shot[1].as_f64().unwrap(),
-            ..pig(SHOOTER, point(&shot[4]))
-        };
+        let target = (point(&shot[4]), shot[1].as_f64().unwrap());
         let from = point(&shot[3]);
-        let made = Shot::of_creature(1, from, &target, difficulty);
+        let made = Shot::of_creature(1, from, target, difficulty);
         let direction = normalized(made.toward);
         assert_eq!(direction, point(&shot[5]), "{shot}");
         let mean = 2.0 + 0.11 * f64::from(difficulty.id());

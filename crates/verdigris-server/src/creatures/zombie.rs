@@ -63,7 +63,7 @@ impl Creature {
         self.wear(MAIN_HAND, piece(weapon));
     }
 
-    fn mask(&mut self, dice: &mut Random) {
+    pub(crate) fn mask(&mut self, dice: &mut Random) {
         if self.gear.at(HEAD).is_some() || dice.float() >= PUMPKIN_ODDS {
             return;
         }
@@ -178,7 +178,7 @@ pub(crate) mod tests {
     use super::super::arrival::{Band, join};
     use super::super::coat::Climate;
     use super::super::gear::PLACES;
-    use super::super::species::ZOMBIE;
+    use super::super::species::{SKELETON, Species, ZOMBIE};
     use super::*;
 
     const BIRTHS: &str = include_str!("../../../../tests-data/zombie-births.json");
@@ -285,13 +285,12 @@ pub(crate) mod tests {
         }
     }
 
-    fn risen(own: i64) -> Creature {
-        Creature::new(&ZOMBIE, [0.5, -60.0, 0.5], 0.0, Random::seeded(own))
+    fn stood(species: &'static Species, own: i64) -> Creature {
+        Creature::new(species, [0.5, -60.0, 0.5], 0.0, Random::seeded(own))
     }
 
-    #[test]
-    fn les_60_groupes_releves_se_rejouent_tirage_par_tirage() {
-        let births = rows(BIRTHS, "births");
+    pub(crate) fn redraw_births(source: &str, species: &'static Species) -> usize {
+        let births = rows(source, "births");
         assert_eq!(births.len(), 60);
         let mut count = 0;
         for group in &births {
@@ -301,7 +300,7 @@ pub(crate) mod tests {
             let mut band = Band::default();
             for (rank, told) in group[7].as_array().unwrap().iter().enumerate() {
                 let own = whole(&group[1]) + rank as i64;
-                let mut zombie = risen(own);
+                let mut zombie = stood(species, own);
                 let mount = join(&mut zombie, &mut band, &setting, &mut 1, &mut dice);
                 assert!(mount.is_none());
                 assert_told(&zombie, told, false);
@@ -318,20 +317,24 @@ pub(crate) mod tests {
             }
             assert_eq!(dice.state(), reference.state(), "{group}");
         }
-        assert_eq!(count, 120);
+        count
     }
 
     #[test]
-    fn mille_groupes_de_zombies_sont_ceux_du_jar() {
+    fn les_60_groupes_releves_se_rejouent_tirage_par_tirage() {
+        assert_eq!(redraw_births(BIRTHS, &ZOMBIE), 120);
+    }
+
+    pub(crate) fn raise_groups(source: &str, species: &'static Species) -> [usize; 4] {
         let (mut count, mut dressed, mut enchanted, mut mounted) = (0, 0, 0, 0);
-        for group in rows(RISINGS, "births") {
+        for group in rows(source, "births") {
             let seed = whole(&group[0]);
             let setting = setting(&group[1], &group[3], &group[4], &group[5]);
             assert_eq!(setting.peril.special(), number(&group[2]));
             let mut dice = Random::seeded(seed);
             let mut band = Band::default();
             for (rank, told) in group[7].as_array().unwrap().iter().enumerate() {
-                let mut zombie = risen(!seed + rank as i64);
+                let mut zombie = stood(species, !seed + rank as i64);
                 let mount = join(&mut zombie, &mut band, &setting, &mut 1, &mut dice);
                 assert_told(&zombie, told, true);
                 assert_eq!(
@@ -354,7 +357,12 @@ pub(crate) mod tests {
             }
             assert_eq!(dice.long(), text(&group[8]).parse::<i64>().unwrap());
         }
-        assert_eq!((count, dressed, enchanted, mounted), (2500, 321, 216, 8));
+        [count, dressed, enchanted, mounted]
+    }
+
+    #[test]
+    fn mille_groupes_de_zombies_sont_ceux_du_jar() {
+        assert_eq!(raise_groups(RISINGS, &ZOMBIE), [2500, 321, 216, 8]);
     }
 
     #[test]
@@ -371,26 +379,28 @@ pub(crate) mod tests {
         ] {
             assert_eq!(is_halloween(day(days)), festive, "{days}");
         }
-        let mut setting = Setting {
-            climate: Climate::Temperate,
-            peril: Peril::under(Difficulty::Hard, 0, 0, 0.0),
-            festive: true,
-        };
-        let mut faces = [0; 2];
-        for seed in 0..1000 {
-            let mut zombie = risen(seed);
-            let dice = &mut Random::seeded(seed * 7_919_191_919);
-            join(&mut zombie, &mut Band::default(), &setting, &mut 1, dice);
-            if let Some(face) = zombie.gear.at(HEAD).filter(|face| face.chance == 0.0) {
-                let name = item_name_of_id(face.item.item).unwrap();
-                faces[usize::from(name == "minecraft:jack_o_lantern")] += 1;
+        for species in [&ZOMBIE, &SKELETON] {
+            let mut setting = Setting {
+                climate: Climate::Temperate,
+                peril: Peril::under(Difficulty::Hard, 0, 0, 0.0),
+                festive: true,
+            };
+            let mut faces = [0; 2];
+            for seed in 0..1000 {
+                let mut one = stood(species, seed);
+                let dice = &mut Random::seeded(seed * 7_919_191_919);
+                join(&mut one, &mut Band::default(), &setting, &mut 1, dice);
+                if let Some(face) = one.gear.at(HEAD).filter(|face| face.chance == 0.0) {
+                    let name = item_name_of_id(face.item.item).unwrap();
+                    faces[usize::from(name == "minecraft:jack_o_lantern")] += 1;
+                }
             }
+            assert!((180..270).contains(&faces[0]), "{faces:?}");
+            assert!((10..45).contains(&faces[1]), "{faces:?}");
+            setting.festive = false;
+            let (mut one, dice) = (stood(species, 1), &mut Random::seeded(1));
+            join(&mut one, &mut Band::default(), &setting, &mut 1, dice);
+            assert!(one.gear.at(HEAD).is_none());
         }
-        assert!((180..270).contains(&faces[0]), "{faces:?}");
-        assert!((10..45).contains(&faces[1]), "{faces:?}");
-        setting.festive = false;
-        let (mut zombie, dice) = (risen(1), &mut Random::seeded(1));
-        join(&mut zombie, &mut Band::default(), &setting, &mut 1, dice);
-        assert!(zombie.gear.at(HEAD).is_none());
     }
 }

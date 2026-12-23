@@ -1,6 +1,6 @@
 use super::drives::{
-    Avenge, Batter, Brawl, Court, Crave, Flee, Gape, Graze, Joust, Panic, Pounce, Stalk, Stomp,
-    Stroll, Swell, Swim, Trail, Watch,
+    Avenge, Batter, Brawl, Court, Crave, Flee, Gape, Graze, Joust, Lurk, Panic, Pounce, Shelter,
+    Stalk, Stomp, Stroll, Swell, Swim, Trail, Volley, Watch,
 };
 use super::mind::Being;
 use super::terrain::Terrain;
@@ -89,7 +89,7 @@ macro_rules! urges {
 
 urges!(
     Swim, Panic, Court, Crave, Trail, Graze, Stroll, Watch, Gape, Stalk, Avenge, Brawl, Stomp,
-    Batter, Joust, Flee, Pounce, Swell
+    Batter, Joust, Flee, Pounce, Swell, Lurk, Shelter, Volley
 );
 
 #[derive(Debug, Clone)]
@@ -138,6 +138,14 @@ impl Urges {
         if wish.active {
             wish.active = false;
             wish.urge.stop(being);
+        }
+    }
+
+    pub(crate) fn disarm<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) {
+        for rank in 0..self.wishes.len() {
+            if matches!(self.wishes[rank].urge, Urge::Volley(_) | Urge::Brawl(_)) {
+                self.stop(rank, being);
+            }
         }
     }
 

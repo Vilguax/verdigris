@@ -40,6 +40,7 @@ pub(crate) struct Mark {
     pub(crate) pos: [f64; 3],
     pub(crate) eye: [f64; 3],
     pub(crate) bounds: Aabb,
+    pub(crate) height: f64,
     pub(crate) fair: bool,
 }
 
@@ -51,6 +52,9 @@ pub(crate) struct Hunt {
     pub(crate) fierce: bool,
     pub(crate) call: Option<Quarry>,
     pub(crate) lance: Option<Lance>,
+    pub(crate) drawn: Option<i32>,
+    pub(crate) aside: bool,
+    pub(crate) reload: i32,
     pub(crate) swinging_until: i32,
 }
 
@@ -60,6 +64,7 @@ impl Mark {
             pos: player.pos,
             eye: player.eye(),
             bounds: player.bounds(),
+            height: player.height(),
             fair: player.hunted,
         }
     }
@@ -69,6 +74,7 @@ impl Mark {
             pos: beast.pos,
             eye: beast.eye(),
             bounds: beast.bounds(),
+            height: f64::from(beast.build().height),
             fair: true,
         }
     }
@@ -337,6 +343,18 @@ pub(crate) mod tests {
             player.crouching = crouching;
             let found = quarry_after(&mut hunter(vec![player]), LONG);
             assert_eq!(found.is_some(), seen, "{away} {crouching}");
+        }
+    }
+
+    #[test]
+    fn un_joueur_accroupi_ne_tient_qu_un_bloc_et_demi() {
+        for (crouching, height) in [(false, f64::from(1.8_f32)), (true, 1.5)] {
+            let player = Passerby {
+                crouching,
+                ..visitor(0, 3.0)
+            };
+            assert_eq!(player.height(), height);
+            assert_eq!(player.bounds().max[1], 64.0 + height);
         }
     }
 
