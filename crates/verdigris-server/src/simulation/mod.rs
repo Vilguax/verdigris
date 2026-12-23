@@ -351,13 +351,12 @@ fn broadcast_changes(registry: &PlayerRegistry, world: &World, changes: &Section
     registry.with_watchers(|watchers| {
         for watcher in watchers {
             for section in &sections {
-                let frame = section
-                    .without_own
-                    .get(&watcher.entity_id)
-                    .unwrap_or(&section.whole);
-                if !watcher.sent_chunks.contains(&section.chunk) {
+                let coming = watcher.coming_chunks.contains(&section.chunk);
+                if !coming && !watcher.sent_chunks.contains(&section.chunk) {
                     continue;
                 }
+                let own = section.without_own.get(&watcher.entity_id);
+                let frame = own.filter(|_| !coming).unwrap_or(&section.whole);
                 for frame in frame.iter().chain(&section.entities) {
                     let _ = watcher.sender.send(Outbound::Frame(Arc::clone(frame)));
                 }

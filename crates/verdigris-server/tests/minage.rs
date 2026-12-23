@@ -1,3 +1,5 @@
+#[path = "common/arrival.rs"]
+mod arrival;
 mod common;
 
 use std::net::SocketAddr;
@@ -17,6 +19,7 @@ use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, flush_dirty, run_with_registry,
 };
 
+use arrival::whole_view;
 use common::{NEAR, client_information};
 
 const THRESHOLD: usize = 256;
@@ -143,6 +146,7 @@ impl Client {
         let login = client.until(LOGIN).await;
         client.entity_id = i32::from_be_bytes([login[0], login[1], login[2], login[3]]);
         client.until(TAB_LIST).await;
+        whole_view(&mut client.stream, &mut client.buf, THRESHOLD).await;
         client
     }
 
@@ -172,6 +176,10 @@ impl Client {
             if let Some((body, used)) = decode_compressed_frame(&self.buf, THRESHOLD).unwrap() {
                 self.buf.drain(..used);
                 let (id, header) = read_var_int(&body).unwrap().unwrap();
+                if id == 0x0B {
+                    let pace = 64f32.to_be_bytes();
+                    self.send(0x0B, |body| body.extend_from_slice(&pace)).await;
+                }
                 return (id, body[header..].to_vec());
             }
             self.fill().await;

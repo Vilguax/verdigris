@@ -1,3 +1,5 @@
+#[path = "common/arrival.rs"]
+mod arrival;
 mod common;
 
 use std::net::SocketAddr;
@@ -22,6 +24,7 @@ use verdigris_server::{
     ChunkStore, KeepAliveConfig, LoadOutcome, PlayerRegistry, run_with_registry,
 };
 
+use arrival::whole_view;
 use common::{NEAR, client_information};
 
 #[path = "composants/fourneaux.rs"]
@@ -123,6 +126,7 @@ impl Client {
     async fn join(addr: SocketAddr, name: &str) -> Self {
         let mut client = Self::enter(addr, name).await;
         client.until(clientbound::TAB_LIST).await;
+        whole_view(&mut client.stream, &mut client.buf, THRESHOLD).await;
         client
     }
 
@@ -184,6 +188,9 @@ impl Client {
             if let Some((body, consumed)) = frame {
                 self.buf.drain(..consumed);
                 let (id, header) = read_var_int(&body).unwrap().unwrap();
+                if id == 0x0B && self.compressed {
+                    self.send(0x0B, &64f32.to_be_bytes()).await;
+                }
                 return Some((id, body[header..].to_vec()));
             }
             let read = timeout(Duration::from_secs(20), self.stream.read(&mut chunk))

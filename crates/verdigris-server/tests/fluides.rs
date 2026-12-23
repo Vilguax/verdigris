@@ -33,6 +33,7 @@ use verdigris_server::{
 use common::{NEAR, client_information};
 
 const THRESHOLD: usize = 256;
+const NEAR_CHUNKS: usize = 49;
 const TAB_LIST: i32 = 0x7D;
 const SYSTEM_CHAT: i32 = 0x7C;
 const ENTITY_POSITION_SYNC: i32 = 0x23;
@@ -295,6 +296,7 @@ struct Client {
     frames: UnboundedReceiver<Frame>,
     sight: Sight,
     deadline: Instant,
+    chunks: usize,
 }
 
 impl Client {
@@ -322,6 +324,7 @@ impl Client {
             frames: rx,
             sight: Sight::default(),
             deadline: Instant::now() + PATIENCE,
+            chunks: 0,
         };
         client.wait_for(0x02).await;
         client.send(0x03, &[]).await;
@@ -344,6 +347,9 @@ impl Client {
         client.send(0x00, &accept).await;
         client.send(0x2C, &[]).await;
         client.wait_for(survival::SET_EXPERIENCE).await;
+        while client.chunks < NEAR_CHUNKS {
+            client.next("terrain").await;
+        }
         client
     }
 
@@ -361,6 +367,12 @@ impl Client {
             .unwrap_or_else(|_| panic!("{awaited} : rien avant le délai"))
             .unwrap_or_else(|| panic!("{awaited} : connexion fermée"));
         self.sight.watch(&frame);
+        if frame.id == 0x2E {
+            self.chunks += 1;
+        }
+        if frame.id == 0x0B {
+            self.send(0x0B, &64f32.to_be_bytes()).await;
+        }
         frame.id
     }
 

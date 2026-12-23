@@ -302,6 +302,12 @@ async fn next_useful_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) -> (i32, V
             let (id, header) = read_var_int(&body).unwrap().unwrap();
             let payload = body[header..].to_vec();
             buf.drain(..consumed);
+            if id == 0x0B {
+                let mut answer = vec![0x0B];
+                answer.extend_from_slice(&64f32.to_be_bytes());
+                let answer = encode_compressed_frame(&answer, CLIENT_THRESHOLD);
+                let _ = stream.write_all(&answer).await;
+            }
             if is_background(id, &payload) {
                 continue;
             }
@@ -514,44 +520,18 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
         "Set Time is followed by Set Chunk Cache Center"
     );
 
-    let (batch_start_id, batch_start_body) = read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(
-        batch_start_id, 0x0C,
-        "cache center is followed by Chunk Batch Start"
-    );
-    assert!(
-        batch_start_body.is_empty(),
-        "Chunk Batch Start has no payload"
-    );
-
     let expected = official_view((0, 0), i32::from(FAR));
-    let mut received = Vec::new();
-    for index in 0..expected.len() {
-        let (chunk_id, chunk_body) = read_one_compressed_frame(&mut client, &mut buf).await;
-        assert_eq!(
-            chunk_id, 0x2E,
-            "chunk #{index} must be Level Chunk With Light 0x2E"
-        );
-        received.push(chunk_coords(&chunk_body));
-    }
-    assert_eq!(
-        received[0],
-        (0, 0),
-        "the nearest chunk to the spawn is sent first"
+    let received: Vec<(i32, i32)> = receive_chunks(&mut client, &mut buf, expected.len())
+        .await
+        .iter()
+        .map(|body| chunk_coords(body))
+        .collect();
+    let far = |&(x, z): &(i32, i32)| x * x + z * z;
+    assert!(
+        received.is_sorted_by_key(far),
+        "the nearest chunks to the spawn are sent first"
     );
     assert_eq!(received.into_iter().collect::<HashSet<_>>(), expected);
-
-    let (batch_finished_id, batch_finished_body) =
-        read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(
-        batch_finished_id, 0x0B,
-        "chunks are followed by Chunk Batch Finished"
-    );
-    let (count, _) = read_var_int(&batch_finished_body).unwrap().unwrap();
-    assert_eq!(
-        count, 329,
-        "Chunk Batch Finished reports the 329 chunks of a view distance of 8"
-    );
 
     let (player_info_id, player_info_body) = read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(
@@ -635,21 +615,13 @@ async fn moving_three_chunks_loads_and_forgets() {
         "only the chunks out of the new view are forgotten"
     );
 
-    let (batch_start_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(batch_start_id, 0x0C, "the new chunks arrive in a batch");
-
-    let mut loaded = Vec::new();
-    for _ in after.difference(&before) {
-        let (chunk_id, chunk_body) = read_one_compressed_frame(&mut client, &mut buf).await;
-        assert_eq!(chunk_id, 0x2E);
-        loaded.push(chunk_coords(&chunk_body));
-    }
-
-    let (batch_finished_id, batch_finished_body) =
-        read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(batch_finished_id, 0x0B);
-    let (count, _) = read_var_int(&batch_finished_body).unwrap().unwrap();
-    assert_eq!(count, 57, "exactly the 57 missing chunks are announced");
+    let missing = after.difference(&before).count();
+    assert_eq!(missing, 57);
+    let loaded: Vec<(i32, i32)> = receive_chunks(&mut client, &mut buf, missing)
+        .await
+        .iter()
+        .map(|body| chunk_coords(body))
+        .collect();
 
     let loaded_set: HashSet<(i32, i32)> = loaded.iter().copied().collect();
     assert_eq!(
@@ -793,6 +765,40 @@ async fn consume_recipe_book(client: &mut TcpStream, buf: &mut Vec<u8>) {
     assert_eq!(book, (0x4B, vec![0, 1]), "Recipe Book Add 0x4B");
 }
 
+async fn receive_chunks(client: &mut TcpStream, buf: &mut Vec<u8>, wanted: usize) -> Vec<Vec<u8>> {
+    let mut chunks = Vec::new();
+    let mut others = Vec::new();
+    let mut batch = None;
+    while chunks.len() < wanted || batch.is_some() {
+        let (id, body) = read_one_compressed_frame(client, buf).await;
+        match id {
+            0x0C => {
+                assert!(body.is_empty(), "Chunk Batch Start has no payload");
+                assert_eq!(batch.replace(chunks.len()), None, "one batch at a time");
+            }
+            0x2E => {
+                assert!(batch.is_some(), "a chunk comes in a batch");
+                chunks.push(body);
+            }
+            0x0B => {
+                let (count, _) = read_var_int(&body).unwrap().unwrap();
+                let opened = batch.take().expect("an open batch");
+                assert_eq!(count as usize, chunks.len() - opened, "announced count");
+                assert!(count > 0, "a batch is never empty");
+            }
+            _ => {
+                let mut packet = Vec::new();
+                write_var_int(id, &mut packet);
+                packet.extend_from_slice(&body);
+                others.extend(encode_compressed_frame(&packet, CLIENT_THRESHOLD));
+            }
+        }
+    }
+    assert_eq!(chunks.len(), wanted, "chunks received");
+    buf.splice(..0, others);
+    chunks
+}
+
 async fn consume_empty_world(client: &mut TcpStream, buf: &mut Vec<u8>) {
     consume_world_of(client, buf, NEAR_CHUNKS).await;
 }
@@ -821,14 +827,7 @@ async fn consume_world_of(client: &mut TcpStream, buf: &mut Vec<u8>, chunks: usi
     );
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60);
-    let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..chunks {
-        let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
-        assert_eq!(chunk_id, 0x2E);
-    }
-    let (batch_finished_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_finished_id, 0x0B);
+    receive_chunks(client, buf, chunks).await;
     let (player_info_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(player_info_id, 0x47, "Player Info Update 0x47");
     let (tab_list_id, _) = read_one_compressed_frame(client, buf).await;
@@ -1664,14 +1663,7 @@ async fn consume_world_only(client: &mut TcpStream, buf: &mut Vec<u8>) {
     );
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60);
-    let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..NEAR_CHUNKS {
-        let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
-        assert_eq!(chunk_id, 0x2E);
-    }
-    let (batch_finished_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_finished_id, 0x0B);
+    receive_chunks(client, buf, NEAR_CHUNKS).await;
 }
 
 fn parse_player_info_update(body: &[u8]) -> Vec<u128> {
@@ -1824,14 +1816,7 @@ async fn consume_world_capturing_entity_id(client: &mut TcpStream, buf: &mut Vec
     );
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60);
-    let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..NEAR_CHUNKS {
-        let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
-        assert_eq!(chunk_id, 0x2E);
-    }
-    let (batch_finished_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_finished_id, 0x0B);
+    receive_chunks(client, buf, NEAR_CHUNKS).await;
     entity_id
 }
 
@@ -3368,14 +3353,7 @@ async fn consume_join_clear(client: &mut TcpStream, buf: &mut Vec<u8>) -> (i64, 
         center_id, 0x60,
         "météo Clear: aucun game_event entre set_time et le centre de cache"
     );
-    let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..NEAR_CHUNKS {
-        let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
-        assert_eq!(chunk_id, 0x2E);
-    }
-    let (batch_finished_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_finished_id, 0x0B);
+    receive_chunks(client, buf, NEAR_CHUNKS).await;
     decode_set_time(&set_time_body)
 }
 
@@ -3412,14 +3390,7 @@ async fn consume_join_rain(client: &mut TcpStream, buf: &mut Vec<u8>) {
     );
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60, "la météo précède le premier chunk");
-    let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_start_id, 0x0C);
-    for _ in 0..NEAR_CHUNKS {
-        let (chunk_id, _) = read_one_compressed_frame(client, buf).await;
-        assert_eq!(chunk_id, 0x2E);
-    }
-    let (batch_finished_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_finished_id, 0x0B);
+    receive_chunks(client, buf, NEAR_CHUNKS).await;
 }
 
 #[tokio::test]
@@ -4467,20 +4438,11 @@ async fn collect_world_chunks(
     assert_eq!(content_id, 0x12);
     let (center_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(center_id, 0x60);
-    let (batch_start_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_start_id, 0x0C);
-    let mut map = std::collections::HashMap::new();
-    for _ in 0..NEAR_CHUNKS {
-        let (chunk_id, body) = read_one_compressed_frame(client, buf).await;
-        assert_eq!(
-            chunk_id, 0x2E,
-            "aucune diffusion avant les chunks du tardif"
-        );
-        map.insert(chunk_coords(&body), body);
-    }
-    let (batch_finished_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(batch_finished_id, 0x0B);
-    map
+    let chunks = receive_chunks(client, buf, NEAR_CHUNKS).await;
+    chunks
+        .into_iter()
+        .map(|body| (chunk_coords(&body), body))
+        .collect()
 }
 
 #[tokio::test]

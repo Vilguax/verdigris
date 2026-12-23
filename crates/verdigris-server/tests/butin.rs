@@ -1,3 +1,5 @@
+#[path = "common/arrival.rs"]
+mod arrival;
 mod common;
 
 use std::collections::BTreeMap;
@@ -28,6 +30,7 @@ use verdigris_server::{
     ChunkStore, KeepAliveConfig, LoadOutcome, PlayerRegistry, flush_dirty, run_with_registry,
 };
 
+use arrival::whole_view;
 use common::{NEAR, client_information};
 
 const ORACLE: &str = include_str!("../../../tests-data/oracle-coffres/coffres.json");
@@ -265,6 +268,7 @@ impl Client {
         client.until(0x03).await;
         client.send(0x03, &[]).await;
         client.until(clientbound::TAB_LIST).await;
+        whole_view(&mut client.stream, &mut client.buf, THRESHOLD).await;
         client
     }
 
@@ -297,6 +301,9 @@ impl Client {
                 let body = body[header..].to_vec();
                 if self.compressed {
                     self.remember(id, &body);
+                    if id == 0x0B {
+                        self.send(0x0B, &64f32.to_be_bytes()).await;
+                    }
                 }
                 return (id, body);
             }

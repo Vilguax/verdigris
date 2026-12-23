@@ -206,6 +206,24 @@ Revenir hors ligne fait le chemin inverse et rouvre l'entrée à n'importe quel 
 - Les commandes d'administration suivent la même règle, après `kill` (`add_list_commands`,
   `add_session_commands`).
 
+## Envoi des chunks (`chunk_flow.rs`, `chunk_view.rs`)
+
+- La boucle du joueur n'attend jamais un chunk. `ChunkFlow` tient la file des chunks voulus, du plus proche
+  au plus lointain, et trois étapes : génération (tâche bloquante), encodage et compression du lot (tâches
+  bloquantes), écriture. Les fins d'étape arrivent par `select!` comme les autres événements.
+- Rythme de vanilla, relevé sur le serveur officiel avec un client qui tait ses réponses : un premier lot de
+  9 chunks et rien d'autre avant la première réponse, puis dix lots au plus en attente. Chaque réponse porte
+  le nombre de chunks par tick voulu, plafonné à 64 ; en dessous de 1, les fractions se cumulent (0,3 : un
+  chunk tous les quatre ticks).
+- L'entrée en jeu ne précède plus l'envoi du terrain : le joueur est inscrit, puis les chunks arrivent. Un
+  test qui veut un joueur « arrivé » attend la fin d'un lot (0x0B), pas la liste des joueurs.
+- `aim` recalcule la file à chaque changement de centre ou de distance. Un chunk encodé mais sorti de la
+  vue entre-temps n'est pas écrit.
+- `ClientStream` n'attend pas non plus le client : `write_all` écrit ce que le socket accepte, garde le reste
+  et le vide pendant les lectures. Un client qui ne lit plus reste donc soumis au contrôle de présence, qui
+  l'exclut ; avant, il bloquait sa boucle sans fin. `flush` et `shutdown` vident ce qui attend, sous
+  `CLOSE_BUDGET`. Conséquence : une coupure se voit à la lecture suivante, pas forcément à l'écriture.
+
 ## Distance de vue (`chunk_view.rs`)
 
 - `view-distance` et `simulation-distance` valent 10. La première est ramenée entre 2 et 32 ; la seconde n'a
@@ -237,15 +255,16 @@ Revenir hors ligne fait le chemin inverse et rouvre l'entrée à n'importe quel 
   `spawn_blocking`. Les joueurs qui attendaient le même chunk gardaient chacun un permis,
   et la boucle d'envoi attendait un permis avant d'envoyer des chunks déjà prêts : 64
   générations en 30 s, 6613 chunks reçus (régression).
-- Préparation en parallèle (`chunk_view::Preparation`) : une tâche bloquante par chunk prend la
-  colonne, l'encode et compresse la trame. La boucle du joueur n'a plus qu'à écrire, dans l'ordre
-  demandé. Un chunk est toujours en route par joueur ; les suivants (16 au plus) ne partent que
-  si un cœur est libre (`SPARE_CORES`), donc un joueur seul prend toute la machine et cent
-  joueurs se la partagent.
-- `ENCODERS` borne l'encodage à la moitié des permis de génération. Le permis se prend APRÈS
-  `world.chunk`, dans la tâche bloquante : une tâche qui attend le chunk d'un autre n'en retient
-  aucun. Sans cette borne, cent compressions affament les workers async (monde plat, 100
-  joueurs : premier chunk p95 à 1,49 s).
+- Génération en parallèle (`chunk_flow::grow`) : une tâche bloquante par chunk. Un chunk est toujours en
+  route par joueur ; les suivants (64 au plus) ne partent que si un cœur est libre (`SPARE_CORES`),
+  donc un joueur seul prend toute la machine et cent joueurs se la partagent.
+- `LANES` borne l'encodage à la moitié des permis de génération. Sans cette borne, cent compressions
+  affament les workers async (monde plat, 100 joueurs : premier chunk p95 à 1,49 s).
+- Un joueur attend son premier permis dans la file du sémaphore, qui est équitable (`queue_up`), et choisit
+  ses chunks quand il l'obtient ; les permis suivants se prennent sans attendre, trois chunks chacun, huit au
+  plus s'il en manque. Écarté après mesure : essayer une fois par tick sans faire la queue (100 joueurs,
+  terrain neuf : premier chunk p95 à 777 ms contre 260). Un lot par tick, sauf s'il a été écourté faute de
+  permis.
 
 ### Mesure (2026-12-23, release, 12 cœurs)
 
@@ -256,6 +275,7 @@ Un joueur, vue 10, 473 chunks, du login au dernier chunk :
 | génération d'avant | 23,7 s | non mesuré |
 | génération nouvelle, chunks un par un | 3,9 s | 0,54 s |
 | génération nouvelle, préparation en parallèle | 3,1 s | 0,07 s |
+| envoi par lots au rythme du client (64 par tick) | 2,9 s | 0,42 s |
 
 100 bots à 50/s, vue 8, marche 4 blocs/s, 12 s :
 
@@ -267,7 +287,20 @@ Un joueur, vue 10, 473 chunks, du login au dernier chunk :
 | flat | un par un (2 mesures) | 0 | 126 à 233 ms | 772 à 1 095 ms | 62 989 à 67 873 |
 | flat | en parallèle (2 mesures) | 0 | 8 à 9 ms | 12 à 14 ms | 64 210 à 64 979 |
 
-Limite actuelle sur terrain neuf : la décoration, 3,3 ms par chunk sous un verrou unique.
+Mêmes 100 bots, préparation en parallèle contre envoi par lots (deux passes dans la même minute) :
+
+| générateur | variante | premier chunk p50 | p95 | vue complète p50 | p95 |
+|---|---|---|---|---|---|
+| noise | en parallèle | 20 ms | 140 ms | 7,3 s | 8,3 s |
+| noise | par lots | 79 ms | 260 ms | 5,9 s | 6,8 s |
+| flat | en parallèle | 8 ms | 79 ms | 2,5 s | 2,8 s |
+| flat | par lots | 37 ms | 74 ms | 2,2 s | 2,4 s |
+
+Les bots demandent 25 chunks par tick. Le total de chunks reçus baisse (63 246 à 43 506 sur noise) : ceux qui
+sortent de la vue avant leur tour ne partent plus.
+
+Limite actuelle sur terrain neuf : la décoration, 3,3 ms par chunk sous un verrou unique. À cent joueurs au même
+endroit, chacun encode pour lui les mêmes chunks : une trame partagée par chunk serait le gain suivant.
 
 ### Mesure (2026-11-05, release, 20 cœurs, verdigris-bots : 100 bots à 50/s, rayon 8, marche 4 blocs/s, 30 s)
 
@@ -403,21 +436,19 @@ protocole. Le générateur `flat` reste inchangé.
 - Après l'état, chaque case changée qui porte une bannière, une tête, une balise, un pot, une statue ou un
   générateur envoie son `block_entity_data` à tous ceux qui ont le chunk, l'auteur compris, comme vanilla.
 - `diffuse_block_changes` ne sert plus qu'aux fourneaux, qui changent d'état dans la boucle du monde.
-- Atomicité chunk / diffusion (D7) : `Slot.sent_chunks` n'est plus l'ensemble planifié mais
-  l'ensemble des chunks dont la trame a réellement été déposée. `send_difference` appelle
-  `sync_sent_chunks` sous `L` avant d'émettre la moindre trame, inscrivant les chunks chargés et
-  retirant les chunks oubliés, puis construit et envoie chaque trame de chunk en lisant l'état
-  courant. Un chunk est donc présent dans `sent_chunks` avant sa trame. Conséquences : une diffusion
-  qui lit `sent_chunks` avant l'inscription voit le chunk absent, saute le joueur, mais sa trame de
-  chunk, construite après, porte l'état à jour ; une diffusion qui lit après l'inscription dépose son
-  `BLOCK_UPDATE` dans la file du joueur, drainée après la trame de chunk déjà écrite sur le flux.
-  Aucun `BLOCK_UPDATE` n'arrive donc avant la trame du chunk, et le joueur finit sur l'état courant.
-  La trame de chunk reste écrite directement sur le flux du joueur (un `Mutex` synchrone ne peut pas
-  être tenu à travers un `await`) ; l'ordre observable est garanti par l'exécution de `send_difference`
-  jusqu'au bout avant tout drainage de file. L'oubli d'un chunk retire son entrée sous `L` ; une
-  diffusion résiduelle vers un chunk absent du client est sans effet.
-- Le chargement initial d'un joueur précède son enregistrement : aucune diffusion ne le vise encore.
-  Ses chunks initiaux sont semés dans `sent_chunks` juste après `register`.
+- Chunk en route (`Slot.coming_chunks`) : un chunk y entre AVANT d'être encodé et en sort quand il est
+  écrit (`settle_chunks` le passe alors dans `sent_chunks`). Un changement lu par l'encodage est dans le
+  chunk ; un changement postérieur trouve le chunk « en route » et part dans la file du joueur. L'auteur
+  du changement le reçoit aussi dans ce cas, avec la trame complète : son client n'avait pas le chunk
+  pour prédire.
+- La file du joueur n'est pas vidée tant qu'un lot s'encode (`rx.recv()` coupé dans le `select!`,
+  `deliver_queued` rend la main) : la trame d'un changement part donc toujours après son chunk, sinon le
+  client l'ignore. L'attente se compte en millisecondes et ne touche ni les paquets reçus ni les ticks.
+- `tests/arrivee.rs` le vérifie de bout en bout : huit joueurs vont et viennent pendant que quatre autres
+  creusent sous de l'eau, et le terrain reconstruit par chacun est comparé, bloc à bloc, à celui d'un
+  témoin arrivé après. Retirer l'une des deux règles laisse trois à cinq blocs faux.
+- Les fissures d'un joueur qui s'en va s'effacent chez tous ceux qui les voyaient (32 blocs), pas
+  seulement chez ceux qui voyaient le joueur.
 - Manquent : l'événement 2001 quand un joueur casse un bloc, les sons de pose et de porte.
 
 ## Simulation des blocs (`simulation/`)

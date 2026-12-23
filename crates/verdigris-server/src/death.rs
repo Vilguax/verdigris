@@ -401,6 +401,7 @@ mod tests {
         let stream = stream.into_std().unwrap();
         stream.shutdown(std::net::Shutdown::Write).unwrap();
         let stream = Socket::from_std(stream).unwrap();
+        stream.writable().await.unwrap();
         (TcpStream::new(stream), peer.unwrap())
     }
 

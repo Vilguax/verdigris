@@ -268,6 +268,7 @@ struct Slot {
     ready: bool,
     tracked: TrackedState,
     sent_chunks: HashSet<(i32, i32)>,
+    coming_chunks: HashSet<(i32, i32)>,
     observers: HashSet<i32>,
     meta: PlayerMeta,
     mainhand: ItemStack,
@@ -372,6 +373,7 @@ pub struct Departure {
     pub digging: Option<BlockPos>,
     pub name: String,
     pub observers: Vec<OutboundSender>,
+    pub witnesses: Vec<OutboundSender>,
     pub remaining: Vec<OutboundSender>,
 }
 
@@ -467,6 +469,7 @@ pub struct Watcher<'a> {
     pub alive: bool,
     pub simulation_distance: i32,
     pub sent_chunks: &'a HashSet<(i32, i32)>,
+    pub coming_chunks: &'a HashSet<(i32, i32)>,
     pub sender: &'a OutboundSender,
 }
 
@@ -968,6 +971,7 @@ impl PlayerRegistry {
                 ready: false,
                 tracked: TrackedState::new(entity_id, &snapshot),
                 sent_chunks: HashSet::new(),
+                coming_chunks: HashSet::new(),
                 observers: HashSet::new(),
                 meta: PlayerMeta::new(),
                 mainhand: ItemStack::Empty,
@@ -1021,6 +1025,11 @@ impl PlayerRegistry {
             .filter(|slot| observer_ids.contains(&slot.entity_id))
             .map(|slot| slot.sender.clone())
             .collect();
+        let witnesses = slots
+            .values()
+            .filter(|slot| digging.is_some_and(|pos| slot.sees_cracks_at(pos)))
+            .map(|slot| slot.sender.clone())
+            .collect();
         for slot in slots.values_mut() {
             slot.observers.remove(&entity_id);
         }
@@ -1031,6 +1040,7 @@ impl PlayerRegistry {
             digging,
             name,
             observers,
+            witnesses,
             remaining,
         }
     }
@@ -1197,14 +1207,25 @@ impl PlayerRegistry {
         }
     }
 
-    pub fn sync_sent_chunks(&self, uuid: u128, forget: &[(i32, i32)], load: &[(i32, i32)]) {
-        let mut slots = self.slots.lock().unwrap();
-        if let Some(slot) = slots.get_mut(&uuid) {
-            for coord in forget {
-                slot.sent_chunks.remove(coord);
+    pub fn expect_chunks(&self, uuid: u128, places: &[(i32, i32)]) {
+        if let Some(slot) = self.slots.lock().unwrap().get_mut(&uuid) {
+            slot.coming_chunks.extend(places);
+        }
+    }
+
+    pub fn settle_chunks(&self, uuid: u128, served: &[(i32, i32)], late: &[(i32, i32)]) {
+        if let Some(slot) = self.slots.lock().unwrap().get_mut(&uuid) {
+            for place in served.iter().chain(late) {
+                slot.coming_chunks.remove(place);
             }
-            for coord in load {
-                slot.sent_chunks.insert(*coord);
+            slot.sent_chunks.extend(served);
+        }
+    }
+
+    pub fn forget_chunks(&self, uuid: u128, places: &[(i32, i32)]) {
+        if let Some(slot) = self.slots.lock().unwrap().get_mut(&uuid) {
+            for place in places {
+                slot.sent_chunks.remove(place);
             }
         }
     }
@@ -1223,10 +1244,8 @@ impl PlayerRegistry {
                 continue;
             };
             for (&uuid, slot) in slots.iter() {
-                if uuid == actor {
-                    continue;
-                }
-                if slot.sent_chunks.contains(&chunk) {
+                let coming = slot.coming_chunks.contains(&chunk);
+                if coming || uuid != actor && slot.sent_chunks.contains(&chunk) {
                     let _ = slot.sender.send(Outbound::Frame(Arc::clone(&frame)));
                 }
             }
@@ -1545,6 +1564,7 @@ impl PlayerRegistry {
                 alive: slot.meta.vitals.health > 0.0,
                 simulation_distance: self.distances.simulation,
                 sent_chunks: &slot.sent_chunks,
+                coming_chunks: &slot.coming_chunks,
                 sender: &slot.sender,
             })
             .collect();
@@ -1719,6 +1739,44 @@ mod tests {
             "Carol sans le chunk ne recoit rien"
         );
         assert!(rx_d.try_recv().is_ok(), "le spectateur possede le chunk");
+    }
+
+    #[test]
+    fn a_chunk_on_its_way_counts_even_for_the_one_who_acts() {
+        let reg = registry();
+        let (tx, mut rx) = unbounded_channel();
+        reg.register(1, 10, (0.5, -60.0, 0.5), "Alice".to_owned(), 1, 0, tx);
+        let pos = BlockPos { x: 1, y: -60, z: 1 };
+        let mut told = || {
+            reg.diffuse_block_changes(1, &[pos], |_| Some(Arc::from([0xAA_u8].as_slice())));
+            rx.try_recv().is_ok()
+        };
+        assert!(!told(), "chunk inconnu");
+        reg.expect_chunks(1, &[(0, 0), (0, 1)]);
+        assert!(told(), "chunk en route");
+        reg.settle_chunks(1, &[(0, 0)], &[(0, 1)]);
+        assert!(!told(), "chunk reçu");
+        let slots = reg.slots.lock().unwrap();
+        assert!(slots[&1].coming_chunks.is_empty());
+        assert_eq!(slots[&1].sent_chunks, HashSet::from([(0, 0)]));
+    }
+
+    #[test]
+    fn whoever_saw_the_cracks_sees_them_vanish_when_the_digger_leaves() {
+        let reg = registry();
+        let (tx_a, _rx_a) = unbounded_channel();
+        let (tx_b, _rx_b) = unbounded_channel();
+        let (tx_c, _rx_c) = unbounded_channel();
+        reg.register(1, 10, (0.5, -60.0, 0.5), "Alice".to_owned(), 0, 0, tx_a);
+        reg.register(2, 11, (9.5, -60.0, 0.5), "Bob".to_owned(), 0, 0, tx_b);
+        reg.register(3, 12, (90.5, -60.0, 0.5), "Carol".to_owned(), 0, 0, tx_c);
+        let pos = BlockPos { x: 1, y: -61, z: 1 };
+        reg.diffuse_block_destruction(1, pos, 0, |_| None);
+        let departure = reg.depart(1);
+        assert_eq!(departure.digging, Some(pos));
+        assert!(departure.observers.is_empty());
+        assert_eq!(departure.witnesses.len(), 1);
+        assert!(reg.depart(2).witnesses.is_empty());
     }
 
     #[test]

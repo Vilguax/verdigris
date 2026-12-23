@@ -8,6 +8,7 @@ mod buckets;
 #[cfg(test)]
 mod carrier_tests;
 mod chest_loot;
+mod chunk_flow;
 mod chunk_view;
 #[cfg(test)]
 mod combat_cases;
@@ -98,6 +99,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub use access::{AccessLists, BANNED_IPS_FILE, BANNED_PLAYERS_FILE, USERCACHE_FILE};
 use admin::CoreRequest;
 pub use chest_loot::{ChestLoot, chest_loot};
+use chunk_flow::{ChunkFlow, News};
 use chunk_view::follow_player;
 pub use dice::{Dice, Luck};
 pub use difficulty::{Difficulty, DifficultyState};
@@ -136,7 +138,7 @@ pub use wear::{Worn, wear};
 
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
 use tokio::time::{Duration, Instant, MissedTickBehavior, interval, timeout_at};
 use tracing::{Instrument, debug, error, info, info_span, warn};
 use tracing_subscriber::EnvFilter;
@@ -596,7 +598,7 @@ fn announce_departure(registry: &PlayerRegistry, uuid: u128, departure: &Departu
     if let Some(pos) = departure.digging
         && let Some(frame) = digging::erased_frame(departure.entity_id, pos)
     {
-        push_frame(&departure.observers, &frame);
+        push_frame(&departure.witnesses, &frame);
     }
     if departure.remaining.is_empty() {
         return;
@@ -1557,6 +1559,7 @@ struct PlayerView {
     center: (i32, i32),
     distance: i32,
     sent: HashSet<(i32, i32)>,
+    flow: ChunkFlow,
 }
 
 impl PlayerView {
@@ -1569,6 +1572,7 @@ impl PlayerView {
             center: (chunk_coord(spawn[0]), chunk_coord(spawn[2])),
             distance: verdigris_protocol::MIN_VIEW_DISTANCE,
             sent: HashSet::new(),
+            flow: ChunkFlow::new(),
         }
     }
 
@@ -1836,9 +1840,11 @@ async fn enter_play(
 
     let mut view = PlayerView::new(spawn);
     view.distance = distances.granted(player.view_distance);
-    if chunk_view::send_view(stream, framing, *state, &mut view, world, None).await {
+    if chunk_view::announce_center(stream, framing, *state, &mut view).await {
         return;
     }
+    view.flow.aim(view.center, view.distance, &view.sent);
+    view.flow.grow(world);
 
     let Ok(peer) = stream.peer_addr() else {
         return;
@@ -1880,7 +1886,6 @@ async fn enter_play(
         registry.with_experience(uuid, |xp| *xp = save.experience.clone());
     }
     registry.set_address(uuid, peer.ip().to_canonical());
-    registry.update_sent_chunks(uuid, &view.sent);
     registry.set_appearance(uuid, player.skin, arm_of(player.main_hand_left));
     registry.set_orientation(uuid, player.yaw, player.pitch, false);
     let _guard = PlayGuard {
@@ -2011,6 +2016,7 @@ enum PlayStep {
     Timer,
     Throttle,
     Outbound(Option<Outbound>),
+    Chunks(Result<News, JoinError>),
     Read(std::io::Result<usize>),
 }
 
@@ -2108,10 +2114,12 @@ async fn run_play(
             return;
         }
 
+        let encoding = session.view.flow.is_encoding();
         let step = tokio::select! {
             _ = ticker.tick() => PlayStep::Timer,
             _ = throttle_ticker.tick() => PlayStep::Throttle,
-            outbound = rx.recv() => PlayStep::Outbound(outbound),
+            news = session.view.flow.news() => PlayStep::Chunks(news),
+            outbound = rx.recv(), if !encoding => PlayStep::Outbound(outbound),
             read = stream.read(chunk) => PlayStep::Read(read),
         };
 
@@ -2173,6 +2181,8 @@ async fn run_play(
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
                 }
+                session.view.flow.refill();
+                chunk_view::prepare_chunks(framing, session);
             }
             PlayStep::Outbound(Some(outbound)) => {
                 let chat_index = &mut chat.next_chat_index;
@@ -2181,6 +2191,25 @@ async fn run_play(
                 }
             }
             PlayStep::Outbound(None) => return,
+            PlayStep::Chunks(Ok(News::Grown | News::Lane)) => {
+                chunk_view::prepare_chunks(framing, session);
+            }
+            PlayStep::Chunks(Ok(News::Encoded(batch))) => {
+                let chat_index = &mut chat.next_chat_index;
+                if chunk_view::serve_chunks(stream, framing, *state, session, batch).await {
+                    disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
+                    return;
+                }
+                if deliver_queued(stream, framing, session, chat_index, &mut rx).await {
+                    return;
+                }
+                chunk_view::prepare_chunks(framing, session);
+            }
+            PlayStep::Chunks(Err(err)) => {
+                error!(erreur = %err, "préparation de chunk interrompue");
+                disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
+                return;
+            }
             PlayStep::Read(Ok(0)) => {
                 disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                 return;
@@ -2227,6 +2256,9 @@ async fn deliver_queued(
     rx: &mut UnboundedReceiver<Outbound>,
 ) -> bool {
     for _ in 0..rx.len() {
+        if session.view.flow.is_encoding() {
+            return false;
+        }
         let Ok(outbound) = rx.try_recv() else {
             return false;
         };
@@ -3997,10 +4029,11 @@ async fn handle_play_packet(
             false
         }
         Serverbound::PlayChunkBatchReceived(received) => {
-            info!(
+            debug!(
                 chunks_par_tick = received.desired_chunks_per_tick as f64,
                 "lot de chunks reçu"
             );
+            session.view.flow.answer(received.desired_chunks_per_tick);
             false
         }
         Serverbound::PlayKeepAlive(keep_alive) => {

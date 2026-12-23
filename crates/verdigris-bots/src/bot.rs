@@ -1,9 +1,11 @@
+use std::collections::HashSet;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::sync::CancellationToken;
+use verdigris_protocol::{MIN_VIEW_DISTANCE, chunks_to_load};
 
 use crate::codec;
 use crate::conn::{Conn, RecvError, connect};
@@ -32,6 +34,7 @@ pub struct BotOutcome {
     pub reached_login_finished: Option<Duration>,
     pub reached_play: Option<Duration>,
     pub first_chunk: Option<Duration>,
+    pub full_view: Option<Duration>,
     pub chunks: u64,
     pub bytes: u64,
     pub failure: Option<FailureCause>,
@@ -44,6 +47,7 @@ impl BotOutcome {
             reached_login_finished: None,
             reached_play: None,
             first_chunk: None,
+            full_view: None,
             chunks: 0,
             bytes: 0,
             failure: None,
@@ -336,6 +340,7 @@ where
 
     outcome.chunks = play.chunks;
     outcome.first_chunk = play.first_chunk;
+    outcome.full_view = play.full_view;
     outcome.failure = play.failure;
     if outcome.disconnect_reason.is_none() {
         outcome.disconnect_reason = play.disconnect_reason;
@@ -344,10 +349,17 @@ where
     outcome
 }
 
+fn view_size(distance: u8) -> u64 {
+    let distance = i32::from(distance).max(MIN_VIEW_DISTANCE);
+    chunks_to_load((0, 0), distance, &HashSet::new()).len() as u64
+}
+
 struct PlayResult {
     failure: Option<FailureCause>,
     chunks: u64,
+    view_size: u64,
     first_chunk: Option<Duration>,
+    full_view: Option<Duration>,
     disconnect_reason: Option<String>,
 }
 
@@ -367,7 +379,9 @@ where
     let mut result = PlayResult {
         failure: None,
         chunks: 0,
+        view_size: view_size(cfg.view_distance),
         first_chunk: None,
+        full_view: None,
         disconnect_reason: None,
     };
     let mut pos: Option<[f64; 3]> = None;
@@ -591,6 +605,9 @@ where
         metrics.add_chunks(1);
         if result.first_chunk.is_none() {
             result.first_chunk = Some(start.elapsed());
+        }
+        if result.chunks == result.view_size {
+            result.full_view = Some(start.elapsed());
         }
         PacketAction::Continue
     } else if id == codec::play_cb::DISCONNECT {

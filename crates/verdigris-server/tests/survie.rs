@@ -28,6 +28,7 @@ use verdigris_server::{
 use common::{NEAR, client_information};
 
 const THRESHOLD: usize = 256;
+const NEAR_CHUNKS: usize = 49;
 const PLAYER_POSITION: i32 = 0x49;
 const SET_ENTITY_DATA: i32 = 0x65;
 const SYSTEM_CHAT: i32 = 0x7C;
@@ -209,6 +210,7 @@ struct Client {
     frames: UnboundedReceiver<Frame>,
     entity_id: i32,
     joining: Vec<Frame>,
+    chunks: usize,
 }
 
 async fn handshake(stream: &mut TcpStream, name: &str) {
@@ -240,6 +242,7 @@ impl Client {
             frames: rx,
             entity_id: 0,
             joining: Vec::new(),
+            chunks: 0,
         };
         client.wait_for(0x02).await;
         client.send(0x03, &[]).await;
@@ -271,6 +274,9 @@ impl Client {
         let mut client = Client::connect(addr, name).await;
         client.send(0x2C, &[]).await;
         client.wait_for(cb::SET_EXPERIENCE).await;
+        while client.chunks < NEAR_CHUNKS {
+            client.next().await;
+        }
         client
     }
 
@@ -282,10 +288,17 @@ impl Client {
     }
 
     async fn next(&mut self) -> Frame {
-        timeout(Duration::from_secs(20), self.frames.recv())
+        let frame = timeout(Duration::from_secs(20), self.frames.recv())
             .await
             .expect("trame attendue")
-            .expect("connexion ouverte")
+            .expect("connexion ouverte");
+        if frame.id == 0x2E {
+            self.chunks += 1;
+        }
+        if frame.id == 0x0B {
+            self.send(0x0B, &64f32.to_be_bytes()).await;
+        }
+        frame
     }
 
     async fn wait_for(&mut self, id: i32) -> Frame {

@@ -24,6 +24,7 @@ use verdigris_server::{
 };
 
 const THRESHOLD: usize = 256;
+const NEAR_CHUNKS: usize = 49;
 const CLIENT_TICK_END: i32 = 0x0D;
 const PLAYER_ATTACK: u8 = 34;
 const SPEAR: u8 = 37;
@@ -149,6 +150,7 @@ struct Client {
     frames: UnboundedReceiver<Frame>,
     early: VecDeque<Frame>,
     entity_id: i32,
+    chunks: usize,
 }
 
 impl Client {
@@ -176,6 +178,7 @@ impl Client {
             frames: rx,
             early: VecDeque::new(),
             entity_id: 0,
+            chunks: 0,
         };
         client.wait_for(0x02).await;
         client.send(0x03, &[]).await;
@@ -198,11 +201,13 @@ impl Client {
         client.send(sb::ACCEPT_TELEPORTATION, &accept).await;
         client.send(sb::PLAYER_LOADED, &[]).await;
         let mut early = VecDeque::new();
+        let mut ready = false;
         loop {
             let frame = client.next().await;
             let own = frame.id == fight::UPDATE_ATTRIBUTES && frame.leading() == client.entity_id;
             early.push_back(frame);
-            if own {
+            ready |= own;
+            if ready && client.chunks >= NEAR_CHUNKS {
                 break;
             }
         }
@@ -226,10 +231,17 @@ impl Client {
     }
 
     async fn next(&mut self) -> Frame {
-        timeout(DEADLINE, self.receive())
+        let frame = timeout(DEADLINE, self.receive())
             .await
             .expect("trame attendue")
-            .expect("connexion ouverte")
+            .expect("connexion ouverte");
+        if frame.id == 0x2E {
+            self.chunks += 1;
+        }
+        if frame.id == 0x0B {
+            self.send(0x0B, &64f32.to_be_bytes()).await;
+        }
+        frame
     }
 
     async fn wait_for(&mut self, id: i32) -> Frame {

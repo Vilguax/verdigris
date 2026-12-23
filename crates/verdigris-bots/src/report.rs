@@ -37,6 +37,7 @@ pub struct Report {
     pub login_finished: DurationStats,
     pub play: DurationStats,
     pub first_chunk: DurationStats,
+    pub full_view: DurationStats,
     pub total_chunks: u64,
     pub total_bytes: u64,
 }
@@ -66,6 +67,7 @@ impl Report {
         let login = collect(outcomes, |o| o.reached_login_finished);
         let play = collect(outcomes, |o| o.reached_play);
         let first = collect(outcomes, |o| o.first_chunk);
+        let full = collect(outcomes, |o| o.full_view);
 
         Report {
             requested,
@@ -76,6 +78,7 @@ impl Report {
             login_finished: DurationStats::from_durations(&login),
             play: DurationStats::from_durations(&play),
             first_chunk: DurationStats::from_durations(&first),
+            full_view: DurationStats::from_durations(&full),
             total_chunks: outcomes.iter().map(|o| o.chunks).sum(),
             total_bytes: outcomes.iter().map(|o| o.bytes).sum(),
         }
@@ -103,6 +106,10 @@ impl Report {
             "premier chunk : {}\n",
             format_stats(&self.first_chunk)
         ));
+        out.push_str(&format!(
+            "vue complète  : {}\n",
+            format_stats(&self.full_view)
+        ));
         out.push_str(&format!("chunks reçus  : {}\n", self.total_chunks));
         out.push_str(&format!("octets reçus  : {}\n", self.total_bytes));
         if !self.disconnect_reasons.is_empty() {
@@ -124,6 +131,7 @@ impl Report {
             login_finished: JsonStats::from(&self.login_finished),
             play: JsonStats::from(&self.play),
             first_chunk: JsonStats::from(&self.first_chunk),
+            full_view: JsonStats::from(&self.full_view),
             total_chunks: self.total_chunks,
             total_bytes: self.total_bytes,
         }
@@ -165,6 +173,7 @@ pub struct JsonReport {
     pub login_finished: JsonStats,
     pub play: JsonStats,
     pub first_chunk: JsonStats,
+    pub full_view: JsonStats,
     pub total_chunks: u64,
     pub total_bytes: u64,
 }
@@ -208,6 +217,7 @@ mod tests {
             reached_login_finished: Some(Duration::from_millis(10)),
             reached_play: Some(Duration::from_millis(30)),
             first_chunk: Some(Duration::from_millis(40)),
+            full_view: Some(Duration::from_millis(90)),
             chunks,
             bytes: 1000,
             failure: None,
@@ -220,6 +230,7 @@ mod tests {
             reached_login_finished: Some(Duration::from_millis(12)),
             reached_play: None,
             first_chunk: None,
+            full_view: None,
             chunks: 0,
             bytes: 50,
             failure: Some(FailureCause::Disconnected),
@@ -242,6 +253,7 @@ mod tests {
         assert_eq!(report.failures_by_cause.get("disconnected"), Some(&1));
         assert_eq!(report.disconnect_reasons.get("plein"), Some(&1));
         assert_eq!(report.first_chunk.n, 2);
+        assert_eq!(report.full_view.p50_ms, Some(90.0));
         assert_eq!(report.play.n, 2);
         assert_eq!(report.login_finished.n, 3);
     }
