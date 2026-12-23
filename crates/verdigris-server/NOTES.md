@@ -1688,7 +1688,9 @@ tests.
 
 - Entrée unique : `Arrows::launch(registry, Shot { from, toward, power, spread, weapon, ammo, shooter, .. })`.
   L'arme donne Puissance, Frappe, Flamme et Perforation. `Shot::of_creature` prépare le tir d'un squelette
-  (visée, dispersion selon la difficulté, dégâts tirés). La vitesse d'un joueur s'ajoute à sa flèche.
+  (visée, dispersion selon la difficulté, dégâts tirés). `Shot::loosed` est le départ, sans réseau ni monde.
+  La vitesse connue d'un joueur s'ajoute à sa flèche, sauf à l'arbalète.
+- La flèche est montrée dès `launch`, sous le verrou `slots` : le son et les cases du tireur partent après elle.
 - `flight.rs` est le vol, sans réseau ni monde : il ne parle qu'au trait `Field`. `range.rs` le réalise en
   jeu, `replay.rs` le rejoue depuis un relevé. `passage.rs` (blocs traversés dans l'ordre du jeu) sert aux
   flèches et aux créatures.
@@ -1712,5 +1714,36 @@ tests.
   un redémarrage, le paquet d'apparition ne nomme plus le tireur.
 - Manquent : le compteur de flèches dans le corps, les blocs qui réagissent à une flèche (cible, cloche, TNT
   et feu de camp par une flèche en feu), la pluie qui l'éteint, les portails, la poussée d'une explosion.
-- À faire : arc et arbalète du joueur, trident, objets jetés, potions, distributeur, flèches à effet et
-  spectrales.
+- À faire : trident, objets jetés, potions, distributeur, fusées d'arbalète, effet des flèches à effet et
+  spectrales : elles se tirent, se comptent et se ramassent, sans agir, et une flèche à effet n'envoie pas sa
+  couleur (index 11).
+
+### Arc et arbalète d'un joueur (`quiver.rs`, `volley.rs`, `bow.rs`, `crossbow.rs`)
+
+- L'arme levée est un `Raised`, comme le bouclier et la lance : `brandish.rs` la lève, la compte et la relâche,
+  un changement de case, un échange, un jet ou la mort l'annule.
+- `quiver::draw` cherche la munition : main gauche, main droite, barre et sac, puis les pièces portées des pieds
+  à la tête. Une flèche gratuite (créatif, Infinité, Tirs multiples) porte `intangible_projectile` et ne se
+  ramasse qu'en créatif.
+- `volley::fire` prépare les tirs et use l'arme après chacun : une arme qui casse perd le reste de la salve.
+  `bow::shoot` et `crossbow::discharge` lui donnent la direction et la force, sans réseau.
+- Les tirages de la salve viennent de l'aléa de la session, le ton des tirs d'arbalète de `Fighter::own_rng` ;
+  chaque flèche a le sien.
+- Arc : flèche, casse, son au relâchement, puis au tick bras baissé, cases du joueur par ordre croissant,
+  équipement aux autres. Les deux mains partent dans un seul `set_equipment`.
+- Arbalète : la charge finit seule un tick après le seuil (25, 20, 15, 10, 5, 1 ticks selon Charge rapide) ;
+  la relâcher au seuil la charge aussi. Les autres la voient chargée dans le tick, le joueur au suivant.
+- Au tir, le son précède chaque flèche ; puis tout l'inventaire, ou la case seule si un objet est encore levé,
+  puis l'accusé (`Fighter::owe`). Le lacet est celui du tick précédent (`Fighter::head`), le tangage non.
+- `Cues` retient que les sons de charge ont joué, pour tout le serveur et non par joueur, comme le jeu : deux
+  joueurs qui chargent ensemble se les répètent ou se les coupent.
+- `aim::swung` écarte les flèches d'arbalète autour du haut du regard, dans l'ordre de calcul du jeu : un autre
+  groupement des termes change le dernier bit. L'arc écarte le lacet.
+- Une charge tient au plus 1 024 projectiles (`component_shape.rs`) : au-delà, le paquet est refusé comme sur
+  le jeu. Un créatif ne peut donc pas tirer un nombre quelconque de flèches d'un seul coup.
+- Preuves : `player-shots.json` (500 tirs d'arc, 2 000 d'arbalète dont 1 516 à Tirs multiples), départ, vitesse,
+  angles, usure, tons et aléa au bit près ; `player-ammo.json` (48 combinaisons, 80 rangements, sept niveaux de
+  Charge rapide, 12 arbalètes chargées comme le jeu les écrit).
+- Écarts : une fusée n'est ni chargée ni tirée, et l'arbalète qui en contient une ne fait rien ; un échange de
+  mains envoie `set_equipment` au lieu de l'`entity_event` 55 ; une arbalète tirée sans être relâchée se montre
+  rechargée à son joueur un tick trop tôt ; les statistiques ne comptent rien.
