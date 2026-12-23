@@ -1224,8 +1224,8 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 
 ## Créatures (`creatures/`)
 
-Vache, cochon, mouton, poule, zombie et araignée : tick de corps, déplacement, blocs traversés, eau et lave, poussée,
-dégâts, mort, disparition, paquets, objectifs, navigation, naissance, apparition et sauvegarde.
+Vache, cochon, mouton, poule, zombie, araignée et creeper : tick de corps, déplacement, blocs traversés, eau et
+lave, poussée, dégâts, mort, disparition, paquets, objectifs, navigation, naissance, apparition et sauvegarde.
 `registry.spawn_creature(nom, position)` pose une créature nue, sans apparition finale : il sert aux
 tests.
 
@@ -1302,9 +1302,9 @@ tests.
 - La quantité de laine vient de la séquence nommée `minecraft:shearing/sheep`, l'élan de chaque laine de
   l'aléa du mouton.
 - La selle part dans `set_equipment`, emplacement 7, dans le lot d'apparition puis à chaque changement.
-- Preuves : 96 gestes, 200 tontes et 65 vies après un geste (3 764 ticks), tirages et particules au bit
+- Preuves : 102 gestes, 200 tontes et 65 vies après un geste (3 764 ticks), tirages et particules au bit
   près. `tests/creatures.rs` joue la scène entre deux clients.
-- Écarts : pas de monte (12 des 96 gestes montent un cochon sellé, rien ne se passe ici) ; des cisailles ne
+- Écarts : pas de monte (12 des 102 gestes montent un cochon sellé, rien ne se passe ici) ; des cisailles ne
   retirent pas la selle ; pas de laisse ; `LoveCause` n'est ni lu ni écrit ; une selle renommée ou
   enchantée redevient une selle ordinaire.
 
@@ -1327,7 +1327,7 @@ tests.
 - `tests-data/creature-hits.json` : 240 coups portés par un joueur du serveur officiel, 247 animaux touchés
   (main nue et six armes, enchantements, sprint, critique, balayage, masse, estoc, coups partiels, morts).
   Santé, vitesse, feu, délai, crédit et aléa sont comparés au bit près par `roster/struck_replay.rs`.
-  `tests-data/creature-deaths.json` : 1 800 morts, objets, orbes et état des aléas.
+  `tests-data/creature-deaths.json` : 2 100 morts, objets, orbes et état des aléas.
 - Mesuré en release parmi 1 000 animaux : 1,2 µs par blessure, 8,2 µs par mort, 1,1 µs pour chercher les
   cibles d'un balayage (`cout_d_un_coup`, comme `cout_d_un_tick`).
 - Écarts : `DeathLootTable` est gardé mais pas lu ; aucune statistique n'existe dans Verdigris, donc ni
@@ -1338,8 +1338,9 @@ tests.
 - Une créature est une cible comme un joueur (`Who::Creature`) : exposition mesurée jusqu'à ses yeux, dégâts
   par `hurt`, donc protections, butin et expérience, puis poussée même si le coup est refusé. Le joueur qui a
   allumé la TNT a le crédit de la mort. Une créature chargée fait tomber une tête, une seule par explosion.
-- `PlayerRegistry::detonate(id, chargée)` fait exploser une créature : elle disparaît sans mourir, et le
-  souffle part au début du tick suivant, puissance 3 ou 6, dégâts `player_explosion`, butin des blocs usé.
+- `Store::burst` dépose le souffle d'une créature qui disparaît sans mourir : un creeper au bout de sa mèche, ou
+  `PlayerRegistry::detonate(id, chargée)`. Il part au début du tick suivant, dégâts `player_explosion`, butin
+  des blocs usé.
   Son nom reste connu après son départ pour le message de mort (64 derniers).
 - `tests-data/creature-blasts.json` : 14 explosions relevées sur le jeu, rejouées par `blasted_replay.rs`.
   42 voisins (santé exacte), 35 tas d'objets et l'état de l'aléa du niveau après chacune. Treize cratères
@@ -1360,7 +1361,8 @@ tests.
 - Preuves (`replay.rs`, `creature-hunts.json`) : 17 vies relevées sur le jar, 3 494 ticks au bit près, aléa
   compris : douze zombies en chasse, une porte cassée, un œuf écrasé, une charge à la lance et deux noyades.
   Dix alertes de voisins (`zombie-alarms.json`).
-- `strangers.rs` : gabarits de villageois, golem, tortue, squelette et zombie momifié, pour les tests.
+- `strangers.rs` : gabarits de villageois, golem, tortue, squelette, zombie momifié, tatou, chat et ocelot, pour
+  les tests.
 - Écarts : la famille du zombie se limite au zombie et au zombie momifié ; ni le villageois, ni le golem, ni
   la tortue n'existent, donc leurs objectifs ne trouvent rien ; un joueur invisible ou coiffé d'une tête de
   zombie est vu d'aussi loin qu'un autre ; la traversée d'un village manque.
@@ -1436,6 +1438,32 @@ tests.
   ici, le refus du poison non plus n'a donc rien à refuser. Le tatou n'existe pas, sa fuite ne sert qu'aux
   tests.
 
+### Creeper (`fuse.rs`, `drives/swell.rs`)
+
+- `Fuse` porte le sens (+1 ou -1), le gonflement, la durée, le rayon, la charge et l'allumage. `smoulder` fait
+  avancer la mèche au début du tick, avant le corps : le creeper explose là où l'a laissé le tick d'avant.
+- `Swell` ne décide que du sens. Il commence à moins de 3 blocs de la cible, puis retient cet ennemi-là : il
+  renonce à plus de 7 blocs de lui ou sans le voir. Son arrêt ne touche pas au sens.
+- Un creeper allumé sans cible montre un sens de -1 à chaque fin de tick et explose quand même au 30e.
+- Une chute ajoute sa hauteur fois 1,5 au gonflement, même sans dégât, plafonné à 5 ticks de la fin. Sur
+  du slime, chaque rebond compte : 3, 2, 2, 1, 1, 1, 1 après 2,5 blocs (mesuré).
+- `Brawl::feigned` : il approche et balance le bras, sans jamais frapper.
+- Sans voix ni pas à lui : `Voice::idle` et `Voice::step` peuvent manquer. Ses pas sont ceux du bloc
+  (`footsteps.json`, crate protocole).
+- Briquet et boule de feu (`creeper_igniters`) l'allument. Le son a une hauteur tirée dans son aléa, et ne part
+  qu'aux autres joueurs (mesuré).
+- Disque : `Hit::slayer` porte l'espèce du tueur, ou celle du tireur pour une flèche. La table `entities/creeper`
+  la compare au tag `skeletons`.
+- Preuves : 12 vies du jar, 1 441 ticks au bit près, dont dix explosions avec leurs objets et l'aléa du niveau
+  (`creeper-hunts.json`) ; le dégonflement d'après l'exemple de la fiche (`creeper_tests.rs`) ; 300 morts, dont
+  51 par un squelette ; 24 groupes d'apparition ; 6 gestes. `tests/creatures.rs` : un creeper s'approche d'un
+  joueur, siffle, explose, le tue et creuse le sol.
+- Écart : le jeu explose au milieu du tick. Ici le souffle attend le tick suivant : les créatures qui passent
+  après le creeper vivent donc un tick avant d'être touchées, et un joueur peut encore bouger pendant 50 ms.
+- Écarts : pas de foudre, donc rien ne charge un creeper, mais la charge est lue, gardée et montrée ; pas
+  d'effets de potion, donc pas de nuage ; le chat, l'ocelot et la chèvre n'existent pas, la fuite ne sert qu'aux
+  tests ; l'index 16 d'un creeper allumé sans cible n'est pas renvoyé à chaque tick, sa valeur ne changeant pas.
+
 ### Coût d'une poursuite
 
 - 2026-12-23, release, monde plat, un joueur, 200 créatures, temps par tick moyen puis au 99e centile :
@@ -1444,6 +1472,8 @@ tests.
 - Araignées, même mesure : 1,6 et 3,1 ms derrière un joueur qui court, 0,7 et 1,1 ms autour d'un joueur
   immobile, 0,7 et 1,2 ms sans cible. Le tick d'une nuit remplie n'a pas bougé avec elles : même moyenne à
   1 % près à dix joueurs, avant et après, mesurées à la suite.
+- Creepers, même mesure, avec une mèche qui n'aboutit pas : 1,1 et 1,7 ms derrière un joueur qui court, 0,5 et
+  0,8 ms autour d'un joueur immobile, 0,6 et 0,9 ms sans cible.
 
 ### Séquences aléatoires nommées (`sequences.rs`)
 
@@ -1492,10 +1522,10 @@ tests.
   (`creature-nights.json`, `tools/SpawnProbe.java`) sont les mêmes. Un chunk que rien d'autre ne modifie
   n'est écrit que toutes les 6 000 unités, à un tick propre à sa position : une coupure lui fait perdre
   au plus cinq minutes de compte.
-- Œufs (`roster/egg.rs`) : les six espèces, au clic droit sur un bloc ou sur un adulte ou
+- Œufs (`roster/egg.rs`) : les sept espèces, au clic droit sur un bloc ou sur un adulte ou
   un petit de l'espèce. Sur un zombie, le petit reçoit le droit de ramasser selon l'aléa du zombie cliqué
   (80 clics relevés, tous identiques). En paisible, un œuf de monstre ne fait rien et reste en main ; sur une
-  espèce sans petit, comme l'araignée, non plus, et aucun aléa ne bouge (mesuré).
+  espèce sans petit, araignée ou creeper, non plus, et aucun aléa ne bouge (mesuré).
 - Écarts : la liste des chunks part triée, vanilla suit une table de hachage ; elle n'est mélangée que si
   une catégorie est essayée ; un chunk n'est jamais déchargé, donc seules comptent les créatures à portée
   de vue ; une espèce du biome sans modèle ici perd son groupe, donc les monstres connus finissent par

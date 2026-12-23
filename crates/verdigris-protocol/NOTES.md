@@ -336,6 +336,11 @@
   ordre que chez vanilla. Le test compare la taille (248 octets) et le contenu,
   pas l'ordre des clés, que le client ignore.
 
+## Bruits de pas (`footsteps.json`, `footsteps.rs`)
+
+- `footstep(état)` donne le son, le volume et la hauteur du bloc, avant le facteur 0,15 d'un pas. Le fichier
+  groupe les 1 286 blocs en 117 sons ; `tools/footsteps.py` l'écrit depuis le relevé des sons du jeu.
+
 ## Ticks planifiés (`ticks.rs`) et propriétés physiques (`physics_tables.rs`)
 
 - `WorldTicks` tient deux files, blocs et fluides. Ordre d'exécution : priorité, puis ordre de
