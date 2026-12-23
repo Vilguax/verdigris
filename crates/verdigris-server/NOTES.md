@@ -1024,7 +1024,11 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - `Motion` rejoue la vitesse que vanilla garde pour un joueur (gravité, frottement, saut) : elle entre
   dans le calcul du recul. Le saut fait partie de ce qui est montré aux témoins.
 - Les coups de `tests-data/coups.json` passent par `Attack::stroke`, `receive` et `wear`, au bit près.
-- `PlayerRegistry::with_pvp` attend la règle de jeu `minecraft:pvp`, vraie par défaut.
+- `Target` (`target.rs`) décrit ce qui se frappe, joueur ou créature (`Prey`). `deliver` envoie le coup à la
+  tâche du joueur, ou l'applique aussitôt à la créature (`Creatures::assault`) ; les deux répondent par le
+  même `Outcome`, donc la suite (balayage, masse, usure, épuisement, sons) n'est écrite qu'une fois.
+- `PlayerRegistry::with_pvp` attend la règle de jeu `minecraft:pvp`, vraie par défaut. Elle ne protège que
+  les joueurs.
 - Écarts : deux positions sans `client_tick_end` ne déconnectent pas ; la vitesse d'un joueur blessé
   par son environnement n'est pas envoyée.
 
@@ -1049,11 +1053,14 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - L'estoc arrive par `player_action` 8, la charge par l'usage de l'objet (`Raised`). Les deux passent
   par un `Lunge` : une file de cibles frappées l'une après l'autre, la suivante partant à la réponse
   de la précédente, ce qui garde l'ordre des paquets de vanilla.
-- Les cibles sont les joueurs vivants dont la boîte coupe le segment du regard, arrêté par le premier
-  bloc à collision. Le mouvement connu de l'attaquant l'allonge ; plus de 10 blocs en un paquet
-  compte pour zéro, sinon un client falsifié choisirait sa portée et ses dégâts.
+- Les cibles sont les vivants dont la boîte coupe le segment du regard, arrêté par le premier bloc à
+  collision. À défaut, la boîte élargie de 0,125 compte aussi, mais seulement si le segment y entre par
+  l'extérieur (`Ray::pierces`, mesuré sur 1 500 estocs du jeu). Le mouvement connu de l'attaquant
+  l'allonge ; plus de 10 blocs en un paquet compte pour zéro, sinon un client falsifié choisirait sa portée
+  et ses dégâts.
 - La victime est poussée même si elle refuse les dégâts (`Manner::Thrust`). `Slot::drift` porte le
   mouvement connu de chaque joueur, pour la vitesse relative de la charge.
+- Une cible poussée freine l'attaquant une fois, deux fois avec Recul (`Jab::recoil`).
 - Hypothèse : une charge coûte à l'attaquant le même épuisement qu'un estoc.
 
 ### Suivi de combat (`feud.rs`)
@@ -1258,8 +1265,7 @@ tests.
   métadonnées (`Presence::lively`).
 - Une créature vit dès qu'un joueur est à portée de simulation, même si son chunk n'est pas encore
   envoyé : il n'en reçoit alors que les sons.
-- Écarts : un joueur ne peut pas frapper une créature ;
-  `update_attributes` n'est pas envoyé ; ticks de gel, pluie et décalage des bambous ignorés ; un bloc
+- Écarts : `update_attributes` n'est pas envoyé ; ticks de gel, pluie et décalage des bambous ignorés ; un bloc
   changé par une créature n'alerte les autres qu'au tick suivant.
 - À vérifier sur un vrai serveur : un joueur pousse ici la créature une fois par tick, au tour de la
   créature. Dans le relevé, les joueurs de la sonde touchent des animaux sans jamais les pousser :
@@ -1297,6 +1303,35 @@ tests.
 - Écarts : pas de monte (12 des 96 gestes montent un cochon sellé, rien ne se passe ici) ; des cisailles ne
   retirent pas la selle ; pas de laisse ; `LoveCause` n'est ni lu ni écrit ; une selle renommée ou
   enchantée redevient une selle ordinaire.
+
+### Coup reçu, mort et butin
+
+- `health.rs` : `hurt` applique un `Hit`, `withstand` ajoute le recul de l'attaquant et l'aura de feu.
+  Contrairement à un joueur, une créature garde sa vitesse et accepte un coup de 0. Le recul part au tick
+  suivant par le suivi.
+- `spoils.rs`, dans l'ordre du jeu : butin, selle, expérience, événement 3. Un petit ne laisse rien et ne
+  tire rien pour ces trois étapes. L'expérience demande un coup de joueur de moins de 100 ticks (`Credit`).
+- Trois aléas à la mort : la séquence nommée de la table pour le butin, celui de la créature pour la selle
+  et les points, celui du niveau pour la voie de fusion de chaque orbe.
+- Les objets et les orbes sont des `Note`, remises au monde une fois le verrou des créatures rendu
+  (`hand_over`).
+- `loot_creature.rs` : tables `entities/*` de `loot_tables.json`, compilées au démarrage. Butin
+  (`enchanted_count_increase`) et cuisson par le feu ou par l'arme y sont.
+- `saddle.rs` : une selle posée par un joueur porte la chance 2 et tombe toujours. Celle d'une commande
+  garde 8,5 % (plus 1 % par niveau de butin) et demande un coup de joueur.
+- `tests-data/creature-hits.json` : 240 coups portés par un joueur du serveur officiel, 247 animaux touchés
+  (main nue et six armes, enchantements, sprint, critique, balayage, masse, estoc, coups partiels, morts).
+  Santé, vitesse, feu, délai, crédit et aléa sont comparés au bit près par `roster/struck_replay.rs`.
+  `tests-data/creature-deaths.json` : 1 200 morts, objets, orbes et état des aléas.
+- Écarts : `DeathLootTable` est gardé mais pas lu ; aucune statistique n'existe dans Verdigris, donc ni
+  coup ni mort n'est compté ; une explosion ne blesse pas une créature ; `mob_drops` attend les règles de
+  jeu.
+
+### Séquences aléatoires nommées (`sequences.rs`)
+
+- `registry.sequences.with(nom, |alea| ...)` : une suite par nom, partagée par tout le monde et sauvegardée
+  dans `data/minecraft/random_sequences.dat`, au format du jeu. Un fichier illisible est mis de côté.
+- Le butin des blocs et des coffres ne passe pas encore par elles.
 
 ### Apparition
 
