@@ -1,4 +1,5 @@
 mod arrival;
+mod care;
 mod coat;
 mod contact;
 mod creature;
@@ -43,5 +44,6 @@ pub(crate) use nursery::populate;
 pub(crate) use record::is_readable;
 pub(crate) use roster::Creatures;
 pub(crate) use roster::egg::species_of_egg;
+pub(crate) use roster::gestures::{Answer, Place, Price};
 pub(crate) use roster::lodging::Muster;
 pub(crate) use species::Species;

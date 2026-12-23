@@ -11,6 +11,7 @@ use crate::vitals::MAX_AIR;
 const POSE_INDEX: u8 = 6;
 const HABIT_INDEX: u8 = 15;
 const YOUNG_INDEX: u8 = 16;
+const LOCKED_INDEX: u8 = 17;
 const LEFT_HANDED: i8 = 2;
 const UNSET_HEALTH: f32 = 1.0;
 
@@ -21,6 +22,8 @@ pub(crate) struct Guise {
     dying: bool,
     health: f32,
     young: bool,
+    locked: bool,
+    pub(crate) saddled: bool,
     left_handed: bool,
     attire: &'static Attire,
     coat: Coat,
@@ -34,6 +37,8 @@ impl Guise {
             dying: false,
             health: UNSET_HEALTH,
             young: false,
+            locked: false,
+            saddled: false,
             left_handed: false,
             attire: &species.attire,
             coat: species.attire.plain(),
@@ -47,6 +52,8 @@ impl Guise {
             dying: !creature.is_alive(),
             health: creature.health,
             young: creature.is_young(),
+            locked: creature.care.locked,
+            saddled: creature.saddle.is_some(),
             left_handed: creature.marks.left_handed,
             attire: &creature.species.attire,
             coat: creature.marks.coat,
@@ -90,6 +97,11 @@ impl Guise {
                 self.young != before.young,
                 YOUNG_INDEX,
                 EntityDataValue::Bool(self.young),
+            ),
+            (
+                self.locked != before.locked,
+                LOCKED_INDEX,
+                EntityDataValue::Bool(self.locked),
             ),
         ]
         .into_iter()

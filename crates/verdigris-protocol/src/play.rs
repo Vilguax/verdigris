@@ -9,6 +9,7 @@ use crate::primitives::{
 };
 use crate::survival::SpawnInfo;
 use crate::varint::{read_var_int, write_var_int, write_var_long};
+use crate::velocity::read_velocity;
 
 pub const MAX_CLIENT_LOCALE_LEN: usize = 16;
 
@@ -89,6 +90,7 @@ pub mod packet_ids {
         pub const PLAYER_INPUT: i32 = 0x2B;
         pub const USE_ITEM_ON: i32 = 0x42;
         pub const USE_ITEM: i32 = 0x43;
+        pub const INTERACT: i32 = 0x1A;
         pub const SET_CARRIED_ITEM: i32 = 0x36;
         pub const SET_CREATIVE_MODE_SLOT: i32 = 0x39;
         pub const PICK_ITEM_FROM_BLOCK: i32 = 0x24;
@@ -113,6 +115,9 @@ pub const START_DESTROY_BLOCK: i32 = 0;
 pub const CHANGE_DESTROY_DIRECTION: i32 = 1;
 pub const ABORT_DESTROY_BLOCK: i32 = 2;
 pub const STOP_DESTROY_BLOCK: i32 = 3;
+
+const MAIN_HAND: i32 = 0;
+const OFF_HAND: i32 = 1;
 
 const OVERWORLD: &str = "minecraft:overworld";
 
@@ -738,6 +743,14 @@ pub struct UseItem {
     pub pitch: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Interact {
+    pub entity_id: i32,
+    pub hand: i32,
+    pub location: [f64; 3],
+    pub sneaking: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetCarriedItem {
     pub slot: i16,
@@ -853,6 +866,25 @@ pub fn decode_use_item(body: &[u8]) -> Result<UseItem, ProtocolError> {
         sequence,
         yaw,
         pitch,
+    })
+}
+
+pub fn decode_interact(body: &[u8]) -> Result<Interact, ProtocolError> {
+    let mut cursor = body;
+    let entity_id = take_var_int(&mut cursor)?;
+    let hand = match take_var_int(&mut cursor)? {
+        OFF_HAND => OFF_HAND,
+        _ => MAIN_HAND,
+    };
+    let (location, read) = read_velocity(cursor).ok_or(ProtocolError::UnexpectedEof)?;
+    cursor = &cursor[read..];
+    let sneaking = take_bool(&mut cursor)?;
+    ensure_consumed(cursor)?;
+    Ok(Interact {
+        entity_id,
+        hand,
+        location,
+        sneaking,
     })
 }
 
@@ -1367,6 +1399,7 @@ mod tests {
         assert_eq!(packet_ids::serverbound::PLAYER_INPUT, 0x2B);
         assert_eq!(packet_ids::serverbound::USE_ITEM_ON, 0x42);
         assert_eq!(packet_ids::serverbound::USE_ITEM, 0x43);
+        assert_eq!(packet_ids::serverbound::INTERACT, 0x1A);
         assert_eq!(packet_ids::serverbound::SET_CARRIED_ITEM, 0x36);
         assert_eq!(packet_ids::serverbound::SET_CREATIVE_MODE_SLOT, 0x39);
         assert_eq!(packet_ids::clientbound::BLOCK_UPDATE, 0x08);
@@ -1393,6 +1426,36 @@ mod tests {
         assert_eq!(packet_ids::clientbound::OPEN_SCREEN, 0x3C);
         assert_eq!(packet_ids::clientbound::SET_CURSOR_ITEM, 0x62);
         assert_eq!(packet_ids::clientbound::SET_PLAYER_INVENTORY, 0x6E);
+    }
+
+    #[test]
+    fn un_clic_sur_une_entite_se_lit_comme_dans_le_jeu() {
+        const VERDICTS: &str = include_str!("../tests/data/interact-26.3.txt");
+        let mut read = 0;
+        for line in VERDICTS.lines() {
+            let (bytes, verdict) = line.split_once(' ').unwrap();
+            let body: Vec<u8> = (0..bytes.len() / 2)
+                .map(|rank| u8::from_str_radix(&bytes[2 * rank..2 * rank + 2], 16).unwrap())
+                .collect();
+            let found = decode_interact(&body);
+            match verdict {
+                "trop long" => assert_eq!(found, Err(ProtocolError::TrailingBytes)),
+                "trop court" => assert_eq!(found, Err(ProtocolError::UnexpectedEof)),
+                "refus" => assert!(found.is_err()),
+                _ => {
+                    let words: Vec<&str> = verdict.split(' ').collect();
+                    let wanted = Interact {
+                        entity_id: words[0].parse().unwrap(),
+                        hand: words[1].parse().unwrap(),
+                        location: [2, 3, 4].map(|rank| words[rank].parse().unwrap()),
+                        sneaking: words[5].parse().unwrap(),
+                    };
+                    assert_eq!(found, Ok(wanted), "{bytes}");
+                    read += 1;
+                }
+            }
+        }
+        assert_eq!((read, VERDICTS.lines().count()), (48, 54));
     }
 
     #[test]

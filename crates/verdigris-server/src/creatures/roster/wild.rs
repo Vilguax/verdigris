@@ -139,6 +139,7 @@ impl Store {
     fn homes(&self, category: &Category) -> Vec<ChunkPos> {
         (0..self.herd.len())
             .filter_map(|slot| self.herd.get(slot))
+            .filter(|creature| !creature.care.kept)
             .filter(|creature| category.members.contains(&creature.species))
             .map(|creature| chunk_of(creature.pos))
             .collect()
@@ -389,6 +390,19 @@ mod tests {
         }
         let kinds: HashSet<&str> = born.iter().map(|creature| creature.species.name).collect();
         assert!(kinds.len() > 1, "{kinds:?}");
+    }
+
+    #[test]
+    fn un_animal_retenu_ne_compte_pas_dans_le_plafond() {
+        let (registry, _world) = wild(&[MIDDLE]);
+        for x in [1.5, 4.5] {
+            let pos = [x, -60.0, 0.5];
+            registry.creatures.spawn("minecraft:cow", pos).unwrap();
+        }
+        let mut store = registry.creatures.lock();
+        assert_eq!(store.homes(&CATEGORIES[0]).len(), 2);
+        store.herd.get_mut(0).unwrap().care.kept = true;
+        assert_eq!(store.homes(&CATEGORIES[0]), [(0, 0)]);
     }
 
     #[test]

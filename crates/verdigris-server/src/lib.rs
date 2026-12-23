@@ -89,6 +89,7 @@ mod tending;
 mod tick_clock;
 mod time;
 mod tool_wear;
+mod touch;
 mod transport;
 mod vitals;
 mod wear;
@@ -1204,6 +1205,7 @@ async fn dispatch(
         | Serverbound::PlayClientInformation(_)
         | Serverbound::PlayPunch
         | Serverbound::PlayAttack { .. }
+        | Serverbound::PlayInteract(_)
         | Serverbound::PlayClientTickEnd
         | Serverbound::PlayChat(_)
         | Serverbound::PlayChatCommand(_)
@@ -3948,20 +3950,28 @@ fn mainhand_stack(player: &PlayerState) -> ItemStack {
 }
 
 fn broadcast_swing(session: &Session<'_>) {
-    let style = fighter::swing_style(&session.player);
+    swing(session, eating::Hand::Main);
+}
+
+fn swing(session: &Session<'_>, hand: eating::Hand) -> Option<Vec<u8>> {
+    let style = fighter::swing_style(&session.player, hand.worn());
     let duration = u64::try_from(style.duration).unwrap_or(0);
-    let Some((entity_id, senders)) = session.registry.try_swing(session.uuid, duration) else {
-        return;
-    };
-    if senders.is_empty() {
-        return;
-    }
-    if let Some(frame) = frame_arc(
-        play_cb::SWING_ANIMATION,
-        &swing_animation_payload(entity_id, 0, style.kind, style.duration),
-    ) {
+    let (entity_id, senders) = session.registry.try_swing(session.uuid, duration)?;
+    let payload = swing_animation_payload(entity_id, hand as i32, style.kind, style.duration);
+    if !senders.is_empty()
+        && let Some(frame) = frame_arc(play_cb::SWING_ANIMATION, &payload)
+    {
         push_frame(&senders, &frame);
     }
+    Some(payload)
+}
+
+fn crouch(session: &mut Session<'_>, sneaking: bool) {
+    session.player.sneaking = sneaking;
+    publish_orientation(session);
+    session
+        .registry
+        .apply_crouch(session.uuid, sneaking, session.player.flying);
 }
 
 fn sync_equipment(session: &Session<'_>) {
@@ -4198,11 +4208,7 @@ async fn handle_play_packet(
             emit_pick(stream, framing, state, &mut session.player, result).await
         }
         Serverbound::PlayPlayerInput(input) => {
-            session.player.sneaking = input.sneaking();
-            publish_orientation(session);
-            session
-                .registry
-                .apply_crouch(session.uuid, input.sneaking(), session.player.flying);
+            crouch(session, input.sneaking());
             debug!(sneaking = session.player.sneaking, "entrée joueur");
             false
         }
@@ -4235,6 +4241,9 @@ async fn handle_play_packet(
         }
         Serverbound::PlayAttack { entity_id } => {
             melee::attack(stream, framing, session, entity_id).await
+        }
+        Serverbound::PlayInteract(packet) => {
+            touch::interact(stream, framing, session, packet).await
         }
         Serverbound::PlayClientTickEnd => {
             let motion = &mut session.player.fighter.motion;

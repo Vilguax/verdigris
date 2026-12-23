@@ -1,8 +1,9 @@
 use std::sync::OnceLock;
 
-use verdigris_protocol::{EntityDataValue, tag_ids};
+use verdigris_protocol::{EntityDataValue, item_id_of_name, item_name_of_id, tag_ids};
 
 use super::random::{Dice, Random};
+use crate::loot_creature::DYES;
 
 const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
 const COLD_BIOMES: &str = "minecraft:spawns_cold_variant_farm_animals";
@@ -173,6 +174,18 @@ impl Attire {
             }
         }
     }
+}
+
+pub(crate) fn wool_of_dye(item: i32) -> Option<u8> {
+    let name = item_name_of_id(item)?.strip_prefix("minecraft:")?;
+    let color = name.strip_suffix("_dye")?;
+    let rank = DYES.iter().position(|dye| *dye == color)?;
+    u8::try_from(rank).ok()
+}
+
+pub(crate) fn wool_item(wool: u8) -> Option<i32> {
+    let color = DYES.get(usize::from(wool))?;
+    item_id_of_name(&format!("minecraft:{color}_wool"))
 }
 
 fn blend(mine: u8, theirs: u8) -> Option<u8> {

@@ -142,8 +142,8 @@ pub(crate) fn mark_worn(player: &mut PlayerState, places: &[WornSlot]) {
     }
 }
 
-pub(crate) fn swing_style(player: &PlayerState) -> SwingStyle {
-    item_in(&player.inventory, &player.menu, WornSlot::MainHand)
+pub(crate) fn swing_style(player: &PlayerState, worn: WornSlot) -> SwingStyle {
+    item_in(&player.inventory, &player.menu, worn)
         .map(|item| combat_traits(item.item, &item.components).swing)
         .unwrap_or_default()
 }

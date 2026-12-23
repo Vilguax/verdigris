@@ -12,9 +12,12 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, timeout};
 
+use verdigris_protocol::survival::packet_ids::clientbound::{ENTITY_EVENT, SOUND, SOUND_ENTITY};
 use verdigris_protocol::{
-    FlatGenerator, GameMode, World, decode_compressed_frame, decode_frame, encode_compressed_frame,
-    encode_frame, item_id_of_name, read_var_int, write_string, write_u16, write_var_int,
+    ENTITY_TYPE_REGISTRY, FlatGenerator, GameMode, ItemComponents, ItemStack, SOUND_EVENT_REGISTRY,
+    World, decode_compressed_frame, decode_frame, encode_compressed_frame, encode_frame,
+    item_id_of_name, read_var_int, static_registry_id, write_item_stack, write_string, write_u16,
+    write_var_int,
 };
 use verdigris_server::{
     ChunkStore, KeepAliveConfig, PlayerRegistry, PlayerStore, flush_dirty, run_with_registry,
@@ -45,12 +48,24 @@ const FOLLOWED: [i32; 7] = [
     SET_ENTITY_MOTION,
 ];
 
+const CONTAINER_SET_SLOT: i32 = 0x14;
+const SWING_ANIMATION: i32 = 0x7B;
+const MAIN_HAND_BROKEN: u8 = 47;
+const LAST_POINT: i32 = 237;
+
 const CHAT_COMMAND: i32 = 0x07;
+const INTERACT: i32 = 0x1A;
 const MOVE_PLAYER_POS: i32 = 0x1E;
+const PLAYER_LOADED: i32 = 0x2C;
+const SET_CARRIED_ITEM: i32 = 0x36;
 const SET_CREATIVE_MODE_SLOT: i32 = 0x39;
 const FIRST_HOTBAR_SLOT: u16 = 36;
 
 const PIG: i32 = 101;
+const LOVE_HEARTS: u8 = 18;
+const YOUNG: [u8; 3] = [16, 8, 1];
+const SHORN: [u8; 3] = [18, 0, 16];
+const CROUCHED: [u8; 3] = [0, 0, 2];
 const FALL: i32 = 10;
 const STEPS: f64 = 4096.0;
 
@@ -216,16 +231,21 @@ impl Client {
         self.stream.write_all(&frame).await.unwrap();
     }
 
-    async fn hold(&mut self, name: &str) {
-        self.send(CHAT_COMMAND, |body| write_string("gamemode creative", body))
+    async fn play_in(&mut self, mode: &str) {
+        let text = format!("gamemode {mode}");
+        self.send(CHAT_COMMAND, |body| write_string(&text, body))
             .await;
         self.until(SYSTEM_CHAT).await;
+    }
+
+    async fn hold(&mut self, name: &str, components: &ItemComponents) {
+        self.play_in("creative").await;
         let item = item_id_of_name(name).unwrap();
         self.send(SET_CREATIVE_MODE_SLOT, |body| {
             write_u16(FIRST_HOTBAR_SLOT, body);
-            for part in [1, item, 0, 0] {
-                write_var_int(part, body);
-            }
+            write_var_int(1, body);
+            write_var_int(item, body);
+            components.write_delimited(body);
         })
         .await;
     }
@@ -238,6 +258,38 @@ impl Client {
             body.push(1);
         })
         .await;
+    }
+
+    async fn give(&mut self, item: &str) {
+        let text = format!("give @s minecraft:{item}");
+        self.send(CHAT_COMMAND, |body| write_string(&text, body))
+            .await;
+        self.until(SYSTEM_CHAT).await;
+    }
+
+    async fn select(&mut self, slot: u16) {
+        self.send(SET_CARRIED_ITEM, |body| write_u16(slot, body))
+            .await;
+    }
+
+    async fn click(&mut self, creature: i32, crouched: bool) {
+        self.send(INTERACT, |body| {
+            write_var_int(creature, body);
+            body.extend([0, 0, u8::from(crouched)]);
+        })
+        .await;
+    }
+
+    async fn gather(&mut self, what: &str, done: impl Fn(&[Packet]) -> bool) -> Vec<Packet> {
+        let mut found = Vec::new();
+        let watch = async {
+            while !done(&found) {
+                found.push(self.next().await);
+            }
+        };
+        let finished = timeout(PATIENCE, watch).await.is_ok();
+        assert!(finished, "{what} : jamais vu");
+        found
     }
 
     async fn follow(&mut self, creature: i32, done: impl Fn(&[Packet]) -> bool) -> Vec<Packet> {
@@ -366,7 +418,7 @@ async fn une_vache_rejoint_le_joueur_qui_tient_du_ble() {
     let world = TestWorld::flat().await;
     let mut alice = Client::join(&world, "Alice").await;
     let stops = [[8.5, -60.0, 8.5], [8.5, -60.0, 1.5]];
-    alice.hold("minecraft:wheat").await;
+    alice.hold("minecraft:wheat", &ItemComponents::EMPTY).await;
     let start = [16.5, -60.0, 8.5];
     let cow = world.players.spawn_creature("minecraft:cow", start);
     let mut seen: Vec<Packet> = Vec::new();
@@ -388,5 +440,165 @@ async fn une_vache_rejoint_le_joueur_qui_tient_du_ble() {
         .fold(0.0, f64::max);
     assert!(longest < 1.0, "{path:?}");
     assert!(path.len() > 20, "{path:?}");
+    world.close().await;
+}
+
+fn about(id: i32, entity: i32) -> impl Fn(&Packet) -> Option<Vec<u8>> {
+    move |(found, body)| {
+        let (shown, used) = read_var_int(body).ok().filter(|_| *found == id)??;
+        (shown == entity).then(|| body[used..].to_vec())
+    }
+}
+
+fn slot_shows(slot: u16, stack: ItemStack) -> impl Fn(&Packet) -> bool {
+    let mut wanted = slot.to_be_bytes().to_vec();
+    write_item_stack(&stack, &mut wanted);
+    move |(id, body)| *id == CONTAINER_SET_SLOT && body.ends_with(&wanted)
+}
+
+fn plays(packet: i32, name: &str) -> impl Fn(&Packet) -> bool {
+    let event = static_registry_id(SOUND_EVENT_REGISTRY, name).unwrap() + 1;
+    move |(id, body)| *id == packet && read_var_int(body).unwrap().unwrap().0 == event
+}
+
+fn kind_of(body: &[u8]) -> (i32, i32) {
+    let (entity, used) = read_var_int(body).unwrap().unwrap();
+    let (kind, _) = read_var_int(&body[used + 16..]).unwrap().unwrap();
+    (entity, kind)
+}
+
+fn young_cow(packets: &[Packet], parents: [i32; 2]) -> Option<i32> {
+    let cow = static_registry_id(ENTITY_TYPE_REGISTRY, "minecraft:cow").unwrap();
+    let born = packets.iter().filter(|(id, _)| *id == ADD_ENTITY);
+    let mut born = born.filter_map(|(_, body)| {
+        let (entity, kind) = kind_of(body);
+        (kind == cow && !parents.contains(&entity)).then_some(entity)
+    });
+    let born = born.next()?;
+    let looks = packets.iter().filter_map(about(SET_ENTITY_DATA, born));
+    looks
+        .into_iter()
+        .any(|data| data.windows(3).any(|part| part == YOUNG))
+        .then_some(born)
+}
+
+#[tokio::test]
+async fn un_joueur_nourrit_deux_vaches_les_trait_et_tond_un_mouton() {
+    let world = TestWorld::flat().await;
+    let mut alice = Client::join(&world, "Alice").await;
+    let mut bob = Client::join(&world, "Bob").await;
+    let stand = [8.5, -60.0, 8.5];
+    for client in [&mut alice, &mut bob] {
+        client.send(PLAYER_LOADED, |_| {}).await;
+        client.walk_to(stand).await;
+    }
+    for item in ["wheat 3", "bucket", "shears"] {
+        alice.give(item).await;
+    }
+    let spawn = |name: &str, x: f64, z: f64| {
+        let pos = [x, -60.0, z];
+        world.players.spawn_creature(name, pos).unwrap()
+    };
+    let cows = [
+        spawn("minecraft:cow", 7.5, 10.5),
+        spawn("minecraft:cow", 9.5, 10.5),
+    ];
+    let sheep = spawn("minecraft:sheep", 8.5, 6.5);
+    let distant = spawn("minecraft:sheep", 8.5, 24.5);
+    let shown = |found: &[Packet]| {
+        let mut every = cows.iter().chain([&sheep, &distant]);
+        every.all(|id| found.iter().any(|it| about(ADD_ENTITY, *id)(it).is_some()))
+    };
+    for client in [&mut alice, &mut bob] {
+        client.gather("les quatre animaux", shown).await;
+    }
+    let item = |name: &str| item_id_of_name(&format!("minecraft:{name}")).unwrap();
+
+    let loved = |entity: i32| {
+        let event = [&entity.to_be_bytes()[..], &[LOVE_HEARTS]].concat();
+        (ENTITY_EVENT, event)
+    };
+    bob.play_in("spectator").await;
+    bob.give("wheat").await;
+    bob.click(cows[0], false).await;
+    bob.give("wheat").await;
+    alice.click(distant, false).await;
+    for (cow, left) in cows.into_iter().zip([2, 1]) {
+        alice.click(cow, false).await;
+        let paid = slot_shows(36, ItemStack::new(item("wheat"), left));
+        let found = alice
+            .gather("le blé mangé", |found| found.iter().any(&paid))
+            .await;
+        assert!(found.contains(&loved(cow)) && !found.contains(&loved(distant)));
+        let waved = found.iter().any(|(id, _)| *id == SWING_ANIMATION);
+        assert!(waved || left == 1);
+    }
+    let born = |found: &[Packet]| young_cow(found, cows).is_some();
+    alice.gather("le petit", born).await;
+    bob.gather("le petit chez le voisin", born).await;
+
+    alice.select(1).await;
+    alice.click(cows[0], false).await;
+    let filled = slot_shows(37, ItemStack::new(item("milk_bucket"), 1));
+    let found = alice
+        .gather("le lait", |found| found.iter().any(&filled))
+        .await;
+    let milked = plays(SOUND, "minecraft:entity.cow.milk");
+    assert!(!found.iter().any(&milked));
+    assert!(!found.iter().any(|(id, _)| *id == SWING_ANIMATION));
+    let waved = |found: &[Packet]| {
+        let last = found.last();
+        last.is_some_and(|(id, _)| *id == SWING_ANIMATION) && found.iter().any(&milked)
+    };
+    bob.gather("la traite entendue puis le bras levé", waved)
+        .await;
+
+    alice.select(2).await;
+    alice.click(sheep, false).await;
+    let worn = ItemComponents::EMPTY.with_damage(1);
+    let worn = ItemStack::with_components(item("shears"), 1, worn);
+    let used = slot_shows(38, worn);
+    let bare = |found: &[Packet]| {
+        let looks = found.iter().filter_map(about(SET_ENTITY_DATA, sheep));
+        looks
+            .into_iter()
+            .any(|data| data.windows(3).any(|part| part == SHORN))
+    };
+    let shorn = |found: &[Packet]| bare(found) && found.iter().any(&used);
+    let found = alice.gather("la tonte", shorn).await;
+    let clipped = plays(SOUND_ENTITY, "minecraft:entity.sheep.shear");
+    assert!(found.iter().any(&clipped));
+    let broken = |(id, body): &Packet| *id == ENTITY_EVENT && body[4..] == [MAIN_HAND_BROKEN];
+    assert!(!found.iter().any(broken));
+    let wool = static_registry_id(ENTITY_TYPE_REGISTRY, "minecraft:item").unwrap();
+    let fallen = |found: &[Packet]| {
+        let mut arrived = found.iter().filter(|(id, _)| *id == ADD_ENTITY);
+        arrived.any(|(_, body)| kind_of(body).1 == wool)
+    };
+    let dropped = |more: &[Packet]| fallen(&found) || fallen(more);
+    alice.gather("la laine", dropped).await;
+    bob.gather("la tonte chez le voisin", |found| {
+        bare(found) && found.iter().any(&clipped)
+    })
+    .await;
+
+    alice.click(sheep, true).await;
+    let lowered = |(id, body): &Packet| {
+        *id == SET_ENTITY_DATA && body.windows(3).any(|part| part == CROUCHED)
+    };
+    bob.gather("Alice accroupie", |found| found.iter().any(lowered))
+        .await;
+
+    let woolly = spawn("minecraft:sheep", 6.5, 7.5);
+    let spent = ItemComponents::EMPTY.with_damage(LAST_POINT);
+    alice.hold("minecraft:shears", &spent).await;
+    alice.play_in("survival").await;
+    alice.select(0).await;
+    alice.click(woolly, false).await;
+    for client in [&mut alice, &mut bob] {
+        client
+            .gather("les cisailles cassées", |found| found.iter().any(broken))
+            .await;
+    }
     world.close().await;
 }

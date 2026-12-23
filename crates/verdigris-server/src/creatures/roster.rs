@@ -1,5 +1,6 @@
 mod aim;
 pub(crate) mod egg;
+pub(crate) mod gestures;
 pub(crate) mod lodging;
 mod wild;
 
@@ -7,14 +8,17 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tracing::debug;
+use verdigris_protocol::combat::{
+    ParticleBurst, level_particles_payload, packet_ids as combat_ids,
+};
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
 use verdigris_protocol::survival::{
     SOUND_SOURCE_NEUTRAL, SoundAt, damage_event_payload, entity_event_payload, packet_ids,
     sound_payload,
 };
 use verdigris_protocol::{
-    BlockPos, ENTITY_TYPE_REGISTRY, SOUND_EVENT_REGISTRY, World, set_entity_data_payload,
-    static_registry_id,
+    BlockPos, ENTITY_TYPE_REGISTRY, ItemStack, SOUND_EVENT_REGISTRY, World, item_id_of_name,
+    set_entity_data_payload, set_equipment_payload, static_registry_id,
 };
 
 use self::lodging::{ChunkPos, Lodging};
@@ -24,6 +28,7 @@ use super::herd::Herd;
 use super::mind::reroute;
 use super::random::Random;
 use super::record::FARTHEST;
+use super::saddle::SADDLE;
 use super::scene::{Passerby, Scene, Scratch};
 use super::species::species_of_name;
 use super::step::{Fate, tick};
@@ -37,6 +42,8 @@ use crate::teleport::{next_rand, seed_rng};
 use crate::{frame_arc, push_frame};
 
 const EARSHOT: f64 = 16.0;
+const EYESHOT: f64 = 32.0;
+const SADDLE_PLACE: i8 = 7;
 
 struct Listener {
     pos: [f64; 3],
@@ -79,18 +86,31 @@ fn look_of(creature: &Creature) -> Look {
     }
 }
 
+fn saddle_frame(id: i32, saddled: bool) -> Option<Arc<[u8]>> {
+    let saddle = item_id_of_name(SADDLE).filter(|_| saddled);
+    let worn = saddle.map_or(ItemStack::Empty, |saddle| ItemStack::new(saddle, 1));
+    let payload = set_equipment_payload(id, &[(SADDLE_PLACE, worn)]);
+    frame_arc(play_cb::SET_EQUIPMENT, &payload)
+}
+
 fn guise_frame(id: i32, guise: &Guise, before: &Guise) -> Option<Arc<[u8]>> {
+    let mut frames = Vec::new();
     let changes = guise.changes(before);
-    frame_arc(
-        play_cb::SET_ENTITY_DATA,
-        &set_entity_data_payload(id, &changes),
-    )
+    if !changes.is_empty() {
+        let payload = set_entity_data_payload(id, &changes);
+        frames.extend(frame_arc(play_cb::SET_ENTITY_DATA, &payload));
+    }
+    if guise.saddled != before.saddled {
+        frames.extend(saddle_frame(id, guise.saddled));
+    }
+    (!frames.is_empty()).then(|| frames.concat().into())
 }
 
 fn hand_over(registry: &PlayerRegistry, gift: Note) {
     match gift {
         Note::Orb { at, value, lane } => registry.orbs.leave(at, value, lane),
         Note::Drop { at, stack } => registry.items.pop(at, stack),
+        Note::Fling { at, push, stack } => registry.items.fling(at, push, stack),
         Note::Broken {
             at: [x, y, z],
             state,
@@ -102,7 +122,7 @@ fn hand_over(registry: &PlayerRegistry, gift: Note) {
                 data: state,
             },
         ),
-        Note::Sound { .. } | Note::Status(_) | Note::Hurt(_) => {}
+        Note::Sound { .. } | Note::Status(_) | Note::Hurt(_) | Note::Spark { .. } => {}
     }
 }
 
@@ -217,6 +237,24 @@ impl Store {
                     if let Some(frame) = frame {
                         for listener in near {
                             push_frame(std::slice::from_ref(&listener.sender), &frame);
+                        }
+                    }
+                }
+                Note::Spark { particle, at } => {
+                    let burst = ParticleBurst {
+                        particle,
+                        pos: at,
+                        spread: [0.0; 3],
+                        speed: 0.0,
+                        count: 1,
+                    };
+                    let payload = level_particles_payload(&burst);
+                    let frame = frame_arc(combat_ids::clientbound::LEVEL_PARTICLES, &payload);
+                    for listener in &self.listeners {
+                        if let Some(frame) = &frame
+                            && distance_squared(listener.pos, at) < EYESHOT * EYESHOT
+                        {
+                            push_frame(std::slice::from_ref(&listener.sender), frame);
                         }
                     }
                 }
@@ -375,6 +413,7 @@ mod tests {
 
     const SIX_UP: [f64; 3] = [4.5, -54.0, 0.5];
     const GROUND: [f64; 3] = [4.5, -60.0, 0.5];
+    const HALTED: [u8; 2] = [17, 8];
 
     fn run(registry: &PlayerRegistry, world: &World, ticks: usize) {
         for _ in 0..ticks {
@@ -577,6 +616,94 @@ mod tests {
         assert_eq!((store.herd.len(), store.links.len()), (1, 1));
         assert_eq!(store.links[0].presence.id(), kept);
         assert_eq!(store.herd.get(0).unwrap().species.name, "minecraft:chicken");
+    }
+
+    #[test]
+    fn la_selle_se_voit_a_la_pose_a_l_arrivee_et_a_la_mort() {
+        let (registry, world, mut channels) = scene(2);
+        let id = registry.spawn_creature("minecraft:pig", GROUND).unwrap();
+        dull(&registry);
+        run(&registry, &world, 1);
+        assert!(!ids(&seen(&mut channels)).contains(&play_cb::SET_EQUIPMENT));
+        let worn = |found: &Packets| {
+            let gear = found.iter().find(|(id, _)| *id == play_cb::SET_EQUIPMENT);
+            let (_, payload) = gear.expect("pas d'équipement");
+            let (shown, used) = read_var_int(payload).unwrap().unwrap();
+            assert_eq!(shown, id);
+            payload[used..].to_vec()
+        };
+        let saddle = item_id_of_name(SADDLE).unwrap();
+        assert!(registry.creatures.touch(&registry, id, saddle).is_some());
+        assert!(seen(&mut channels).is_empty());
+        run(&registry, &world, 1);
+        assert_eq!(worn(&seen(&mut channels)), [7, 1, 0xB5, 0x07, 0, 0]);
+        registry.set_position(1, 500.0, -60.0, 0.5, true);
+        registry.set_position(2, 500.0, -60.0, 0.5, true);
+        run(&registry, &world, 1);
+        seen(&mut channels);
+        for uuid in [1, 2] {
+            registry.set_position(uuid, 0.5, -60.0, 0.5, true);
+        }
+        run(&registry, &world, 1);
+        let back = seen(&mut channels);
+        assert_eq!(worn(&back), [7, 1, 0xB5, 0x07, 0, 0]);
+        let order = [
+            play_cb::ADD_ENTITY,
+            play_cb::SET_ENTITY_DATA,
+            play_cb::SET_EQUIPMENT,
+            play_cb::BUNDLE_DELIMITER,
+        ];
+        let start = ids(&back).iter().position(|id| *id == order[0]).unwrap();
+        assert_eq!(ids(&back)[start..start + 4], order);
+        change(&registry, |creature| {
+            let mut toll = Toll {
+                notes: &mut Vec::new(),
+                dice: &mut Random::seeded(1),
+                sequences: &registry.sequences,
+            };
+            hurt(creature, &Hit::of(damage::GENERIC, 50.0), &mut toll);
+            let shed = ItemStack::new(saddle, 1);
+            let left = toll.notes.iter();
+            let left =
+                left.filter(|note| matches!(note, Note::Drop { stack, .. } if *stack == shed));
+            assert_eq!(left.count(), 1);
+        });
+        run(&registry, &world, 1);
+        assert_eq!(worn(&seen(&mut channels)), [7, 0]);
+    }
+
+    #[test]
+    fn les_particules_d_un_petit_portent_a_32_blocs() {
+        let (registry, world, mut channels) = scene(2);
+        let id = registry.spawn_creature("minecraft:cow", GROUND).unwrap();
+        dull(&registry);
+        change(&registry, |creature| creature.age = -7000);
+        registry.set_position(2, 38.5, -60.0, 0.5, true);
+        let gold = "minecraft:golden_dandelion";
+        for (name, particle, count, halted) in [
+            ("minecraft:wheat", 53, 10, None),
+            (gold, 60, 20, Some(1)),
+            (gold, 61, 20, Some(0)),
+        ] {
+            let item = item_id_of_name(name).unwrap();
+            assert!(registry.creatures.touch(&registry, id, item).is_some());
+            run(&registry, &world, 41);
+            let [near, far] = [0, 1].map(|viewer| {
+                let mut found = packets(&mut channels[viewer]);
+                let looks = found
+                    .iter()
+                    .filter(|(id, _)| *id == play_cb::SET_ENTITY_DATA);
+                let mut parts = looks.flat_map(|(_, payload)| payload.windows(3));
+                let shown = parts.find(|part| part[..2] == HALTED).map(|part| part[2]);
+                assert_eq!(shown, halted, "{name}");
+                found.retain(|(id, _)| *id == combat_ids::clientbound::LEVEL_PARTICLES);
+                found
+            });
+            assert_eq!((near.len(), far.len()), (count, 0), "{name}");
+            for (_, payload) in near {
+                assert_eq!(payload[0], particle);
+            }
+        }
     }
 
     #[test]

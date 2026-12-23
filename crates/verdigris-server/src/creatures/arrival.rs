@@ -1,6 +1,7 @@
-use super::coat::Climate;
+use super::coat::{Climate, Coat};
 use super::creature::Creature;
-use super::random::Dice;
+use super::random::{Dice, Random};
+use crate::teleport::next_rand;
 
 pub(crate) const NEWBORN_AGE: i32 = -24_000;
 const YOUNG_ODDS: f32 = 0.05;
@@ -16,6 +17,21 @@ pub(crate) fn arrive(creature: &mut Creature, climate: Climate, first: bool, dic
     creature.marks.left_handed = dice.float() < LEFT_ODDS;
 }
 
+pub(crate) fn offspring(
+    parent: &mut Creature,
+    other: Coat,
+    shared: &mut Random,
+    seeds: &mut u64,
+) -> Creature {
+    let attire = &parent.species.attire;
+    let coat = attire.inherit([parent.marks.coat, other], &mut parent.dice, shared);
+    let own = Random::seeded(next_rand(seeds) as i64);
+    let mut newborn = Creature::new(parent.species, parent.pos, 0.0, own);
+    newborn.age = NEWBORN_AGE;
+    newborn.marks.coat = coat;
+    newborn
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
@@ -26,27 +42,9 @@ mod tests {
     use super::super::random::Random;
     use super::super::species::{COW, PIG, SHEEP, Species, species_of_name};
     use super::*;
+    use crate::loot_creature::DYES;
 
     const BIRTHS: &str = include_str!("../../../../tests-data/creature-births.json");
-
-    const COLORS: [&str; 16] = [
-        "white",
-        "orange",
-        "magenta",
-        "light_blue",
-        "yellow",
-        "lime",
-        "pink",
-        "gray",
-        "light_gray",
-        "cyan",
-        "purple",
-        "blue",
-        "brown",
-        "green",
-        "red",
-        "black",
-    ];
 
     fn biome(name: &str) -> u16 {
         let registry = network_data()
@@ -99,7 +97,7 @@ mod tests {
                         assert_eq!(tones[usize::from(marks.coat.tone)], born["tone"]);
                     }
                     Attire::Woolly => {
-                        assert_eq!(COLORS[usize::from(marks.coat.wool)], born["wool"]);
+                        assert_eq!(DYES[usize::from(marks.coat.wool)], born["wool"]);
                     }
                 }
                 count += 1;

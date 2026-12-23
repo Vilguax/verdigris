@@ -12,7 +12,6 @@ const ODDS: i32 = 500;
 const YOUNG_ODDS: i32 = 25;
 const MEAL: i32 = 20;
 const BITE: i32 = 2;
-const GROWTH: i32 = 1200;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Graze {
@@ -77,10 +76,6 @@ impl Drive for Graze {
         let state = being.scene.state(at);
         being.scene.notes.push(Note::Broken { at, state });
         being.scene.terrain.place(at, left);
-        being.body.marks.coat.shorn = false;
-        if being.body.is_young() {
-            let age = (being.body.age + GROWTH).min(0);
-            being.body.set_age(age, being.scene.terrain);
-        }
+        being.body.graze(being.scene.terrain);
     }
 }

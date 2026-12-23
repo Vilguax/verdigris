@@ -183,7 +183,7 @@ pub use placement_tables::{
 pub use play::{
     ABORT_DESTROY_BLOCK, AIR_STATE, AcceptTeleportation, BlockPos, CHANGE_DESTROY_DIRECTION,
     CHAT_TYPE_CHAT_HOLDER, Chat, ChatCommandSigned, ChatError, ChunkBatchReceived,
-    ClientInformation, GAME_EVENT_WAIT_FOR_CHUNKS, ItemStack, KeepAlive, MAIN_HAND_LEFT,
+    ClientInformation, GAME_EVENT_WAIT_FOR_CHUNKS, Interact, ItemStack, KeepAlive, MAIN_HAND_LEFT,
     MAIN_HAND_RIGHT, MAX_CHAT_COMMAND_LEN, MAX_CHAT_MESSAGE_LEN, MovePlayerPos, MovePlayerPosRot,
     MovePlayerRot, MovePlayerStatus, PickItemFromBlock, PlayError, PlayerAction, PlayerCommand,
     PlayerInput, START_DESTROY_BLOCK, STOP_DESTROY_BLOCK, SWING_DURATION, SWING_WHACK,
@@ -192,7 +192,7 @@ pub use play::{
     chunk_batch_start_payload, container_set_slot_payload, decode_accept_teleportation,
     decode_bounded_string, decode_chat, decode_chat_ack, decode_chat_command,
     decode_chat_command_signed, decode_chat_session_update, decode_chunk_batch_received,
-    decode_client_information, decode_keep_alive, decode_move_player_pos,
+    decode_client_information, decode_interact, decode_keep_alive, decode_move_player_pos,
     decode_move_player_pos_rot, decode_move_player_rot, decode_move_player_status,
     decode_pick_item_from_block, decode_player_abilities, decode_player_action,
     decode_player_command, decode_player_input, decode_player_loaded, decode_punch,

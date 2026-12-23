@@ -1,14 +1,12 @@
 use verdigris_protocol::survival::ENTITY_EVENT_LOVE_HEARTS;
 
-use crate::creatures::arrival::NEWBORN_AGE;
+use crate::creatures::arrival::offspring;
 use crate::creatures::creature::{Creature, Note};
 use crate::creatures::herd::Kin;
 use crate::creatures::mind::Being;
-use crate::creatures::random::Random;
 use crate::creatures::terrain::Terrain;
 use crate::creatures::urges::{Drive, LOOK, MOVE};
 use crate::presence::distance_squared;
-use crate::teleport::next_rand;
 
 const REACH: f64 = 8.0;
 const LONGEST: i32 = 60;
@@ -85,12 +83,7 @@ fn breed<T: Terrain>(being: &mut Being<'_, '_, T>, kin: &mut Kin) {
     let Being { body, scene, .. } = being;
     let mine = body.marks.coat;
     let theirs = scene.herd.find(kin).map_or(mine, |one| one.marks.coat);
-    let attire = &body.species.attire;
-    let coat = attire.inherit([mine, theirs], &mut body.dice, scene.dice);
-    let dice = Random::seeded(next_rand(scene.seeds) as i64);
-    let mut newborn = Creature::new(body.species, body.pos, 0.0, dice);
-    newborn.age = NEWBORN_AGE;
-    newborn.marks.coat = coat;
+    let newborn = offspring(body, theirs, scene.dice, scene.seeds);
     body.set_age(PARENT_AGE, scene.terrain);
     body.love = 0;
     if scene.herd.find(kin).is_some()

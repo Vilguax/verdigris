@@ -20,6 +20,17 @@ pub(crate) enum Lure {
     Item(&'static str),
 }
 
+impl Lure {
+    pub(crate) fn tempts(self, item: i32) -> bool {
+        match self {
+            Lure::Tag(tag) => {
+                tag_ids("minecraft:item", tag).is_some_and(|items| items.contains(&item))
+            }
+            Lure::Item(name) => item_id_of_name(name) == Some(item),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Crave {
     pace: f64,

@@ -102,6 +102,36 @@ def death_record(death):
             how.get("couleur", ""), ",".join(death["sorti"]), drawn["Rc"], drawn["Rn"]]
 
 
+def drawn_floats(record):
+    return " ".join(draw.split("=")[1] for draw in record["tirages"])
+
+
+def gesture_record(kind, gesture):
+    given, found = gesture["entree"], gesture["resultat"]
+    return {
+        "kind": kind,
+        "held": given.get("tient"),
+        "count": given.get("nombre", 1),
+        "creative": given.get("jeu") == "creative",
+        "sneaking": bool(given.get("accroupi")),
+        "before": [given.get("age", 0), 0, given.get("amour", 0), given.get("couleur", "white"),
+                   bool(given.get("tondu")), bool(given.get("selle"))],
+        "answer": found["resultat"],
+        "hand": found["main"],
+        "bag": found["sac"].strip(),
+        "after": [found["age"], found["force"], found["amour"], found.get("couleur", "white"),
+                  found.get("tondu", False), found["selle"]],
+        "ridden": found["monte"],
+        "dropped": found["sorti"],
+        "draws": drawn_floats(found),
+    }
+
+
+def shearing_record(shearing):
+    given = shearing["entree"]
+    return [given["graine"], given["couleur"], ",".join(shearing["sorti"]), drawn_floats(shearing)]
+
+
 def write(path, head, name, records):
     lines = ",\n".join(json.dumps(record, separators=(",", ":")) for record in records)
     path.write_text(f'{{{head}"{name}":[\n{lines}\n]}}\n', encoding="utf-8", newline="\n")
@@ -121,6 +151,12 @@ def main():
     deaths = [{"kind": KINDS[source], "salt": group["graine_sequence"], "deaths": [death_record(death) for death in group["morts"]]}
               for source, record in records.items() for group in record.get("butin", [])]
     write(out / "creature-deaths.json", "", "species", deaths)
+    gestures = [gesture_record(KINDS[source], gesture)
+                for source, record in records.items() for gesture in record.get("gestes", [])]
+    write(out / "creature-gestures.json", "", "gestures", gestures)
+    shearings = [{"salt": group["graine_sequence"], "shearings": [shearing_record(one) for one in group["morts"]]}
+                 for group in records["creature-mouton"]["tonte"]]
+    write(out / "creature-shearings.json", "", "sequences", shearings)
 
 
 main()

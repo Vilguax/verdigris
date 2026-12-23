@@ -348,12 +348,16 @@ impl ItemEntities {
     }
 
     pub fn pop(&self, pos: [f64; 3], stack: ItemStack) {
+        self.fling(pos, [0.0; 3], stack);
+    }
+
+    pub(crate) fn fling(&self, pos: [f64; 3], push: [f64; 3], stack: ItemStack) {
         let mut store = self.lock();
         let mut around = |spread: f64| (unit(&mut store.rng) * 2.0 - 1.0) * spread;
         let velocity = [
-            around(BLOCK_DROP_SPEED),
-            BLOCK_DROP_LIFT,
-            around(BLOCK_DROP_SPEED),
+            around(BLOCK_DROP_SPEED) + push[0],
+            BLOCK_DROP_LIFT + push[1],
+            around(BLOCK_DROP_SPEED) + push[2],
         ];
         store.insert(pos, velocity, stack, BLOCK_DROP_DELAY);
     }

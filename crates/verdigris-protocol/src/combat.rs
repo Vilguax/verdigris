@@ -31,6 +31,9 @@ pub const LEVEL_EVENT_SMASH: i32 = 2013;
 pub const STAB: i32 = 8;
 
 pub const PARTICLE_DAMAGE_INDICATOR: i32 = 14;
+pub const PARTICLE_GROWTH: i32 = 53;
+pub const PARTICLE_GROWTH_HALTED: i32 = 60;
+pub const PARTICLE_GROWTH_RESUMED: i32 = 61;
 pub const PARTICLE_SWEEP_ATTACK: i32 = 77;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

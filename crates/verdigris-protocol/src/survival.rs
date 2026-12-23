@@ -18,6 +18,7 @@ pub mod packet_ids {
         pub const SET_EXPERIENCE: i32 = 0x69;
         pub const SET_HEALTH: i32 = 0x6A;
         pub const SOUND: i32 = 0x77;
+        pub const SOUND_ENTITY: i32 = 0x76;
     }
 
     pub mod serverbound {
@@ -208,6 +209,23 @@ pub fn sound_payload(sound: &SoundAt) -> Vec<u8> {
     write_f32(sound.volume, &mut payload);
     write_f32(sound.pitch, &mut payload);
     write_i64(sound.seed, &mut payload);
+    payload
+}
+
+pub fn sound_entity_payload(
+    event_id: i32,
+    source: i32,
+    entity_id: i32,
+    [volume, pitch]: [f32; 2],
+    seed: i64,
+) -> Vec<u8> {
+    let mut payload = Vec::new();
+    write_var_int(event_id.wrapping_add(1), &mut payload);
+    write_var_int(source, &mut payload);
+    write_var_int(entity_id, &mut payload);
+    write_f32(volume, &mut payload);
+    write_f32(pitch, &mut payload);
+    write_i64(seed, &mut payload);
     payload
 }
 
@@ -483,6 +501,17 @@ mod tests {
         assert_eq!(
             sound_payload(&negative)[3..15],
             hex("fffffff9 00000000 fffffff8")
+        );
+    }
+
+    #[test]
+    fn un_son_attache_a_une_entite() {
+        let shear =
+            static_registry_id(SOUND_EVENT_REGISTRY, "minecraft:entity.sheep.shear").unwrap();
+        let seed = 0xdb25_49dc_c869_a7fd_u64 as i64;
+        assert_eq!(
+            sound_entity_payload(shear, SOUND_SOURCE_PLAYERS, 36, [1.0; 2], seed),
+            hex("a60b 07 24 3f800000 3f800000 db2549dcc869a7fd")
         );
     }
 

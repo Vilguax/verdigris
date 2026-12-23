@@ -9,6 +9,7 @@ const DROP_CHANCES: &str = "drop_chances";
 const USUAL_CHANCE: f32 = 0.085;
 const CERTAIN: f32 = 1.0;
 const LOOTING_CHANCE: f32 = 0.01;
+const GIVEN_CHANCE: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Saddle {
@@ -52,6 +53,10 @@ fn fill(root: &mut Compound, rest: &Compound, key: &str, tag: Tag) {
 }
 
 impl Saddle {
+    pub(crate) const GIVEN: Self = Saddle {
+        chance: GIVEN_CHANCE,
+    };
+
     pub(crate) fn read(root: &mut Compound) -> Option<Self> {
         let chance = slot(root, DROP_CHANCES).and_then(|chance| chance.as_f64());
         let worn = slot(root, EQUIPMENT)?;

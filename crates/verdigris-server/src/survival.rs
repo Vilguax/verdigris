@@ -41,7 +41,7 @@ use crate::{
     write_packet,
 };
 
-const SOUND_RANGE: f64 = 16.0;
+pub(crate) const SOUND_RANGE: f64 = 16.0;
 const DEATH_SOUND: &str = "minecraft:entity.player.death";
 const DISABLED_VOLUME: f32 = 0.8;
 const THORNS_SOUND: &str = "minecraft:enchant.thorns.hit";

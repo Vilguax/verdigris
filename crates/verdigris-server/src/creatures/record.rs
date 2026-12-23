@@ -42,6 +42,8 @@ impl Stamp {
         creature.health.to_bits().hash(&mut hasher);
         creature.age.div_euclid(AGE_STEP).hash(&mut hasher);
         (creature.love > 0, creature.burning > 0).hash(&mut hasher);
+        let care = &creature.care;
+        (care.debt, care.locked, care.kept).hash(&mut hasher);
         (coat.skin, coat.tone, coat.wool, coat.shorn).hash(&mut hasher);
         creature.saddle.is_some().hash(&mut hasher);
         let steady = hasher.finish();
@@ -207,6 +209,12 @@ pub(crate) fn write(creature: &Creature, uuid: Option<u128>, rest: &Compound) ->
     }
     root.set("Age", Tag::Int(creature.age));
     root.set("InLove", Tag::Int(creature.love));
+    root.set("ForcedAge", Tag::Int(creature.care.debt));
+    root.set("AgeLocked", Tag::Byte(i8::from(creature.care.locked)));
+    root.set(
+        "PersistenceRequired",
+        Tag::Byte(i8::from(creature.care.kept)),
+    );
     let left = i8::from(creature.marks.left_handed);
     root.set("LeftHanded", Tag::Byte(left));
     if let Some(reach) = creature.marks.reach {
@@ -255,6 +263,9 @@ pub(crate) fn read(bytes: &[u8], dice: Random) -> Option<Record> {
     creature.dying = dying.clamp(0, VANISH_TICKS as i32);
     creature.age = whole(&mut root, "Age").unwrap_or_default();
     creature.love = whole(&mut root, "InLove").unwrap_or_default().max(0);
+    creature.care.debt = whole(&mut root, "ForcedAge").unwrap_or_default();
+    creature.care.locked = flag(&mut root, "AgeLocked");
+    creature.care.kept = flag(&mut root, "PersistenceRequired");
     if species.habits.lays {
         creature.egg = whole(&mut root, LAYING).unwrap_or(creature.egg);
     }
@@ -294,6 +305,9 @@ mod tests {
         });
         creature.saddle = (species.name == PIG.name).then_some(Saddle { chance: 2.0 });
         creature.age = -12_345;
+        creature.care.debt = 2_400;
+        creature.care.locked = true;
+        creature.care.kept = true;
         creature.love = 90;
         creature.egg = if species.habits.lays { 8127 } else { 0 };
         creature.marks.left_handed = true;
@@ -330,6 +344,7 @@ mod tests {
             assert_eq!(after.marks.reach, before.marks.reach);
             assert_eq!(after.marks.coat, before.marks.coat);
             assert_eq!(after.saddle, before.saddle);
+            assert_eq!(after.care, before.care);
             assert_eq!((after.flinch, after.credit), (before.flinch, before.credit));
         }
     }
@@ -356,6 +371,9 @@ mod tests {
         let ints = [0x5929_478f_u32, 0x856f_4c0f, 0x99c7_9036, 0x1e5c_be10];
         let ints = ints.map(|part| part as i32).to_vec();
         assert_eq!(root.get("UUID"), Some(&Tag::IntArray(ints)));
+        assert_eq!(root.get("ForcedAge"), Some(&Tag::Int(2_400)));
+        assert_eq!(root.get("AgeLocked"), Some(&Tag::Byte(1)));
+        assert_eq!(root.get("PersistenceRequired"), Some(&Tag::Byte(1)));
         assert_eq!(root.get("HurtTime"), Some(&Tag::Short(7)));
         let left = root.get("last_hurt_by_player_memory_time");
         assert_eq!(left, Some(&Tag::Int(62)));

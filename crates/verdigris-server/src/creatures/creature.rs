@@ -1,6 +1,7 @@
 use verdigris_protocol::ItemStack;
 use verdigris_protocol::collision::Aabb;
 
+use super::care::Care;
 use super::coat::Coat;
 use super::mind::{Limbs, Mind};
 use super::random::Random;
@@ -44,6 +45,15 @@ pub(crate) enum Note {
         at: [f64; 3],
         value: i32,
         lane: Option<i32>,
+    },
+    Fling {
+        at: [f64; 3],
+        push: [f64; 3],
+        stack: ItemStack,
+    },
+    Spark {
+        particle: i32,
+        at: [f64; 3],
     },
 }
 
@@ -99,6 +109,7 @@ pub(crate) struct Creature {
     pub(crate) age: i32,
     pub(crate) love: i32,
     pub(crate) egg: i32,
+    pub(crate) care: Care,
     pub(crate) health: f32,
     pub(crate) burning: i32,
     pub(crate) air: i32,
@@ -203,6 +214,7 @@ impl Creature {
             age: 0,
             love: 0,
             egg,
+            care: Care::default(),
             health: species.health,
             burning: 0,
             air: MAX_AIR,

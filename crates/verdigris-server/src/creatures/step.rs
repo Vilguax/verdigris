@@ -63,10 +63,12 @@ fn is_forgotten<T: Terrain>(creature: &mut Creature, scene: &Scene<'_, T>) -> bo
     let Some(distance) = nearest else {
         return false;
     };
-    if !creature.lasting && distance > FAR_SQUARED {
+    let kept = creature.care.kept;
+    if !kept && !creature.lasting && distance > FAR_SQUARED {
         return true;
     }
-    if creature.idle > LONG_IDLE
+    if !kept
+        && creature.idle > LONG_IDLE
         && creature.dice.bounded(FORGET_ODDS) == 0
         && distance > NEAR_SQUARED
         && !creature.lasting
@@ -177,6 +179,7 @@ fn act<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
     travel(creature, scene);
     touch_blocks(creature, scene);
     shove_neighbors(creature, scene);
+    creature.sparkle(scene.notes);
     if creature.is_alive() {
         grow(creature, scene);
     }
@@ -222,6 +225,7 @@ fn lay<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>) {
 fn grow<T: Terrain>(creature: &mut Creature, scene: &Scene<'_, T>) {
     match creature.age {
         0 => {}
+        age if age < 0 && creature.care.locked => {}
         age if age < 0 => creature.set_age(age + 1, scene.terrain),
         age => creature.age = age - 1,
     }

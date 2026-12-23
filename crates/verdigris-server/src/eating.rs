@@ -35,7 +35,7 @@ impl Hand {
         }
     }
 
-    fn case(self, player: &PlayerState) -> i16 {
+    pub(crate) fn case(self, player: &PlayerState) -> i16 {
         match self {
             Hand::Main => index_to_menu_slot(player.inventory.selected),
             Hand::Off => OFFHAND_CASE,

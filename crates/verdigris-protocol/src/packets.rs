@@ -3,12 +3,12 @@ use crate::container::{self, decode_container_click, decode_container_close};
 use crate::crypt::{EncryptionResponse, decode_encryption_response};
 use crate::error::ProtocolError;
 use crate::play::{
-    AcceptTeleportation, Chat, ChatCommandSigned, ChunkBatchReceived, ClientInformation, KeepAlive,
-    MovePlayerPos, MovePlayerPosRot, MovePlayerRot, MovePlayerStatus, PickItemFromBlock,
+    AcceptTeleportation, Chat, ChatCommandSigned, ChunkBatchReceived, ClientInformation, Interact,
+    KeepAlive, MovePlayerPos, MovePlayerPosRot, MovePlayerRot, MovePlayerStatus, PickItemFromBlock,
     PlayerAction, PlayerCommand, PlayerInput, SetCarriedItem, SetCreativeModeSlot, UseItem,
     UseItemOn, decode_accept_teleportation, decode_chat, decode_chat_ack, decode_chat_command,
     decode_chat_command_signed, decode_chat_session_update, decode_chunk_batch_received,
-    decode_client_information, decode_keep_alive, decode_move_player_pos,
+    decode_client_information, decode_interact, decode_keep_alive, decode_move_player_pos,
     decode_move_player_pos_rot, decode_move_player_rot, decode_move_player_status,
     decode_pick_item_from_block, decode_player_abilities, decode_player_action,
     decode_player_command, decode_player_input, decode_player_loaded, decode_punch,
@@ -73,6 +73,7 @@ pub enum Serverbound {
     PlayPlayerInput(PlayerInput),
     PlayUseItemOn(UseItemOn),
     PlayUseItem(UseItem),
+    PlayInteract(Interact),
     PlaySetCarriedItem(SetCarriedItem),
     PlaySetCreativeModeSlot(SetCreativeModeSlot),
     PlayPickItemFromBlock(PickItemFromBlock),
@@ -232,6 +233,8 @@ fn decode_play(id: i32, body: &[u8]) -> Result<Serverbound, ProtocolError> {
         Ok(Serverbound::PlayUseItemOn(decode_use_item_on(body)?))
     } else if id == play_ids::serverbound::USE_ITEM {
         Ok(Serverbound::PlayUseItem(decode_use_item(body)?))
+    } else if id == play_ids::serverbound::INTERACT {
+        Ok(Serverbound::PlayInteract(decode_interact(body)?))
     } else if id == play_ids::serverbound::SET_CARRIED_ITEM {
         Ok(Serverbound::PlaySetCarriedItem(decode_set_carried_item(
             body,

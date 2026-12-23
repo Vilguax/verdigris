@@ -80,13 +80,13 @@ impl Span {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Reach {
+pub(crate) struct Reach {
     min: f64,
     max: f64,
 }
 
 impl Reach {
-    fn of(player: &PlayerState, traits: &CombatTraits) -> Self {
+    pub(crate) fn of(player: &PlayerState, traits: &CombatTraits) -> Self {
         let span = Span::of(player, traits);
         let slack = span.margin + REACH_SLACK;
         Reach {
@@ -95,7 +95,7 @@ impl Reach {
         }
     }
 
-    fn covers(&self, eye: [f64; 3], body: &Aabb) -> bool {
+    pub(crate) fn covers(&self, eye: [f64; 3], body: &Aabb) -> bool {
         let gaps = (0..3).map(|axis| {
             let gap = (body.min[axis] - eye[axis]).max(eye[axis] - body.max[axis]);
             gap.max(0.0).powi(2)
