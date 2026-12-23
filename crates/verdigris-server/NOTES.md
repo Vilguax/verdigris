@@ -1258,18 +1258,45 @@ tests.
   métadonnées (`Presence::lively`).
 - Une créature vit dès qu'un joueur est à portée de simulation, même si son chunk n'est pas encore
   envoyé : il n'en reçoit alors que les sons.
-- Écarts : un joueur ne peut ni frapper une créature ni cliquer dessus (traite, tonte, nourrissage) ;
-  pas de butin ni d'expérience à la mort ;
+- Écarts : un joueur ne peut pas frapper une créature ;
   `update_attributes` n'est pas envoyé ; ticks de gel, pluie et décalage des bambous ignorés ; un bloc
   changé par une créature n'alerte les autres qu'au tick suivant.
 - À vérifier sur un vrai serveur : un joueur pousse ici la créature une fois par tick, au tour de la
   créature. Dans le relevé, les joueurs de la sonde touchent des animaux sans jamais les pousser :
   `replay.rs` les déclare donc non solides (`Passerby::solid`).
 - Disparition : `step.rs`, au début du tick. Un animal ne disparaît pas mais fait le tirage de l'oubli
-  dans son propre aléa dès que son inactivité dépasse 600.
+  dans son propre aléa dès que son inactivité dépasse 600. Une créature persistante (`Care::kept`) ne le
+  fait pas, et ne compte plus dans le plafond d'apparition.
 - Coût (2026-12-23, release, deux joueurs, monde plat, animaux qui pensent) : 0,2 ms par tick pour 100,
   1,1 ms pour 500, 5,8 ms pour 2000 ; 2,3 ms pour 500 tous attirés par un aliment. `cargo test --release
   -p verdigris-server cout_d_un_tick -- --ignored --nocapture`.
+
+### Gestes d'un joueur (`touch.rs`, `roster/gestures.rs`, `care.rs`)
+
+- `touch.rs` reçoit le paquet `interact` : cible connue, drapeau accroupi (posé même hors de portée),
+  portée, main. La portée va de l'œil à la boîte, `entity_interaction_range` + 3, sans ligne de vue. Le
+  point visé envoyé par le client ne sert pas. Une main inconnue vaut la main principale.
+- `roster/gestures.rs` décide du geste sous le verrou des créatures et rend une `Answer` : prix, son,
+  balancement renvoyé ou non à l'auteur. `touch.rs` joue le son, paie, montre le bras. Un geste sans effet
+  ne répond rien, et n'annule pas ce que le client a prédit. Tout geste accepté remet la charge d'attaque
+  à zéro (mesuré).
+- Les cases payées passent par `Fighter::scuff` : elles partent à la fin du tick du joueur, après les sons.
+- L'auteur n'entend pas la traite ni la teinture, son client les joue. Il ne reçoit son balancement que pour
+  un adulte nourri, un œuf et une tonte.
+- `ForcedAge` (`Care::debt`) ne sert que si un mouton qui broute arrive à l'âge 0. La croissance naturelle
+  arrive à 0 sans le lire (mesuré).
+- Minuteries d'un petit : 40 ticks après un repas (une particule tous les 4, pas relancée par un second
+  repas) et 40 après un pissenlit doré (tous les 2, nouveau pissenlit refusé jusque-là). Elles tournent
+  dans `sparkle`, juste avant la croissance, repas d'abord. La hauteur des particules du pissenlit se
+  calcule depuis les pieds puis monte d'une taille : l'ordre des additions change le dernier bit.
+- La quantité de laine vient de la séquence nommée `minecraft:shearing/sheep`, l'élan de chaque laine de
+  l'aléa du mouton.
+- La selle part dans `set_equipment`, emplacement 7, dans le lot d'apparition puis à chaque changement.
+- Preuves : 96 gestes, 200 tontes et 65 vies après un geste (3 764 ticks), tirages et particules au bit
+  près. `tests/creatures.rs` joue la scène entre deux clients.
+- Écarts : pas de monte (12 des 96 gestes montent un cochon sellé, rien ne se passe ici) ; des cisailles ne
+  retirent pas la selle ; pas de laisse ; `LoveCause` n'est ni lu ni écrit ; une selle renommée ou
+  enchantée redevient une selle ordinaire.
 
 ### Apparition
 

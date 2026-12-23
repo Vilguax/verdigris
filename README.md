@@ -15,7 +15,7 @@ Un client 26.3 vanilla :
 - casse et pose des blocs à portée ; en survie, la casse prend le temps de l'outil et l'use, les autres joueurs voient les fissures et le butin tombe au sol ; Efficacité, Fortune, Toucher de soie et Affinité aquatique agissent ;
 - trouve dans les donjons et les puits du désert les coffres, générateurs et sables suspects de vanilla ; un coffre se remplit à la première ouverture ou à la casse, avec les mêmes objets aux mêmes cases (les générateurs montrent leur créature sans la faire apparaître, la brosse manque) ;
 - a de la vie, de la faim et de la saturation : chutes, noyade, suffocation, lave, feu et vide blessent, un joueur bien nourri se soigne, la mort jette l'inventaire au sol avec une part de l'expérience et le bouton Réapparaître remet en jeu ;
-- croise des vaches, cochons, moutons et poules, posés avec le terrain comme en vanilla ou nés plus tard dans l'herbe, chacun avec sa variante ; ils restent là après un redémarrage, et leurs œufs d'apparition marchent (ils ne se déplacent pas encore) ;
+- croise des vaches, cochons, moutons et poules, posés avec le terrain comme en vanilla ou nés plus tard dans l'herbe, chacun avec sa variante ; ils restent là après un redémarrage, et leurs œufs d'apparition marchent ; un joueur les nourrit et voit naître un petit, trait les vaches, tond et teint les moutons, selle les cochons (sans encore les monter) ;
 - gagne de l'expérience : les minerais et les générateurs de monstres lâchent des orbes qui volent vers lui, et `/experience` (ou `/xp`) en donne, en fixe et en lit ; la barre est gardée d'une session à l'autre ;
 - utilise la molette (`pick_item_from_block`, 0x24) : l'objet correspondant à l'état du bloc visé est recherché dans l'inventaire principal suivi (36 cases, index 0 à 8 pour la barre, 9 à 35 pour la réserve) ; selon le cas la case choisie change, une occurrence en réserve est échangée, ou l'objet est ajouté en créatif, puis le serveur émet les `container_set_slot` (0x14) utiles dans l'ordre croissant des index avec un compteur d'état par joueur, suivis d'un `set_held_slot` (0x6B) ;
 - met à jour son inventaire en créatif via `set_creative_mode_slot` pour les cases menu 9 à 44 ;
@@ -151,12 +151,14 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tools/oracle_chests.py` | Lance un serveur officiel, y pose des coffres de chaque table de butin avec une graine connue, les fait remplir et relève leurs cases dans `tests-data/oracle-coffres/coffres.json` |
 | `tools/ComponentProbe.java` | Sonde qui fait juger par le `server.jar` officiel chaque ligne de `crates/verdigris-protocol/tests/data/components-26.3.txt` (type de composant, octets) et réécrit le verdict et la longueur lue |
 | `tools/ComponentNbtProbe.java` | Sonde qui donne, pour chaque valeur acceptée d'un fichier de même format, sa forme NBT de sauvegarde et les octets relus par le `server.jar` officiel ; `crates/verdigris-protocol/tests/data/component-nbt-26.3.txt` en est un extrait |
+| `tools/InteractProbe.java` | Sonde qui fait lire par le `server.jar` officiel chaque clic sur une entité de `crates/verdigris-protocol/tests/data/interact-26.3.txt` (octets du paquet en premier mot) et réécrit ce qu'il y trouve : entité, main, point visé, accroupi |
 | `tools/RecipeProbe.java` | Sonde qui fait fabriquer par le `server.jar` officiel chaque grille 3 × 3 de `crates/verdigris-protocol/tests/data/special-crafting-26.3.txt` (neuf piles en octets réseau) et réécrit la recette trouvée, le résultat et les restes |
 | `tools/MiningProbe.java` | Sonde qui interroge le `server.jar` officiel sur le minage et écrit `tests-data/oracle-minage` (mêmes bibliothèques que `PhysicsProbe`, un dossier de sortie en argument) |
 | `tools/CarrierProbe.java` | Sonde qui pose puis casse dans le `server.jar` officiel chaque bloc qui garde les composants de son objet et écrit `tests-data/oracle-porteurs/porteurs.tsv` (mêmes bibliothèques que `PhysicsProbe`, un fichier de sortie en argument) |
 | `tools/OrbProbe.java` | Sonde qui fait avancer des orbes d'expérience du `server.jar` officiel, tick par tick, dans les situations de `orb-physics-cases.json` et écrit `orb-physics.json` |
 | `tools/PathProbe.java` | Sonde qui fait chercher un chemin à des créatures du `server.jar` officiel parties d'une barrière ou d'une porte, dans des terrains tirés au hasard, et écrit `creature-gates.json` ou, avec `loin` en quatrième argument, `creature-reaches.json` (fichier de sortie, nombre de cas et graine d'abord, `--add-opens java.base/java.lang=ALL-UNNAMED` à la machine Java, dans un dossier vide) |
-| `tools/creature_vectors.py` | Met en forme les vies et les chemins de créatures relevés sur le jeu : `creature-lives.json` et `creature-paths.json` |
+| `tools/GestureProbe.java` | Sonde qui fait nourrir, bloquer et brouter des animaux du `server.jar` officiel par un joueur, puis les suit tick par tick, et écrit `creature-care.json` (fichier de sortie en argument, mêmes réglages que `PathProbe`) |
+| `tools/creature_vectors.py` | Met en forme les relevés de créatures : vies, chemins, morts, gestes d'un joueur et tontes (`creature-lives.json`, `creature-paths.json`, `creature-deaths.json`, `creature-gestures.json`, `creature-shearings.json`) |
 | `tools/oracle.py` | Construit le datapack de l'oracle et exporte ses chunks en fixtures de test |
 | `crates/verdigris-protocol/data/26.3/flammability.json` | Chances d'allumage et de combustion des 254 blocs inflammables de la 26.3 |
 | `tests-data/item-physics.json` | Trajectoires d'objets au sol mesurées sur le serveur officiel |
@@ -166,6 +168,9 @@ Chaque joueur a un fichier `<monde>/players/data/<uuid>.dat` au format vanilla (
 | `tests-data/creature-paths.json` | 150 recherches de chemin de huit créatures relevées sur le jeu, nœud par nœud avec type, malus et coûts |
 | `tests-data/creature-gates.json` | 80 recherches de chemin parties d'une barrière, d'un muret ou d'une porte, même format |
 | `tests-data/creature-reaches.json` | 80 recherches de chemin vers des cibles lointaines, portée de naissance comprise, même format |
+| `tests-data/creature-gestures.json` | 96 clics d'un joueur sur un animal relevés sur le jeu : objet tenu, âge et amour, réponse, main, sac et tirages |
+| `tests-data/creature-shearings.json` | 200 tontes de huit séquences aléatoires `minecraft:shearing/sheep`, laine laissée et tirages |
+| `tests-data/creature-care.json` | 65 vies d'animaux après un geste, 3 764 ticks : aléa, âge, `ForcedAge`, `AgeLocked`, persistance, position et particules |
 | `tests-data/creature-births.json` | 96 groupes d'animaux qui apparaissent sur le jeu : tirages, variante, voix, laine, âge et portée |
 | `tests-data/creature-nurseries.json` | Animaux de 1 176 chunks neufs d'un monde vanilla, graine 20261029 |
 | `tests-data/item-current.json` | Trajectoires et usure d'objets dans 57 courants et contacts, serveur officiel |
