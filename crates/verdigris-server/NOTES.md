@@ -1224,7 +1224,7 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 
 ## Créatures (`creatures/`)
 
-Vache, cochon, mouton et poule : tick de corps, déplacement, blocs traversés, eau et lave, poussée,
+Vache, cochon, mouton, poule, zombie et araignée : tick de corps, déplacement, blocs traversés, eau et lave, poussée,
 dégâts, mort, disparition, paquets, objectifs, navigation, naissance, apparition et sauvegarde.
 `registry.spawn_creature(nom, position)` pose une créature nue, sans apparition finale : il sert aux
 tests.
@@ -1327,7 +1327,7 @@ tests.
 - `tests-data/creature-hits.json` : 240 coups portés par un joueur du serveur officiel, 247 animaux touchés
   (main nue et six armes, enchantements, sprint, critique, balayage, masse, estoc, coups partiels, morts).
   Santé, vitesse, feu, délai, crédit et aléa sont comparés au bit près par `roster/struck_replay.rs`.
-  `tests-data/creature-deaths.json` : 1 200 morts, objets, orbes et état des aléas.
+  `tests-data/creature-deaths.json` : 1 800 morts, objets, orbes et état des aléas.
 - Mesuré en release parmi 1 000 animaux : 1,2 µs par blessure, 8,2 µs par mort, 1,1 µs pour chercher les
   cibles d'un balayage (`cout_d_un_coup`, comme `cout_d_un_tick`).
 - Écarts : `DeathLootTable` est gardé mais pas lu ; aucune statistique n'existe dans Verdigris, donc ni
@@ -1416,11 +1416,34 @@ tests.
   le zombie.
 - Écart : les particules de l'œuf écrasé manquent.
 
+### Araignée (`spider.rs`, `drives/pounce.rs`, `drives/flee.rs`)
+
+- `Habits::arachnid` porte ce qui la distingue : elle grimpe, ignore la toile et marche tout droit quand son
+  chemin est fini. `Creature::clings` vaut la collision horizontale du tick, relevée à la fin du tick ; le pas
+  suivant la traite comme une échelle. C'est l'octet 1 de l'index 16, vérifié sur le jar.
+- Marche tout droit (`Navigator::head_straight`) : toute demande de chemin note sa case avant recalage, même
+  en l'air ou sans chemin trouvé. Une fois le chemin fini, elle vise le coin de cette case jusqu'à en être
+  proche. Couper le chemin n'oublie pas la case : au tick d'un bond, cette marche s'ajoute à l'élan.
+- Lumière 12 ou plus à l'œil : elle ne cherche plus de cible, sans tirage, et abandonne une mêlée une fois sur
+  cent par cycle. `Avenge` garde l'agresseur : la cible revient au cycle suivant, la mêlée 20 ticks plus tard.
+- `Brawl::dogged` : la poursuite ne demande ni vue ni chemin, seul le coup demande la vue.
+- Preuves : 12 vies du jar, 2 490 ticks au bit près (`spider-hunts.json`), l'abandon au jour d'après l'exemple
+  de la fiche (`spider_tests.rs`), 300 morts, 60 groupes d'apparition. `tests/creatures.rs` : une araignée
+  grimpe un mur de trois blocs et mord le joueur perché dessus.
+- Écarts : pas de cavalière, elle viendra avec le squelette ; le tirage d'une sur cent est fait, mais pas ceux
+  du squelette, donc la suite du groupe diffère alors du jeu. Les effets d'apparition en difficile (vitesse,
+  force, régénération, invisibilité) sont tirés sans être appliqués : une créature n'a pas d'effets de potion
+  ici, le refus du poison non plus n'a donc rien à refuser. Le tatou n'existe pas, sa fuite ne sert qu'aux
+  tests.
+
 ### Coût d'une poursuite
 
 - 2026-12-23, release, monde plat, un joueur, 200 créatures, temps par tick moyen puis au 99e centile :
   zombies derrière un joueur qui court 1,6 et 2,3 ms, autour d'un joueur immobile 0,8 et 1,7 ms, sans cible
   0,9 et 2,2 ms, vaches 0,5 et 0,8 ms (`cout_d_une_poursuite`, comme `cout_d_un_tick`).
+- Araignées, même mesure : 1,6 et 3,1 ms derrière un joueur qui court, 0,7 et 1,1 ms autour d'un joueur
+  immobile, 0,7 et 1,2 ms sans cible. Le tick d'une nuit remplie n'a pas bougé avec elles : même moyenne à
+  1 % près à dix joueurs, avant et après, mesurées à la suite.
 
 ### Séquences aléatoires nommées (`sequences.rs`)
 
@@ -1469,15 +1492,18 @@ tests.
   (`creature-nights.json`, `tools/SpawnProbe.java`) sont les mêmes. Un chunk que rien d'autre ne modifie
   n'est écrit que toutes les 6 000 unités, à un tick propre à sa position : une coupure lui fait perdre
   au plus cinq minutes de compte.
-- Œufs (`roster/egg.rs`) : les quatre animaux et le zombie, au clic droit sur un bloc ou sur un adulte ou
+- Œufs (`roster/egg.rs`) : les six espèces, au clic droit sur un bloc ou sur un adulte ou
   un petit de l'espèce. Sur un zombie, le petit reçoit le droit de ramasser selon l'aléa du zombie cliqué
-  (80 clics relevés, tous identiques). En paisible, un œuf de monstre ne fait rien et reste en main.
+  (80 clics relevés, tous identiques). En paisible, un œuf de monstre ne fait rien et reste en main ; sur une
+  espèce sans petit, comme l'araignée, non plus, et aucun aléa ne bouge (mesuré).
 - Écarts : la liste des chunks part triée, vanilla suit une table de hachage ; elle n'est mélangée que si
   une catégorie est essayée ; un chunk n'est jamais déchargé, donc seules comptent les créatures à portée
-  de vue ; une espèce du biome sans modèle ici perd son groupe, donc le zombie seul finit par remplir le
-  plafond des monstres ; la lumière d'un chunk neuf est calculée sans ses voisins.
-- Avant d'ajouter une espèce large d'un bloc ou plus : refuser un liquide dans sa boîte. Avec moins d'un
-  bloc, les deux cases vérifiées suffisent.
+  de vue ; une espèce du biome sans modèle ici perd son groupe, donc les monstres connus finissent par
+  remplir le plafond ; la lumière d'un chunk neuf est calculée sans ses voisins.
+- Un liquide dans la boîte interdit la naissance : la règle ne compte que pour une espèce large d'un bloc ou
+  plus. Mesuré avec des araignées autour de cases d'eau (`spider-nights.json`, 4 000 ticks) : jamais sur les
+  huit cases voisines, et jamais deux araignées qui se touchent. `une_araignee_ne_nait_ni_contre_l_eau_ni_contre_une_autre`
+  compare les places prises ; les nuits d'araignées passent le même test que celles des zombies.
 - Coût (2026-12-23, release, vue 10, `cout_des_naissances`), moyenne par tick des naissances puis de toutes
   les créatures. Un joueur, nuit : 0,03 et 0,16 ms sur le plat (81 créatures), 0,03 et 0,49 ms sur le relief
   (118). Un joueur, jour : 0,25 et 0,39 ms, 0,09 et 0,67 ms. Dix joueurs, nuit : 0,26 et 1,2 ms (527), 0,34
