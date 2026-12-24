@@ -1,7 +1,6 @@
 mod block;
 mod error;
 mod item;
-mod legacy;
 mod message;
 mod names;
 mod numbers;
@@ -20,14 +19,12 @@ mod tests;
 mod tree;
 mod value;
 
-pub use legacy::*;
-
 pub use block::{BlockInput, BlockTest};
 pub use error::{Fault, failure_line};
 pub use item::{ItemCheck, ItemClause, ItemInput, ItemKind, ItemTest};
 pub use message::Message;
 pub use numbers::{Bounds, double_text, float_text};
-pub use parse::{Stage, Walk};
+pub use parse::{SELECTOR_LEVEL, Stage, Walk};
 pub use path::{Element, Path, Step};
 pub use position::{Bearings, Coordinate, Coordinates, Turn};
 pub use read::COLOR_NAMES;

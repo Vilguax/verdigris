@@ -1,5 +1,6 @@
 mod bodies;
 mod bubbles;
+mod census;
 mod conditions;
 pub(crate) mod explosion;
 #[cfg(test)]

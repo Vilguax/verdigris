@@ -225,6 +225,10 @@ impl ItemComponents {
         self.number(component_ids().max_damage, blocks::max_damage(item))
     }
 
+    pub fn stacks_and_wears(&self, item: i32) -> bool {
+        self.has_durability(component_ids().max_damage, item) && self.max_stack_size(item) > 1
+    }
+
     pub(crate) fn tracks_damage(&self, item: i32) -> bool {
         let ids = component_ids();
         self.has_durability(ids.max_damage, item) && self.has_durability(ids.damage, item)

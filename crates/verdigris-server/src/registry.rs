@@ -12,14 +12,16 @@ use verdigris_protocol::survival::SHARED_FLAG_ON_FIRE;
 use verdigris_protocol::{
     BlockPos, Component, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack,
     ListedPlayer, Pose, ProfileProperty, TrackedState, chebyshev, chunk_coord, frame_entity_pass,
-    set_entity_data_payload,
+    set_entity_data_payload, set_time_payload,
 };
 
 use crate::access::AccessLists;
-use crate::admin::CoreLink;
 use crate::arrows::Arrows;
 use crate::assault::{Assault, Verdict};
 use crate::chunk_view::Distances;
+use crate::closing::Closing;
+use crate::commands::{Desk, Visit};
+use crate::core_link::CoreLink;
 use crate::creatures::Creatures;
 use crate::crossbow::Cues;
 use crate::difficulty::{Difficulty, DifficultyState};
@@ -38,18 +40,20 @@ use crate::simulation::tnt::Primer;
 use crate::smash::Wave;
 use crate::surroundings::{Posture, Stance};
 use crate::tending::Chores;
-use crate::time::move_to_marker;
+use crate::time::{Clock, OVERWORLD_CLOCK, THE_END_CLOCK, move_to_marker};
 use crate::vitals::{DamageSource, MAX_AIR, MAX_HEALTH};
 use crate::weather::Weather;
 
 mod fighters;
+mod sheets;
+
+pub(crate) use sheets::Sheet;
 
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
 
 struct ClockState {
     game_time: i64,
-    overworld_total: i64,
-    the_end_total: i64,
+    clocks: [Clock; 2],
     weather: Weather,
 }
 
@@ -57,8 +61,7 @@ impl ClockState {
     fn new() -> Self {
         ClockState {
             game_time: 0,
-            overworld_total: 0,
-            the_end_total: 0,
+            clocks: [Clock::START; 2],
             weather: Weather::Clear,
         }
     }
@@ -73,20 +76,6 @@ pub enum Outbound {
 
 #[derive(Debug, Clone)]
 pub enum ControlMsg {
-    SetGamemode {
-        mode: i32,
-        info_update: Arc<[u8]>,
-        feedback: Option<Arc<[u8]>>,
-    },
-    Teleport {
-        x: f64,
-        y: f64,
-        z: f64,
-    },
-    Give {
-        item: i32,
-        count: i32,
-    },
     SetPermission {
         level: u8,
     },
@@ -110,6 +99,7 @@ pub enum ControlMsg {
         explosion: Explosion,
         push: Option<[f64; 3]>,
     },
+    Visit(Visit),
 }
 
 pub type OutboundSender = UnboundedSender<Outbound>;
@@ -253,6 +243,7 @@ pub fn allocate_entity_id() -> i32 {
 }
 
 struct Slot {
+    rank: i32,
     name: String,
     properties: Arc<[ProfileProperty]>,
     game_mode: i32,
@@ -512,6 +503,7 @@ pub struct PlayerRegistry {
     pub(crate) items: ItemEntities,
     pub(crate) seats: Seats,
     pub(crate) core: CoreLink,
+    pub(crate) desk: Desk,
     pub(crate) orbs: ExperienceOrbs,
     pub(crate) creatures: Creatures,
     pub(crate) arrows: Arrows,
@@ -531,7 +523,8 @@ pub struct PlayerRegistry {
     player_store: Option<Arc<PlayerStore>>,
     level_dir: Option<PathBuf>,
     access: Option<Arc<AccessLists>>,
-    departed: Notify,
+    departed: Arc<Notify>,
+    pub(crate) closing: Closing,
     tick_counter: AtomicU64,
     clock: Mutex<ClockState>,
     difficulty: Mutex<DifficultyState>,
@@ -567,10 +560,12 @@ impl PlayerRegistry {
         ops: Vec<String>,
         default_permission: u8,
     ) -> Self {
+        let departed = Arc::default();
         PlayerRegistry {
             items: ItemEntities::new(),
             seats: Seats::default(),
             core: CoreLink::new(),
+            desk: Desk::new(),
             orbs: ExperienceOrbs::new(),
             creatures: Creatures::new(),
             arrows: Arrows::new(),
@@ -590,7 +585,8 @@ impl PlayerRegistry {
             player_store: None,
             level_dir: None,
             access: None,
-            departed: Notify::new(),
+            closing: Closing::watched_by(&departed),
+            departed,
             tick_counter: AtomicU64::new(0),
             clock: Mutex::new(ClockState::new()),
             difficulty: Mutex::new(DifficultyState::default()),
@@ -705,7 +701,8 @@ impl PlayerRegistry {
     }
 
     pub async fn wait_empty(&self) {
-        self.wait_until(|| self.count() == 0).await;
+        self.wait_until(|| self.count() == 0 && self.closing.is_over())
+            .await;
     }
 
     pub(crate) async fn wait_until(&self, reached: impl Fn() -> bool) {
@@ -769,31 +766,50 @@ impl PlayerRegistry {
     pub fn tick_time(&self) -> (i64, bool) {
         let mut clock = self.clock.lock().unwrap();
         clock.game_time = clock.game_time.wrapping_add(1);
-        clock.overworld_total = clock.overworld_total.wrapping_add(1);
-        clock.the_end_total = clock.the_end_total.wrapping_add(1);
+        clock.clocks.iter_mut().for_each(Clock::advance);
         let broadcast = clock.game_time % TIME_BROADCAST_INTERVAL == 0;
         (clock.game_time, broadcast)
     }
 
     pub fn time_snapshot(&self) -> (i64, i64, i64) {
         let clock = self.clock.lock().unwrap();
-        (clock.game_time, clock.overworld_total, clock.the_end_total)
+        let [overworld, the_end] = clock.clocks.map(|clock| clock.total);
+        (clock.game_time, overworld, the_end)
+    }
+
+    pub(crate) fn clocks_payload(&self) -> Vec<u8> {
+        let clock = self.clock.lock().unwrap();
+        let clocks = [OVERWORLD_CLOCK, THE_END_CLOCK];
+        let told = clocks.map(|index| clock.clocks[index].told(index));
+        set_time_payload(clock.game_time, &told)
+    }
+
+    pub(crate) fn with_clock<T>(
+        &self,
+        index: usize,
+        change: impl FnOnce(&mut Clock) -> T,
+    ) -> (T, Vec<u8>) {
+        let mut clock = self.clock.lock().unwrap();
+        let done = change(&mut clock.clocks[index]);
+        let told = clock.clocks[index].told(index);
+        (done, set_time_payload(clock.game_time, &[told]))
     }
 
     pub fn overworld_total(&self) -> i64 {
-        self.clock.lock().unwrap().overworld_total
+        self.time_snapshot().1
     }
 
     pub fn set_overworld_time(&self, total: i64) -> i64 {
         let mut clock = self.clock.lock().unwrap();
-        clock.overworld_total = total;
+        clock.clocks[OVERWORLD_CLOCK].move_to(total);
         clock.game_time
     }
 
     pub fn advance_overworld_to_marker(&self, marker: i64) -> Option<(i64, i64)> {
         let mut clock = self.clock.lock().unwrap();
-        let target = move_to_marker(clock.overworld_total, marker)?;
-        clock.overworld_total = target;
+        let overworld = &mut clock.clocks[OVERWORLD_CLOCK];
+        let target = move_to_marker(overworld.total, marker)?;
+        overworld.move_to(target);
         Some((clock.game_time, target))
     }
 
@@ -987,6 +1003,7 @@ impl PlayerRegistry {
         slots.insert(
             uuid,
             Slot {
+                rank: entity_id,
                 name,
                 properties,
                 game_mode,
@@ -1106,6 +1123,7 @@ impl PlayerRegistry {
         let Some(slot) = slots.get_mut(&uuid) else {
             return;
         };
+        slot.rank = allocate_entity_id();
         (slot.x, slot.y, slot.z) = pos;
         slot.yaw = 0.0;
         slot.pitch = 0.0;

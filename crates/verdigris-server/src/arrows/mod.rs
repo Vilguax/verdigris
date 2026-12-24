@@ -1,4 +1,5 @@
 mod aim;
+mod census;
 mod flight;
 mod lodging;
 mod range;

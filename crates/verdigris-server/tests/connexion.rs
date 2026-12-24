@@ -16,9 +16,9 @@ use tokio::time::{Duration, Instant, timeout};
 use verdigris_protocol::crypt::random_challenge;
 use verdigris_protocol::play::packet_ids::{clientbound as play_cb, serverbound as play_sb};
 use verdigris_protocol::{
-    Component, MAX_STRING_LEN, decode_compressed_frame, decode_frame, encode_compressed_frame,
-    encode_frame, network_data, offline_uuid, read_string, read_var_int, write_nbt, write_string,
-    write_var_int,
+    Component, DISGUISED_CHAT, MAX_STRING_LEN, decode_compressed_frame, decode_frame,
+    encode_compressed_frame, encode_frame, network_data, offline_uuid, read_string, read_var_int,
+    write_nbt, write_string, write_var_int,
 };
 use verdigris_server::{
     KeepAliveConfig, PROPERTIES_FILE, ServerConfig, log_filter, run_configured,
@@ -574,7 +574,8 @@ async fn frames_of_other_tasks_and_disconnections_are_encrypted() {
     let mut second = Client::enter(server.addr, "Bob").await;
     first.until(play_cb::PLAYER_INFO_UPDATE).await;
     second.command("msg Alice coucou").await;
-    first.until(play_cb::PLAYER_CHAT).await;
+    let whisper = first.until(DISGUISED_CHAT).await;
+    assert!(contains(&whisper, "coucou"));
 
     let _again = Client::enter(server.addr, "Alice").await;
     let mut expected = Vec::new();
@@ -1092,12 +1093,24 @@ async fn a_slow_profile_service_does_not_hold_the_author() {
     ] {
         chief.command(command).await;
     }
+    let mut question = vec![7];
+    write_string("/gamemode c", &mut question);
+    chief.send(play_sb::COMMAND_SUGGESTION, &question).await;
+    let proposed = loop {
+        let (id, payload) = chief.next().await.expect("connexion encore ouverte");
+        assert_ne!(id, play_cb::SYSTEM_CHAT, "la complétion n'attend personne");
+        if id == play_cb::COMMAND_SUGGESTIONS {
+            break payload;
+        }
+    };
+    assert!(contains(&proposed, "creative"));
     for expected in [
-        "commands.list.players",
         "commands.whitelist.add.success",
         "commands.whitelist.remove.success",
         "commands.deop.success",
         "command.unknown.command",
+        "command.context.here",
+        "commands.list.players",
     ] {
         let line = chief.until(play_cb::SYSTEM_CHAT).await;
         assert!(

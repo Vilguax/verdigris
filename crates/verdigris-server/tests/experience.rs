@@ -280,16 +280,20 @@ impl Client {
         loop {
             let (id, body) = self.next().await;
             if id == SYSTEM_CHAT && contains(&body, b"commands.experience.query") {
-                return fallen;
+                return fallen.into_iter().map(|(_, stack)| stack).collect();
+            }
+            if id == REMOVE_ENTITIES {
+                let gone = numbers(&body);
+                fallen.retain(|(id, _)| !gone[1..].contains(id));
             }
             if id != ADD_ENTITY {
                 continue;
             }
-            let (_, used) = read_var_int(&body).unwrap().unwrap();
+            let (entity, used) = read_var_int(&body).unwrap().unwrap();
             if body[used + 16] == GROUND_ITEM {
                 let data = self.until(SET_ENTITY_DATA).await;
                 let stack = numbers(&data[used + 2..]);
-                fallen.push((stack[1], stack[0]));
+                fallen.push((entity, (stack[1], stack[0])));
             }
         }
     }
@@ -498,6 +502,7 @@ async fn an_operator_gives_sets_and_reads_experience() {
         &alice.command("xp query @a levels").await,
         "argument.player.toomany",
     );
+    says(&alice.until(SYSTEM_CHAT).await, "command.context.here");
     says(
         &alice.command("xp add Carol 1").await,
         "argument.entity.notfound.player",

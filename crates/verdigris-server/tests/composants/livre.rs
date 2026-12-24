@@ -90,8 +90,8 @@ async fn a_new_player_joins_with_every_property_set_and_an_empty_book() {
         order,
         [
             clientbound::UPDATE_RECIPES,
-            clientbound::COMMANDS,
             clientbound::ENTITY_EVENT,
+            clientbound::COMMANDS,
             clientbound::RECIPE_BOOK_SETTINGS,
             clientbound::RECIPE_BOOK_ADD,
         ]

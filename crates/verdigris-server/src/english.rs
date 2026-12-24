@@ -1,3 +1,4 @@
+mod names;
 mod reading;
 
 use verdigris_protocol::commands::{double_text, float_text};
@@ -255,6 +256,61 @@ const TEXTS: &[(&str, &str)] = &[
         "permissions.requires.player",
         "A player is required to run this command here",
     ),
+    (
+        "commands.help.failed",
+        "Unknown command or insufficient permissions",
+    ),
+    (
+        "commands.teleport.invalidPosition",
+        "Invalid position for teleport",
+    ),
+    (
+        "commands.time.no_default_clock",
+        "There is no default clock in dimension %s",
+    ),
+    (
+        "commands.time.no_time_marker_found",
+        "Time marker %s does not exist for clock %s",
+    ),
+    ("commands.time.pause", "Paused clock %s"),
+    (
+        "commands.time.pause.already_paused",
+        "Clock %s is already paused",
+    ),
+    (
+        "commands.time.pause.already_running",
+        "Clock %s is already running",
+    ),
+    ("commands.time.query.absolute", "Clock %s is at %s tick(s)"),
+    (
+        "commands.time.query.gametime",
+        "The game time is %s tick(s)",
+    ),
+    (
+        "commands.time.query.timeline",
+        "Timeline %s is at %s tick(s)",
+    ),
+    (
+        "commands.time.query.timeline.repetitions",
+        "Timeline %s has passed %s repetition(s)",
+    ),
+    (
+        "commands.time.rate",
+        "Clock %s will now advance at %sx normal rate",
+    ),
+    (
+        "commands.time.rate.already_same",
+        "Clock %s is already advancing at %sx normal rate",
+    ),
+    ("commands.time.resume", "Resumed clock %s"),
+    (
+        "commands.time.set.already_at_time",
+        "Clock %s is already set to %s tick(s)",
+    ),
+    (
+        "commands.time.wrong_timeline_for_clock",
+        "Timeline %s is not valid for clock %s",
+    ),
 ];
 
 pub(crate) fn plain_text(component: &Component) -> String {
@@ -280,22 +336,21 @@ fn template(key: &str) -> Option<&'static str> {
         .map(|(_, template)| *template)
 }
 
+fn fill(template: &str, args: &[Arg], out: &mut String) {
+    for (index, part) in template.split("%s").enumerate() {
+        if let Some(arg) = index.checked_sub(1).and_then(|index| args.get(index)) {
+            write_arg(arg, out);
+        }
+        out.push_str(part);
+    }
+}
+
 fn write_translation(key: &str, args: &[Arg], out: &mut String) {
     if let Some(template) = template(key) {
-        for (index, part) in template.split("%s").enumerate() {
-            if let Some(arg) = index.checked_sub(1).and_then(|index| args.get(index)) {
-                write_arg(arg, out);
-            }
-            out.push_str(part);
-        }
-        return;
+        return fill(template, args, out);
     }
-    let named = ["item.minecraft.", "block.minecraft."]
-        .iter()
-        .find_map(|prefix| key.strip_prefix(prefix));
-    if let Some(path) = named {
-        write_title(path, out);
-        return;
+    if let Some(name) = names::name_of(key, args) {
+        return out.push_str(&name);
     }
     out.push_str(key);
     if args.is_empty() {
@@ -322,21 +377,11 @@ fn write_arg(arg: &Arg, out: &mut String) {
     }
 }
 
-fn write_title(path: &str, out: &mut String) {
-    for (index, word) in path.split('_').enumerate() {
-        if index > 0 {
-            out.push(' ');
-        }
-        let mut letters = word.chars();
-        out.extend(letters.next().map(|first| first.to_ascii_uppercase()));
-        out.push_str(letters.as_str());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use verdigris_protocol::{item_component, unknown_command_components};
+    use verdigris_protocol::commands::Fault;
+    use verdigris_protocol::{ItemComponents, item_id_of_name, item_title};
 
     #[test]
     fn templates_take_their_arguments_in_order() {
@@ -358,8 +403,9 @@ mod tests {
 
     #[test]
     fn items_and_unknown_keys_stay_readable() {
+        let sword = item_id_of_name("minecraft:diamond_sword").unwrap();
         assert_eq!(
-            plain_text(&item_component("minecraft:diamond_sword", 1)),
+            plain_text(&item_title(sword, &ItemComponents::EMPTY)),
             "[Diamond Sword]"
         );
         let unknown = Component::translate("cle.inconnue")
@@ -371,7 +417,8 @@ mod tests {
 
     #[test]
     fn syntax_errors_read_like_the_reference_server() {
-        let lines = unknown_command_components("stopp", 0);
+        let fault = Fault::new("command.unknown.command").at(0);
+        let lines = fault.lines("stopp");
         let text: String = lines.iter().map(plain_text).collect();
         assert_eq!(
             text,

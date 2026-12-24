@@ -1,5 +1,6 @@
 use crate::blocks::item_count;
 use crate::chunk::{ChunkColumn, write_chunk_payload};
+use crate::command_packets::{Bound, Speech};
 use crate::components::ItemComponents;
 use crate::error::ProtocolError;
 use crate::network::network_data;
@@ -1260,24 +1261,19 @@ pub fn player_chat_tail(
     name: &crate::text::Component,
     target: Option<&crate::text::Component>,
 ) {
-    out.extend_from_slice(&sender.to_be_bytes());
-    write_var_int(0, out);
-    write_bool(false, out);
-    write_string(content, out);
-    write_i64(timestamp, out);
-    write_i64(salt, out);
-    write_var_int(0, out);
-    write_bool(false, out);
-    write_var_int(0, out);
-    write_var_int(chat_type_holder, out);
-    crate::text::write_nbt(out, name);
-    match target {
-        Some(component) => {
-            write_bool(true, out);
-            crate::text::write_nbt(out, component);
-        }
-        None => write_bool(false, out),
-    }
+    let speech = Speech {
+        sender,
+        typed: content,
+        shown: None,
+        timestamp,
+        salt,
+    };
+    let bound = Bound {
+        chat_type: chat_type_holder,
+        name,
+        target,
+    };
+    speech.write(&bound, out);
 }
 
 #[cfg(test)]

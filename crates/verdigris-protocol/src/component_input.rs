@@ -1,7 +1,7 @@
 use crate::commands::{float_text, snbt_tag, snbt_text};
 use crate::component_nbt::{Field, Form, Presence, component_from_nbt, entry_id, form_of};
 use crate::component_shape::{BLOCK, ITEM, component_name, component_type_id, is_tag};
-use crate::nbtfile::{Compound, Tag, TagList, encode_network_nbt};
+use crate::nbtfile::{Compound, NbtText, Tag, TagList, encode_network_nbt};
 use crate::primitives::write_string;
 use crate::static_registries::{
     ATTRIBUTE_REGISTRY, BLOCK_ENTITY_TYPE_REGISTRY, COMPONENT_TYPE_REGISTRY, ENTITY_TYPE_REGISTRY,
@@ -717,8 +717,30 @@ fn data(tag: &Tag) -> Admitted {
     }
 }
 
+fn chained(parts: &[Tag]) -> Option<Tag> {
+    let mut parts = parts.iter().map(|part| simplest(part.unwrapped()));
+    let head = parts.next()?;
+    let mut others: Vec<Tag> = parts.collect();
+    if others.is_empty() {
+        return Some(head);
+    }
+    let mut chain = match head {
+        Tag::Compound(chain) => chain,
+        text => [(NbtText::from("text"), text)].into_iter().collect(),
+    };
+    if let Some(extra) = chain.get("extra").and_then(Tag::as_list) {
+        others = extra.iter().cloned().chain(others).collect();
+    }
+    chain.set("extra", list(others));
+    Some(Tag::Compound(chain))
+}
+
 fn simplest(tag: &Tag) -> Tag {
     match tag {
+        Tag::List(_) => {
+            let parts = tag.as_list().unwrap_or_default();
+            chained(parts).unwrap_or_else(|| tag.clone())
+        }
         Tag::Compound(fields) if fields.len() == 1 => match fields.get("text") {
             Some(text) => text.clone(),
             None => tag.clone(),

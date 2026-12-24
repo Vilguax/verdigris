@@ -413,10 +413,13 @@ impl AccessLists {
         self.named(lists.listed.live(), name)
     }
 
-    pub(crate) fn listed_names(&self) -> Vec<String> {
+    pub(crate) fn listed_profiles(&self) -> Vec<Profile> {
+        self.lists.lock().unwrap().listed.live().cloned().collect()
+    }
+
+    pub(crate) fn op_profiles(&self) -> Vec<Profile> {
         let lists = self.lists.lock().unwrap();
-        let names = lists.listed.live().map(|profile| profile.name.clone());
-        names.collect()
+        lists.ops.live().map(|op| op.profile.clone()).collect()
     }
 
     pub(crate) fn bans(&self) -> Vec<Ban> {

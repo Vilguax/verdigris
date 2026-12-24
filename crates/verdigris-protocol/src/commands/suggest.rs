@@ -144,16 +144,21 @@ fn targets(
     input: &str,
     at: usize,
     argument: &Argument,
-    names: &[String],
+    (names, selectors): (&[String], bool),
 ) -> (usize, Vec<Completion>) {
     let rest = &input[at..];
     if rest.is_empty() {
         let mut options = starting(rest, names.iter().map(String::as_str));
-        options.extend(kind_options(rest));
+        if selectors {
+            options.extend(kind_options(rest));
+        }
         return (at, options);
     }
     if !rest.starts_with('@') {
         return (at, starting(rest, names.iter().map(String::as_str)));
+    }
+    if !selectors {
+        return (at, Vec::new());
     }
     hinted(input, at, |reader| read(reader, argument, true))
 }
@@ -162,7 +167,7 @@ pub fn node_options(
     node: &Node,
     input: &str,
     at: usize,
-    names: &[String],
+    known: (&[String], bool),
 ) -> (usize, Vec<Completion>) {
     let rest = &input[at..];
     let Some(argument) = &node.argument else {
@@ -170,7 +175,7 @@ pub fn node_options(
     };
     let options = match argument.kind.as_str() {
         "minecraft:entity" | "minecraft:game_profile" | "minecraft:score_holder" => {
-            return targets(input, at, argument, names);
+            return targets(input, at, argument, known);
         }
         "minecraft:block_state" => return hinted(input, at, block_state),
         "minecraft:block_predicate" => return hinted(input, at, block_test),

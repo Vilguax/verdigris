@@ -565,7 +565,8 @@ async fn un_objet_suit_le_courant_puis_disparait_dans_la_lave() {
                 sight.items.values().all(|item| item.gone)
             })
             .await;
-        let item = client.sight.items.values().next().unwrap();
+        let mut items = client.sight.items.values();
+        let item = items.find(|item| item.pos[2] > 5.0).unwrap();
         assert!((5.0..10.0).contains(&item.pos[2]), "{:?}", item.pos);
         assert!((item.pos[0] - 0.5).abs() < 0.4, "{:?}", item.pos);
     }
@@ -707,7 +708,9 @@ async fn une_tnt_allumee_au_briquet_creuse_blesse_et_repousse() {
                 sight.last((4, -61, 0)) == Some(AIR_STATE) && sight.last(CHEST) == Some(AIR_STATE)
             })
             .await;
-        assert_eq!(client.sight.removed.first(), client.sight.tnt.first());
+        let mut removed = client.sight.removed.iter();
+        let removed = removed.find(|id| !client.sight.items.contains_key(id));
+        assert_eq!(removed, client.sight.tnt.first());
         let shock = &client.sight.shocks[0];
         let [x, y, z] = shock.center;
         assert!((x - 4.5).hypot(z - 0.5) < HOP_REACH, "{:?}", shock.center);

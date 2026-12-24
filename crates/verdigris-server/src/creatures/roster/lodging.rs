@@ -153,7 +153,7 @@ impl Store {
         Some(slot)
     }
 
-    fn portray(&self, slot: usize) -> Option<Compound> {
+    pub(super) fn portray(&self, slot: usize) -> Option<Compound> {
         let (creature, link) = (self.herd.get(slot)?, self.links.get(slot)?);
         let uuid = Some(link.presence.uuid());
         let mut told = inscribe(creature, uuid, &link.lodging.rest);

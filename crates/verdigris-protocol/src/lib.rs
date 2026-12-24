@@ -9,6 +9,7 @@ pub mod clientbound;
 pub mod collision;
 pub mod combat;
 pub mod combat_tables;
+mod command_packets;
 pub mod commands;
 mod component_content;
 mod component_input;
@@ -35,6 +36,7 @@ pub mod furnace;
 pub mod gamemode;
 pub mod interaction_tables;
 pub mod item_tables;
+mod item_title;
 pub mod level_packets;
 pub mod light;
 pub mod login;
@@ -122,15 +124,12 @@ pub use clientbound::{
     write_command_suggestions,
 };
 pub use collision::{Aabb, collision_boxes};
-pub use commands::{
-    ASK_SERVER, ArgParseError, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
-    CHAT_TYPE_SAY_HOLDER, Completion, ENTITY_EVENT_PERMISSION_BASE, GAMEMODES,
-    MAX_PERMISSION_LEVEL, MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP, MAX_SUGGESTIONS,
-    Parser, TIME_MARKERS, argument_error_component, command_suggestions_empty_payload,
-    command_usage, command_usages, command_visible, commands_payload, context_component,
-    decode_command_suggestion, entity_event_permission_payload, failure, parse_gamemode,
-    parse_integer, parse_resource_location, parse_time, parse_vec3, root_command_names,
-    suggest_completions, syntax_error_components, unknown_command_components,
+pub use command_packets::{
+    Bound, CHAT_TYPE_EMOTE_HOLDER, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
+    CHAT_TYPE_SAY_HOLDER, DISGUISED_CHAT, ENTITY_EVENT_PERMISSION_BASE, MAX_PERMISSION_LEVEL,
+    MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP, PLAY_PONG_RESPONSE, PLAYER_LOOK_AT, Speech,
+    decode_command_suggestion, disguised_chat_payload, entity_event_permission_payload,
+    look_at_payload,
 };
 pub use component_shape::{component_name, component_type_id};
 pub use components::{ComponentIds, ItemComponents, component_ids};
@@ -164,6 +163,7 @@ pub use item_tables::{
     BLOCK_REGISTRY, ITEM_REGISTRY, Tool, ToolRule, item_tables_game_version, item_tables_sha1,
     tag_ids, tool_of,
 };
+pub use item_title::{hover_name, item_title};
 pub use light::{
     ChunkLight, EMPTY_BLOCK_MASK, compute_chunk_light, full_light_section, write_bitset,
     write_light, write_light_section,
@@ -233,10 +233,8 @@ pub use status::{
     status_response_payload,
 };
 pub use text::{
-    Arg, ClickEvent, Component, Content, HoverEvent, SYSTEM_CHAT, Style, item_component,
-    item_name_translation_key, named_item_component, player_display_name, root_tag_type,
-    system_chat_payload, time_already_at_marker_message, time_set_absolute_message,
-    time_set_marker_message, weather_set_message, write_nbt,
+    Arg, ClickEvent, Component, Content, HoverEvent, SYSTEM_CHAT, Style, item_name_translation_key,
+    named_item_component, player_display_name, root_tag_type, system_chat_payload, write_nbt,
 };
 pub use tracking::{
     EntitySnapshot, FORCE_SYNC_TICKS, MAX_TELEPORT_DELAY, POSITION_EPSILON_SQ, TrackedState,

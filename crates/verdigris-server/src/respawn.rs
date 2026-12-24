@@ -7,11 +7,12 @@ use verdigris_protocol::survival::{
     change_difficulty_payload, packet_ids, respawn_payload, set_default_spawn_position_payload,
 };
 use verdigris_protocol::{
-    EntityDataValue, GAME_EVENT_WAIT_FOR_CHUNKS, GameMode, PlayError, commands_payload,
+    EntityDataValue, GAME_EVENT_WAIT_FOR_CHUNKS, GameMode, PlayError,
     container_set_content_payload, entity_event_permission_payload, game_event_payload,
-    player_abilities_payload, player_position_payload, set_entity_data_payload, set_time_full,
+    player_abilities_payload, player_position_payload, set_entity_data_payload,
 };
 
+use crate::commands::tree;
 use crate::mining_gear::Boosts;
 use crate::survival::send;
 use crate::transport::ClientStream as TcpStream;
@@ -111,7 +112,6 @@ fn opening(
     info.last_death = session.player.survival.last_death.clone();
     let anchor = death::block_of(session.player.pos);
     let difficulty = session.registry.difficulty();
-    let (game_time, overworld, the_end) = session.registry.time_snapshot();
     let content_state = session.player.next_container_state_id();
     let contents = session.player.window_contents();
     let cursor = session.player.cursor();
@@ -135,10 +135,7 @@ fn opening(
             change_difficulty_payload(difficulty.value.id(), difficulty.locked),
         ),
         (ids::SET_EXPERIENCE, experience::bar_payload(session)),
-        (
-            play_cb::SET_TIME,
-            set_time_full(game_time, overworld, the_end),
-        ),
+        (play_cb::SET_TIME, session.registry.clocks_payload()),
     ];
     for (event, param) in weather::weather_on_join(session.registry.weather()) {
         packets.push((play_cb::GAME_EVENT, game_event_payload(event, param)));
@@ -152,7 +149,7 @@ fn opening(
             play_cb::ENTITY_EVENT,
             entity_event_permission_payload(entity_id, permission),
         ),
-        (play_cb::COMMANDS, commands_payload(permission)),
+        (play_cb::COMMANDS, tree().payload(permission)),
         (
             play_cb::CONTAINER_SET_CONTENT,
             container_set_content_payload(0, content_state, &contents, cursor),

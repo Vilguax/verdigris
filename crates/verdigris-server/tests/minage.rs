@@ -275,7 +275,7 @@ impl Client {
         stages
     }
 
-    async fn next_ground_item(&mut self) -> (i32, [f64; 3], Vec<u8>) {
+    async fn next_ground_item(&mut self, stack: &[u8]) -> (i32, [f64; 3]) {
         loop {
             let body = self.until(ADD_ENTITY).await;
             let (entity_id, used) = read_var_int(&body).unwrap().unwrap();
@@ -287,7 +287,9 @@ impl Client {
                 let start = 1 + axis * 8;
                 f64::from_be_bytes(described[start..start + 8].try_into().unwrap())
             });
-            return (entity_id, pos, self.until(SET_ENTITY_DATA).await);
+            if contains(&self.until(SET_ENTITY_DATA).await, stack) {
+                return (entity_id, pos);
+            }
         }
     }
 
@@ -378,13 +380,12 @@ async fn mined_stone_falls_and_is_picked_up() {
     let mut single = Vec::new();
     write_var_int(1, &mut single);
     write_var_int(cobblestone, &mut single);
-    let (entity_id, pos, data) = alice.next_ground_item().await;
-    assert!(contains(&data, &single), "{data:?}");
+    let (entity_id, pos) = alice.next_ground_item(&single).await;
     let center = [2.5, -59.625, 0.5];
     for axis in 0..3 {
         assert!((pos[axis] - center[axis]).abs() <= 0.25, "{pos:?}");
     }
-    assert_eq!(bob.next_ground_item().await.0, entity_id);
+    assert_eq!(bob.next_ground_item(&single).await.0, entity_id);
 
     alice.walk_to(pos[0], pos[2]).await;
     let taken = alice.until(TAKE_ITEM_ENTITY).await;

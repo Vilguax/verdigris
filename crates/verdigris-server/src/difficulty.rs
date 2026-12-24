@@ -5,13 +5,13 @@ use tokio::task::spawn_blocking;
 use tracing::{error, info, warn};
 
 use verdigris_protocol::survival::{change_difficulty_payload, packet_ids};
-use verdigris_protocol::{Arg, Component, failure, unknown_command_components};
+use verdigris_protocol::{Arg, Component};
 
 use crate::level::store_lock;
 use crate::registry::PlayerRegistry;
 use crate::survival::send_to_all;
 use crate::transport::ClientStream as TcpStream;
-use crate::{Framing, Session, send_lines, send_system_line};
+use crate::{Framing, Session};
 
 pub const DIFFICULTY_ENV: &str = "VERDIGRIS_DIFFICULTY";
 const DIFFICULTY_PERMISSION: u8 = 2;
@@ -60,7 +60,7 @@ impl Difficulty {
             .find(|difficulty| difficulty.name() == name)
     }
 
-    fn label(self) -> Arg {
+    pub(crate) fn label(self) -> Arg {
         let key = format!("options.difficulty.{}", self.name());
         Arg::Comp(Box::new(Component::translate(key)))
     }
@@ -101,36 +101,6 @@ async fn keep_lock(registry: &Arc<PlayerRegistry>) {
     }
 }
 
-pub(crate) struct Ruling {
-    pub(crate) answer: Component,
-    pub(crate) changed: Option<DifficultyState>,
-}
-
-pub(crate) fn rule(registry: &PlayerRegistry, args: &str) -> Result<Ruling, Vec<Component>> {
-    let Some(name) = args.split_whitespace().next() else {
-        let current = registry.difficulty().value;
-        return Ok(Ruling {
-            answer: Component::translate("commands.difficulty.query").with(current.label()),
-            changed: None,
-        });
-    };
-    let wanted = Difficulty::parse(name)
-        .ok_or_else(|| unknown_command_components(&format!("difficulty {args}"), 0))?;
-    let changed = registry.update_difficulty(|state| {
-        let differs = state.value != wanted;
-        state.value = wanted;
-        differs
-    });
-    if changed.is_none() {
-        let same = Component::translate("commands.difficulty.failure").with(wanted.label());
-        return Err(vec![failure(same)]);
-    }
-    Ok(Ruling {
-        answer: Component::translate("commands.difficulty.success").with(wanted.label()),
-        changed,
-    })
-}
-
 async fn announce(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -146,24 +116,6 @@ async fn announce(
     let id = packet_ids::clientbound::CHANGE_DIFFICULTY;
     let payload = change_difficulty_payload(state.value.id(), state.locked);
     send_to_all(stream, framing, session, id, &payload).await
-}
-
-pub(crate) async fn handle_command(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &Session<'_>,
-    args: &str,
-) -> bool {
-    let ruling = match rule(&session.registry, args) {
-        Ok(ruling) => ruling,
-        Err(errors) => return send_lines(stream, framing, errors).await,
-    };
-    if let Some(state) = ruling.changed
-        && announce(stream, framing, session, state).await
-    {
-        return true;
-    }
-    send_system_line(stream, framing, &ruling.answer).await
 }
 
 fn may_change(session: &Session<'_>) -> bool {

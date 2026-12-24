@@ -458,16 +458,13 @@ async fn play_sequence_sends_empty_world_and_stays_open() {
     );
 
     consume_update_recipes(&mut client, &mut buf).await;
-    let (commands_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(
-        commands_id, 0x10,
-        "Player Abilities is followed by Commands"
-    );
     let (entity_event_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
     assert_eq!(
         entity_event_id, 0x22,
-        "Commands is followed by Entity Event (permission level)"
+        "Player Abilities is followed by Entity Event (permission level)"
     );
+    let (commands_id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(commands_id, 0x10, "Entity Event is followed by Commands");
     consume_recipe_book(&mut client, &mut buf).await;
 
     let (position_id, position_body) = read_one_compressed_frame(&mut client, &mut buf).await;
@@ -809,10 +806,10 @@ async fn consume_world_of(client: &mut TcpStream, buf: &mut Vec<u8>, chunks: usi
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
     consume_update_recipes(client, buf).await;
-    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(commands_id, 0x10, "Commands 0x10");
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22, "Entity Event 0x22");
+    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(commands_id, 0x10, "Commands 0x10");
     consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
@@ -1645,10 +1642,10 @@ async fn consume_world_only(client: &mut TcpStream, buf: &mut Vec<u8>) {
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
     consume_update_recipes(client, buf).await;
-    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(commands_id, 0x10, "Commands 0x10");
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22, "Entity Event 0x22");
+    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(commands_id, 0x10, "Commands 0x10");
     consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
@@ -1798,10 +1795,10 @@ async fn consume_world_capturing_entity_id(client: &mut TcpStream, buf: &mut Vec
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
     consume_update_recipes(client, buf).await;
-    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(commands_id, 0x10, "Commands 0x10");
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22, "Entity Event 0x22");
+    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(commands_id, 0x10, "Commands 0x10");
     consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
@@ -2171,7 +2168,7 @@ async fn join_and_leave_system_messages_over_tcp() {
     );
     assert_eq!(
         join_body,
-        system_chat_payload(&player_joined_message("Bob"), false),
+        system_chat_payload(&player_joined_message("Bob", offline_uuid("Bob")), false),
         "le NBT décrit multiplayer.player.joined jaune avec le nom Bob"
     );
 
@@ -2204,7 +2201,7 @@ async fn join_and_leave_system_messages_over_tcp() {
     );
     assert_eq!(
         leave_body,
-        system_chat_payload(&player_left_message("Bob"), false),
+        system_chat_payload(&player_left_message("Bob", offline_uuid("Bob")), false),
         "le NBT décrit multiplayer.player.left avec le nom Bob"
     );
 }
@@ -3227,6 +3224,8 @@ async fn gamemode_command_packets_order_and_targets() {
         vec![0x03, 0x00, 0x00, 0x00, 0x00],
         "event 3, survie 0.0"
     );
+    let (again_id, again) = read_one_compressed_frame(&mut alice, &mut buf_a).await;
+    assert_eq!((again_id, again), (0x41, abilities), "capacités répétées");
     let (chat_id, chat_body) = read_one_compressed_frame(&mut alice, &mut buf_a).await;
     assert_eq!(chat_id, 0x7C, "message de succès en dernier");
     assert!(contains_subslice(
@@ -3250,6 +3249,8 @@ async fn gamemode_command_packets_order_and_targets() {
         vec![0x03, 0x3f, 0x80, 0x00, 0x00],
         "event 3, créatif 1.0"
     );
+    let (again_id, again) = read_one_compressed_frame(&mut alice, &mut buf_a).await;
+    assert_eq!((again_id, again), (0x41, abilities), "capacités répétées");
     let (chat_id, _) = read_one_compressed_frame(&mut alice, &mut buf_a).await;
     assert_eq!(chat_id, 0x7C);
 
@@ -3331,10 +3332,10 @@ async fn consume_join_clear(client: &mut TcpStream, buf: &mut Vec<u8>) -> (i64, 
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
     consume_update_recipes(client, buf).await;
-    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(commands_id, 0x10);
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22);
+    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(commands_id, 0x10);
     consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
@@ -3363,10 +3364,10 @@ async fn consume_join_rain(client: &mut TcpStream, buf: &mut Vec<u8>) {
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
     consume_update_recipes(client, buf).await;
-    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(commands_id, 0x10);
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22);
+    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(commands_id, 0x10);
     consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
@@ -3414,13 +3415,13 @@ async fn time_and_weather_commands_over_tcp() {
         .write_all(&compressed_command_frame("time set 13000"))
         .await
         .unwrap();
-    read_command_feedback(&mut alice, &mut buf_a, b"commands.time.set.absolute").await;
     let (_, a_clocks) = read_set_time_with_clock(&mut alice, &mut buf_a).await;
     assert_eq!(
         a_clocks,
         vec![(0, 13000)],
         "Alice reçoit l'horloge 0 à 13000"
     );
+    read_command_feedback(&mut alice, &mut buf_a, b"commands.time.set.absolute").await;
     let (_, b_clocks) = read_set_time_with_clock(&mut bob, &mut buf_b).await;
     assert_eq!(b_clocks, vec![(0, 13000)], "Bob aussi");
 
@@ -3428,7 +3429,6 @@ async fn time_and_weather_commands_over_tcp() {
         .write_all(&compressed_command_frame("time set day"))
         .await
         .unwrap();
-    read_command_feedback(&mut alice, &mut buf_a, b"commands.time.set.time_marker").await;
     let (_, a_clocks) = read_set_time_with_clock(&mut alice, &mut buf_a).await;
     assert_eq!(a_clocks.len(), 1);
     assert_eq!(a_clocks[0].0, 0);
@@ -3437,6 +3437,7 @@ async fn time_and_weather_commands_over_tcp() {
         1000,
         "l'horloge avance au prochain marqueur day"
     );
+    read_command_feedback(&mut alice, &mut buf_a, b"commands.time.set.time_marker").await;
     let (_, b_clocks) = read_set_time_with_clock(&mut bob, &mut buf_b).await;
     assert_eq!(b_clocks[0].1.rem_euclid(24000), 1000);
 
@@ -3796,23 +3797,27 @@ fn commands_root_literals(body: &[u8]) -> Vec<String> {
         if flags & 0x03 == 0x02 {
             let (parser, c) = read_var_int(cursor).unwrap().unwrap();
             cursor = &cursor[c..];
+            let bound = match parser {
+                1 | 3 => 4,
+                2 | 4 => 8,
+                _ => 0,
+            };
             match parser {
-                3 => {
+                1..=4 => {
                     let pflags = cursor[0];
-                    cursor = &cursor[1..];
-                    if pflags & 0x01 != 0 {
-                        cursor = &cursor[4..];
-                    }
-                    if pflags & 0x02 != 0 {
-                        cursor = &cursor[4..];
-                    }
+                    let bounds = (pflags & 0x01) + (pflags >> 1 & 0x01);
+                    cursor = &cursor[1 + usize::from(bounds) * bound..];
                 }
                 5 => {
                     let (_, c) = read_var_int(cursor).unwrap().unwrap();
                     cursor = &cursor[c..];
                 }
-                6 => cursor = &cursor[1..],
-                0x2b => cursor = &cursor[4..],
+                6 | 31 => cursor = &cursor[1..],
+                43 => cursor = &cursor[4..],
+                44..=48 => {
+                    let (len, c) = read_var_int(cursor).unwrap().unwrap();
+                    cursor = &cursor[c + len as usize..];
+                }
                 _ => {}
             }
         }
@@ -3833,7 +3838,7 @@ fn commands_root_literals(body: &[u8]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn commands_packet_precedes_entity_event_and_filters_for_level_zero() {
+async fn commands_packet_follows_entity_event_and_filters_for_level_zero() {
     let addr = spawn_server_with_permission(0).await;
     let mut client = TcpStream::connect(addr).await.unwrap();
     let mut buf = Vec::new();
@@ -3845,21 +3850,18 @@ async fn commands_packet_precedes_entity_event_and_filters_for_level_zero() {
     assert_eq!(abilities_id, 0x41);
 
     consume_update_recipes(&mut client, &mut buf).await;
+    let (entity_event_id, entity_event_body) =
+        read_one_compressed_frame(&mut client, &mut buf).await;
+    assert_eq!(entity_event_id, 0x22, "d'abord le niveau de permission");
     let (commands_id, commands_body) = read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(
-        commands_id, 0x10,
-        "le premier paquet de commandes précède tout"
-    );
+    assert_eq!(commands_id, 0x10, "puis l'arbre des commandes");
     let literals = commands_root_literals(&commands_body);
     assert_eq!(
         literals,
-        vec!["help", "list", "msg", "tell", "w"],
+        vec!["me", "help", "list", "msg", "tell", "w"],
         "un joueur niveau 0 ne voit que les commandes sociales"
     );
 
-    let (entity_event_id, entity_event_body) =
-        read_one_compressed_frame(&mut client, &mut buf).await;
-    assert_eq!(entity_event_id, 0x22, "puis le niveau de permission");
     consume_recipe_book(&mut client, &mut buf).await;
     assert_eq!(
         *entity_event_body.last().unwrap(),
@@ -3869,7 +3871,7 @@ async fn commands_packet_precedes_entity_event_and_filters_for_level_zero() {
 }
 
 #[tokio::test]
-async fn permission_change_reemits_commands_then_entity_event() {
+async fn permission_change_reemits_entity_event_then_commands() {
     let registry = creative_registry(0);
     let registry_handle = Arc::clone(&registry);
     let addr = spawn_server_with_registry(registry).await;
@@ -3881,18 +3883,18 @@ async fn permission_change_reemits_commands_then_entity_event() {
 
     broadcast_permission_change(&registry_handle, offline_uuid("Verdi"), 4);
 
-    let commands_body = read_skipping_until_id(&mut client, &mut buf, 0x10).await;
-    let literals = commands_root_literals(&commands_body);
-    assert!(
-        literals.contains(&"gamemode".to_owned()),
-        "l'arbre reflète le nouveau niveau: {literals:?}"
-    );
-
     let entity_event_body = read_skipping_until_id(&mut client, &mut buf, 0x22).await;
     assert_eq!(
         *entity_event_body.last().unwrap(),
         28,
         "le statut d'un opérateur niveau 4 vaut 28"
+    );
+
+    let commands_body = read_skipping_until_id(&mut client, &mut buf, 0x10).await;
+    let literals = commands_root_literals(&commands_body);
+    assert!(
+        literals.contains(&"gamemode".to_owned()),
+        "l'arbre reflète le nouveau niveau: {literals:?}"
     );
 }
 
@@ -4163,7 +4165,7 @@ async fn teleport_rejects_non_finite_coordinates_without_publishing() {
 
     let system = read_skipping_until_id(&mut client, &mut buf, 0x7C).await;
     assert!(
-        contains_subslice(&system, b"argument.pos.missing.double"),
+        contains_subslice(&system, b"command.unknown.argument"),
         "une coordonnée non finie est refusée par une erreur de syntaxe"
     );
     while let Some((id, _)) =
@@ -4423,10 +4425,10 @@ async fn collect_world_chunks(
     let (abilities_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(abilities_id, 0x41);
     consume_update_recipes(client, buf).await;
-    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(commands_id, 0x10);
     let (entity_event_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(entity_event_id, 0x22);
+    let (commands_id, _) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(commands_id, 0x10);
     consume_recipe_book(client, buf).await;
     let (position_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(position_id, 0x49);
@@ -4702,7 +4704,12 @@ async fn read_join_inventory_content(
 }
 
 async fn consume_give_feedback(client: &mut TcpStream, buf: &mut Vec<u8>) {
-    let _ = read_skipping_until_id(client, buf, 0x7C).await;
+    let (success, shown_item_gone) = (0x7C, 0x4E);
+    let mut awaited = vec![success, shown_item_gone];
+    while !awaited.is_empty() {
+        let (id, _) = read_one_compressed_frame(client, buf).await;
+        awaited.retain(|wanted| *wanted != id);
+    }
 }
 
 #[tokio::test]
@@ -4712,7 +4719,7 @@ async fn t1_join_inventory_content_is_fifty_empty_bytes() {
     let mut buf = Vec::new();
     drive_to_play(&mut client, &mut buf).await;
 
-    for want in [0x32, 0x41, 0x88, 0x10, 0x22, 0x4D, 0x4B, 0x49, 0x27, 0x73] {
+    for want in [0x32, 0x41, 0x88, 0x22, 0x10, 0x4D, 0x4B, 0x49, 0x27, 0x73] {
         let (id, _) = read_one_compressed_frame(&mut client, &mut buf).await;
         assert_eq!(id, want, "séquence de connexion");
     }

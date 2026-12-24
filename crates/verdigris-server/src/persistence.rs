@@ -53,6 +53,14 @@ pub(crate) async fn open(
     Ok(())
 }
 
+pub(crate) fn portray(registry: &PlayerRegistry, uuid: u128, player: &PlayerState) -> Compound {
+    let save = player.save.as_ref();
+    let mut root = save.map_or_else(Compound::new, |save| save.root.clone());
+    write_player(&mut root, uuid, player);
+    registry.with_experience(uuid, |xp| write_experience(&mut root, xp));
+    root
+}
+
 pub(crate) async fn persist(registry: &PlayerRegistry, player: &mut PlayerState) -> bool {
     let Some(mut save) = player.save.take() else {
         return true;

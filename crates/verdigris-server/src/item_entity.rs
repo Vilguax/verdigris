@@ -1,3 +1,5 @@
+mod census;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -19,6 +21,7 @@ use crate::teleport::{next_rand, seed_rng};
 
 pub const ITEM_ENTITY_TYPE: i32 = 72;
 const LIFETIME: i32 = 6000;
+const NEVER: i32 = 32_767;
 const THROW_DELAY: i32 = 40;
 const IMPULSE_SQUARED: f64 = 0.01;
 const THROW_SPEED: f64 = 0.3;
@@ -42,6 +45,15 @@ struct ItemEntity {
     pickup_delay: i32,
     tick_count: i32,
     needs_sync: bool,
+    owner: Option<u128>,
+}
+
+impl ItemEntity {
+    fn joins(&self, other: &ItemEntity) -> bool {
+        other.pickup_delay != NEVER
+            && self.owner == other.owner
+            && mergeable(&self.stack, &other.stack)
+    }
 }
 
 struct Store {
@@ -130,9 +142,15 @@ impl ItemEntity {
 }
 
 impl Store {
-    fn insert(&mut self, pos: [f64; 3], velocity: [f64; 3], stack: ItemStack, pickup_delay: i32) {
+    fn insert(
+        &mut self,
+        pos: [f64; 3],
+        velocity: [f64; 3],
+        stack: ItemStack,
+        pickup_delay: i32,
+    ) -> Option<&mut ItemEntity> {
         if count_of(&stack) <= 0 {
-            return;
+            return None;
         }
         let body = Body::new(pos, quantize_velocity(velocity));
         let presence = Presence::new(ITEM_ENTITY_TYPE, &body, &mut self.rng);
@@ -149,8 +167,22 @@ impl Store {
                 pickup_delay,
                 tick_count: 0,
                 needs_sync: false,
+                owner: None,
             },
         );
+        self.items.get_mut(&id)
+    }
+
+    fn drop_from_hand(
+        &mut self,
+        eye: [f64; 3],
+        look: [f32; 2],
+        stack: ItemStack,
+        pickup_delay: i32,
+    ) -> Option<&mut ItemEntity> {
+        let velocity = throw_velocity(look[0], look[1], &mut self.rng);
+        let hand = [eye[0], eye[1] - HAND_DROP, eye[2]];
+        self.insert(hand, velocity, stack, pickup_delay)
     }
 
     fn remove(&mut self, id: i32) {
@@ -171,9 +203,7 @@ impl Store {
             .items
             .iter()
             .filter(|&(&other, entity)| {
-                other != id
-                    && mergeable(&item.stack, &entity.stack)
-                    && reach.intersects(&entity.body.bounds())
+                other != id && item.joins(entity) && reach.intersects(&entity.body.bounds())
             })
             .map(|(&other, _)| other)
             .collect();
@@ -286,13 +316,21 @@ impl ItemEntities {
 
     pub fn throw(&self, eye: [f64; 3], yaw: f32, pitch: f32, stack: ItemStack) {
         let mut store = self.lock();
-        let velocity = throw_velocity(yaw, pitch, &mut store.rng);
-        store.insert(
-            [eye[0], eye[1] - HAND_DROP, eye[2]],
-            velocity,
-            stack,
-            THROW_DELAY,
-        );
+        store.drop_from_hand(eye, [yaw, pitch], stack, THROW_DELAY);
+    }
+
+    pub(crate) fn hand(&self, eye: [f64; 3], look: [f32; 2], stack: ItemStack, owner: u128) {
+        let mut store = self.lock();
+        if let Some(item) = store.drop_from_hand(eye, look, stack, 0) {
+            item.owner = Some(owner);
+        }
+    }
+
+    pub(crate) fn flash(&self, eye: [f64; 3], look: [f32; 2], stack: ItemStack) {
+        let mut store = self.lock();
+        if let Some(item) = store.drop_from_hand(eye, look, stack, NEVER) {
+            item.age = LIFETIME - 1;
+        }
     }
 
     #[cfg(test)]
@@ -382,13 +420,14 @@ impl ItemEntities {
         Some(self.lock().items.get(&id)?.body.bounds())
     }
 
-    pub fn within_reach(&self, area: &Aabb, collector: i32) -> Vec<i32> {
+    pub fn within_reach(&self, area: &Aabb, collector: i32, uuid: u128) -> Vec<i32> {
         let store = self.lock();
         store
             .items
             .iter()
             .filter(|(_, item)| {
                 item.pickup_delay == 0
+                    && item.owner.is_none_or(|owner| owner == uuid)
                     && item.presence.is_shown_to(collector, store.tick)
                     && area.intersects(&item.body.bounds())
             })
@@ -707,9 +746,9 @@ mod tests {
             max: [2.0, -58.0, 2.0],
         };
         run(&registry, &world, 39);
-        assert!(registry.items.within_reach(&area, 1).is_empty());
+        assert!(registry.items.within_reach(&area, 1, 1).is_empty());
         run(&registry, &world, 1);
-        let found = registry.items.within_reach(&area, 1);
+        let found = registry.items.within_reach(&area, 1, 1);
         assert_eq!(found.len(), 1);
         for channel in &mut channels {
             packets(channel);
@@ -745,10 +784,10 @@ mod tests {
             min: [-1.0, -61.0, -1.0],
             max: [2.0, -58.0, 2.0],
         };
-        assert!(registry.items.within_reach(&area, 1).is_empty());
+        assert!(registry.items.within_reach(&area, 1, 1).is_empty());
         run(&registry, &world, 1);
-        assert!(registry.items.within_reach(&area, 1).is_empty());
+        assert!(registry.items.within_reach(&area, 1, 1).is_empty());
         run(&registry, &world, 1);
-        assert_eq!(registry.items.within_reach(&area, 1).len(), 1);
+        assert_eq!(registry.items.within_reach(&area, 1, 1).len(), 1);
     }
 }

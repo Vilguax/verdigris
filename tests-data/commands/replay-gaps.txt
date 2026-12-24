@@ -1,0 +1,17 @@
+help execute
+help execute run
+help execute as
+help execute as @a
+help return
+!dire Alice help
+teammsg bonjour
+!dire Alice teammsg bonjour
+say §cRouge
+!completer Chef /
+!completer Chef 
+!completer Chef /g
+!completer Chef /G
+!completer Chef /execute 
+!completer Chef /execute as Alice run g
+!completer Alice /
+!completer Alice /g

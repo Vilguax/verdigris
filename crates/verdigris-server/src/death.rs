@@ -1,16 +1,12 @@
-use std::sync::Arc;
-
 use tracing::{debug, info};
 
-use verdigris_protocol::damage::GENERIC_KILL;
 use verdigris_protocol::survival::{
     DeathLocation, ENTITY_EVENT_DEATH, ENTITY_EVENT_POOF, OVERWORLD, entity_event_payload,
     packet_ids, player_combat_kill_payload,
 };
 use verdigris_protocol::{
     Arg, BlockPos, Component, GameMode, ItemStack, container_set_slot_payload,
-    named_item_component, player_display_name, remove_entities_payload, set_cursor_item_payload,
-    system_chat_payload,
+    named_item_component, remove_entities_payload, set_cursor_item_payload, system_chat_payload,
 };
 
 use crate::container_menu::MenuFrame;
@@ -18,13 +14,13 @@ use crate::craft_menu::RESULT_SLOT;
 use crate::experience;
 use crate::feud::{Epitaph, Foe};
 use crate::player::PlayerState;
-use crate::registry::{PlayerHandle, PlayerRegistry};
+use crate::registry::PlayerRegistry;
 use crate::survival::{self, send, send_and_show, send_to_all};
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::DamageSource;
 use crate::{
-    CloseFrame, Framing, Session, close_response, frame_arc, play_cb, push_frame,
-    send_selector_error, send_system_line, sync_equipment, teleport, throw_losses,
+    CloseFrame, Framing, Session, close_response, frame_arc, play_cb, push_frame, sync_equipment,
+    throw_losses,
 };
 
 pub(crate) type Losses = Vec<(i32, Vec<u8>)>;
@@ -273,66 +269,13 @@ pub(crate) async fn withdraw(
     send(stream, framing, play_cb::REMOVE_ENTITIES, &unseen).await
 }
 
-pub(crate) fn find_victims(
-    registry: &PlayerRegistry,
-    author: u128,
-    from: (f64, f64, f64),
-    token: &str,
-    rng: &mut u64,
-) -> Result<Vec<PlayerHandle>, teleport::SelectError> {
-    let mut victims = teleport::resolve_targets(registry.players(), author, from, token, rng)?;
-    victims.retain(|victim| registry.is_alive(victim.uuid));
-    if victims.is_empty() {
-        return Err(teleport::SelectError::NotFound);
-    }
-    Ok(victims)
-}
-
-pub(crate) fn strike_down(registry: &PlayerRegistry, victim: &PlayerHandle) {
-    let source = DamageSource::environment(GENERIC_KILL);
-    registry.hurt(victim.uuid, source, f32::MAX);
-}
-
-pub(crate) fn kill_feedback(targets: &[PlayerHandle]) -> Component {
-    match targets {
-        [target] => Component::translate("commands.kill.success.single").with(Arg::Comp(Box::new(
-            player_display_name(&target.name, target.uuid),
-        ))),
-        _ => Component::translate("commands.kill.success.multiple")
-            .with(Arg::Int(targets.len() as i32)),
-    }
-}
-
-pub(crate) async fn handle_kill(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    args: &str,
-) -> bool {
-    let token = args.split_whitespace().next().unwrap_or("@s");
-    let from = session.player.pos;
-    let registry = Arc::clone(&session.registry);
-    let found = find_victims(&registry, session.uuid, from, token, &mut session.rng);
-    let targets = match found {
-        Ok(targets) => targets,
-        Err(err) => return send_selector_error(stream, framing, err, token).await,
-    };
-    let source = DamageSource::environment(GENERIC_KILL);
-    for target in &targets {
-        if target.uuid != session.uuid {
-            strike_down(&registry, target);
-        } else if survival::hurt(stream, framing, session, &source, f32::MAX).await {
-            return true;
-        }
-    }
-    send_system_line(stream, framing, &kill_feedback(&targets)).await
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::sync::Arc;
 
     use super::*;
+    use crate::commands::Queue;
     use crate::condition::Condition;
     use crate::fall::FallPlace;
     use crate::feud::{Feud, Wound};
@@ -341,9 +284,11 @@ mod tests {
     use crate::{CREATIVE_DROP_THRESHOLD, PlayerView, TickThrottler, container_menu, respawn};
     use tokio::net::{TcpListener, TcpStream as Socket};
     use tokio::sync::mpsc::unbounded_channel;
-    use verdigris_protocol::damage::{FALL, OUT_OF_WORLD};
+    use verdigris_protocol::damage::{FALL, GENERIC_KILL, OUT_OF_WORLD};
     use verdigris_protocol::survival::CLIENT_COMMAND_PERFORM_RESPAWN;
-    use verdigris_protocol::{Content, World, default_state_of_name, item_id_of_name};
+    use verdigris_protocol::{
+        Content, World, default_state_of_name, item_id_of_name, player_display_name,
+    };
 
     const TABLE: BlockPos = BlockPos { x: 3, y: -60, z: 2 };
 
@@ -393,7 +338,7 @@ mod tests {
             next_teleport_id: 2,
             awaiting_teleport: None,
             drop_throttler: TickThrottler::with_threshold(CREATIVE_DROP_THRESHOLD),
-            administration: None,
+            queue: Queue::new(),
             rng: 7,
         }
     }

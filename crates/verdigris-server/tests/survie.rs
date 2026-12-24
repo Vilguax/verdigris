@@ -89,7 +89,9 @@ async fn start_server_on(blocks: &[([i32; 3], &str)]) -> SocketAddr {
 fn fresh_store() -> Arc<ChunkStore> {
     let index = WORLDS.fetch_add(1, Ordering::Relaxed);
     let dir = format!("verdigris-survie-{}-{index}", std::process::id());
-    Arc::new(ChunkStore::new(std::env::temp_dir().join(dir)))
+    let dir = std::env::temp_dir().join(dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    Arc::new(ChunkStore::new(dir))
 }
 
 async fn serve(players: PlayerRegistry, store: Arc<ChunkStore>) -> SocketAddr {
@@ -848,6 +850,8 @@ async fn kill_sur_des_cibles() {
 
     alice.command("kill Carol").await;
     let line = alice.wait_for(SYSTEM_CHAT).await;
+    assert!(mentions(&line.body, "death.attack.genericKill"));
+    let line = alice.wait_for(SYSTEM_CHAT).await;
     assert!(mentions(&line.body, "commands.kill.success.single"));
     assert!(mentions(&line.body, "/tell Carol "));
     let screen = carol.wait_for(cb::PLAYER_COMBAT_KILL).await;
@@ -863,13 +867,18 @@ async fn kill_sur_des_cibles() {
         .find(|body| mentions(body, "commands.kill.success.multiple"))
         .expect("retour multiple");
     assert!(
-        feedback.windows(4).any(|part| part == [0, 0, 0, 2]),
-        "Carol, deja morte, n'est pas comptee"
+        feedback.windows(4).any(|part| part == [0, 0, 0, 3]),
+        "Carol, deja morte, est comptee"
     );
+
+    let deaths = lines
+        .iter()
+        .filter(|body| mentions(body, "death.attack.genericKill"));
+    assert_eq!(deaths.count(), 2, "Carol ne meurt pas une seconde fois");
 
     alice.command("kill Bob").await;
     let line = alice.wait_for(SYSTEM_CHAT).await;
-    assert!(mentions(&line.body, "argument.entity.notfound.entity"));
+    assert!(mentions(&line.body, "commands.kill.success.single"));
 }
 
 #[tokio::test]
@@ -886,7 +895,9 @@ async fn reapparition_remet_le_joueur_en_jeu() {
     assert!(of(&frames, cb::RESPAWN).is_empty(), "vivante : rien");
 
     alice.command("kill").await;
-    bob.wait_for(REMOVE_ENTITIES).await;
+    let mut body = vec![1];
+    write_var_int(alice.entity_id, &mut body);
+    while bob.wait_for(REMOVE_ENTITIES).await.body != body {}
     alice.collect_for(Duration::from_millis(200)).await;
     alice.send(0x0C, &[0x00]).await;
     let frames = alice.collect_for(Duration::from_millis(800)).await;

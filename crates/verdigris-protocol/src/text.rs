@@ -1,9 +1,9 @@
-use crate::blocks::item_name_of_id;
+use crate::blocks::block_id_of_name;
 use crate::clientbound::write_nbt_network_string;
-use crate::combat_tables::combat_traits;
 use crate::component_nbt::component_to_nbt;
 use crate::component_shape::{component_name, component_type_id};
 use crate::components::ItemComponents;
+use crate::item_title::bracketed;
 use crate::nbtfile::{Compound, Tag, decode_network_nbt, encode_network_nbt};
 use crate::primitives::{write_f32, write_f64, write_i32, write_i64};
 
@@ -30,6 +30,7 @@ const SHOWN: [&str; 5] = [
     "minecraft:max_damage",
     "minecraft:unbreakable",
 ];
+const NAMED_AS_ITEMS: [&str; 3] = ["nether_wart", "resin_clump", "wheat"];
 const COLORS: [&str; 16] = [
     "black",
     "dark_blue",
@@ -202,59 +203,12 @@ pub fn player_display_name(name: &str, uuid: u128) -> Component {
     }
 }
 
-pub const OVERWORLD_DIMENSION_ID: &str = "minecraft:overworld";
-
-pub fn time_set_absolute_message(time: i32) -> Component {
-    Component::translate("commands.time.set.absolute")
-        .with(Arg::Str(OVERWORLD_DIMENSION_ID.to_owned()))
-        .with(Arg::Int(time))
-}
-
-pub fn time_set_marker_message(marker: &str) -> Component {
-    Component::translate("commands.time.set.time_marker")
-        .with(Arg::Str(OVERWORLD_DIMENSION_ID.to_owned()))
-        .with(Arg::Str(marker.to_owned()))
-}
-
-pub fn time_already_at_marker_message(marker: &str) -> Component {
-    Component::translate("commands.time.set.already_at_time_marker")
-        .with(Arg::Str(OVERWORLD_DIMENSION_ID.to_owned()))
-        .with(Arg::Str(marker.to_owned()))
-}
-
-pub fn weather_set_message(kind: &str) -> Component {
-    Component::translate(format!("commands.weather.set.{kind}"))
-}
-
 pub fn item_name_translation_key(name: &str) -> String {
     let path = name.rsplit_once(':').map_or(name, |(_, path)| path);
-    let places = crate::blocks::item_id_of_name(name)
-        .map(crate::blocks::item_places_block)
-        .unwrap_or(false);
-    if places {
+    if block_id_of_name(name).is_some() && !NAMED_AS_ITEMS.contains(&path) {
         format!("block.minecraft.{path}")
     } else {
         format!("item.minecraft.{path}")
-    }
-}
-
-pub fn item_component(name: &str, count: i32) -> Component {
-    let inner = Component::translate(item_name_translation_key(name));
-    Component {
-        content: Content::Translatable {
-            key: "chat.square_brackets".to_owned(),
-            args: vec![Arg::Comp(Box::new(inner))],
-        },
-        style: Style {
-            color: Some("white".to_owned()),
-            hover: Some(HoverEvent::ShowItem {
-                id: name.to_owned(),
-                count: if count == 1 { None } else { Some(count) },
-                components: Compound::new(),
-            }),
-            ..Style::default()
-        },
-        extra: Vec::new(),
     }
 }
 
@@ -274,30 +228,7 @@ pub fn named_item_component(
         }
     }
     shown.set(CUSTOM_NAME, name.to_nbt()?);
-    let rarity = combat_traits(item, components).rarity;
-    let enchanted = value(ENCHANTMENTS).is_some_and(|levels| levels.first() != Some(&0));
-    let rarity = if enchanted {
-        rarity.enchanted()
-    } else {
-        rarity
-    };
-    let label = Component {
-        content: Content::Text(String::new()),
-        style: Style {
-            italic: Some(true),
-            ..Style::default()
-        },
-        extra: vec![name],
-    };
-    let mut brackets = Component::translate("chat.square_brackets")
-        .color(rarity.color())
-        .with(Arg::Comp(Box::new(label)));
-    brackets.style.hover = Some(HoverEvent::ShowItem {
-        id: item_name_of_id(item)?.to_owned(),
-        count: (count != 1).then_some(count),
-        components: shown,
-    });
-    Some(brackets)
+    Some(bracketed(name, true, item, count, components, shown))
 }
 
 fn is_color(name: &str) -> bool {
@@ -725,9 +656,18 @@ mod tests {
         assert_eq!(&body[..41], nbt_payload.as_slice());
     }
 
+    fn time_message(key: &str) -> Component {
+        let clock = Arg::Str("minecraft:overworld".to_owned());
+        Component::translate(format!("commands.time.set.{key}")).with(clock)
+    }
+
+    fn marker_message(key: &str) -> Component {
+        time_message(key).with(Arg::Str("minecraft:day".to_owned()))
+    }
+
     #[test]
     fn time_set_absolute_body_is_eighty_seven_bytes() {
-        let component = time_set_absolute_message(13000);
+        let component = time_message("absolute").with(Arg::Int(13000));
         let nbt_payload = nbt(&component);
         assert_eq!(nbt_payload.len(), 87);
         assert!(contains_subslice(
@@ -744,7 +684,7 @@ mod tests {
 
     #[test]
     fn time_set_marker_message_is_homogeneous_string_list() {
-        let component = time_set_marker_message("minecraft:day");
+        let component = marker_message("time_marker");
         match &component.content {
             Content::Translatable { key, args } => {
                 assert_eq!(key, "commands.time.set.time_marker");
@@ -768,7 +708,7 @@ mod tests {
 
     #[test]
     fn time_already_at_marker_message_keeps_marker_argument() {
-        let component = time_already_at_marker_message("minecraft:day");
+        let component = marker_message("already_at_time_marker");
         let payload = nbt(&component);
         assert!(contains_subslice(
             &payload,
@@ -780,11 +720,8 @@ mod tests {
 
     #[test]
     fn weather_set_message_matches_translate_key() {
-        assert_eq!(
-            weather_set_message("rain"),
-            Component::translate("commands.weather.set.rain")
-        );
-        let body = system_chat_payload(&weather_set_message("rain"), false);
+        let rain = Component::translate("commands.weather.set.rain");
+        let body = system_chat_payload(&rain, false);
         assert_eq!(body.len(), 42);
     }
 
@@ -824,60 +761,23 @@ mod tests {
     }
 
     #[test]
-    fn item_component_diamond_is_white_square_brackets_with_item_key() {
-        let component = item_component("minecraft:diamond", 5);
-        assert_eq!(component.style.color.as_deref(), Some("white"));
-        match &component.content {
-            Content::Translatable { key, args } => {
-                assert_eq!(key, "chat.square_brackets");
-                assert_eq!(args.len(), 1);
-                match &args[0] {
-                    Arg::Comp(inner) => assert_eq!(
-                        inner.content,
-                        Content::Translatable {
-                            key: "item.minecraft.diamond".to_owned(),
-                            args: Vec::new(),
-                        }
-                    ),
-                    other => panic!("argument inattendu {other:?}"),
-                }
-            }
-            other => panic!("contenu inattendu {other:?}"),
-        }
-        match component.style.hover.as_ref().unwrap() {
-            HoverEvent::ShowItem { id, count, .. } => {
-                assert_eq!(id, "minecraft:diamond");
-                assert_eq!(*count, Some(5));
-            }
-            other => panic!("survol inattendu {other:?}"),
-        }
-    }
-
-    #[test]
-    fn item_component_count_one_omits_count_field() {
-        let component = item_component("minecraft:diamond", 1);
-        match component.style.hover.as_ref().unwrap() {
-            HoverEvent::ShowItem { count, .. } => assert_eq!(*count, None),
-            other => panic!("survol inattendu {other:?}"),
-        }
-        let mut buf = Vec::new();
-        write_nbt(&mut buf, &component);
-        assert!(
-            !contains_subslice(&buf, b"count"),
-            "le champ count est absent quand count vaut 1"
-        );
-    }
-
-    #[test]
-    fn item_component_block_uses_block_key() {
+    fn an_item_is_named_after_its_block_or_itself() {
         assert_eq!(
             item_name_translation_key("minecraft:dirt"),
             "block.minecraft.dirt"
         );
-        assert_eq!(
-            item_name_translation_key("minecraft:diamond"),
-            "item.minecraft.diamond"
-        );
+        for path in [
+            "diamond",
+            "redstone",
+            "carrot",
+            "nether_wart",
+            "wheat_seeds",
+        ] {
+            assert_eq!(
+                item_name_translation_key(&format!("minecraft:{path}")),
+                format!("item.minecraft.{path}")
+            );
+        }
     }
 
     fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {

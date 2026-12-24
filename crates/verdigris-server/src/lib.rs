@@ -1,6 +1,5 @@
 mod access;
 mod accounts;
-mod admin;
 mod arrows;
 mod assault;
 mod attributes;
@@ -12,13 +11,14 @@ mod carrier_tests;
 mod chest_loot;
 mod chunk_flow;
 mod chunk_view;
+mod closing;
 #[cfg(test)]
 mod combat_cases;
 mod commands;
 mod compression;
 mod condition;
-mod console;
 mod container_menu;
+mod core_link;
 mod craft_menu;
 mod creatures;
 mod crossbow;
@@ -40,7 +40,6 @@ mod fighter;
 mod furnaces;
 mod gate;
 mod generator;
-mod give;
 mod guard;
 mod ignition;
 mod interaction;
@@ -111,10 +110,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use access::{AccessLists, BANNED_IPS_FILE, BANNED_PLAYERS_FILE, USERCACHE_FILE};
-use admin::CoreRequest;
 pub use chest_loot::{ChestLoot, chest_loot};
 use chunk_flow::{ChunkFlow, News};
 use chunk_view::follow_player;
+pub use commands::command_tree_payload;
+use commands::{Caller, Host, Order, Queue, Realm, Seal, tree};
+use core_link::CoreRequest;
 pub use dice::{Dice, Luck};
 pub use difficulty::{Difficulty, DifficultyState};
 pub use enchants::{Enchant, Enchants};
@@ -137,7 +138,7 @@ pub use playerdata::{
 pub use registry::PlayerRegistry;
 use registry::{
     Arrival, ControlMsg, Departure, EntitySpawn, GamemodeDecision, ObserverActions, Outbound,
-    OutboundSender, PlayerHandle, allocate_entity_id,
+    OutboundSender, allocate_entity_id,
 };
 pub use server_config::{OPS_FILE, PROPERTIES_FILE, Secret, ServerConfig, WHITELIST_FILE};
 use simulation::Simulation;
@@ -153,7 +154,7 @@ pub use wear::{Worn, wear};
 
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use tokio::task::{JoinError, JoinHandle};
+use tokio::task::JoinError;
 use tokio::time::{Duration, Instant, MissedTickBehavior, interval, timeout_at};
 use tracing::{Instrument, debug, error, info, info_span, warn};
 use tracing_subscriber::EnvFilter;
@@ -167,28 +168,25 @@ use verdigris_protocol::recipe_display::update_recipes_payload;
 use verdigris_protocol::survival::packet_ids::clientbound as survival_ids;
 use verdigris_protocol::survival::{RELEASE_USE_ITEM, SpawnInfo, change_difficulty_payload};
 use verdigris_protocol::{
-    Arg, CHAT_TYPE_CHAT_HOLDER, CHAT_TYPE_MSG_INCOMING_HOLDER, CHAT_TYPE_MSG_OUTGOING_HOLDER,
-    CHAT_TYPE_SAY_HOLDER, Chat, Component, EncodeError, FlatGenerator, GAME_EVENT_WAIT_FOR_CHUNKS,
-    GameMode, HumanoidArm, Intent, ItemStack, ListedPlayer, MAIN_HAND_LEFT,
-    MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP, MAX_SUGGESTIONS, MovePlayerPos,
-    MovePlayerPosRot, MovePlayerRot, MovePlayerStatus, PLAYER_ENTITY_TYPE, PROTOCOL_VERSION,
-    SET_COMPRESSION_ID, Serverbound, State, StatusInfo, TickThrottler, World, add_entity_payload,
-    argument_error_component, block_changed_ack_payload, block_update_payload,
-    build_compressed_packet, build_packet, bundle_delimiter_payload, chunk_coord, client_has_core,
-    command_visible, commands_payload, config_disconnect_payload, container_set_slot_payload,
-    decode_client_information, decode_compressed_frame, decode_frame, decode_known_packs,
-    decode_serverbound, entity_event_permission_payload, game_event_payload, keep_alive_payload,
-    known_packs_payload, login_disconnect_payload, login_payload, login_success_payload,
-    max_stack_size, network_data, normalize_chat, packet_ids, parse_gamemode,
-    player_abilities_payload, player_chat_tail, player_info_remove_payload,
-    player_info_update_gamemode_payload, player_info_update_init_payload,
-    player_info_update_latency_payload, player_position_payload, pong_payload, random_session_id,
-    read_var_int, registry_data_payload, remove_entities_payload, server_known_pack,
-    set_compression_payload, set_equipment_payload, set_held_slot_payload, set_time_full,
-    set_time_payload, status_json, status_response_payload, suggest_completions,
-    swing_animation_payload, system_chat_payload, tab_list_payload, take_item_entity_payload,
-    unknown_command_components, update_tags_payload, validate_chat_content, validate_name,
-    write_command_suggestions, write_nbt, write_var_int,
+    Arg, CHAT_TYPE_CHAT_HOLDER, Chat, Component, EncodeError, FlatGenerator,
+    GAME_EVENT_WAIT_FOR_CHUNKS, GameMode, HumanoidArm, Intent, ItemStack, ListedPlayer,
+    MAIN_HAND_LEFT, MAX_SUGGESTION_LEN_DEFAULT, MAX_SUGGESTION_LEN_OP, MovePlayerPos,
+    MovePlayerPosRot, MovePlayerRot, MovePlayerStatus, PLAY_PONG_RESPONSE, PLAYER_ENTITY_TYPE,
+    PROTOCOL_VERSION, SET_COMPRESSION_ID, Serverbound, State, StatusInfo, TickThrottler, World,
+    add_entity_payload, block_changed_ack_payload, block_update_payload, build_compressed_packet,
+    build_packet, bundle_delimiter_payload, chunk_coord, client_has_core,
+    config_disconnect_payload, container_set_slot_payload, decode_client_information,
+    decode_compressed_frame, decode_frame, decode_known_packs, decode_serverbound,
+    entity_event_permission_payload, game_event_payload, keep_alive_payload, known_packs_payload,
+    login_disconnect_payload, login_payload, login_success_payload, network_data, normalize_chat,
+    packet_ids, player_abilities_payload, player_chat_tail, player_display_name,
+    player_info_remove_payload, player_info_update_gamemode_payload,
+    player_info_update_init_payload, player_info_update_latency_payload, player_position_payload,
+    pong_payload, random_session_id, read_var_int, registry_data_payload, remove_entities_payload,
+    server_known_pack, set_compression_payload, set_equipment_payload, set_held_slot_payload,
+    set_time_payload, status_json, status_response_payload, swing_animation_payload,
+    system_chat_payload, tab_list_payload, take_item_entity_payload, update_tags_payload,
+    validate_chat_content, validate_name, write_command_suggestions, write_nbt, write_var_int,
 };
 use verdigris_protocol::{
     BlockPos, ClickType, ContainerClick, GAME_VERSION, WORLD_MAX_Y, WORLD_MIN_Y,
@@ -259,6 +257,7 @@ const LATENCY_BROADCAST_INTERVAL: Duration = Duration::from_secs(30);
 const GEN_METRICS_INTERVAL: Duration = Duration::from_secs(30);
 const READ_CHUNK: usize = 4096;
 const ABILITY_FLYING: u8 = 0x02;
+const ON_GROUND: u8 = 0x01;
 const DISCONNECT_INVALID_PLAYER_DATA: &str = "multiplayer.disconnect.invalid_player_data";
 const QUIET_TARGETS: [&str; 3] = ["ureq", "ureq_proto", "rustls"];
 const CLOSE_BUDGET: Duration = Duration::from_secs(1);
@@ -379,16 +378,16 @@ fn push_frame(senders: &[OutboundSender], frame: &Arc<[u8]>) {
     }
 }
 
-pub fn player_joined_message(name: &str) -> Component {
+pub fn player_joined_message(name: &str, uuid: u128) -> Component {
     Component::translate("multiplayer.player.joined")
         .color("yellow")
-        .with(Arg::Str(name.to_owned()))
+        .with(Arg::Comp(Box::new(player_display_name(name, uuid))))
 }
 
-pub fn player_left_message(name: &str) -> Component {
+pub fn player_left_message(name: &str, uuid: u128) -> Component {
     Component::translate("multiplayer.player.left")
         .color("yellow")
-        .with(Arg::Str(name.to_owned()))
+        .with(Arg::Comp(Box::new(player_display_name(name, uuid))))
 }
 
 fn system_chat_frame(component: &Component) -> Option<Arc<[u8]>> {
@@ -504,14 +503,16 @@ pub fn broadcast_permission_change(registry: &Arc<PlayerRegistry>, uuid: u128, l
         return;
     };
     let _ = sender.send(Outbound::Control(ControlMsg::SetPermission { level }));
-    if let Some(frame) = frame_arc(play_cb::COMMANDS, &commands_payload(level)) {
-        let _ = sender.send(Outbound::Frame(frame));
-    }
-    if let Some(frame) = frame_arc(
-        play_cb::ENTITY_EVENT,
-        &entity_event_permission_payload(entity_id, level),
-    ) {
-        let _ = sender.send(Outbound::Frame(frame));
+    for (id, payload) in [
+        (
+            play_cb::ENTITY_EVENT,
+            entity_event_permission_payload(entity_id, level),
+        ),
+        (play_cb::COMMANDS, tree().payload(level)),
+    ] {
+        if let Some(frame) = frame_arc(id, &payload) {
+            let _ = sender.send(Outbound::Frame(frame));
+        }
     }
 }
 
@@ -589,9 +590,13 @@ struct PlayGuard {
 
 impl Drop for PlayGuard {
     fn drop(&mut self) {
-        if let Some(departure) = self.registry.depart_entity(self.uuid, self.entity_id) {
-            announce_departure(&self.registry, self.uuid, &departure);
-        }
+        leave(&self.registry, self.uuid, self.entity_id);
+    }
+}
+
+fn leave(registry: &PlayerRegistry, uuid: u128, entity_id: i32) {
+    if let Some(departure) = registry.depart_entity(uuid, entity_id) {
+        announce_departure(registry, uuid, &departure);
     }
 }
 
@@ -624,7 +629,7 @@ fn announce_departure(registry: &PlayerRegistry, uuid: u128, departure: &Departu
     if let Some(frame) = &tab_frame {
         push_frame(&departure.remaining, frame);
     }
-    if let Some(frame) = system_chat_frame(&player_left_message(&departure.name)) {
+    if let Some(frame) = system_chat_frame(&player_left_message(&departure.name, uuid)) {
         push_frame(&departure.remaining, &frame);
     }
 }
@@ -887,6 +892,9 @@ where
     let mut simulation = Simulation::new(players.distances().simulation);
     tokio::pin!(shutdown);
     let mut requests = players.core.attach();
+    let desk = players
+        .desk
+        .open(Realm::new(Arc::clone(&players), Arc::clone(&world)));
 
     loop {
         tokio::select! {
@@ -940,12 +948,14 @@ where
                 CoreRequest::SaveChunks(done) => {
                     let _ = done.send(saver.save_all().await);
                 }
+                CoreRequest::Simulate(act) => act(&mut simulation),
                 CoreRequest::Stop => break,
             },
             _ = &mut shutdown => break,
         }
     }
     drop(requests);
+    desk.close().await;
 
     info!("arrêt demandé, flush final");
     persistence::disconnect_all(&players).await;
@@ -1621,7 +1631,7 @@ struct Session<'a> {
     next_teleport_id: i32,
     awaiting_teleport: Option<(i32, (f64, f64, f64))>,
     drop_throttler: TickThrottler,
-    administration: Option<JoinHandle<()>>,
+    queue: Queue,
     rng: u64,
 }
 
@@ -1725,8 +1735,8 @@ async fn enter_play(
         stream,
         framing,
         *state,
-        play_cb::COMMANDS,
-        &commands_payload(permission_level),
+        play_cb::ENTITY_EVENT,
+        &entity_event_permission_payload(entity_id, permission_level),
     )
     .await
     .is_err()
@@ -1737,8 +1747,8 @@ async fn enter_play(
         stream,
         framing,
         *state,
-        play_cb::ENTITY_EVENT,
-        &entity_event_permission_payload(entity_id, permission_level),
+        play_cb::COMMANDS,
+        &tree().payload(permission_level),
     )
     .await
     .is_err()
@@ -1779,13 +1789,12 @@ async fn enter_play(
         return;
     }
 
-    let (game_time, overworld_total, the_end_total) = registry.time_snapshot();
     if write_packet(
         stream,
         framing,
         *state,
         play_cb::SET_TIME,
-        &set_time_full(game_time, overworld_total, the_end_total),
+        &registry.clocks_payload(),
     )
     .await
     .is_err()
@@ -1948,7 +1957,7 @@ async fn enter_play(
         if let Some(frame) = frame_arc(play_cb::TAB_LIST, &tab) {
             push_frame(&snapshot.other_senders, &frame);
         }
-        if let Some(frame) = system_chat_frame(&player_joined_message(&player.name)) {
+        if let Some(frame) = system_chat_frame(&player_joined_message(&player.name, uuid)) {
             push_frame(&snapshot.other_senders, &frame);
         }
     }
@@ -1968,7 +1977,7 @@ async fn enter_play(
         next_teleport_id: PLAY_TELEPORT_ID + 1,
         awaiting_teleport: None,
         drop_throttler: TickThrottler::with_threshold(CREATIVE_DROP_THRESHOLD),
-        administration: None,
+        queue: Queue::new(),
         rng: teleport::seed_rng(),
     };
     let closed = death::settle_unfinished(stream, framing, &mut session).await;
@@ -2014,6 +2023,7 @@ enum PlayStep {
     Timer,
     Throttle,
     Outbound(Option<Outbound>),
+    Settled,
     Chunks(Result<News, JoinError>),
     Read(std::io::Result<usize>),
 }
@@ -2118,7 +2128,8 @@ async fn run_play(
             _ = throttle_ticker.tick() => PlayStep::Throttle,
             news = session.view.flow.news() => PlayStep::Chunks(news),
             outbound = rx.recv(), if !encoding => PlayStep::Outbound(outbound),
-            read = stream.read(chunk) => PlayStep::Read(read),
+            _ = session.queue.settled() => PlayStep::Settled,
+            read = stream.read(chunk), if !session.queue.is_full() => PlayStep::Read(read),
         };
 
         match step {
@@ -2131,7 +2142,7 @@ async fn run_play(
                 chat.chat_throttler.tick();
                 chat.command_throttler.tick();
                 session.drop_throttler.tick();
-                if drain_socket(stream, buf, chunk) {
+                if !session.queue.is_full() && drain_socket(stream, buf, chunk) {
                     disconnect(stream, framing, *state, REASON_CONNECTION_LOST).await;
                     return;
                 }
@@ -2184,11 +2195,12 @@ async fn run_play(
             }
             PlayStep::Outbound(Some(outbound)) => {
                 let chat_index = &mut chat.next_chat_index;
-                if deliver(stream, framing, session, chat_index, &mut rx, outbound).await {
+                if deliver(stream, framing, session, chat_index, outbound).await {
                     return;
                 }
             }
             PlayStep::Outbound(None) => return,
+            PlayStep::Settled => {}
             PlayStep::Chunks(Ok(News::Grown | News::Lane)) => {
                 chunk_view::prepare_chunks(framing, session);
             }
@@ -2227,12 +2239,11 @@ async fn deliver(
     framing: &Framing,
     session: &mut Session<'_>,
     chat_index: &mut i32,
-    rx: &mut UnboundedReceiver<Outbound>,
     outbound: Outbound,
 ) -> bool {
     let threshold = compression::threshold();
     if let Outbound::Control(ControlMsg::Disconnect { reason }) = &outbound {
-        close_play(stream, framing, threshold, chat_index, rx, reason).await;
+        expel(stream, framing, session, reason).await;
         return true;
     }
     let state = State::Play;
@@ -2260,7 +2271,7 @@ async fn deliver_queued(
         let Ok(outbound) = rx.try_recv() else {
             return false;
         };
-        if deliver(stream, framing, session, chat_index, rx, outbound).await {
+        if deliver(stream, framing, session, chat_index, outbound).await {
             return true;
         }
     }
@@ -2275,6 +2286,15 @@ fn drain_socket(stream: &mut TcpStream, buf: &mut Vec<u8>, chunk: &mut [u8]) -> 
             Err(ref err) if err.kind() == std::io::ErrorKind::WouldBlock => return false,
             Err(_) => return true,
         }
+    }
+}
+
+fn must_wait(session: &Session<'_>, packet: &Serverbound) -> bool {
+    match packet {
+        Serverbound::PlayChatCommand(_) | Serverbound::PlayChatCommandSigned(_) => {
+            session.queue.is_full()
+        }
+        _ => session.queue.holds_back(),
     }
 }
 
@@ -2298,14 +2318,20 @@ async fn pump_inbound(
         }
         match decode_compressed_frame(buf, threshold) {
             Ok(Some((body, consumed))) => {
+                let packet = decode_serverbound(State::Play, &body);
+                if packet
+                    .as_ref()
+                    .is_ok_and(|packet| must_wait(session, packet))
+                {
+                    return false;
+                }
                 buf.drain(..consumed);
-                match decode_serverbound(State::Play, &body) {
+                match packet {
                     Ok(packet) => {
                         if dispatch_play_packet(
                             stream,
                             framing,
                             state,
-                            threshold,
                             packet,
                             ka,
                             session,
@@ -2352,28 +2378,15 @@ async fn flush_suggestion(
     let Some(id) = suggest.pending.take() else {
         return false;
     };
-    let players = session.registry.player_names();
-    let player_refs: Vec<&str> = players.iter().map(String::as_str).collect();
-    let mut candidates: Vec<&str> = Vec::new();
-    let completion = suggest_completions(&suggest.cmd, &player_refs, &mut candidates);
+    let level = session.player.permission_level;
+    let found = commands::complete(&session.registry, level, &suggest.cmd);
+    let options = found.options.iter();
+    let entries: Vec<(&str, Option<&Component>)> = options
+        .map(|option| (option.text.as_str(), option.tooltip.as_ref()))
+        .collect();
+    let (start, length) = (found.start as u32, found.length as u32);
     suggest.resp_buf.clear();
-    match completion {
-        Some(completion) => {
-            candidates.sort_unstable();
-            candidates.dedup();
-            candidates.truncate(MAX_SUGGESTIONS);
-            let entries: Vec<(&str, Option<&Component>)> =
-                candidates.iter().map(|&name| (name, None)).collect();
-            write_command_suggestions(
-                &mut suggest.resp_buf,
-                id,
-                completion.start,
-                completion.length,
-                &entries,
-            );
-        }
-        None => write_command_suggestions(&mut suggest.resp_buf, id, 0, 0, &[]),
-    }
+    write_command_suggestions(&mut suggest.resp_buf, id, start, length, &entries);
     write_packet(
         stream,
         framing,
@@ -2432,29 +2445,15 @@ async fn apply_outbound(
             Some(frame) => stream.write_all(&frame).await.is_err(),
             None => false,
         },
-        Outbound::Control(ControlMsg::SetGamemode {
-            mode,
-            info_update,
-            feedback,
-        }) => {
-            apply_set_gamemode(
+        Outbound::Control(ControlMsg::Visit(visit)) => {
+            let mut host = Host {
                 stream,
                 framing,
-                state,
-                &mut session.player,
-                mode,
-                &info_update,
-                feedback.as_deref(),
-            )
-            .await
-        }
-        Outbound::Control(ControlMsg::Teleport { x, y, z }) => {
-            apply_teleport(stream, framing, state, session, x, y, z).await
-        }
-        Outbound::Control(ControlMsg::Give { item, count }) => {
-            let max_stack = max_stack_size(item);
-            let updates = give_or_drop(session, item, count, max_stack);
-            emit_slot_updates(stream, framing, state, &mut session.player, updates).await
+                session,
+                lost: false,
+            };
+            visit.receive(&mut host).await;
+            host.lost
         }
         Outbound::Control(ControlMsg::SetPermission { level }) => {
             session.player.permission_level = level;
@@ -2494,109 +2493,15 @@ async fn apply_outbound(
     }
 }
 
-async fn apply_teleport(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    state: State,
-    session: &mut Session<'_>,
-    x: f64,
-    y: f64,
-    z: f64,
-) -> bool {
-    let awaiting_id = session.awaiting_teleport.map(|(id, _)| id);
-    let id = teleport::alloc(&mut session.next_teleport_id, awaiting_id);
-    session.view.x = x;
-    session.view.y = y;
-    session.view.z = z;
-    session.player.pos = (x, y, z);
-    let on_ground = on_ground_flag(session.view.flags);
-    session
-        .registry
-        .set_position(session.uuid, x, y, z, on_ground);
-    let payload = player_position_payload(id, [x, y, z], [0.0; 3], 0.0, 0.0, 0);
-    if write_packet(stream, framing, state, play_cb::PLAYER_POSITION, &payload)
-        .await
-        .is_err()
-    {
-        return true;
-    }
-    session.awaiting_teleport = Some((id, (x, y, z)));
-    follow_player(stream, framing, state, session).await
-}
-
-async fn apply_set_gamemode(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    state: State,
-    player: &mut PlayerState,
-    mode: i32,
-    info_update: &[u8],
-    feedback: Option<&[u8]>,
-) -> bool {
-    if let Some(game_mode) = GameMode::from_game_type(mode) {
-        player.mode = game_mode;
-        player.digging.abandon();
-        player.flying = (game_mode.abilities_flags() & 0x02) != 0;
-    }
-    let flags = GameMode::from_game_type(mode)
-        .map(GameMode::abilities_flags)
-        .unwrap_or(0);
-    if write_packet(
-        stream,
-        framing,
-        state,
-        play_cb::PLAYER_ABILITIES,
-        &player_abilities_payload(flags),
-    )
-    .await
-    .is_err()
-    {
-        return true;
-    }
-    if stream.write_all(info_update).await.is_err() {
-        return true;
-    }
-    if write_packet(
-        stream,
-        framing,
-        state,
-        play_cb::GAME_EVENT,
-        &game_event_payload(3, mode as f32),
-    )
-    .await
-    .is_err()
-    {
-        return true;
-    }
-    if let Some(feedback) = feedback
-        && stream.write_all(feedback).await.is_err()
-    {
-        return true;
-    }
-    false
-}
-
 async fn shutdown_play(
     stream: &mut TcpStream,
     framing: &Framing,
-    threshold: usize,
+    session: &mut Session<'_>,
     next_chat_index: &mut i32,
     rx: &mut UnboundedReceiver<Outbound>,
     reason_key: &str,
 ) {
-    let reason = Component::translate(reason_key);
-    close_play(stream, framing, threshold, next_chat_index, rx, &reason).await;
-}
-
-async fn close_play(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    threshold: usize,
-    next_chat_index: &mut i32,
-    rx: &mut UnboundedReceiver<Outbound>,
-    reason: &Component,
-) {
-    info!(reason = ?reason.content, "déconnexion en jeu");
+    let threshold = compression::threshold();
     while let Ok(outbound) = rx.try_recv() {
         if write_outbound(stream, threshold, next_chat_index, outbound)
             .await
@@ -2605,6 +2510,24 @@ async fn close_play(
             return;
         }
     }
+    expel(stream, framing, session, &Component::translate(reason_key)).await;
+}
+
+async fn expel(
+    stream: &mut TcpStream,
+    framing: &Framing,
+    session: &mut Session<'_>,
+    reason: &Component,
+) {
+    let deadline = say_goodbye(stream, framing, reason).await;
+    let _closing = session.registry.closing.enter();
+    save_on_leave(session).await;
+    leave(&session.registry, session.uuid, session.entity_id);
+    drain(stream, deadline).await;
+}
+
+async fn say_goodbye(stream: &mut TcpStream, framing: &Framing, reason: &Component) -> Instant {
+    info!(reason = ?reason.content, "déconnexion en jeu");
     let mut payload = Vec::new();
     write_nbt(&mut payload, reason);
     let deadline = Instant::now() + CLOSE_BUDGET;
@@ -2625,7 +2548,7 @@ async fn close_play(
         warn!("disconnect en jeu échoué: {err}");
     }
     let _ = timeout_at(deadline, stream.shutdown()).await;
-    drain(stream, deadline).await;
+    deadline
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2633,7 +2556,6 @@ async fn dispatch_play_packet(
     stream: &mut TcpStream,
     framing: &Framing,
     state: State,
-    threshold: usize,
     packet: Serverbound,
     ka: &mut KeepAliveState,
     session: &mut Session<'_>,
@@ -2644,24 +2566,25 @@ async fn dispatch_play_packet(
 ) -> bool {
     match packet {
         Serverbound::PlayChat(message) => {
-            handle_chat(stream, framing, threshold, *message, session, chat, rx).await
+            handle_chat(stream, framing, *message, session, chat, rx).await
         }
         Serverbound::PlayChatCommand(command) => {
-            handle_command(stream, framing, threshold, &command, session, chat, rx).await
+            handle_command(stream, framing, (command, None), session, chat, rx).await
         }
         Serverbound::PlayChatCommandSigned(signed) => {
-            handle_command(
-                stream,
-                framing,
-                threshold,
-                &signed.command,
-                session,
-                chat,
-                rx,
-            )
-            .await
+            let seal = Seal {
+                timestamp: signed.timestamp,
+                salt: signed.salt,
+            };
+            let command = (signed.command, Some(seal));
+            handle_command(stream, framing, command, session, chat, rx).await
         }
         Serverbound::PlayChatAck(_) | Serverbound::PlayChatSessionUpdate => false,
+        Serverbound::PingRequest { payload } => {
+            let pong = pong_payload(payload);
+            let sent = write_packet(stream, framing, state, PLAY_PONG_RESPONSE, &pong).await;
+            sent.is_err()
+        }
         Serverbound::PlayCommandSuggestion { id, text } => {
             record_suggestion(suggest, session.player.permission_level, id, &text);
             false
@@ -2671,13 +2594,11 @@ async fn dispatch_play_packet(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn handle_chat(
     stream: &mut TcpStream,
     framing: &Framing,
-    threshold: usize,
     message: Chat,
-    session: &Session<'_>,
+    session: &mut Session<'_>,
     chat: &mut ChatState,
     rx: &mut UnboundedReceiver<Outbound>,
 ) -> bool {
@@ -2685,7 +2606,7 @@ async fn handle_chat(
         shutdown_play(
             stream,
             framing,
-            threshold,
+            session,
             &mut chat.next_chat_index,
             rx,
             DISCONNECT_ILLEGAL_CHARACTERS,
@@ -2705,7 +2626,7 @@ async fn handle_chat(
         chat.chat_throttler.increment()
     };
 
-    let name = Component::text(&session.player.name);
+    let name = player_display_name(&session.player.name, session.uuid);
     let mut tail = Vec::new();
     player_chat_tail(
         &mut tail,
@@ -2726,7 +2647,7 @@ async fn handle_chat(
         shutdown_play(
             stream,
             framing,
-            threshold,
+            session,
             &mut chat.next_chat_index,
             rx,
             DISCONNECT_SPAM,
@@ -2738,21 +2659,19 @@ async fn handle_chat(
     false
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn handle_command(
     stream: &mut TcpStream,
     framing: &Framing,
-    threshold: usize,
-    command: &str,
+    (input, seal): (String, Option<Seal>),
     session: &mut Session<'_>,
     chat: &mut ChatState,
     rx: &mut UnboundedReceiver<Outbound>,
 ) -> bool {
-    if validate_chat_content(command).is_err() {
+    if validate_chat_content(&input).is_err() {
         shutdown_play(
             stream,
             framing,
-            threshold,
+            session,
             &mut chat.next_chat_index,
             rx,
             DISCONNECT_ILLEGAL_CHARACTERS,
@@ -2767,455 +2686,16 @@ async fn handle_command(
         chat.command_throttler.increment()
     };
 
-    if execute_command(stream, framing, session, command).await {
-        return true;
-    }
-
-    if over_threshold {
-        shutdown_play(
-            stream,
-            framing,
-            threshold,
-            &mut chat.next_chat_index,
-            rx,
-            DISCONNECT_SPAM,
-        )
-        .await;
-        return true;
-    }
-
+    debug!(player = %session.player.name, commande = ?input, "commande reçue");
+    let caller = Caller::Player {
+        uuid: session.uuid,
+        entity_id: session.entity_id,
+        seal,
+        spams: over_threshold,
+        ticket: session.queue.ticket(),
+    };
+    session.registry.desk.place(Order { caller, input });
     false
-}
-
-async fn execute_command(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    command: &str,
-) -> bool {
-    debug!(player = %session.player.name, command, "commande reçue");
-    let command = command.trim_start();
-    let level = session.player.permission_level;
-    let name = command.split_whitespace().next().unwrap_or("");
-    if name.is_empty() || !command_visible(level, name) {
-        return send_unknown_command(stream, framing, command).await;
-    }
-    match name {
-        "help" => {
-            let argument = command.split_whitespace().nth(1);
-            send_help(stream, framing, level, argument).await
-        }
-        "list" => {
-            let argument = command.split_whitespace().nth(1);
-            send_list(stream, framing, session, argument).await
-        }
-        "say" => {
-            send_say(session, remainder(command, name));
-            false
-        }
-        "msg" | "tell" | "w" => send_message_command(stream, framing, session, command, name).await,
-        "gamemode" => handle_gamemode(stream, framing, session, remainder(command, name)).await,
-        "give" => handle_give(stream, framing, session, remainder(command, name)).await,
-        "teleport" | "tp" => {
-            handle_teleport(stream, framing, session, remainder(command, name)).await
-        }
-        "time" => handle_time(stream, framing, session, remainder(command, name)).await,
-        "kill" => death::handle_kill(stream, framing, session, remainder(command, name)).await,
-        "difficulty" => {
-            difficulty::handle_command(stream, framing, session, remainder(command, name)).await
-        }
-        "weather" => handle_weather(stream, framing, session, remainder(command, name)).await,
-        name if admin::handles(name) => {
-            administer(session, name, command).await;
-            false
-        }
-        "experience" | "xp" => experience::handle_command(stream, framing, session, command).await,
-        _ => {
-            warn!(command = name, "commande sans exécuteur enregistré");
-            false
-        }
-    }
-}
-
-async fn administer(session: &mut Session<'_>, name: &str, command: &str) {
-    let Some(sender) = session.registry.sender_of(session.uuid) else {
-        return;
-    };
-    let source = admin::Source {
-        name: session.player.name.clone(),
-        uuid: Some(session.uuid),
-        announces: true,
-    };
-    let registry = Arc::clone(&session.registry);
-    let detached = admin::waits_for_sessions(name);
-    let (input, name) = (command.to_owned(), name.to_owned());
-    let online = registry.login.is_online();
-    let previous = session.administration.take();
-    let uuid = session.uuid;
-    let execution = async move {
-        let reply = |line| {
-            if let Some(frame) = system_chat_frame(&line) {
-                let _ = sender.send(Outbound::Frame(frame));
-            }
-        };
-        if let Some(previous) = previous {
-            let _ = previous.await;
-            if !command_visible(registry.level_of(uuid, &source.name), &name) {
-                let refusal = unknown_command_components(&input, 0);
-                return refusal.into_iter().for_each(reply);
-            }
-        }
-        admin::execute(&registry, &source, &input, reply).await;
-    };
-    if online {
-        session.administration = Some(tokio::spawn(execution));
-    } else if detached {
-        tokio::spawn(execution);
-    } else {
-        execution.await;
-    }
-}
-
-fn remainder<'a>(command: &'a str, name: &str) -> &'a str {
-    command[name.len()..].trim_start()
-}
-
-async fn send_unknown_command(stream: &mut TcpStream, framing: &Framing, command: &str) -> bool {
-    send_lines(stream, framing, unknown_command_components(command, 0)).await
-}
-
-async fn send_lines(stream: &mut TcpStream, framing: &Framing, lines: Vec<Component>) -> bool {
-    for line in &lines {
-        if send_system_line(stream, framing, line).await {
-            return true;
-        }
-    }
-    false
-}
-
-async fn send_system_line(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    component: &Component,
-) -> bool {
-    write_packet(
-        stream,
-        framing,
-        State::Play,
-        play_cb::SYSTEM_CHAT,
-        &system_chat_payload(component, false),
-    )
-    .await
-    .is_err()
-}
-
-async fn send_help(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    level: u8,
-    argument: Option<&str>,
-) -> bool {
-    let (Ok(lines) | Err(lines)) = console::help(level, argument);
-    send_lines(stream, framing, lines).await
-}
-
-async fn send_list(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &Session<'_>,
-    argument: Option<&str>,
-) -> bool {
-    let list = console::list(&session.registry, argument == Some("uuids"));
-    send_system_line(stream, framing, &list).await
-}
-
-fn send_say(session: &Session<'_>, message: &str) {
-    if message.is_empty() {
-        return;
-    }
-    let name = Component::text(&session.player.name);
-    let mut tail = Vec::new();
-    player_chat_tail(
-        &mut tail,
-        session.uuid,
-        message,
-        0,
-        0,
-        CHAT_TYPE_SAY_HOLDER,
-        &name,
-        None,
-    );
-    let tail: Arc<[u8]> = Arc::from(tail.into_boxed_slice());
-    for handle in session.registry.players() {
-        let _ = handle.sender.send(Outbound::PlayerChat(Arc::clone(&tail)));
-    }
-}
-
-async fn send_message_command(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &Session<'_>,
-    command: &str,
-    name: &str,
-) -> bool {
-    let rest = remainder(command, name);
-    let (selector, message) = match rest.split_once(char::is_whitespace) {
-        Some((selector, message)) => (selector, message.trim_start()),
-        None => (rest, ""),
-    };
-    if selector.is_empty() || message.is_empty() {
-        return false;
-    }
-    let targets = resolve_targets(session, selector);
-    if targets.is_empty() {
-        let error = argument_error_component("argument.entity.notfound.player", selector);
-        return send_system_line(stream, framing, &error).await;
-    }
-
-    let sender_name = Component::text(&session.player.name);
-    let self_sender = session.registry.sender_of(session.uuid);
-    for target in targets {
-        let mut incoming = Vec::new();
-        player_chat_tail(
-            &mut incoming,
-            session.uuid,
-            message,
-            0,
-            0,
-            CHAT_TYPE_MSG_INCOMING_HOLDER,
-            &sender_name,
-            None,
-        );
-        let incoming: Arc<[u8]> = Arc::from(incoming.into_boxed_slice());
-        let _ = target.sender.send(Outbound::PlayerChat(incoming));
-
-        if let Some(self_sender) = &self_sender {
-            let target_name = Component::text(target.name.clone());
-            let mut outgoing = Vec::new();
-            player_chat_tail(
-                &mut outgoing,
-                session.uuid,
-                message,
-                0,
-                0,
-                CHAT_TYPE_MSG_OUTGOING_HOLDER,
-                &sender_name,
-                Some(&target_name),
-            );
-            let outgoing: Arc<[u8]> = Arc::from(outgoing.into_boxed_slice());
-            let _ = self_sender.send(Outbound::PlayerChat(outgoing));
-        }
-    }
-    false
-}
-
-fn resolve_targets(session: &Session<'_>, selector: &str) -> Vec<PlayerHandle> {
-    select_players(
-        session.registry.players(),
-        session.uuid,
-        session.player.pos,
-        selector,
-    )
-}
-
-fn select_players(
-    players: Vec<PlayerHandle>,
-    author_uuid: u128,
-    author_pos: (f64, f64, f64),
-    selector: &str,
-) -> Vec<PlayerHandle> {
-    match selector {
-        "@a" => players,
-        "@s" => players
-            .into_iter()
-            .filter(|handle| handle.uuid == author_uuid)
-            .collect(),
-        "@p" => {
-            let (sx, _, sz) = author_pos;
-            players
-                .into_iter()
-                .min_by(|a, b| {
-                    let da = (a.x - sx).powi(2) + (a.z - sz).powi(2);
-                    let db = (b.x - sx).powi(2) + (b.z - sz).powi(2);
-                    da.total_cmp(&db)
-                })
-                .into_iter()
-                .collect()
-        }
-        "@r" => players.into_iter().take(1).collect(),
-        name => players
-            .into_iter()
-            .filter(|handle| handle.name == name)
-            .collect(),
-    }
-}
-
-fn mode_component(mode: i32) -> Component {
-    let name = GameMode::from_game_type(mode)
-        .map(GameMode::name)
-        .unwrap_or("survival");
-    Component::translate(format!("gameMode.{name}"))
-}
-
-async fn handle_gamemode(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    args: &str,
-) -> bool {
-    let mut parts = args.split_whitespace();
-    let mode_token = parts.next().unwrap_or("");
-    let target_token = parts.next();
-    let mode = match parse_gamemode(mode_token) {
-        Ok(mode) => mode,
-        Err(_) => {
-            let error = argument_error_component("argument.gamemode.invalid", mode_token);
-            return send_system_line(stream, framing, &error).await;
-        }
-    };
-    let targets = match target_token {
-        Some(selector) => {
-            let resolved = resolve_targets(session, selector);
-            if resolved.is_empty() {
-                let error = argument_error_component("argument.entity.notfound.player", selector);
-                return send_system_line(stream, framing, &error).await;
-            }
-            resolved
-        }
-        None => match session
-            .registry
-            .players()
-            .into_iter()
-            .find(|handle| handle.uuid == session.uuid)
-        {
-            Some(handle) => vec![handle],
-            None => return false,
-        },
-    };
-    for target in targets {
-        if apply_gamemode_to_target(stream, framing, session, &target, mode).await {
-            return true;
-        }
-    }
-    false
-}
-
-fn switch_gamemode(registry: &PlayerRegistry, uuid: u128, mode: i32) -> Option<Arc<[u8]>> {
-    let GamemodeDecision::Changed { actions, .. } = registry.change_gamemode(uuid, mode) else {
-        return None;
-    };
-    let frame = gamemode_list_frame(uuid, mode)?;
-    for handle in registry.players() {
-        if handle.uuid == uuid {
-            continue;
-        }
-        let _ = handle.sender.send(Outbound::Frame(Arc::clone(&frame)));
-    }
-    emit_observer_actions(&actions);
-    Some(frame)
-}
-
-fn gamemode_changed_for(target: &PlayerHandle, mode: i32, info_update: Arc<[u8]>) {
-    let feedback = system_chat_frame(
-        &Component::translate("gameMode.changed").with(Arg::Comp(Box::new(mode_component(mode)))),
-    );
-    let _ = target
-        .sender
-        .send(Outbound::Control(ControlMsg::SetGamemode {
-            mode,
-            info_update,
-            feedback,
-        }));
-}
-
-async fn apply_gamemode_to_target(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    target: &PlayerHandle,
-    mode: i32,
-) -> bool {
-    let Some(frame) = switch_gamemode(&session.registry, target.uuid, mode) else {
-        return false;
-    };
-
-    if target.uuid == session.uuid {
-        if apply_set_gamemode(
-            stream,
-            framing,
-            State::Play,
-            &mut session.player,
-            mode,
-            &frame,
-            None,
-        )
-        .await
-        {
-            return true;
-        }
-        let message = Component::translate("commands.gamemode.success.self")
-            .with(Arg::Comp(Box::new(mode_component(mode))));
-        send_system_line(stream, framing, &message).await
-    } else {
-        gamemode_changed_for(target, mode, frame);
-        let message = Component::translate("commands.gamemode.success.other")
-            .with(Arg::Str(target.name.clone()))
-            .with(Arg::Comp(Box::new(mode_component(mode))));
-        send_system_line(stream, framing, &message).await
-    }
-}
-
-async fn handle_time(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    args: &str,
-) -> bool {
-    let (Ok(lines) | Err(lines)) = console::set_time(&session.registry, args);
-    send_lines(stream, framing, lines).await
-}
-
-async fn handle_weather(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    args: &str,
-) -> bool {
-    let (Ok(lines) | Err(lines)) = console::set_weather(&session.registry, args);
-    send_lines(stream, framing, lines).await
-}
-
-async fn handle_give(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    args: &str,
-) -> bool {
-    let gift = match console::parse_gift(args) {
-        Ok(gift) => gift,
-        Err(errors) => return send_lines(stream, framing, errors).await,
-    };
-    let targets = resolve_targets(session, &gift.selector);
-    if targets.is_empty() {
-        let error = argument_error_component("argument.entity.notfound.player", &gift.selector);
-        return send_system_line(stream, framing, &error).await;
-    }
-
-    for target in &targets {
-        if target.uuid == session.uuid {
-            let updates = give_or_drop(session, gift.item.id, gift.count, gift.max_stack);
-            if emit_slot_updates(stream, framing, State::Play, &mut session.player, updates).await {
-                return true;
-            }
-        } else {
-            let _ = target.sender.send(Outbound::Control(ControlMsg::Give {
-                item: gift.item.id,
-                count: gift.count,
-            }));
-        }
-    }
-    let feedback = console::gift_feedback(&gift, &targets);
-    send_system_line(stream, framing, &feedback).await
 }
 
 async fn emit_slot_updates(
@@ -3566,31 +3046,6 @@ fn throw_losses(registry: &PlayerRegistry, player: &PlayerState, losses: &[Loss]
     }
 }
 
-fn give_or_drop(
-    session: &mut Session<'_>,
-    item: i32,
-    count: i32,
-    max_stack: u8,
-) -> Vec<player::SlotUpdate> {
-    let before = session.player.inventory.total_of(item);
-    let updates = session.player.give_item(item, count, max_stack);
-    let mut left = count - (session.player.inventory.total_of(item) - before);
-    if session.player.mode == GameMode::Creative || max_stack == 0 {
-        return updates;
-    }
-    while left > 0 {
-        let part = left.min(i32::from(max_stack));
-        left -= part;
-        session.registry.items.throw(
-            session.player.bucket_eye(),
-            session.player.yaw,
-            session.player.pitch,
-            ItemStack::new(item, part),
-        );
-    }
-    updates
-}
-
 async fn pick_up_items(
     stream: &mut TcpStream,
     framing: &Framing,
@@ -3604,7 +3059,7 @@ async fn pick_up_items(
     let area = session.player.reach_box();
     let mut picked = false;
     let collector = session.entity_id;
-    let items = registry.items.within_reach(&area, collector);
+    let items = registry.items.within_reach(&area, collector, session.uuid);
     let creative = session.player.mode == GameMode::Creative;
     let arrows = registry.arrows.within_reach(&area, collector, creative);
     let found = items.into_iter().map(|id| (id, false));
@@ -3700,234 +3155,6 @@ async fn emit_close_frames(
         }
     }
     false
-}
-
-async fn handle_teleport(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    args: &str,
-) -> bool {
-    let tokens: Vec<&str> = args.split_whitespace().collect();
-    match tokens.len() {
-        1 => teleport_self_to_destination(stream, framing, session, tokens[0]).await,
-        2 => teleport_targets_to_destination(stream, framing, session, tokens[0], tokens[1]).await,
-        3 => {
-            teleport_self_to_location(stream, framing, session, [tokens[0], tokens[1], tokens[2]])
-                .await
-        }
-        4 => {
-            teleport_targets_to_location(
-                stream,
-                framing,
-                session,
-                tokens[0],
-                [tokens[1], tokens[2], tokens[3]],
-            )
-            .await
-        }
-        _ => send_unknown_command(stream, framing, &format!("tp {args}")).await,
-    }
-}
-
-async fn teleport_self_to_location(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    tokens: [&str; 3],
-) -> bool {
-    let base = (session.view.x, session.view.y, session.view.z);
-    let pos = match teleport::eval_vec3(tokens, base) {
-        Ok(pos) => pos,
-        Err(_) => return send_coordinate_error(stream, framing).await,
-    };
-    if apply_teleport(
-        stream,
-        framing,
-        State::Play,
-        session,
-        pos[0],
-        pos[1],
-        pos[2],
-    )
-    .await
-    {
-        return true;
-    }
-    let name = session.player.name.clone();
-    send_system_line(stream, framing, &teleport::location_feedback(&name, 1, pos)).await
-}
-
-async fn teleport_self_to_destination(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    token: &str,
-) -> bool {
-    let players = session.registry.players();
-    let dest = match teleport::resolve_destination(
-        players,
-        session.uuid,
-        session.player.pos,
-        token,
-        &mut session.rng,
-    ) {
-        Ok(dest) => dest,
-        Err(err) => return send_selector_error(stream, framing, err, token).await,
-    };
-    if apply_teleport(
-        stream,
-        framing,
-        State::Play,
-        session,
-        dest.x,
-        dest.y,
-        dest.z,
-    )
-    .await
-    {
-        return true;
-    }
-    let name = session.player.name.clone();
-    send_system_line(
-        stream,
-        framing,
-        &teleport::entity_feedback(&name, 1, &dest.name),
-    )
-    .await
-}
-
-async fn teleport_targets_to_location(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    targets_token: &str,
-    coords: [&str; 3],
-) -> bool {
-    let players = session.registry.players();
-    let targets = match teleport::resolve_targets(
-        players,
-        session.uuid,
-        session.player.pos,
-        targets_token,
-        &mut session.rng,
-    ) {
-        Ok(targets) => targets,
-        Err(err) => return send_selector_error(stream, framing, err, targets_token).await,
-    };
-    let base = (session.view.x, session.view.y, session.view.z);
-    let pos = match teleport::eval_vec3(coords, base) {
-        Ok(pos) => pos,
-        Err(_) => return send_coordinate_error(stream, framing).await,
-    };
-    let count = targets.len();
-    let first_name = targets[0].name.clone();
-    if apply_teleport_to_each(stream, framing, session, &targets, pos).await {
-        return true;
-    }
-    send_system_line(
-        stream,
-        framing,
-        &teleport::location_feedback(&first_name, count, pos),
-    )
-    .await
-}
-
-async fn teleport_targets_to_destination(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    targets_token: &str,
-    dest_token: &str,
-) -> bool {
-    let targets = match teleport::resolve_targets(
-        session.registry.players(),
-        session.uuid,
-        session.player.pos,
-        targets_token,
-        &mut session.rng,
-    ) {
-        Ok(targets) => targets,
-        Err(err) => return send_selector_error(stream, framing, err, targets_token).await,
-    };
-    let dest = match teleport::resolve_destination(
-        session.registry.players(),
-        session.uuid,
-        session.player.pos,
-        dest_token,
-        &mut session.rng,
-    ) {
-        Ok(dest) => dest,
-        Err(err) => return send_selector_error(stream, framing, err, dest_token).await,
-    };
-    let pos = [dest.x, dest.y, dest.z];
-    let count = targets.len();
-    let first_name = targets[0].name.clone();
-    if apply_teleport_to_each(stream, framing, session, &targets, pos).await {
-        return true;
-    }
-    send_system_line(
-        stream,
-        framing,
-        &teleport::entity_feedback(&first_name, count, &dest.name),
-    )
-    .await
-}
-
-async fn apply_teleport_to_each(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    session: &mut Session<'_>,
-    targets: &[PlayerHandle],
-    pos: [f64; 3],
-) -> bool {
-    for target in targets {
-        if target.uuid == session.uuid {
-            if apply_teleport(
-                stream,
-                framing,
-                State::Play,
-                session,
-                pos[0],
-                pos[1],
-                pos[2],
-            )
-            .await
-            {
-                return true;
-            }
-        } else {
-            let _ = target.sender.send(Outbound::Control(ControlMsg::Teleport {
-                x: pos[0],
-                y: pos[1],
-                z: pos[2],
-            }));
-        }
-    }
-    false
-}
-
-async fn send_selector_error(
-    stream: &mut TcpStream,
-    framing: &Framing,
-    err: teleport::SelectError,
-    token: &str,
-) -> bool {
-    send_system_line(stream, framing, &selector_error(err, token)).await
-}
-
-fn selector_error(err: teleport::SelectError, token: &str) -> Component {
-    let key = match err {
-        teleport::SelectError::NotFound => "argument.entity.notfound.entity",
-        teleport::SelectError::TooMany => "argument.entity.toomany",
-        teleport::SelectError::Syntax => "argument.entity.selector.unknown",
-    };
-    argument_error_component(key, token)
-}
-
-async fn send_coordinate_error(stream: &mut TcpStream, framing: &Framing) -> bool {
-    let component = argument_error_component("argument.pos.missing.double", "");
-    send_system_line(stream, framing, &component).await
 }
 
 async fn run_keep_alive_action(
@@ -4582,7 +3809,7 @@ async fn emit_use_item(
 }
 
 fn on_ground_flag(flags: u8) -> bool {
-    flags & 0x01 != 0
+    flags & ON_GROUND != 0
 }
 
 fn frame_packet(framing: &Framing, id: i32, payload: &[u8]) -> Result<Vec<u8>, WriteError> {
@@ -4697,9 +3924,9 @@ async fn drain(stream: &mut TcpStream, deadline: Instant) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Arc, Outbound, PlayerHandle, PlayerRegistry, SuggestState, World, apply_gamemode_change,
+        Arc, Outbound, PlayerRegistry, SuggestState, World, apply_gamemode_change,
         broadcast_gamemode_change, broadcast_latency, build_env_filter, record_suggestion,
-        select_players, spawn_position,
+        spawn_position,
     };
     use tokio::sync::mpsc::unbounded_channel;
     use verdigris_protocol::{
@@ -4710,18 +3937,6 @@ mod tests {
         match outbound {
             Outbound::Frame(bytes) => bytes,
             other => panic!("attendu une trame, obtenu {other:?}"),
-        }
-    }
-
-    fn dummy_handle(uuid: u128, name: &str, x: f64, z: f64) -> PlayerHandle {
-        let (tx, _rx) = unbounded_channel();
-        PlayerHandle {
-            uuid,
-            name: name.to_owned(),
-            x,
-            y: 0.0,
-            z,
-            sender: tx,
         }
     }
 
@@ -4844,24 +4059,6 @@ mod tests {
         apply_gamemode_change(&registry, 2, 3);
         assert!(rx_a.try_recv().is_err(), "mode identique: aucun paquet");
         assert!(rx_b.try_recv().is_err(), "mode identique: aucun paquet");
-    }
-
-    #[test]
-    fn select_players_resolves_name_self_and_unknown() {
-        let players = vec![
-            dummy_handle(1, "Alice", 0.0, 0.0),
-            dummy_handle(2, "Bob", 10.0, 0.0),
-        ];
-        let by_name = select_players(players.clone(), 2, (10.0, 0.0, 0.0), "Alice");
-        assert_eq!(by_name.len(), 1);
-        assert_eq!(by_name[0].uuid, 1);
-
-        let myself = select_players(players.clone(), 2, (10.0, 0.0, 0.0), "@s");
-        assert_eq!(myself.len(), 1);
-        assert_eq!(myself[0].uuid, 2);
-
-        let unknown = select_players(players, 2, (10.0, 0.0, 0.0), "Zed");
-        assert!(unknown.is_empty(), "nom inconnu: aucune cible");
     }
 
     #[test]

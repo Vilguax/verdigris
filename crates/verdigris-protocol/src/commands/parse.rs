@@ -8,7 +8,7 @@ use super::value::Value;
 
 const UNKNOWN_COMMAND: &str = "command.unknown.command";
 const UNKNOWN_ARGUMENT: &str = "command.unknown.argument";
-const SELECTOR_LEVEL: u8 = 2;
+pub const SELECTOR_LEVEL: u8 = 2;
 const SEPARATOR: &str = "command.expected.separator";
 
 #[derive(Debug, Clone, PartialEq)]

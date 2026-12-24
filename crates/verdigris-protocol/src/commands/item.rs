@@ -24,6 +24,8 @@ const EXPECTED: &str = "arguments.item.component.expected";
 const UNKNOWN: &str = "arguments.item.component.unknown";
 const MALFORMED: &str = "arguments.item.component.malformed";
 const MALFORMED_TEST: &str = "arguments.item.predicate.malformed";
+const MALFORMED_ITEM: &str = "arguments.item.malformed";
+const STACKED_GEAR: &str = "Item cannot be both damageable and stackable";
 const REPEATED: &str = "arguments.item.component.repeated";
 const UNKNOWN_ITEM: &str = "argument.item.id.invalid";
 const INVALID_ID: &str = "argument.id.invalid";
@@ -33,6 +35,15 @@ pub struct ItemInput {
     pub item: i32,
     pub name: String,
     pub components: ItemComponents,
+}
+
+impl ItemInput {
+    pub fn check(&self) -> Result<(), Fault> {
+        if self.components.stacks_and_wears(self.item) {
+            return Err(Fault::with(MALFORMED_ITEM, &[STACKED_GEAR]));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,9 +88,8 @@ fn hint_items(reader: &mut Reader) {
 
 fn hint_mark(reader: &mut Reader, marks: &[&str]) {
     let at = reader.at();
-    reader.hint(at, || {
-        marks.iter().map(|mark| Completion::plain(mark)).collect()
-    });
+    let rest = reader.rest();
+    reader.hint(at, || suggest::starting(rest, marks.iter().copied()));
 }
 
 fn known_item(reader: &mut Reader) -> Reading<(i32, String)> {
@@ -107,13 +117,11 @@ pub fn item_input(reader: &mut Reader) -> Reading<ItemInput> {
     })
 }
 
-fn hint_components(reader: &mut Reader, seen: &[i32], removal: bool) {
+fn hint_components(reader: &mut Reader, removal: bool) {
     let at = reader.at();
     let rest = reader.rest();
     reader.hint(at, || {
-        let left = component_names()
-            .filter(|name| component_type_id(name).is_none_or(|ty| !seen.contains(&ty)));
-        let mut options = suggest::resources(rest, "", left);
+        let mut options = suggest::resources(rest, "", component_names());
         if !removal {
             for option in &mut options {
                 option.text.push('=');
@@ -148,13 +156,13 @@ fn unseen(ty: i32, seen: &mut Vec<i32>) -> Reading<()> {
 fn patch(reader: &mut Reader) -> Reading<ItemComponents> {
     let mut components = ItemComponents::EMPTY;
     let mut seen = Vec::new();
-    hint_components(reader, &seen, false);
+    hint_components(reader, false);
     while !reader.at_end() && !reader.follows(']') {
         reader.skip_blanks();
         let start = reader.at();
         let removal = reader.accept('!');
         if removal {
-            hint_components(reader, &seen, true);
+            hint_components(reader, true);
         }
         let ty = component_type(reader)?;
         unseen(ty, &mut seen)?;
@@ -193,7 +201,7 @@ fn patch(reader: &mut Reader) -> Reading<ItemComponents> {
             break;
         }
         reader.skip_blanks();
-        hint_components(reader, &seen, false);
+        hint_components(reader, false);
         if reader.at_end() {
             return Err(reader.fault(EXPECTED, &[]));
         }

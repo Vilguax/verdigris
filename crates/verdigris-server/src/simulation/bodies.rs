@@ -54,7 +54,7 @@ pub(super) struct Moving {
     pub(super) nature: Nature,
     pub(super) body: Body,
     shown: Body,
-    presence: Presence,
+    pub(super) presence: Presence,
     fate: Fate,
 }
 
@@ -76,7 +76,7 @@ impl Moving {
 
 pub(crate) struct Bodies {
     pub(super) list: Vec<Moving>,
-    gone: Vec<(Presence, Fate)>,
+    pub(super) gone: Vec<(Presence, Fate)>,
     luck: u64,
     tick: u64,
 }

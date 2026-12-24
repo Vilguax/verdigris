@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use super::error::Fault;
 use super::reader::{Reader, Reading, is_digit};
-use super::suggest::Completion;
+use super::suggest;
 use super::tree::Properties;
 use super::value::Value;
 use crate::text::{Arg, Component};
@@ -98,7 +98,8 @@ pub fn read(reader: &mut Reader, properties: &Properties) -> Reading<Value> {
 pub fn ticks(reader: &mut Reader, min: i32) -> Reading<i32> {
     let amount = float(reader)?;
     let after = reader.at();
-    reader.hint(after, || UNITS.map(Completion::plain).into());
+    let rest = reader.rest();
+    reader.hint(after, || suggest::starting(rest, UNITS));
     let unit = match reader.word() {
         "d" => DAY_TICKS,
         "s" => SECOND_TICKS,

@@ -4,6 +4,7 @@ mod blasted;
 pub(super) mod blasted_replay;
 #[cfg(test)]
 mod cavalry_tests;
+pub(crate) mod census;
 pub(crate) mod egg;
 pub(crate) mod gestures;
 pub(crate) mod lodging;

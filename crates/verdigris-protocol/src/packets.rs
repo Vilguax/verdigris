@@ -1,4 +1,5 @@
 use crate::combat;
+use crate::command_packets::PLAY_PING_REQUEST;
 use crate::container::{self, decode_container_click, decode_container_close};
 use crate::crypt::{EncryptionResponse, decode_encryption_response};
 use crate::error::ProtocolError;
@@ -203,6 +204,9 @@ fn decode_play(id: i32, body: &[u8]) -> Result<Serverbound, ProtocolError> {
         ))
     } else if id == play_ids::serverbound::KEEP_ALIVE {
         Ok(Serverbound::PlayKeepAlive(decode_keep_alive(body)?))
+    } else if id == PLAY_PING_REQUEST {
+        let KeepAlive { id: payload } = decode_keep_alive(body)?;
+        Ok(Serverbound::PingRequest { payload })
     } else if id == play_ids::serverbound::MOVE_PLAYER_POS {
         Ok(Serverbound::PlayMovePlayerPos(decode_move_player_pos(
             body,
@@ -274,7 +278,7 @@ fn decode_play(id: i32, body: &[u8]) -> Result<Serverbound, ProtocolError> {
         decode_chat_session_update(body)?;
         Ok(Serverbound::PlayChatSessionUpdate)
     } else if id == play_ids::serverbound::COMMAND_SUGGESTION {
-        let (suggestion_id, text) = crate::commands::decode_command_suggestion(body)?;
+        let (suggestion_id, text) = crate::command_packets::decode_command_suggestion(body)?;
         Ok(Serverbound::PlayCommandSuggestion {
             id: suggestion_id,
             text,
@@ -530,6 +534,19 @@ mod tests {
             decode_serverbound(State::Play, &body).unwrap(),
             Serverbound::PlayerLoaded
         );
+    }
+
+    #[test]
+    fn decode_play_ping_request() {
+        let mut body = Vec::new();
+        write_var_int(PLAY_PING_REQUEST, &mut body);
+        body.extend_from_slice(&77i64.to_be_bytes());
+        assert_eq!(
+            decode_serverbound(State::Play, &body),
+            Ok(Serverbound::PingRequest { payload: 77 })
+        );
+        body.push(0);
+        assert!(decode_serverbound(State::Play, &body).is_err());
     }
 
     #[test]

@@ -193,6 +193,7 @@ pub(super) const TEXTS: &[(&str, &str)] = &[
         "arguments.item.component.unknown",
         "Unknown item component '%s'",
     ),
+    ("arguments.item.malformed", "Malformed item: '%s'"),
     (
         "arguments.item.predicate.malformed",
         "Malformed '%s' predicate: '%s'",

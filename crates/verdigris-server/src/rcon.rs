@@ -4,16 +4,18 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, timeout, timeout_at};
 use tracing::{Instrument, error, info, info_span, warn};
 
-use crate::admin::Source;
-use crate::console;
+use crate::commands::{Caller, Order};
+use crate::english::plain_text;
 use crate::registry::PlayerRegistry;
 use crate::server_config::{Secret, ServerConfig};
 
+const NAME: &str = "Rcon";
 const TYPE_ANSWER: i32 = 0;
 const TYPE_COMMAND: i32 = 2;
 const TYPE_LOGIN: i32 = 3;
@@ -122,11 +124,7 @@ async fn accept_clients(
             stream,
             password: Arc::clone(&password),
             registry: Arc::clone(&registry),
-            source: Source {
-                name: "Rcon".to_owned(),
-                uuid: None,
-                announces: rcon.announces,
-            },
+            announces: rcon.announces,
             logged_in: false,
         };
         clients.spawn(
@@ -142,7 +140,7 @@ struct Client {
     stream: TcpStream,
     password: Arc<Secret>,
     registry: Arc<PlayerRegistry>,
-    source: Source,
+    announces: bool,
     logged_in: bool,
 }
 
@@ -203,7 +201,7 @@ impl Client {
             TYPE_COMMAND if !self.logged_in => packet(REFUSED_ID, TYPE_COMMAND, ""),
             TYPE_COMMAND => {
                 let command = String::from_utf8_lossy(&request.body);
-                let text = console::execute(&self.registry, &self.source, &command).await;
+                let text = execute(&self.registry, self.announces, &command).await;
                 split_answer(&text)
                     .into_iter()
                     .flat_map(|part| packet(request.id, TYPE_ANSWER, part))
@@ -215,6 +213,22 @@ impl Client {
             }
         }
     }
+}
+
+pub(crate) async fn execute(registry: &PlayerRegistry, announces: bool, command: &str) -> String {
+    let (voice, mut lines) = unbounded_channel();
+    let caller = Caller::Remote {
+        name: NAME,
+        announces,
+        voice,
+    };
+    let input = command.strip_prefix('/').unwrap_or(command).to_owned();
+    registry.desk.place(Order { caller, input });
+    let mut answer = String::new();
+    while let Some(line) = lines.recv().await {
+        answer.push_str(&plain_text(&line));
+    }
+    answer
 }
 
 fn take_i32(bytes: &[u8]) -> Option<i32> {
