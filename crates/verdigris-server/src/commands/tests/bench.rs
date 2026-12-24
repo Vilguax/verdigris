@@ -39,7 +39,7 @@ const HIGHEST_LEVEL: u8 = 4;
 
 static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
 
-type Heard = (i32, Vec<u8>);
+pub(super) type Heard = (i32, Vec<u8>);
 
 pub(super) struct Bench {
     root: PathBuf,
@@ -266,6 +266,14 @@ impl Bench {
     }
 
     pub(super) async fn heard(&mut self, name: &str) -> Vec<Value> {
+        let received = self.received(name).await;
+        let lines = received
+            .iter()
+            .filter_map(|(id, payload)| told(*id, payload));
+        lines.collect()
+    }
+
+    pub(super) async fn received(&mut self, name: &str) -> Vec<Heard> {
         let uuid = offline_uuid(name);
         let sheet = self.registry.sheet_of(uuid);
         if let Some(sheet) = sheet {
@@ -275,7 +283,7 @@ impl Bench {
             });
         }
         let puppet = self.puppet(name);
-        let mut lines = Vec::new();
+        let mut packets = Vec::new();
         loop {
             let heard = timeout(GLOBAL_LIMIT, puppet.heard.recv()).await.unwrap();
             match heard {
@@ -283,10 +291,10 @@ impl Bench {
                     let ended = timeout(GLOBAL_LIMIT, &mut puppet.task).await;
                     ended.unwrap().unwrap();
                     self.puppets.retain(|puppet| puppet.uuid != uuid);
-                    return lines;
+                    return packets;
                 }
-                Some((PLAY_PONG_RESPONSE, _)) => return lines,
-                Some((id, payload)) => lines.extend(told(id, &payload)),
+                Some((PLAY_PONG_RESPONSE, _)) => return packets,
+                Some(packet) => packets.push(packet),
             }
         }
     }

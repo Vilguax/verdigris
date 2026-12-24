@@ -8,6 +8,7 @@ use super::crowd::Being;
 use super::realm::Realm;
 use super::select::{Wanted, found};
 use super::source::Source;
+use crate::rules::Rule;
 
 pub(crate) type Outcome = Result<i32, Fault>;
 
@@ -110,11 +111,14 @@ impl Call {
     }
 
     pub(crate) fn tell(&self, line: &Component) {
-        self.source.hear(line);
+        let rules = &self.realm.registry.rules;
+        if self.source.author().is_none() || rules.allows(Rule::SendCommandFeedback) {
+            self.source.hear(line);
+        }
     }
 
     pub(crate) fn announce(&self, line: &Component) {
-        self.source.hear(line);
+        self.tell(line);
         self.source.announce(&self.realm.registry, line);
     }
 

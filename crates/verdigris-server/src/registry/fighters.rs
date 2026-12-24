@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use verdigris_protocol::collision::Aabb;
 use verdigris_protocol::combat::AttributeSnapshot;
@@ -12,6 +11,7 @@ use crate::arrows::{Pickup, Shooter, Shot};
 use crate::assault::Assault;
 use crate::feud::Foe;
 use crate::player::HALF_WIDTH;
+use crate::rules::Rule;
 use crate::smash::Wave;
 use crate::target::{Prey, Target};
 use crate::vitals::DamageSource;
@@ -34,12 +34,11 @@ fn sighted(uuid: u128, slot: &Slot) -> Target {
 
 impl PlayerRegistry {
     pub fn with_pvp(self, allowed: bool) -> Self {
-        self.pvp.store(allowed, Ordering::Relaxed);
-        self
+        self.with_rule(Rule::Pvp, i32::from(allowed))
     }
 
     pub(crate) fn pvp(&self) -> bool {
-        self.pvp.load(Ordering::Relaxed)
+        self.rules.allows(Rule::Pvp)
     }
 
     pub(crate) fn target(&self, entity_id: i32) -> Option<Target> {

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
@@ -11,8 +11,8 @@ use verdigris_protocol::level_packets::Explosion;
 use verdigris_protocol::survival::SHARED_FLAG_ON_FIRE;
 use verdigris_protocol::{
     BlockPos, Component, EntityDataValue, EntitySnapshot, GameMode, HumanoidArm, ItemStack,
-    ListedPlayer, Pose, ProfileProperty, TrackedState, chebyshev, chunk_coord, frame_entity_pass,
-    set_entity_data_payload, set_time_payload,
+    ListedPlayer, LoginRules, Pose, ProfileProperty, TrackedState, chebyshev, chunk_coord,
+    frame_entity_pass, set_entity_data_payload, set_time_payload,
 };
 
 use crate::access::AccessLists;
@@ -33,8 +33,8 @@ use crate::orb_entity::ExperienceOrbs;
 use crate::orb_physics::Magnet;
 use crate::playerdata::PlayerStore;
 use crate::presence::distance_squared;
+use crate::rules::{GameRules, Rule};
 use crate::sequences::Sequences;
-use crate::simulation::RANDOM_TICK_SPEED;
 use crate::simulation::explosion::Blast;
 use crate::simulation::tnt::Primer;
 use crate::smash::Wave;
@@ -50,6 +50,7 @@ mod sheets;
 pub(crate) use sheets::Sheet;
 
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
+const MOST_RANDOM_TICKS: usize = 16_384;
 
 struct ClockState {
     game_time: i64,
@@ -513,6 +514,7 @@ pub struct PlayerRegistry {
     pub(crate) blasts: Mutex<Vec<Blast>>,
     pub(crate) chores: Chores,
     pub(crate) sequences: Sequences,
+    pub(crate) rules: GameRules,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -528,9 +530,7 @@ pub struct PlayerRegistry {
     tick_counter: AtomicU64,
     clock: Mutex<ClockState>,
     difficulty: Mutex<DifficultyState>,
-    pvp: AtomicBool,
     distances: Distances,
-    random_tick_speed: usize,
 }
 
 impl PlayerRegistry {
@@ -575,6 +575,7 @@ impl PlayerRegistry {
             blasts: Mutex::default(),
             chores: Chores::default(),
             sequences: Sequences::default(),
+            rules: GameRules::default(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,
@@ -590,9 +591,7 @@ impl PlayerRegistry {
             tick_counter: AtomicU64::new(0),
             clock: Mutex::new(ClockState::new()),
             difficulty: Mutex::new(DifficultyState::default()),
-            pvp: AtomicBool::new(true),
             distances: Distances::default(),
-            random_tick_speed: RANDOM_TICK_SPEED,
         }
     }
 
@@ -615,13 +614,27 @@ impl PlayerRegistry {
         self.distances
     }
 
-    pub fn with_random_tick_speed(mut self, speed: usize) -> Self {
-        self.random_tick_speed = speed;
+    pub fn with_rule(self, rule: Rule, value: i32) -> Self {
+        self.rules.set(rule, value);
         self
     }
 
+    pub fn with_random_tick_speed(self, speed: usize) -> Self {
+        let speed = i32::try_from(speed).unwrap_or(i32::MAX);
+        self.with_rule(Rule::RandomTickSpeed, speed)
+    }
+
     pub(crate) fn random_tick_speed(&self) -> usize {
-        self.random_tick_speed
+        let speed = self.rules.number(Rule::RandomTickSpeed);
+        usize::try_from(speed).map_or(0, |speed| speed.min(MOST_RANDOM_TICKS))
+    }
+
+    pub(crate) fn login_rules(&self) -> LoginRules {
+        LoginRules {
+            reduced_debug: self.rules.allows(Rule::ReducedDebugInfo),
+            death_screen: !self.rules.allows(Rule::ImmediateRespawn),
+            limited_crafting: self.rules.allows(Rule::LimitedCrafting),
+        }
     }
 
     pub fn with_natural_spawning(mut self) -> Self {
@@ -1765,6 +1778,14 @@ mod tests {
             }
         }
         set
+    }
+
+    #[test]
+    fn the_rule_sets_the_random_ticks_up_to_a_ceiling() {
+        for (speed, expected) in [(0, 0), (7, 7), (i32::MAX, MOST_RANDOM_TICKS)] {
+            let registry = registry().with_rule(Rule::RandomTickSpeed, speed);
+            assert_eq!(registry.random_tick_speed(), expected);
+        }
     }
 
     #[test]

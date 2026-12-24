@@ -7,6 +7,7 @@ use verdigris_protocol::{Arg, Component};
 
 use crate::english::plain_text;
 use crate::registry::{Outbound, OutboundSender, PlayerRegistry};
+use crate::rules::Rule;
 use crate::system_chat_frame;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +94,7 @@ impl Source {
             .color("gray");
         news.style.italic = Some(true);
         info!(retour = ?plain_text(&news), "commande réussie");
-        if !self.announces {
+        if !self.announces || !registry.rules.allows(Rule::SendCommandFeedback) {
             return;
         }
         let Some(frame) = system_chat_frame(&news) else {

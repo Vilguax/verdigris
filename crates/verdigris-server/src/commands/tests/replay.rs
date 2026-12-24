@@ -7,6 +7,7 @@ use crate::commands::complete;
 
 const BY_RCON: &str = include_str!("../../../../../tests-data/commands/replay-rcon.json");
 const BY_PLAYER: &str = include_str!("../../../../../tests-data/commands/replay-player.json");
+const OF_THE_WORLD: &str = include_str!("../../../../../tests-data/commands/replay-state.json");
 const KNOWN_GAPS: &str = include_str!("../../../../../tests-data/commands/replay-gaps.txt");
 const LEVELS: [(&str, u8); 5] = [
     ("Niveau1", 1),
@@ -105,6 +106,11 @@ async fn replay(script: &str, typist: Option<&str>) {
 #[tokio::test]
 async fn remote_lines_answer_like_the_reference_server() {
     replay(BY_RCON, None).await;
+}
+
+#[tokio::test]
+async fn world_lines_answer_like_the_reference_server() {
+    replay(OF_THE_WORLD, None).await;
 }
 
 #[tokio::test]

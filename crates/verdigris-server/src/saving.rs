@@ -56,6 +56,21 @@ pub(crate) fn write_out(
     (written.len(), failed)
 }
 
+impl PlayerRegistry {
+    fn save_ledgers(&self) -> usize {
+        let saved = [
+            ("séquences aléatoires", self.sequences.save()),
+            ("règles", self.rules.save()),
+        ];
+        let failed = saved.into_iter().filter_map(|(what, saved)| {
+            let err = saved.err()?;
+            error!(quoi = what, erreur = %err, "écriture des données du monde échouée");
+            Some(())
+        });
+        failed.count()
+    }
+}
+
 pub(crate) struct Saver {
     world: Arc<World>,
     store: Arc<ChunkStore>,
@@ -86,13 +101,7 @@ impl Saver {
         spawn_blocking(move || {
             let homes = Some((&players.creatures, &players.arrows));
             let failed = write_out(&world, &store, homes, muster).1;
-            match players.sequences.save() {
-                Ok(()) => failed,
-                Err(err) => {
-                    error!(erreur = %err, "écriture des séquences aléatoires échouée");
-                    failed + 1
-                }
-            }
+            failed + players.save_ledgers()
         })
     }
 

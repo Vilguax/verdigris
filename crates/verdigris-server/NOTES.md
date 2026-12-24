@@ -222,10 +222,25 @@ les identifiants inconnus d'`advancements`.
 
 ### Tests
 
-`tests-data/commands/replay-rcon.json` et `replay-player.json` sont les réponses du serveur officiel, rejouées par
-`commands/tests/replay.rs` sans tick ; `replay-gaps.txt` liste les lignes d'autres lots, non comparées.
+`tests-data/commands/replay-rcon.json`, `replay-player.json` et `replay-state.json` (état du monde) sont les réponses
+du serveur officiel, rejouées par `commands/tests/replay.rs` sans tick ; `replay-gaps.txt` liste les lignes d'autres
+lots, non comparées.
 `completions.json` garde 156 complétions officielles reçues par un opérateur de niveau 4.
 `results.json` garde les résultats entiers. `Bench` ouvre un registre et de vraies sessions sur une socket locale.
+
+## Règles du jeu (`rules.rs`, `ledger.rs`)
+
+`registry.rules` garde les 58 règles : une table (nom, genre, bornes, valeur de départ) et un entier atomique chacune,
+lu sans verrou par `allows(Rule::Pvp)` ou `number(Rule::RandomTickSpeed)`. `with_rule` les pose avant l'ouverture du
+monde ; ce que dit `data/minecraft/game_rules.dat` l'emporte. Une valeur hors bornes ou d'un autre genre est ignorée
+avec un avertissement, une règle inconnue est gardée telle quelle.
+
+`Ledger` est le fichier `.dat` d'un magasin du monde : champs inconnus gardés, fichier illisible renommé en `.rejete`,
+écriture par fichier temporaire, et seulement si le contenu a changé. `Saver` les écrit avec les chunks
+(`save_ledgers`).
+
+`respawn_radius` part à 0 (10 dans le jeu). Au-delà de 16 384, `random_tick_speed` est lu et affiché mais ne compte
+que pour 16 384 : le jeu, à 2147483647, ne répond plus.
 
 ## RCON (`rcon.rs`, `english.rs`)
 

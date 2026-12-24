@@ -43,5 +43,11 @@
 ["save-all", "result", 1],
 ["weather rain", "result", -1],
 ["weather rain 500", "result", 500],
-["weather clear 600", "result", 600]
+["weather clear 600", "result", 600],
+["gamerule keep_inventory", "result", 0],
+["gamerule keep_inventory true", "result", 1],
+["gamerule keep_inventory", "result", 1],
+["gamerule random_tick_speed", "result", 0],
+["gamerule random_tick_speed 0", "result", 0],
+["gamerule players_sleeping_percentage 40", "result", 40]
 ]

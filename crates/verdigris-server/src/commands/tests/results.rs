@@ -7,13 +7,14 @@ use crate::commands::run::perform;
 use crate::commands::source::{Source, Voice};
 
 const RESULTS: &str = include_str!("../../../../../tests-data/commands/results.json");
-const SETTING: [&str; 6] = [
+const SETTING: [&str; 7] = [
     "gamemode creative Chef",
     "gamemode survival Alice",
     "tp Alice 0.5 -60 0.5",
     "tp Chef 8.5 -60 8.5",
     "time set 18000",
     "difficulty easy",
+    "gamerule random_tick_speed 0",
 ];
 
 #[tokio::test]

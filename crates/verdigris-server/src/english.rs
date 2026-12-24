@@ -124,6 +124,15 @@ const TEXTS: &[(&str, &str)] = &[
     ),
     ("commands.gamemode.success.self", "Set own game mode to %s"),
     (
+        "commands.gamerule.not_set",
+        "Game rule %s is already set to %s",
+    ),
+    (
+        "commands.gamerule.query",
+        "Game rule %s is currently set to %s",
+    ),
+    ("commands.gamerule.set", "Game rule %s is now set to %s"),
+    (
         "commands.give.failed.toomanyitems",
         "Can't give more than %s of %s",
     ),

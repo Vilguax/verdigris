@@ -48,6 +48,7 @@ mod item_hazards;
 mod item_physics;
 mod item_slot;
 mod knockback;
+mod ledger;
 mod level;
 mod listfile;
 mod login;
@@ -79,6 +80,7 @@ mod rcon;
 mod recipe_book;
 mod registry;
 mod respawn;
+mod rules;
 mod saving;
 mod sequences;
 mod server_config;
@@ -140,6 +142,7 @@ use registry::{
     Arrival, ControlMsg, Departure, EntitySpawn, GamemodeDecision, ObserverActions, Outbound,
     OutboundSender, allocate_entity_id,
 };
+pub use rules::Rule;
 pub use server_config::{OPS_FILE, PROPERTIES_FILE, Secret, ServerConfig, WHITELIST_FILE};
 use simulation::Simulation;
 pub use storage::{
@@ -872,6 +875,7 @@ where
     loot_creature::creature_loot().map_err(std::io::Error::other)?;
     store.finish_lot()?;
     players.sequences.open(store.base(), world.seed())?;
+    players.rules.open(store.base())?;
     let mut saver = saving::Saver::new(&world, &store, &players);
     info!(
         recettes = verdigris_protocol::recipe_book().recipes().len(),
@@ -1675,6 +1679,7 @@ async fn enter_play(
                 distances.simulation,
                 registry.max_players(),
                 &info,
+                registry.login_rules(),
                 registry.login.is_online(),
             )
         }

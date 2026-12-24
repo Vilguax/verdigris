@@ -6,3 +6,4 @@ mod places;
 mod remote;
 mod replay;
 mod results;
+mod rules;

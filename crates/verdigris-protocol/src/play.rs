@@ -214,8 +214,26 @@ pub fn login_play_payload(
         simulation_distance,
         max_players,
         &spawn_info,
+        LoginRules::default(),
         false,
     ))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoginRules {
+    pub reduced_debug: bool,
+    pub death_screen: bool,
+    pub limited_crafting: bool,
+}
+
+impl Default for LoginRules {
+    fn default() -> Self {
+        LoginRules {
+            reduced_debug: false,
+            death_screen: true,
+            limited_crafting: false,
+        }
+    }
 }
 
 pub fn login_payload(
@@ -224,6 +242,7 @@ pub fn login_payload(
     simulation_distance: i32,
     max_players: i32,
     spawn_info: &SpawnInfo,
+    rules: LoginRules,
     online_mode: bool,
 ) -> Vec<u8> {
     let mut payload = Vec::new();
@@ -236,9 +255,9 @@ pub fn login_payload(
     write_var_int(max_players, &mut payload);
     write_var_int(chunk_radius, &mut payload);
     write_var_int(simulation_distance, &mut payload);
-    write_bool(false, &mut payload);
-    write_bool(true, &mut payload);
-    write_bool(false, &mut payload);
+    write_bool(rules.reduced_debug, &mut payload);
+    write_bool(rules.death_screen, &mut payload);
+    write_bool(rules.limited_crafting, &mut payload);
 
     spawn_info.write(&mut payload);
 

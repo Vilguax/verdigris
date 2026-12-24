@@ -2,6 +2,7 @@ mod call;
 mod chat;
 mod crowd;
 mod desk;
+mod gamerule;
 mod help;
 mod order;
 mod players;
