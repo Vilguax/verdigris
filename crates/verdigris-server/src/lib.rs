@@ -48,6 +48,7 @@ mod item_hazards;
 mod item_physics;
 mod item_slot;
 mod knockback;
+mod landing;
 mod ledger;
 mod level;
 mod listfile;
@@ -1663,12 +1664,12 @@ async fn enter_play(
     let spawn = match player.save.as_ref().and_then(|save| save.position) {
         Some((x, y, z)) => [x, y, z],
         None => {
-            let world = Arc::clone(world);
-            tokio::task::spawn_blocking(move || spawn_position(&world))
-                .await
-                .unwrap_or(PLAY_SPAWN_FALLBACK)
+            let landing = landing::land(registry, world, landing::Home::World).await;
+            (player.yaw, player.pitch) = (landing.yaw, landing.pitch);
+            landing.pos
         }
     };
+    let world_spawn = landing::world_spawn(registry, world).await;
     player.pos = (spawn[0], spawn[1], spawn[2]);
     let entity_id = allocate_entity_id();
     player.entity_id = entity_id;
@@ -1806,6 +1807,18 @@ async fn enter_play(
         *state,
         play_cb::SET_TIME,
         &registry.clocks_payload(),
+    )
+    .await
+    .is_err()
+    {
+        return;
+    }
+    if write_packet(
+        stream,
+        framing,
+        *state,
+        survival_ids::SET_DEFAULT_SPAWN_POSITION,
+        &world_spawn.payload(),
     )
     .await
     .is_err()

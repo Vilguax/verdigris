@@ -4,6 +4,7 @@ mod crowd;
 mod desk;
 mod gamerule;
 mod help;
+mod landing;
 mod order;
 mod players;
 #[cfg(test)]

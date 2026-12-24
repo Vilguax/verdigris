@@ -4,7 +4,7 @@ use verdigris_protocol::commands::{Tree, full_tree};
 
 use super::call::{Call, Outcome};
 use super::visit::Pending;
-use super::{chat, gamerule, help, players, sanctions, saving, teleport, time, world};
+use super::{chat, gamerule, help, landing, players, sanctions, saving, teleport, time, world};
 
 pub(crate) type Handler = for<'a> fn(&'a Call) -> Pending<'a, Outcome>;
 
@@ -33,6 +33,10 @@ const TABLE: &[(&str, Handler)] = &[
     ("save-off", |call| Box::pin(saving::autosave(call, false))),
     ("save-on", |call| Box::pin(saving::autosave(call, true))),
     ("say", |call| Box::pin(chat::say(call))),
+    ("setworldspawn", |call| {
+        Box::pin(landing::set_world_spawn(call))
+    }),
+    ("spawnpoint", |call| Box::pin(landing::spawnpoint(call))),
     ("stop", |call| Box::pin(saving::stop(call))),
     ("teleport", |call| Box::pin(teleport::teleport(call))),
     ("time", |call| Box::pin(time::time(call))),

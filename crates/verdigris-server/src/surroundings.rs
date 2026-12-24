@@ -98,7 +98,7 @@ impl Stance {
         [x, y + self.posture.eye_height(), z]
     }
 
-    fn fits(&self, posture: Posture, state: &impl Fn([i32; 3]) -> i32) -> bool {
+    pub(crate) fn fits(&self, posture: Posture, state: &impl Fn([i32; 3]) -> i32) -> bool {
         let body = Stance { posture, ..*self }.bounds();
         !collides(&body, state)
     }

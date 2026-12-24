@@ -16,7 +16,6 @@ use crate::presence::distance_squared;
 use crate::registry::PlayerRegistry;
 use crate::rules::Rule;
 use crate::simulation::level::Level;
-use crate::spawn_position;
 use crate::teleport::next_rand;
 
 const NEIGHBORHOOD: i32 = 8;
@@ -93,6 +92,7 @@ impl Onlooker {
 struct Crowd {
     onlookers: Vec<Onlooker>,
     view: i32,
+    respawn: Option<[f64; 3]>,
 }
 
 impl Crowd {
@@ -144,7 +144,6 @@ struct Site<'a, 'w> {
     level: &'a mut Level<'w>,
     ground: Ground<'w>,
     crowd: &'a Crowd,
-    respawn: Option<[f64; 3]>,
     moment: Moment,
 }
 
@@ -155,6 +154,7 @@ impl Site<'_, '_> {
             .map(|onlooker| distance_squared(onlooker.pos, pos))
             .reduce(f64::min)?;
         let at_respawn = self
+            .crowd
             .respawn
             .is_some_and(|at| distance_squared(at, pos) < TOO_CLOSE * TOO_CLOSE);
         let chunk = chunk_of(pos);
@@ -227,16 +227,11 @@ impl Store {
         for last in (2..=chunks.len()).rev() {
             chunks.swap(last - 1, self.dice.bounded(last as i32) as usize);
         }
-        let respawn = world.is_chunk_loaded(0, 0).then(|| {
-            let [x, y, z] = spawn_position(world);
-            [x, y + 0.5, z]
-        });
         let mut site = Site {
             world,
             ground: Ground::new(world, &unlit),
             level,
             crowd,
-            respawn,
             moment,
         };
         for chunk in chunks {
@@ -373,9 +368,15 @@ impl Creatures {
         if onlookers.is_empty() {
             return;
         }
+        let world = level.world();
+        let settled = registry.known_spawn().or_else(|| {
+            let ready = world.is_chunk_loaded(0, 0);
+            ready.then(|| registry.world_spawn(world))
+        });
         let crowd = Crowd {
             onlookers,
             view: registry.distances().view,
+            respawn: settled.map(|point| point.middle()),
         };
         let time = registry.time_snapshot().0;
         self.lock()
@@ -726,6 +727,7 @@ mod tests {
                 simulation: FAR,
             }],
             view: FAR,
+            respawn: Some([0.5, -59.5, 0.5]),
         };
         let kinds = (category.groups)(biome_spawns(plains_biome_id().unwrap() as u16).unwrap());
         let probed = |one: &&Creature| kinds.iter().any(|kind| kind.entity == one.species.name);

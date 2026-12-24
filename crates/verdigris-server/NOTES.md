@@ -266,6 +266,7 @@ là, et se teste avec `RuleSet::default().with(règle, valeur)`.
 | `natural_health_regeneration` | `Vitals::digest`, soins et faim en paisible |
 | `pvp` | coups et flèches entre joueurs |
 | `random_tick_speed` | `simulation/ticking.rs` |
+| `respawn_radius` | `landing.rs` : colonnes essayées autour du point du monde |
 | `show_death_messages` | écran vide, rien dans le chat |
 | `spawn_mobs`, `spawn_monsters` | naissances, renforts ; la première aussi à la création d'un chunk (`Peopled`) |
 | `spectators_generate_chunks` | `ChunkFlow.explores` : seuls les chunks déjà chargés partent |
@@ -278,8 +279,8 @@ Lues, bornées, sauvées et affichées, mais sans effet faute de mécanisme : `a
 `global_sound_events`, `locator_bar`, `max_block_modifications`, `max_command_forks`, `max_command_sequence_length`,
 `max_snow_accumulation_height`, `player_movement_check`, `players_nether_portal_creative_delay`,
 `players_nether_portal_default_delay`, `players_sleeping_percentage`, `projectiles_can_break_blocks`, `raids`,
-`respawn_radius`, `show_advancement_messages`, `spawn_patrols`, `spawn_phantoms`, `spawn_wandering_traders`,
-`spawn_wardens`, `spawner_blocks_work`, `spread_vines`.
+`show_advancement_messages`, `spawn_patrols`, `spawn_phantoms`, `spawn_wandering_traders`, `spawn_wardens`,
+`spawner_blocks_work`, `spread_vines`.
 
 ## Météo (`weather.rs`, `registry/heavens.rs`)
 
@@ -305,6 +306,21 @@ Lues, bornées, sauvées et affichées, mais sans effet faute de mécanisme : `a
   et son verrou vaut s'il est dans `level.json` ou dans `level.dat`.
 - `level.dat` est créé au premier démarrage du monde. Le générateur et la graine restent dans `level.json` :
   `world_gen_settings.dat` n'est ni lu ni écrit, le jeu n'ouvre donc pas seul un monde né ici.
+
+## Points d'apparition (`landing.rs`, `commands/landing.rs`)
+
+- Le point du monde est lu dans `level.dat` (`spawn`). Absent, il est calculé une fois (`spawn_position`, colonne 0, 0)
+  à la première demande, puis sauvé. Dans une autre dimension, il est gardé dans le fichier sans être suivi.
+- `Home` est le point d'un joueur (`respawn` de son fichier). `Forced` vaut sans lit : la case et celle du dessus
+  doivent être ni solides ni liquides, ou un panneau, une bannière, une plaque. Sinon le joueur est prévenu
+  (`game_event` 0), son point est effacé et il revient au point du monde. `Unread` (lit, ancre, autre dimension) est
+  gardé tel quel et ne sert pas.
+- `land` rend l'arrivée d'un nouveau joueur et la réapparition : la surface de la colonne du point, pas le point
+  lui-même. Si la surface est liquide ou encombrée, il monte puis redescend depuis le point ; c'est aussi ce que fait
+  le mode par défaut aventure. `tests-data/landings.json` : 24 arrivées et 16 points
+  forcés relevés sur le serveur officiel.
+- `respawn_radius` tire une colonne de départ, essaie les autres par pas de 17, 1 024 au plus : au-delà d'un rayon
+  de 15, seules les premières rangées servent, comme dans le jeu.
 
 ## RCON (`rcon.rs`, `english.rs`)
 
@@ -1242,7 +1258,7 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   le chat et les commandes passent. `/kill` ne compte pas les cibles déjà mortes.
 - Blesser un autre joueur : `PlayerRegistry::hurt(uuid, source, montant)` dépose le
   coup dans sa session, qui seule modifie ses jauges.
-- Réapparition (`respawn.rs`) : point d'apparition exact, jauges neuves, position de
+- Réapparition (`respawn.rs`) : point donné par `landing.rs`, jauges neuves, position de
   mort rappelée au client, paquets dans l'ordre capté sur le serveur officiel. Les
   observateurs reçoivent un nouvel `add_entity` par `PlayerRegistry::reenter`.
 - Après une réapparition, mouvements et actions sont ignorés jusqu'à `player_loaded`

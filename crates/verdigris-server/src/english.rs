@@ -180,6 +180,18 @@ const TEXTS: &[(&str, &str)] = &[
         "Saving the game (this may take a moment!)",
     ),
     ("commands.save.success", "Saved the game"),
+    (
+        "commands.setworldspawn.success",
+        "Set the world spawn point to %s, %s, %s [%s, %s] in %s",
+    ),
+    (
+        "commands.spawnpoint.success.multiple",
+        "Set spawn point to %s, %s, %s [%s, %s] in %s for %s players",
+    ),
+    (
+        "commands.spawnpoint.success.single",
+        "Set spawn point to %s, %s, %s [%s, %s] in %s for %s",
+    ),
     ("commands.stop.stopping", "Stopping the server"),
     (
         "commands.teleport.success.entity.multiple",

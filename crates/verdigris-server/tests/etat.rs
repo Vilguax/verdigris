@@ -12,9 +12,15 @@ use tokio::time::{Duration, timeout};
 
 use verdigris_protocol::nbtfile::{Compound, Tag, decode_nbt_gzip};
 use verdigris_protocol::play::packet_ids::{clientbound as play_cb, serverbound as play_sb};
+use verdigris_protocol::survival::packet_ids::clientbound::{
+    PLAYER_COMBAT_KILL, SET_DEFAULT_SPAWN_POSITION,
+};
+use verdigris_protocol::survival::packet_ids::serverbound::CLIENT_COMMAND;
+use verdigris_protocol::survival::{OVERWORLD, set_default_spawn_position_payload};
 use verdigris_protocol::{
-    decode_compressed_frame, decode_frame, encode_compressed_frame, encode_frame, network_data,
-    offline_uuid, read_var_int, set_time_payload, write_string, write_var_int,
+    BlockPos, decode_compressed_frame, decode_frame, encode_compressed_frame, encode_frame,
+    game_event_payload, network_data, offline_uuid, read_var_int, set_time_payload, write_string,
+    write_var_int,
 };
 use verdigris_server::{
     KeepAliveConfig, OPS_FILE, PROPERTIES_FILE, ServerConfig, dashed_uuid, run_configured,
@@ -105,6 +111,18 @@ fn frame(id: i32, payload: &[u8]) -> Vec<u8> {
     write_var_int(id, &mut body);
     body.extend_from_slice(payload);
     encode_compressed_frame(&body, CLIENT_THRESHOLD)
+}
+
+fn chat_command(command: &str) -> Vec<u8> {
+    let mut body = Vec::new();
+    write_string(command, &mut body);
+    frame(play_sb::CHAT_COMMAND, &body)
+}
+
+fn only(packets: &[(i32, Vec<u8>)], wanted: i32) -> &[u8] {
+    let mut found = packets.iter().filter(|(id, _)| *id == wanted);
+    let (_, body) = found.next().expect("paquet attendu");
+    body
 }
 
 struct Client {
@@ -206,11 +224,7 @@ impl Client {
     }
 
     async fn run(&mut self, commands: &[&str], expected: &str) {
-        let burst = commands.iter().flat_map(|command| {
-            let mut body = Vec::new();
-            write_string(command, &mut body);
-            frame(play_sb::CHAT_COMMAND, &body)
-        });
+        let burst = commands.iter().flat_map(|command| chat_command(command));
         self.write(&burst.collect::<Vec<u8>>()).await;
         for command in commands {
             let line = self.until(play_cb::SYSTEM_CHAT).await;
@@ -220,9 +234,7 @@ impl Client {
     }
 
     fn arrived_with(&self, wanted: i32) -> &[u8] {
-        let mut packets = self.arrival.iter();
-        let found = packets.find(|(id, _)| *id == wanted);
-        &found.expect("paquet reçu à l'arrivée").1
+        only(&self.arrival, wanted)
     }
 
     fn arrival_weather(&self) -> Vec<(u8, f32)> {
@@ -231,6 +243,28 @@ impl Client {
             packets.filter(|(id, body)| *id == play_cb::GAME_EVENT && body[0] != WAIT_FOR_CHUNKS);
         let level = |body: &[u8]| f32::from_be_bytes(body[1..].try_into().unwrap());
         events.map(|(_, body)| (body[0], level(body))).collect()
+    }
+
+    fn seen_from(body: &[u8]) -> ([f64; 3], [f32; 2]) {
+        let at = read_var_int(body).unwrap().unwrap().1;
+        let axis = |rank: usize| {
+            let from = at + 8 * rank;
+            f64::from_be_bytes(body[from..from + 8].try_into().unwrap())
+        };
+        let angle = |rank: usize| {
+            let from = at + 48 + 4 * rank;
+            f32::from_be_bytes(body[from..from + 4].try_into().unwrap())
+        };
+        ([0, 1, 2].map(axis), [0, 1].map(angle))
+    }
+
+    async fn come_back(&mut self) -> Vec<(i32, Vec<u8>)> {
+        self.write(&chat_command("kill @s")).await;
+        self.until(PLAYER_COMBAT_KILL).await;
+        self.write(&frame(CLIENT_COMMAND, &[0])).await;
+        let packets = self.through(play_cb::CONTAINER_SET_CONTENT).await;
+        self.write(&frame(play_sb::PLAYER_LOADED, &[])).await;
+        packets
     }
 
     fn login_rules(&self) -> [u8; 3] {
@@ -334,6 +368,59 @@ async fn l_heure_survit_a_un_redemarrage() {
     assert_eq!(told[9..clock.len()], clock[9..]);
     let rate = &told[told.len() - 4..];
     assert_eq!(rate, 0.5f32.to_be_bytes());
+    drop(chief);
+    server.close().await;
+}
+
+#[tokio::test]
+async fn les_points_d_apparition_survivent_a_un_redemarrage() {
+    let folder = Folder::new("apparition");
+    let server = Server::start(&folder).await;
+    let mut chief = Client::enter(server.addr, CHIEF).await;
+    let anchor = |[x, y, z]: [i32; 3], yaw, pitch| {
+        set_default_spawn_position_payload(OVERWORLD, BlockPos { x, y, z }, yaw, pitch)
+    };
+    let shown = chief.arrived_with(SET_DEFAULT_SPAWN_POSITION);
+    assert_eq!(shown, anchor([0, -60, 0], 0.0, 0.0));
+    let moved = chat_command("setworldspawn 20 -55 20 405 10");
+    chief.write(&moved).await;
+    let told = chief.until(SET_DEFAULT_SPAWN_POSITION).await;
+    assert_eq!(told, anchor([20, -55, 20], 45.0, 10.0));
+    chief.until(play_cb::SYSTEM_CHAT).await;
+    let own = ["spawnpoint @s 5 -60 5 90 45"];
+    chief.run(&own, "commands.spawnpoint.success.single").await;
+    drop(chief);
+    server.close().await;
+    let level = folder.level();
+    let stored = level.get("spawn").and_then(Tag::as_compound).unwrap();
+    assert_eq!(stored.get("pos"), Some(&Tag::IntArray(vec![20, -55, 20])));
+    assert_eq!(stored.get("yaw"), Some(&Tag::Float(45.0)));
+
+    let server = Server::start(&folder).await;
+    let guest = Client::enter(server.addr, "Passant").await;
+    let shown = guest.arrived_with(SET_DEFAULT_SPAWN_POSITION);
+    assert_eq!(shown, anchor([20, -55, 20], 45.0, 10.0));
+    let place = Client::seen_from(guest.arrived_with(play_cb::PLAYER_POSITION));
+    assert_eq!(place, ([20.5, -60.0, 20.5], [45.0, 10.0]));
+    drop(guest);
+
+    let mut chief = Client::enter(server.addr, CHIEF).await;
+    let back = chief.come_back().await;
+    let place = Client::seen_from(only(&back, play_cb::PLAYER_POSITION));
+    assert_eq!(place, ([5.5, -59.9, 5.5], [90.0, 45.0]));
+    let shown = only(&back, SET_DEFAULT_SPAWN_POSITION);
+    assert_eq!(shown, anchor([20, -55, 20], 45.0, 10.0));
+    let inside = ["spawnpoint @s 5 -62 5"];
+    chief
+        .run(&inside, "commands.spawnpoint.success.single")
+        .await;
+    for told_lost in [true, false] {
+        let back = chief.come_back().await;
+        let place = Client::seen_from(only(&back, play_cb::PLAYER_POSITION));
+        assert_eq!(place, ([20.5, -60.0, 20.5], [45.0, 10.0]));
+        let lost = (play_cb::GAME_EVENT, game_event_payload(0, 0.0));
+        assert_eq!(back.contains(&lost), told_lost);
+    }
     drop(chief);
     server.close().await;
 }

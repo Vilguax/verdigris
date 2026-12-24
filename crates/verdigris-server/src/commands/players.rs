@@ -62,7 +62,11 @@ async fn don(host: &mut Host<'_, '_>, mode: GameMode, news: &[u8], told: Option<
 }
 
 impl Call {
-    async fn targets_or_myself(&self, name: &str, wanted: Wanted) -> Result<Vec<Being>, Fault> {
+    pub(super) async fn targets_or_myself(
+        &self,
+        name: &str,
+        wanted: Wanted,
+    ) -> Result<Vec<Being>, Fault> {
         match (self.given::<&Selector>(name), wanted) {
             (None, _) => Ok(vec![self.myself(wanted).await?]),
             (Some(_), Wanted::Players) => self.players(name).await,

@@ -16,6 +16,7 @@ use verdigris_protocol::{
 
 use crate::condition::Condition;
 use crate::experience::Experience;
+use crate::landing::Home;
 use crate::player::{HOTBAR_SLOTS, INVENTORY_SLOTS, ItemSlot, PlayerState};
 use crate::recipe_book::PlayerBook;
 use crate::storage::{copy_aside, set_aside, stage_file};
@@ -71,6 +72,7 @@ pub struct SavedPlayer {
     pub condition: Condition,
     pub book: PlayerBook,
     pub experience: Experience,
+    pub(crate) home: Home,
     pub altered: usize,
 }
 
@@ -481,6 +483,7 @@ pub fn read_player(root: &Compound) -> Result<SavedPlayer, PlayerDataError> {
         condition,
         book,
         experience,
+        home: Home::read(root),
         altered,
     })
 }
@@ -512,6 +515,7 @@ pub fn restore_player(saved: &SavedPlayer, player: &mut PlayerState) {
     player.menu.offhand = saved.offhand.clone();
     player.survival = Survival::resume(&saved.condition);
     player.book = saved.book.clone();
+    player.home = saved.home;
 }
 
 pub fn write_player(root: &mut Compound, uuid: u128, player: &PlayerState) {
@@ -536,6 +540,7 @@ pub fn write_player(root: &mut Compound, uuid: u128, player: &PlayerState) {
     write_inventory(root, player);
     write_equipment(root, player);
     player.survival.condition().write(root);
+    player.home.write(root);
     let mut book = match root.remove(BOOK_KEY) {
         Some(Tag::Compound(book)) => book,
         _ => Compound::new(),

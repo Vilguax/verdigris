@@ -102,6 +102,7 @@ fn login_start_frame(name: &str) -> Vec<u8> {
 }
 
 const FRAME_PATIENCE: Duration = Duration::from_secs(30);
+const SET_DEFAULT_SPAWN_POSITION: i32 = 0x63;
 const UPDATE_ATTRIBUTES: i32 = 0x86;
 const SOUND: i32 = 0x77;
 const CLIENT_THRESHOLD: usize = 256;
@@ -283,7 +284,7 @@ fn is_recipe_unlock(id: i32, payload: &[u8]) -> bool {
 }
 
 fn is_background(id: i32, payload: &[u8]) -> bool {
-    id == UPDATE_ATTRIBUTES
+    matches!(id, UPDATE_ATTRIBUTES | SET_DEFAULT_SPAWN_POSITION)
         || is_periodic_set_time(id, payload)
         || is_survival_gauge(id, payload)
         || is_recipe_unlock(id, payload)

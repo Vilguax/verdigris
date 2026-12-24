@@ -17,6 +17,7 @@ use crate::fighter::Fighter;
 use crate::ignition::Spark;
 use crate::interaction::resolve_interaction;
 use crate::item_slot::{slot_of, stack_of};
+use crate::landing::Home;
 use crate::login_control::Seat;
 use crate::menu::MenuSlots;
 use crate::persistence::PlayerSave;
@@ -471,6 +472,7 @@ pub struct PlayerState {
     pub(crate) deed: Option<Deed>,
     pub(crate) save: Option<PlayerSave>,
     pub(crate) seat: Option<Seat>,
+    pub(crate) home: Home,
 }
 
 impl PlayerState {
@@ -503,6 +505,7 @@ impl PlayerState {
             deed: None,
             save: None,
             seat: None,
+            home: Home::World,
         }
     }
 
@@ -1048,6 +1051,7 @@ impl PlayerState {
             deed: None,
             save: None,
             seat: None,
+            home: Home::World,
         }
     }
 }

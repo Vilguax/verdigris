@@ -83,7 +83,7 @@ Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla 
 
 `/kick <joueur> [raison]` demande aussi le niveau 3. Au niveau 4 : `/save-all` écrit tout de suite les chunks modifiés et les joueurs connectés, `/save-off` suspend l'écriture périodique des chunks jusqu'à `/save-on` (les joueurs restent sauvegardés, comme en vanilla, et l'arrêt écrit toujours tout), `/stop` prévient les joueurs, sauvegarde et termine le processus avec le code 0.
 
-Le niveau 2 donne `/gamemode`, `/give` (composants d'objet compris), `/tp`, `/kill`, `/xp`, `/time`, `/weather`, `/difficulty` et `/say` ; tout joueur a `/help`, `/list`, `/me` et `/msg`. Les cibles acceptent les sélecteurs de vanilla (`@e[type=cow,distance=..10]`) ; les réponses et la complétion sont celles du jeu.
+Le niveau 2 donne `/gamemode`, `/give` (composants d'objet compris), `/tp`, `/kill`, `/xp`, `/time`, `/weather`, `/gamerule`, `/setworldspawn`, `/spawnpoint`, `/difficulty` et `/say` ; tout joueur a `/help`, `/list`, `/me` et `/msg`. Les cibles acceptent les sélecteurs de vanilla (`@e[type=cow,distance=..10]`) ; les réponses et la complétion sont celles du jeu.
 
 ### Administration à distance (RCON)
 
@@ -125,7 +125,7 @@ Les chunks modifiés (blocs posés ou cassés) sont sauvegardés sur disque dans
 - Chaque écriture remplace le fichier cible de façon atomique (fichier temporaire puis renommage) et ne laisse aucun fichier temporaire après succès.
 - Format maison : en-tête clair (magique `VRDG`, version de format, version de jeu) puis corps zlib de sections palettisées auto-descriptives. Un fichier illisible (mauvaise version, en-tête ou corps corrompu) est renommé en `<x>.<z>.bin.rejete` et le chunk est régénéré.
 
-Hors périmètre : le format région vanilla `.mca`, les entités, l'heure et la météo ne sont pas persistés.
+L'heure, la météo, les règles du jeu et le point d'apparition sont gardés dans les fichiers du jeu (`level.dat`, `data/minecraft/*.dat`). Hors périmètre : le format région vanilla `.mca` et les entités.
 
 ## Persistance des joueurs
 

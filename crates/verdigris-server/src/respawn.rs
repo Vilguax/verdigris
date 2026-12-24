@@ -1,10 +1,8 @@
-use std::sync::Arc;
-
 use tracing::{debug, error, info};
 
 use verdigris_protocol::survival::{
-    CLIENT_COMMAND_PERFORM_RESPAWN, DATA_INDEX_HEALTH, OVERWORLD, RESPAWN_KEEP_NOTHING, SpawnInfo,
-    change_difficulty_payload, packet_ids, respawn_payload, set_default_spawn_position_payload,
+    CLIENT_COMMAND_PERFORM_RESPAWN, DATA_INDEX_HEALTH, RESPAWN_KEEP_NOTHING, SpawnInfo,
+    change_difficulty_payload, packet_ids, respawn_payload,
 };
 use verdigris_protocol::{
     EntityDataValue, GAME_EVENT_WAIT_FOR_CHUNKS, GameMode, PlayError,
@@ -13,15 +11,18 @@ use verdigris_protocol::{
 };
 
 use crate::commands::tree;
+use crate::landing::{self, Home, Landing, SpawnPoint};
 use crate::mining_gear::Boosts;
 use crate::rules::Rule;
 use crate::survival::send;
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::MAX_HEALTH;
 use crate::{
-    Framing, PLAY_SPAWN_FALLBACK, Session, State, death, experience, follow_player, play_cb,
-    spawn_position, survival, sync_equipment, teleport,
+    Framing, Session, State, death, experience, follow_player, play_cb, survival, sync_equipment,
+    teleport,
 };
+
+const NO_HOME: u8 = 0;
 
 pub(crate) async fn handle_client_command(
     stream: &mut TcpStream,
@@ -40,14 +41,12 @@ async fn respawn(stream: &mut TcpStream, framing: &Framing, session: &mut Sessio
     if death::withdraw(stream, framing, session).await {
         return true;
     }
-    let spawn = {
-        let world = Arc::clone(session.world);
-        tokio::task::spawn_blocking(move || spawn_position(&world))
-            .await
-            .unwrap_or(PLAY_SPAWN_FALLBACK)
-    };
-    let teleport_id = renew(session, spawn);
-    let packets = match opening(session, spawn, teleport_id) {
+    let home = session.player.home;
+    let landing = landing::land(&session.registry, session.world, home).await;
+    let world_spawn = landing::world_spawn(&session.registry, session.world).await;
+    let spawn = landing.pos;
+    let teleport_id = renew(session, &landing);
+    let packets = match opening(session, &landing, &world_spawn, teleport_id) {
         Ok(packets) => packets,
         Err(err) => {
             error!(erreur = %err, "réapparition impossible");
@@ -74,7 +73,8 @@ async fn respawn(stream: &mut TcpStream, framing: &Framing, session: &mut Sessio
     follow_player(stream, framing, State::Play, session).await
 }
 
-fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {
+fn renew(session: &mut Session<'_>, landing: &Landing) -> i32 {
+    let spawn = landing.pos;
     let keeps = session.player.mode == GameMode::Spectator
         || session.registry.rules.allows(Rule::KeepInventory);
     session.player.survival.renew();
@@ -82,8 +82,11 @@ fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {
     let player = &mut session.player;
     player.digging.shown_boosts = Boosts::default();
     player.pos = (spawn[0], spawn[1], spawn[2]);
-    player.yaw = 0.0;
-    player.pitch = 0.0;
+    player.yaw = landing.yaw;
+    player.pitch = landing.pitch;
+    if landing.homeless {
+        player.home = Home::World;
+    }
     player.sneaking = false;
     player.flying = (player.mode.abilities_flags() & 0x02) != 0;
     if !keeps {
@@ -104,7 +107,8 @@ fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {
 
 fn opening(
     session: &mut Session<'_>,
-    spawn: [f64; 3],
+    landing: &Landing,
+    world_spawn: &SpawnPoint,
     teleport_id: i32,
 ) -> Result<Vec<(i32, Vec<u8>)>, PlayError> {
     use packet_ids::clientbound as ids;
@@ -113,33 +117,39 @@ fn opening(
     let permission = session.player.permission_level;
     let mut info = SpawnInfo::overworld(session.player.mode.game_type())?;
     info.last_death = session.player.survival.last_death.clone();
-    let anchor = death::block_of(session.player.pos);
     let difficulty = session.registry.difficulty();
     let content_state = session.player.next_container_state_id();
     let contents = session.player.window_contents();
     let cursor = session.player.cursor();
 
-    let mut packets = vec![
-        (
-            play_cb::PLAYER_ABILITIES,
-            player_abilities_payload(session.player.mode.abilities_flags()),
-        ),
+    let mut packets = vec![(
+        play_cb::PLAYER_ABILITIES,
+        player_abilities_payload(session.player.mode.abilities_flags()),
+    )];
+    if landing.homeless {
+        packets.push((play_cb::GAME_EVENT, game_event_payload(NO_HOME, 0.0)));
+    }
+    packets.extend([
         (ids::RESPAWN, respawn_payload(&info, RESPAWN_KEEP_NOTHING)),
         (
             play_cb::PLAYER_POSITION,
-            player_position_payload(teleport_id, spawn, [0.0; 3], 0.0, 0.0, 0),
+            player_position_payload(
+                teleport_id,
+                landing.pos,
+                [0.0; 3],
+                landing.yaw,
+                landing.pitch,
+                0,
+            ),
         ),
-        (
-            ids::SET_DEFAULT_SPAWN_POSITION,
-            set_default_spawn_position_payload(OVERWORLD, anchor, 0.0, 0.0),
-        ),
+        (ids::SET_DEFAULT_SPAWN_POSITION, world_spawn.payload()),
         (
             ids::CHANGE_DIFFICULTY,
             change_difficulty_payload(difficulty.value.id(), difficulty.locked),
         ),
         (ids::SET_EXPERIENCE, experience::bar_payload(session)),
         (play_cb::SET_TIME, session.registry.clocks_payload()),
-    ];
+    ]);
     for (event, param) in session.registry.weather().greeting() {
         packets.push((play_cb::GAME_EVENT, game_event_payload(event, param)));
     }

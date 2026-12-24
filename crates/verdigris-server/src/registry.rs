@@ -28,7 +28,6 @@ use crate::crossbow::Cues;
 use crate::difficulty::{Difficulty, DifficultyState};
 use crate::experience::Experience;
 use crate::item_entity::ItemEntities;
-use crate::ledger::Ledger;
 use crate::login::LoginPolicy;
 use crate::login_control::Seats;
 use crate::orb_entity::ExperienceOrbs;
@@ -53,6 +52,7 @@ mod level_data;
 mod sheets;
 
 use heavens::Heavens;
+use level_data::LevelData;
 pub(crate) use sheets::Sheet;
 
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
@@ -524,7 +524,7 @@ pub struct PlayerRegistry {
     pub(crate) sequences: Sequences,
     pub(crate) rules: Arc<GameRules>,
     heavens: Heavens,
-    level: Ledger,
+    level: LevelData,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -587,7 +587,7 @@ impl PlayerRegistry {
             sequences: Sequences::default(),
             rules: Arc::default(),
             heavens: Heavens::default(),
-            level: Ledger::default(),
+            level: LevelData::default(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,

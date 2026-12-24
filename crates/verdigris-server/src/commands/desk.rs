@@ -243,7 +243,7 @@ async fn source_of(realm: &Realm, caller: &Caller) -> Option<Source> {
         } => Some(Source {
             name: Component::text(*name),
             entity: None,
-            pos: realm.spawn().await,
+            pos: realm.spawn().await.corner(),
             yaw: 0.0,
             pitch: 0.0,
             eyes: 0.0,
