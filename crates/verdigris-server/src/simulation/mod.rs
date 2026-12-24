@@ -169,7 +169,7 @@ impl Simulation {
             conditions.targets = Target::all(registry);
         }
         let (now, clock, _) = registry.time_snapshot();
-        self.sky = Sky::at(clock - 1, registry.weather());
+        self.sky = Sky::at(clock - 1, &registry.weather());
         self.chores = registry.chores.take();
         self.random_tick_speed = registry.random_tick_speed();
         let outcome = self.advance(world, now, &players, &conditions);

@@ -14,6 +14,7 @@ use verdigris_protocol::{
     ListedPlayer, LoginRules, Pose, ProfileProperty, TrackedState, chebyshev, chunk_coord,
     frame_entity_pass, set_entity_data_payload, set_time_payload,
 };
+use verdigris_worldgen::lcg::Lcg;
 
 use crate::access::AccessLists;
 use crate::arrows::Arrows;
@@ -39,14 +40,17 @@ use crate::simulation::explosion::Blast;
 use crate::simulation::tnt::Primer;
 use crate::smash::Wave;
 use crate::surroundings::{Posture, Stance};
+use crate::teleport::seed_rng;
 use crate::tending::Chores;
 use crate::time::{Clock, OVERWORLD_CLOCK, THE_END_CLOCK, move_to_marker};
 use crate::vitals::{DamageSource, MAX_AIR, MAX_HEALTH};
 use crate::weather::Weather;
 
 mod fighters;
+mod heavens;
 mod sheets;
 
+use heavens::Heavens;
 pub(crate) use sheets::Sheet;
 
 pub const TIME_BROADCAST_INTERVAL: i64 = 20;
@@ -56,6 +60,7 @@ struct ClockState {
     game_time: i64,
     clocks: [Clock; 2],
     weather: Weather,
+    dice: Lcg,
 }
 
 impl ClockState {
@@ -63,7 +68,8 @@ impl ClockState {
         ClockState {
             game_time: 0,
             clocks: [Clock::START; 2],
-            weather: Weather::Clear,
+            weather: Weather::default(),
+            dice: Lcg::from_seed(seed_rng() as i64),
         }
     }
 }
@@ -515,6 +521,7 @@ pub struct PlayerRegistry {
     pub(crate) chores: Chores,
     pub(crate) sequences: Sequences,
     pub(crate) rules: Arc<GameRules>,
+    heavens: Heavens,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -576,6 +583,7 @@ impl PlayerRegistry {
             chores: Chores::default(),
             sequences: Sequences::default(),
             rules: Arc::default(),
+            heavens: Heavens::default(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,
@@ -833,17 +841,6 @@ impl PlayerRegistry {
         let target = move_to_marker(overworld.total, marker)?;
         overworld.move_to(target);
         Some((clock.game_time, target))
-    }
-
-    pub fn weather(&self) -> Weather {
-        self.clock.lock().unwrap().weather
-    }
-
-    pub fn swap_weather(&self, to: Weather) -> Weather {
-        let mut clock = self.clock.lock().unwrap();
-        let previous = clock.weather;
-        clock.weather = to;
-        previous
     }
 
     pub fn player_names(&self) -> Vec<String> {
@@ -2427,7 +2424,7 @@ mod tests {
         let reg = registry();
         assert_eq!(reg.time_snapshot(), (0, 0, 0));
         assert_eq!(reg.overworld_total(), 0);
-        assert_eq!(reg.weather(), Weather::Clear);
+        assert_eq!(reg.weather(), Weather::default());
     }
 
     #[test]
@@ -2464,14 +2461,6 @@ mod tests {
         assert_eq!(reg.overworld_total(), 25_000);
         assert!(reg.advance_overworld_to_marker(1_000).is_none());
         assert_eq!(reg.overworld_total(), 25_000);
-    }
-
-    #[test]
-    fn swap_weather_returns_previous_state() {
-        let reg = registry();
-        assert_eq!(reg.swap_weather(Weather::Rain), Weather::Clear);
-        assert_eq!(reg.weather(), Weather::Rain);
-        assert_eq!(reg.swap_weather(Weather::Thunder), Weather::Rain);
     }
 
     #[test]

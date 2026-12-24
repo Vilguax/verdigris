@@ -20,7 +20,7 @@ use crate::transport::ClientStream as TcpStream;
 use crate::vitals::MAX_HEALTH;
 use crate::{
     Framing, PLAY_SPAWN_FALLBACK, Session, State, death, experience, follow_player, play_cb,
-    spawn_position, survival, sync_equipment, teleport, weather,
+    spawn_position, survival, sync_equipment, teleport,
 };
 
 pub(crate) async fn handle_client_command(
@@ -140,7 +140,7 @@ fn opening(
         (ids::SET_EXPERIENCE, experience::bar_payload(session)),
         (play_cb::SET_TIME, session.registry.clocks_payload()),
     ];
-    for (event, param) in weather::weather_on_join(session.registry.weather()) {
+    for (event, param) in session.registry.weather().greeting() {
         packets.push((play_cb::GAME_EVENT, game_event_payload(event, param)));
     }
     packets.extend([

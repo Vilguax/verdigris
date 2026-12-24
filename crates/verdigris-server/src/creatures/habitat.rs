@@ -111,7 +111,7 @@ mod tests {
     use super::*;
     use crate::presence::scene::scene;
     use crate::simulation::probe;
-    use crate::weather::Weather;
+    use crate::weather::Sort;
 
     struct Rolls(Vec<i32>);
 
@@ -152,7 +152,7 @@ mod tests {
             put(x, y - 60, z, "minecraft:stone");
         }
         let [shut, edge, dim] = [-20, 7, 6].map(|x| BlockPos { x, ..OPEN });
-        let (clear, storm) = (Weather::Clear, Weather::Thunder);
+        let (clear, storm) = (Sort::Clear, Sort::Thunder);
         for (clock, weather, feet, rolls, dark) in [
             (18_000, clear, OPEN, &[14][..], false),
             (18_000, clear, OPEN, &[15, 4], true),
@@ -167,7 +167,7 @@ mod tests {
             (18_000, clear, dim, &[31, 4], true),
         ] {
             registry.set_overworld_time(clock);
-            registry.swap_weather(weather);
+            registry.settle_weather(weather);
             let moment = Moment::now(&registry);
             let mut dice = Rolls(rolls.to_vec());
             probe(&world, |level| {

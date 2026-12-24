@@ -25,6 +25,7 @@ use common::{NEAR, client_information};
 const STEP: Duration = Duration::from_secs(30);
 const CLIENT_THRESHOLD: usize = 256;
 const CHIEF: &str = "Chef";
+const WAIT_FOR_CHUNKS: u8 = 13;
 const RULES_IN_LOGIN: usize = 4 + 1 + 1 + 20;
 
 static ROOT_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -216,6 +217,14 @@ impl Client {
         &found.expect("paquet reçu à l'arrivée").1
     }
 
+    fn arrival_weather(&self) -> Vec<(u8, f32)> {
+        let packets = self.arrival.iter();
+        let events =
+            packets.filter(|(id, body)| *id == play_cb::GAME_EVENT && body[0] != WAIT_FOR_CHUNKS);
+        let level = |body: &[u8]| f32::from_be_bytes(body[1..].try_into().unwrap());
+        events.map(|(_, body)| (body[0], level(body))).collect()
+    }
+
     fn login_rules(&self) -> [u8; 3] {
         let login = self.arrived_with(play_cb::LOGIN);
         let mut at = RULES_IN_LOGIN;
@@ -252,4 +261,28 @@ async fn les_regles_survivent_a_un_redemarrage() {
     drop(chief);
     server.close().await;
     assert_eq!(folder.data("game_rules.dat"), rules);
+}
+
+#[tokio::test]
+async fn la_meteo_survit_a_un_redemarrage() {
+    let folder = Folder::new("meteo");
+    let server = Server::start(&folder).await;
+    let mut chief = Client::enter(server.addr, CHIEF).await;
+    assert!(chief.arrival_weather().is_empty());
+    let storm = ["weather thunder 90000"];
+    chief.run(&storm, "commands.weather.set.thunder").await;
+    drop(chief);
+    server.close().await;
+    let weather = folder.data("weather.dat");
+    let number = |name| weather.get(name).and_then(Tag::as_i32).unwrap();
+    assert_eq!([number("raining"), number("thundering")], [1, 1]);
+    assert_eq!(number("clear_weather_time"), 0);
+    assert_eq!(number("rain_time"), number("thunder_time"));
+    assert!((80_000..=90_000).contains(&number("rain_time")));
+
+    let server = Server::start(&folder).await;
+    let chief = Client::enter(server.addr, CHIEF).await;
+    assert_eq!(chief.arrival_weather(), [(1, 0.0), (7, 1.0), (8, 1.0)]);
+    drop(chief);
+    server.close().await;
 }

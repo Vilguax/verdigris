@@ -546,15 +546,13 @@ fn run_entity_tick(registry: &Arc<PlayerRegistry>, threshold: usize) {
 
 fn run_time_tick(registry: &Arc<PlayerRegistry>) {
     let (game_time, broadcast) = registry.tick_time();
-    if !broadcast {
-        return;
+    if broadcast {
+        let payload = set_time_payload(game_time, &[]);
+        broadcast_to_all(registry, play_cb::SET_TIME, &payload);
     }
-    let senders = registry.chat_targets();
-    if senders.is_empty() {
-        return;
-    }
-    if let Some(frame) = frame_arc(play_cb::SET_TIME, &set_time_payload(game_time, &[])) {
-        push_frame(&senders, &frame);
+    for (event, param) in registry.tick_weather() {
+        let payload = game_event_payload(event, param);
+        broadcast_to_all(registry, play_cb::GAME_EVENT, &payload);
     }
 }
 
@@ -881,6 +879,7 @@ where
     store.finish_lot()?;
     players.sequences.open(store.base(), world.seed())?;
     players.rules.open(store.base())?;
+    players.open_heavens(store.base())?;
     let mut saver = saving::Saver::new(&world, &store, &players);
     info!(
         recettes = verdigris_protocol::recipe_book().recipes().len(),
@@ -1811,7 +1810,7 @@ async fn enter_play(
     {
         return;
     }
-    for (event, param) in weather::weather_on_join(registry.weather()) {
+    for (event, param) in registry.weather().greeting() {
         if write_packet(
             stream,
             framing,

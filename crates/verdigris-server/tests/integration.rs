@@ -3326,6 +3326,18 @@ async fn read_command_feedback(
     }
 }
 
+async fn weather_until(stream: &mut TcpStream, buf: &mut Vec<u8>, wanted: u8) -> Vec<(u8, f32)> {
+    let mut seen = Vec::new();
+    loop {
+        let body = read_skipping_until_id(stream, buf, 0x27).await;
+        let level = f32::from_be_bytes(body[1..].try_into().unwrap());
+        seen.push((body[0], level));
+        if body[0] == wanted {
+            return seen;
+        }
+    }
+}
+
 async fn consume_join_clear(client: &mut TcpStream, buf: &mut Vec<u8>) -> (i64, Vec<(i32, i64)>) {
     let (login_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(login_id, 0x32);
@@ -3382,8 +3394,12 @@ async fn consume_join_rain(client: &mut TcpStream, buf: &mut Vec<u8>) {
     assert_eq!(ge1_id, 0x27, "météo Rain: game_event après le set_time");
     assert_eq!(ge1_body, vec![0x01, 0x00, 0x00, 0x00, 0x00]);
     let (ge7_id, ge7_body) = read_one_compressed_frame(client, buf).await;
-    assert_eq!(ge7_id, 0x27);
-    assert_eq!(ge7_body, vec![0x07, 0x3f, 0x80, 0x00, 0x00]);
+    assert_eq!((ge7_id, ge7_body[0]), (0x27, 7));
+    let level = f32::from_be_bytes(ge7_body[1..].try_into().unwrap());
+    assert!(level > 0.2 && level <= 1.0, "pluie en cours : {level}");
+    let (ge8_id, ge8_body) = read_one_compressed_frame(client, buf).await;
+    assert_eq!(ge8_id, 0x27);
+    assert_eq!(ge8_body, vec![0x08, 0x00, 0x00, 0x00, 0x00]);
     let (content_id, _) = read_one_compressed_frame(client, buf).await;
     assert_eq!(
         content_id, 0x12,
@@ -3446,30 +3462,18 @@ async fn time_and_weather_commands_over_tcp() {
         .await
         .unwrap();
     read_command_feedback(&mut alice, &mut buf_a, b"commands.weather.set.rain").await;
-    let ge = read_skipping_until_id(&mut alice, &mut buf_a, 0x27).await;
-    assert_eq!(
-        ge,
-        vec![0x01, 0x00, 0x00, 0x00, 0x00],
-        "Alice: game_event 1 (0.0)"
-    );
-    let ge = read_skipping_until_id(&mut alice, &mut buf_a, 0x27).await;
-    assert_eq!(
-        ge,
-        vec![0x07, 0x3f, 0x80, 0x00, 0x00],
-        "Alice: game_event 7 (1.0)"
-    );
-    let ge = read_skipping_until_id(&mut bob, &mut buf_b, 0x27).await;
-    assert_eq!(
-        ge,
-        vec![0x01, 0x00, 0x00, 0x00, 0x00],
-        "Bob: game_event 1 (0.0)"
-    );
-    let ge = read_skipping_until_id(&mut bob, &mut buf_b, 0x27).await;
-    assert_eq!(
-        ge,
-        vec![0x07, 0x3f, 0x80, 0x00, 0x00],
-        "Bob: game_event 7 (1.0)"
-    );
+    for (stream, buf, who) in [
+        (&mut alice, &mut buf_a, "Alice"),
+        (&mut bob, &mut buf_b, "Bob"),
+    ] {
+        let rise = weather_until(stream, buf, 1).await;
+        let levels = (1..=20).map(|step| (7, step));
+        let hundredths = rise[..20]
+            .iter()
+            .map(|(event, level)| (*event, (level * 100.0).round() as i32));
+        assert!(hundredths.eq(levels), "{who}: {rise:?}");
+        assert_eq!(rise[20..], [(1, 0.0)], "{who}: la pluie commence");
+    }
 
     let mut carol = TcpStream::connect(addr).await.unwrap();
     let mut buf_c = Vec::new();
@@ -3486,18 +3490,10 @@ async fn time_and_weather_commands_over_tcp() {
         (&mut bob, &mut buf_b, "Bob"),
         (&mut carol, &mut buf_c, "Carol"),
     ] {
-        let ge = read_skipping_until_id(stream, buf, 0x27).await;
-        assert_eq!(
-            ge,
-            vec![0x02, 0x00, 0x00, 0x00, 0x00],
-            "{who}: game_event 2 (0.0)"
-        );
-        let ge = read_skipping_until_id(stream, buf, 0x27).await;
-        assert_eq!(
-            ge,
-            vec![0x07, 0x00, 0x00, 0x00, 0x00],
-            "{who}: game_event 7 (0.0)"
-        );
+        let fall = weather_until(stream, buf, 2).await;
+        let (event, level) = fall[fall.len() - 2];
+        assert_eq!(event, 7, "{who}: {fall:?}");
+        assert!((0.18..=0.2).contains(&level), "{who}: {level}");
     }
 }
 

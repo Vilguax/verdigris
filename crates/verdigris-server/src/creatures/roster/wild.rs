@@ -399,7 +399,7 @@ mod tests {
     use crate::generator::{DEFAULT_SEED, GenMetrics};
     use crate::presence::scene::scene;
     use crate::simulation::{TickingSections, probe, probe_with};
-    use crate::weather::Weather;
+    use crate::weather::Sort;
 
     const FAR: i32 = 10;
     const NIGHTS: &str = include_str!("../../../../../tests-data/creature-nights.json");
@@ -751,7 +751,7 @@ mod tests {
             let (registry, world) = wild(&[WATCHER]);
             registry.set_overworld_time(night["clock"].as_i64().unwrap());
             if night["thunder"] == true {
-                registry.swap_weather(Weather::Thunder);
+                registry.settle_weather(Sort::Thunder);
             }
             if name == "lampes" {
                 lamps(&world);

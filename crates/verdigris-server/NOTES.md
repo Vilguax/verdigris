@@ -249,6 +249,7 @@ là, et se teste avec `RuleSet::default().with(règle, valeur)`.
 | Règle | Où elle agit |
 |---|---|
 | `advance_time` | `tick_time`, vitesse 0 dans `set_time` |
+| `advance_weather` | `tick_weather` : compteurs figés, le ciel finit son passage |
 | `block_drops` | minage, blocs qui cèdent, porte cassée par un zombie |
 | `drowning_damage`, `fall_damage`, `fire_damage` | `vitals::Rules::spares`, joueurs seulement |
 | `entity_drops` | blocs qui tombent |
@@ -271,14 +272,29 @@ là, et se teste avec `RuleSet::default().with(règle, valeur)`.
 | `tnt_explodes` | mèche, chaîne, briquet (message, feu à côté) |
 | `universal_anger` | `drives/avenge.rs` : un joueur agresseur est ignoré |
 
-Lues, bornées, sauvées et affichées, mais sans effet faute de mécanisme : `advance_weather`,
-`allow_entering_nether_using_portals`, `block_explosion_drop_decay`, `command_block_output`, `command_blocks_work`,
-`elytra_movement_check`, `ender_pearls_vanish_on_death`, `forgive_dead_players`, `freeze_damage` (branchée, mais un joueur
-ne gèle pas), `global_sound_events`, `locator_bar`, `max_block_modifications`, `max_command_forks`,
-`max_command_sequence_length`, `max_snow_accumulation_height`, `player_movement_check`,
-`players_nether_portal_creative_delay`, `players_nether_portal_default_delay`, `players_sleeping_percentage`,
-`projectiles_can_break_blocks`, `raids`, `respawn_radius`, `show_advancement_messages`, `spawn_patrols`, `spawn_phantoms`,
-`spawn_wandering_traders`, `spawn_wardens`, `spawner_blocks_work`, `spread_vines`.
+Lues, bornées, sauvées et affichées, mais sans effet faute de mécanisme : `allow_entering_nether_using_portals`,
+`block_explosion_drop_decay`, `command_block_output`, `command_blocks_work`, `elytra_movement_check`,
+`ender_pearls_vanish_on_death`, `forgive_dead_players`, `freeze_damage` (branchée, mais un joueur ne gèle pas),
+`global_sound_events`, `locator_bar`, `max_block_modifications`, `max_command_forks`, `max_command_sequence_length`,
+`max_snow_accumulation_height`, `player_movement_check`, `players_nether_portal_creative_delay`,
+`players_nether_portal_default_delay`, `players_sleeping_percentage`, `projectiles_can_break_blocks`, `raids`,
+`respawn_radius`, `show_advancement_messages`, `spawn_patrols`, `spawn_phantoms`, `spawn_wandering_traders`,
+`spawn_wardens`, `spawner_blocks_work`, `spread_vines`.
+
+## Météo (`weather.rs`, `registry/heavens.rs`)
+
+- `data/minecraft/weather.dat` garde trois compteurs et deux drapeaux. Tant que `clear_weather_time` est positif, il
+  décroît seul et tient les deux autres à 1 : la pluie et l'orage arrivent ensemble à sa fin. Sinon `rain_time` et
+  `thunder_time` décroissent, basculent leur drapeau à 0, et sont tirés au tick suivant.
+- Durée tirée : 12 000 à 24 000 ticks de pluie, 3 600 à 15 600 d'orage, 12 000 à 180 000 de répit.
+- Le ciel suit les drapeaux de 0,01 par tick. Chaque pas part à tous (`game_event` 7 et 8) ; la pluie commence quand son
+  niveau passe 0,2 (`game_event` 1, puis 7 et 8) et cesse quand il y redescend (2). L'orage compte pour
+  les monstres si pluie × orage dépasse 0,9. `weather` ne fait que poser les compteurs : le ciel part au tick suivant.
+- Un joueur qui entre ou réapparaît sous la pluie reçoit les niveaux du moment (`greeting`). Un monde relu a son ciel
+  déjà établi.
+- `tests-data/weather-veils.json` : assombrissement, pluie et orage relevés tick par tick sur le serveur officiel, à trois
+  heures du jour, rejoués par `sky.rs`.
+- Manquent : la foudre, la pluie qui éteint le feu, la neige qui s'accumule.
 
 ## RCON (`rcon.rs`, `english.rs`)
 

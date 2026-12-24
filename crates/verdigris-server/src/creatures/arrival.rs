@@ -19,7 +19,6 @@ use crate::registry::PlayerRegistry;
 use crate::rules::RuleSet;
 use crate::simulation::sky::Sky;
 use crate::teleport::next_rand;
-use crate::weather::Weather;
 
 pub(crate) const NEWBORN_AGE: i32 = -24_000;
 const YOUNG_ODDS: f32 = 0.05;
@@ -48,13 +47,13 @@ pub(crate) struct Setting {
 impl Moment {
     pub(crate) fn now(registry: &PlayerRegistry) -> Self {
         let (clock, weather) = (registry.overworld_total(), registry.weather());
-        let sky = Sky::at(clock - 1, weather);
+        let sky = Sky::at(clock - 1, &weather);
         Moment {
             difficulty: registry.difficulty().value,
             clock,
             festive: is_halloween(SystemTime::now()),
             sky,
-            gloom: if weather == Weather::Thunder {
+            gloom: if weather.storms() {
                 STORM_GLOOM
             } else {
                 sky.darkness
@@ -171,6 +170,7 @@ pub(crate) mod tests {
     use super::super::species::{COW, PIG, SHEEP, Species, species_of_name};
     use super::*;
     use crate::loot_creature::DYES;
+    use crate::weather::Weather;
 
     const BIRTHS: &str = include_str!("../../../../tests-data/creature-births.json");
 
@@ -187,7 +187,7 @@ pub(crate) mod tests {
 
     impl Moment {
         pub(crate) fn calm(difficulty: Difficulty, clock: i64) -> Self {
-            let sky = Sky::at(clock, Weather::Clear);
+            let sky = Sky::at(clock, &Weather::default());
             Moment {
                 difficulty,
                 clock,

@@ -9,7 +9,6 @@ use super::level::Level;
 use super::tnt::Primer;
 use crate::registry::PlayerRegistry;
 use crate::rules::{Rule, RuleSet};
-use crate::weather::Weather;
 
 const EVERYWHERE: i32 = -1;
 
@@ -45,7 +44,7 @@ impl Conditions {
                     .map(|watcher| [watcher.x, watcher.y, watcher.z])
                     .collect()
             }),
-            raining: registry.weather() != Weather::Clear,
+            raining: registry.weather().rains(),
             difficulty: registry.difficulty().value as i32,
             primers: std::mem::take(&mut registry.primers.lock().unwrap()),
             blasts: std::mem::take(&mut registry.blasts.lock().unwrap()),
