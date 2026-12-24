@@ -9,7 +9,7 @@ Version visée : **Minecraft 26.3**, protocole **777**.
 Un client 26.3 vanilla :
 
 - voit le serveur dans sa liste multijoueur (MOTD, version, joueurs, ping) ;
-- se connecte en mode offline, avec compression zlib ;
+- se connecte avec son compte Mojang ou hors ligne, avec compression zlib ;
 - reçoit les 32 registres synchronisés et les tags, puis entre en play ;
 - apparaît sur un monde au relief vanilla (ou plat selon la configuration), reçoit ses chunks autour de lui et les voit se charger ou s'oublier quand il se déplace ;
 - casse et pose des blocs à portée ; en survie, la casse prend le temps de l'outil et l'use, les autres joueurs voient les fissures et le butin tombe au sol ; Efficacité, Fortune, Toucher de soie et Affinité aquatique agissent ;
@@ -24,9 +24,9 @@ Un client 26.3 vanilla :
 - met à jour son inventaire en créatif via `set_creative_mode_slot` pour les cases menu 9 à 44 ;
 - voit la liste des joueurs (touche Tab) : à l'entrée, chaque joueur reçoit une mise à jour unique contenant tous les joueurs présents, et les joueurs déjà connectés reçoivent l'ajout du nouveau ; à chaque départ (propre ou interrompu), les joueurs restants reçoivent la suppression du partant. L'en-tête affiche le MOTD, le pied `joueurs_en_ligne/maximum`. La latence mesurée par le keep alive est diffusée à tous toutes les 30 secondes, et un changement de mode de jeu est diffusé immédiatement avec l'action correspondante seule.
 
-Hors périmètre pour le choix de bloc : le booléen `include_data` et les entités de bloc (lus puis ignorés), `pick_item_from_entity`, l'inventaire de survie côté serveur, l'armure et la main secondaire, les menus et conteneurs. Plus largement : le chat signé, les entités et les plugins ne sont pas implémentés.
+Hors périmètre pour le choix de bloc : le booléen `include_data` et les entités de bloc (lus puis ignorés), `pick_item_from_entity`. Plus largement : le chat signé et les plugins ne sont pas implémentés.
 
-Hors périmètre de la liste Tab : les entités des autres joueurs dans le monde, les skins et propriétés signées, le chat et son initialisation, le nom d'affichage personnalisé.
+Hors périmètre de la liste Tab : l'initialisation du chat signé, le nom d'affichage personnalisé.
 
 ## Lancer
 
@@ -125,7 +125,7 @@ Les chunks modifiés (blocs posés ou cassés) sont sauvegardés sur disque dans
 - Chaque écriture remplace le fichier cible de façon atomique (fichier temporaire puis renommage) et ne laisse aucun fichier temporaire après succès.
 - Format maison : en-tête clair (magique `VRDG`, version de format, version de jeu) puis corps zlib de sections palettisées auto-descriptives. Un fichier illisible (mauvaise version, en-tête ou corps corrompu) est renommé en `<x>.<z>.bin.rejete` et le chunk est régénéré.
 
-L'heure, la météo, les règles du jeu et le point d'apparition sont gardés dans les fichiers du jeu (`level.dat`, `data/minecraft/*.dat`). Hors périmètre : le format région vanilla `.mca` et les entités.
+L'heure, la météo, les règles du jeu et le point d'apparition sont gardés dans les fichiers du jeu (`level.dat`, `data/minecraft/*.dat`). Les créatures et les flèches plantées sont gardées avec leur chunk. Hors périmètre : le format région vanilla `.mca`, les objets au sol et les orbes d'expérience, perdus à l'arrêt.
 
 ## Persistance des joueurs
 
