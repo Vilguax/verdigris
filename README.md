@@ -56,7 +56,7 @@ Au premier démarrage, le serveur crée `server.properties` dans le répertoire 
 |---|---|---|
 | `server-ip`, `server-port` | vide, `25565` | Adresse d'écoute |
 | `motd`, `max-players` | `A Minecraft Server`, `20` | Liste multijoueur et liste Tab |
-| `gamemode` | `survival` | Mode d'un nouveau joueur |
+| `gamemode`, `force-gamemode` | `survival`, `false` | Mode d'un nouveau joueur ; imposé à chaque arrivée avec `force-gamemode=true` |
 | `difficulty` | `normal` | `peaceful`, `easy`, `normal` ou `hard` ; `/difficulty` la change jusqu'au prochain démarrage |
 | `level-name` | `world` | Dossier du monde |
 | `level-seed` | vide (`20261029`) | Graine ; un texte est converti comme en vanilla |
@@ -83,7 +83,7 @@ Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla 
 
 `/kick <joueur> [raison]` demande aussi le niveau 3. Au niveau 4 : `/save-all` écrit tout de suite les chunks modifiés et les joueurs connectés, `/save-off` suspend l'écriture périodique des chunks jusqu'à `/save-on` (les joueurs restent sauvegardés, comme en vanilla, et l'arrêt écrit toujours tout), `/stop` prévient les joueurs, sauvegarde et termine le processus avec le code 0.
 
-Le niveau 2 donne `/gamemode`, `/give` (composants d'objet compris), `/tp`, `/kill`, `/xp`, `/time`, `/weather`, `/gamerule`, `/setworldspawn`, `/spawnpoint`, `/difficulty` et `/say` ; tout joueur a `/help`, `/list`, `/me` et `/msg`. Les cibles acceptent les sélecteurs de vanilla (`@e[type=cow,distance=..10]`) ; les réponses et la complétion sont celles du jeu.
+Le niveau 2 donne `/gamemode`, `/give` (composants d'objet compris), `/tp`, `/kill`, `/xp`, `/time`, `/weather`, `/gamerule`, `/setworldspawn`, `/spawnpoint`, `/difficulty`, `/defaultgamemode`, `/seed` et `/say` ; tout joueur a `/help`, `/list`, `/me` et `/msg`. Les cibles acceptent les sélecteurs de vanilla (`@e[type=cow,distance=..10]`) ; les réponses et la complétion sont celles du jeu.
 
 ### Administration à distance (RCON)
 

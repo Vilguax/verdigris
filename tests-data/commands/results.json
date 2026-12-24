@@ -52,5 +52,8 @@
 ["gamerule players_sleeping_percentage 40", "result", 40],
 ["setworldspawn 0 -60 0", "result", 1],
 ["spawnpoint Alice 0 -60 0", "result", 1],
-["spawnpoint @a 0 -60 0", "result", 2]
+["spawnpoint @a 0 -60 0", "result", 2],
+["seed", "result", 1],
+["defaultgamemode survival", "result", 0],
+["defaultgamemode creative", "result", 0]
 ]

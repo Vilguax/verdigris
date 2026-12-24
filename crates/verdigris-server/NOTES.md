@@ -322,6 +322,14 @@ Lues, bornées, sauvées et affichées, mais sans effet faute de mécanisme : `a
 - `respawn_radius` tire une colonne de départ, essaie les autres par pas de 17, 1 024 au plus : au-delà d'un rayon
   de 15, seules les premières rangées servent, comme dans le jeu.
 
+## Mode par défaut et graine
+
+- `defaultgamemode` change le mode des nouveaux joueurs jusqu'à l'arrêt : il est écrit dans `level.dat` (`GameType`),
+  mais la clé `gamemode` reprend la main au démarrage.
+- `force-gamemode=true` impose ce mode : à l'arrivée (`PlayerState::take_mode`, avant les paquets de jeu) et aux
+  connectés quand la commande passe. Le résultat compte les joueurs changés, 0 sans la clé ; ils ne sont pas prévenus.
+- `seed` rend les 32 bits bas de la graine et n'annonce rien aux autres opérateurs.
+
 ## RCON (`rcon.rs`, `english.rs`)
 
 - `rcon.rs` : lecture tolérante au découpage, longueur acceptée de 10 à 4106 vérifiée avant d'attendre le corps,

@@ -56,10 +56,17 @@ impl Folder {
             r#"[{{"uuid":"{uuid}","name":"{CHIEF}","level":4,"bypassesPlayerLimit":false}}]"#
         );
         std::fs::write(root.join(OPS_FILE), chief).unwrap();
-        let properties = "level-type=minecraft\\:flat\nonline-mode=false\nwhite-list=false\n\
-                          difficulty=peaceful\n";
-        std::fs::write(root.join(PROPERTIES_FILE), properties).unwrap();
-        Folder(root)
+        let folder = Folder(root);
+        folder.configure("");
+        folder
+    }
+
+    fn configure(&self, more: &str) {
+        let properties = format!(
+            "level-type=minecraft\\:flat\nonline-mode=false\nwhite-list=false\n\
+             difficulty=peaceful\n{more}"
+        );
+        std::fs::write(self.0.join(PROPERTIES_FILE), properties).unwrap();
     }
 
     fn read(&self, file: &str, key: &str) -> Compound {
@@ -267,13 +274,23 @@ impl Client {
         packets
     }
 
-    fn login_rules(&self) -> [u8; 3] {
+    fn login_from_rules(&self) -> &[u8] {
         let login = self.arrived_with(play_cb::LOGIN);
         let mut at = RULES_IN_LOGIN;
         for _ in 0..3 {
             at += read_var_int(&login[at..]).unwrap().unwrap().1;
         }
-        login[at..at + 3].try_into().unwrap()
+        &login[at..]
+    }
+
+    fn login_rules(&self) -> [u8; 3] {
+        self.login_from_rules()[..3].try_into().unwrap()
+    }
+
+    fn login_mode(&self) -> u8 {
+        let world = &self.login_from_rules()[3..];
+        let kind = read_var_int(world).unwrap().unwrap().1;
+        world[kind + 1 + OVERWORLD.len() + 8]
     }
 }
 
@@ -423,4 +440,34 @@ async fn les_points_d_apparition_survivent_a_un_redemarrage() {
     }
     drop(chief);
     server.close().await;
+}
+
+#[tokio::test]
+async fn le_mode_par_defaut_vaut_pour_les_nouveaux_et_pour_tous_quand_il_est_impose() {
+    let folder = Folder::new("mode");
+    let server = Server::start(&folder).await;
+    let mut chief = Client::enter(server.addr, CHIEF).await;
+    assert_eq!(chief.login_mode(), 0);
+    let creative = ["defaultgamemode creative"];
+    chief
+        .run(&creative, "commands.defaultgamemode.success")
+        .await;
+    let guest = Client::enter(server.addr, "Passant").await;
+    assert_eq!(guest.login_mode(), 1);
+    drop((chief, guest));
+    server.close().await;
+    assert_eq!(folder.level().get("GameType"), Some(&Tag::Int(1)));
+
+    for (more, expected) in [
+        ("gamemode=adventure\n", [0, 1]),
+        ("gamemode=adventure\nforce-gamemode=true\n", [2, 2]),
+    ] {
+        folder.configure(more);
+        let server = Server::start(&folder).await;
+        let chief = Client::enter(server.addr, CHIEF).await;
+        let guest = Client::enter(server.addr, "Passant").await;
+        assert_eq!([chief.login_mode(), guest.login_mode()], expected, "{more}");
+        drop((chief, guest));
+        server.close().await;
+    }
 }

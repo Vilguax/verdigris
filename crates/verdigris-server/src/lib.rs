@@ -773,6 +773,7 @@ where
     let rcon = rcon::bind(&config).await;
     let players = PlayerRegistry::new(&config.motd, config.max_players)
         .with_gamemode(config.gamemode)
+        .with_forced_gamemode(config.force_gamemode)
         .with_difficulty(config.difficulty)
         .with_level_dir(store.base(), locked)
         .with_op_level(config.op_permission_level)
@@ -1298,6 +1299,9 @@ async fn welcome(
     if let Err(err) = persistence::open(registry.player_store(), uuid, &mut joining).await {
         error!(player = name, erreur = %err, "fichier joueur inaccessible, entrée refusée");
         return refuse(Component::translate(DISCONNECT_INVALID_PLAYER_DATA));
+    }
+    if registry.forces_gamemode {
+        joining.take_mode(registry.default_gamemode());
     }
     let threshold = compression::threshold();
     let set_compression = set_compression_payload(compression::announced());

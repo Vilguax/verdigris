@@ -509,6 +509,11 @@ impl PlayerState {
         }
     }
 
+    pub(crate) fn take_mode(&mut self, mode: GameMode) {
+        self.flying = mode == GameMode::Spectator || (self.flying && mode.can_fly());
+        self.mode = mode;
+    }
+
     pub fn orientation(&self) -> (f32, f32, bool) {
         (self.yaw, self.pitch, self.sneaking)
     }

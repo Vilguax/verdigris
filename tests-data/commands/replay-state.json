@@ -12,6 +12,10 @@
 {"line":"!joueur Chef","heard":{"Alice":[["system_chat",{"color":"yellow","translate":"multiplayer.player.joined","with":["<Chef>"]}]]}},
 {"line":"tp Alice 0.5 -60 0.5","free":true},
 {"line":"tp Chef 8.5 -60 8.5","free":true},
+{"line":"seed","answer":"Seed: [1]"},
+{"line":"seed x","answer":"Incorrect argument for commandseed x<--[HERE]"},
+{"line":"!dire Chef seed","heard":{"Chef":[["system_chat",{"translate":"commands.seed.success","with":[{"translate":"chat.square_brackets","with":[{"click_event":{"action":"copy_to_clipboard","value":"1"},"color":"green","hover_event":{"action":"show_text","value":{"translate":"chat.copy.click"}},"insertion":"1","text":"1"}]}]}]]}},
+{"line":"!dire Alice seed","heard":{"Alice":[["system_chat",{"color":"red","extra":[{"translate":"command.unknown.command"}],"text":""}],["system_chat",{"color":"red","extra":[{"click_event":{"action":"suggest_command","command":"/seed"},"color":"gray","extra":[{"color":"red","text":"seed","underlined":1},{"color":"red","italic":1,"translate":"command.context.here"}],"text":""}],"text":""}]]}},
 {"line":"setworldspawn","answer":"Set the world spawn point to 0, -60, 0 [0.0, 0.0] in minecraft:overworld","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.setworldspawn.success","with":[0,-60,0,0.0,0.0,"minecraft:overworld"]}]}]]}},
 {"line":"setworldspawn x","answer":"Expected integer...orldspawn x<--[HERE]"},
 {"line":"setworldspawn 1 -60 1","answer":"Set the world spawn point to 1, -60, 1 [0.0, 0.0] in minecraft:overworld","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.setworldspawn.success","with":[1,-60,1,0.0,0.0,"minecraft:overworld"]}]}]]}},
@@ -423,5 +427,16 @@
 {"line":"gamerule log_admin_commands false","answer":"Game rule log_admin_commands is now set to false","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.gamerule.set","with":["log_admin_commands","false"]}]}]]}},
 {"line":"gamerule log_admin_commands true","answer":"Game rule log_admin_commands is now set to true","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.gamerule.set","with":["log_admin_commands","true"]}]}]]}},
 {"line":"gamerule command_block_output false","answer":"Game rule command_block_output is now set to false","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.gamerule.set","with":["command_block_output","false"]}]}]]}},
-{"line":"gamerule command_block_output true","answer":"Game rule command_block_output is now set to true","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.gamerule.set","with":["command_block_output","true"]}]}]]}}
+{"line":"gamerule command_block_output true","answer":"Game rule command_block_output is now set to true","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.gamerule.set","with":["command_block_output","true"]}]}]]}},
+{"line":"defaultgamemode","answer":"Unknown or incomplete command. See below for error...ltgamemode<--[HERE]"},
+{"line":"defaultgamemode xyz","answer":"Unknown game mode: xyz...memode xyz<--[HERE]"},
+{"line":"defaultgamemode creative","answer":"The default game mode is now Creative Mode","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.defaultgamemode.success","with":[{"translate":"gameMode.creative"}]}]}]]}},
+{"line":"defaultgamemode creative","answer":"The default game mode is now Creative Mode","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.defaultgamemode.success","with":[{"translate":"gameMode.creative"}]}]}]]}},
+{"line":"defaultgamemode adventure","answer":"The default game mode is now Adventure Mode","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.defaultgamemode.success","with":[{"translate":"gameMode.adventure"}]}]}]]}},
+{"line":"defaultgamemode spectator","answer":"The default game mode is now Spectator Mode","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.defaultgamemode.success","with":[{"translate":"gameMode.spectator"}]}]}]]}},
+{"line":"defaultgamemode 1","answer":"Unknown game mode: 1...gamemode 1<--[HERE]"},
+{"line":"defaultgamemode survival","answer":"The default game mode is now Survival Mode","heard":{"Chef":[["system_chat",{"color":"gray","italic":1,"translate":"chat.type.admin","with":["Rcon",{"translate":"commands.defaultgamemode.success","with":[{"translate":"gameMode.survival"}]}]}]]}},
+{"line":"!dire Chef defaultgamemode creative","heard":{"Chef":[["system_chat",{"translate":"commands.defaultgamemode.success","with":[{"translate":"gameMode.creative"}]}]]}},
+{"line":"!dire Chef defaultgamemode survival","heard":{"Chef":[["system_chat",{"translate":"commands.defaultgamemode.success","with":[{"translate":"gameMode.survival"}]}]]}},
+{"line":"!completer Chef /defaultgamemode ","completion":[17,0,["adventure","creative","spectator","survival"]]}
 ]

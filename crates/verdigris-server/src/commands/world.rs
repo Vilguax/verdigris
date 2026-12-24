@@ -1,10 +1,11 @@
 use tracing::info;
-use verdigris_protocol::Component;
 use verdigris_protocol::commands::Fault;
 use verdigris_protocol::survival::change_difficulty_payload;
 use verdigris_protocol::survival::packet_ids::clientbound::CHANGE_DIFFICULTY;
+use verdigris_protocol::{ClickEvent, Component, HoverEvent};
 
 use super::call::{Call, Outcome};
+use super::text::boxed;
 use crate::broadcast_to_all;
 use crate::difficulty::Difficulty;
 use crate::weather::Sort;
@@ -54,4 +55,19 @@ pub(super) async fn difficulty(call: &Call) -> Outcome {
     broadcast_to_all(registry, CHANGE_DIFFICULTY, &payload);
     call.announce(&Component::translate("commands.difficulty.success").with(wanted.label()));
     Ok(0)
+}
+
+pub(super) async fn seed(call: &Call) -> Outcome {
+    let seed = call.realm.world.seed();
+    let mut copied = Component::text(seed.to_string()).color("green");
+    copied.style.insertion = Some(seed.to_string());
+    copied.style.click = Some(ClickEvent {
+        action: "copy_to_clipboard".to_owned(),
+        value: seed.to_string(),
+    });
+    let hint = Component::translate("chat.copy.click");
+    copied.style.hover = Some(HoverEvent::ShowText(Box::new(hint)));
+    let framed = Component::translate("chat.square_brackets").with(boxed(copied));
+    call.tell(&Component::translate("commands.seed.success").with(boxed(framed)));
+    Ok(seed as i32)
 }

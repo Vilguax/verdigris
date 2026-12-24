@@ -14,6 +14,9 @@ const TABLE: &[(&str, Handler)] = &[
     ("ban", |call| Box::pin(sanctions::ban(call))),
     ("ban-ip", |call| Box::pin(sanctions::ban_ip(call))),
     ("banlist", |call| Box::pin(sanctions::ban_list(call))),
+    ("defaultgamemode", |call| {
+        Box::pin(players::default_gamemode(call))
+    }),
     ("deop", |call| Box::pin(sanctions::deop(call))),
     ("difficulty", |call| Box::pin(world::difficulty(call))),
     ("experience", |call| Box::pin(players::experience(call))),
@@ -33,6 +36,7 @@ const TABLE: &[(&str, Handler)] = &[
     ("save-off", |call| Box::pin(saving::autosave(call, false))),
     ("save-on", |call| Box::pin(saving::autosave(call, true))),
     ("say", |call| Box::pin(chat::say(call))),
+    ("seed", |call| Box::pin(world::seed(call))),
     ("setworldspawn", |call| {
         Box::pin(landing::set_world_spawn(call))
     }),

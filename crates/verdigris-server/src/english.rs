@@ -58,6 +58,10 @@ const TEXTS: &[(&str, &str)] = &[
     ("commands.banlist.list", "There are %s ban(s):"),
     ("commands.banlist.none", "There are no bans"),
     (
+        "commands.defaultgamemode.success",
+        "The default game mode is now %s",
+    ),
+    (
         "commands.deop.failed",
         "Nothing changed. The player is not an operator",
     ),
@@ -180,6 +184,7 @@ const TEXTS: &[(&str, &str)] = &[
         "Saving the game (this may take a moment!)",
     ),
     ("commands.save.success", "Saved the game"),
+    ("commands.seed.success", "Seed: %s"),
     (
         "commands.setworldspawn.success",
         "Set the world spawn point to %s, %s, %s [%s, %s] in %s",

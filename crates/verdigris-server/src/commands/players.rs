@@ -62,6 +62,16 @@ async fn don(host: &mut Host<'_, '_>, mode: GameMode, news: &[u8], told: Option<
 }
 
 impl Call {
+    fn dress(&self, being: &Being, mode: GameMode, told: Option<Component>) -> bool {
+        let Some(news) = switch_gamemode(&self.realm.registry, being.uuid, mode) else {
+            return false;
+        };
+        self.realm.visit(being, move |host| {
+            Box::pin(async move { don(host, mode, &news, told).await })
+        });
+        true
+    }
+
     pub(super) async fn targets_or_myself(
         &self,
         name: &str,
@@ -81,16 +91,12 @@ pub(super) async fn gamemode(call: &Call) -> Outcome {
     let tells = call.realm.registry.rules.allows(Rule::SendCommandFeedback);
     let mut changed = 0;
     for being in call.targets_or_myself("target", Wanted::Players).await? {
-        let Some(news) = switch_gamemode(&call.realm.registry, being.uuid, mode) else {
-            continue;
-        };
-        changed += 1;
         let own = call.source.entity == Some(being.uuid);
         let told = Component::translate("gameMode.changed").with(boxed(shown.clone()));
-        let told = (!own && tells).then_some(told);
-        call.realm.visit(&being, move |host| {
-            Box::pin(async move { don(host, mode, &news, told).await })
-        });
+        if !call.dress(&being, mode, (!own && tells).then_some(told)) {
+            continue;
+        }
+        changed += 1;
         let line = if own {
             Component::translate("commands.gamemode.success.self")
         } else {
@@ -98,6 +104,22 @@ pub(super) async fn gamemode(call: &Call) -> Outcome {
         };
         call.announce(&line.with(boxed(shown.clone())));
     }
+    Ok(changed)
+}
+
+pub(super) async fn default_gamemode(call: &Call) -> Outcome {
+    let mode: GameMode = call.need("gamemode")?;
+    let registry = &call.realm.registry;
+    registry.set_default_gamemode(mode);
+    let mut changed = 0;
+    if registry.forces_gamemode {
+        for being in call.realm.crowd(false).await {
+            changed += i32::from(call.dress(&being, mode, None));
+        }
+    }
+    let shown = Component::translate(format!("gameMode.{}", mode.name()));
+    let line = Component::translate("commands.defaultgamemode.success");
+    call.announce(&line.with(boxed(shown)));
     Ok(changed)
 }
 

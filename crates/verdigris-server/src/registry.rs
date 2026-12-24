@@ -531,7 +531,8 @@ pub struct PlayerRegistry {
     ops: Vec<String>,
     default_permission: u8,
     op_level: u8,
-    default_gamemode: GameMode,
+    default_gamemode: Mutex<GameMode>,
+    pub(crate) forces_gamemode: bool,
     player_store: Option<Arc<PlayerStore>>,
     level_dir: Option<PathBuf>,
     access: Option<Arc<AccessLists>>,
@@ -594,7 +595,8 @@ impl PlayerRegistry {
             ops,
             default_permission,
             op_level: crate::player::OP_PERMISSION_LEVEL,
-            default_gamemode: crate::player::read_gamemode(),
+            default_gamemode: Mutex::new(crate::player::read_gamemode()),
+            forces_gamemode: false,
             player_store: None,
             level_dir: None,
             access: None,
@@ -607,8 +609,13 @@ impl PlayerRegistry {
         }
     }
 
-    pub fn with_gamemode(mut self, mode: GameMode) -> Self {
-        self.default_gamemode = mode;
+    pub fn with_gamemode(self, mode: GameMode) -> Self {
+        self.set_default_gamemode(mode);
+        self
+    }
+
+    pub fn with_forced_gamemode(mut self, forced: bool) -> Self {
+        self.forces_gamemode = forced;
         self
     }
 
@@ -748,7 +755,11 @@ impl PlayerRegistry {
     }
 
     pub fn default_gamemode(&self) -> GameMode {
-        self.default_gamemode
+        *self.default_gamemode.lock().unwrap()
+    }
+
+    pub(crate) fn set_default_gamemode(&self, mode: GameMode) {
+        *self.default_gamemode.lock().unwrap() = mode;
     }
 
     pub fn difficulty(&self) -> DifficultyState {

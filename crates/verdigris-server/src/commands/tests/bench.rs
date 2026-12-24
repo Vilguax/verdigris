@@ -33,6 +33,7 @@ use crate::{
     leave, rcon, respawn,
 };
 
+const OFFICIAL_SEED: i64 = 1;
 const GLOBAL_LIMIT: Duration = Duration::from_secs(20);
 const DOOR: (f64, f64, f64) = (0.5, -60.0, 0.5);
 const HIGHEST_LEVEL: u8 = 4;
@@ -138,7 +139,7 @@ impl Bench {
             .with_player_store(PlayerStore::new(&root));
         let registry = Arc::new(prepare(registry, AccessLists::load(&root)));
         let core = tokio::spawn(turn_core(registry.core.attach()));
-        let world = Arc::new(World::flat().unwrap());
+        let world = Arc::new(World::flat().unwrap().with_seed(OFFICIAL_SEED));
         let realm = Realm::new(Arc::clone(&registry), world);
         Bench {
             root,

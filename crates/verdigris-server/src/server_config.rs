@@ -36,12 +36,13 @@ const LEVEL_TYPE_FLAT: &str = "minecraft:flat";
 const ALL_INTERFACES: &str = "0.0.0.0";
 const MAX_OP_LEVEL: i32 = 4;
 
-const DEFAULTS: [(&str, &str); 26] = [
+const DEFAULTS: [(&str, &str); 27] = [
     ("broadcast-rcon-to-ops", "true"),
     ("difficulty", "normal"),
     ("enable-rcon", "false"),
     ("enforce-secure-profile", "true"),
     ("enforce-whitelist", "false"),
+    ("force-gamemode", "false"),
     ("gamemode", "survival"),
     ("level-name", DEFAULT_WORLD_DIR),
     ("level-seed", ""),
@@ -138,6 +139,7 @@ pub struct ServerConfig {
     pub seed: i64,
     pub generator: GeneratorKind,
     pub gamemode: GameMode,
+    pub force_gamemode: bool,
     pub difficulty: Difficulty,
     pub enable_rcon: bool,
     pub rcon_port: u16,
@@ -412,6 +414,7 @@ fn resolve(root: &Path, text: Option<&str>, env: Environment<'_>) -> Result<Reso
         world_dir: resolver.world_dir(root),
         seed: resolver.seed()?,
         generator: resolver.generator()?,
+        force_gamemode: resolver.switch("force-gamemode"),
         gamemode: resolver.overridable("gamemode", GAMEMODE_ENV, parse_mode, GameMode::Survival),
         difficulty: resolver.overridable(
             "difficulty",
@@ -724,6 +727,8 @@ mod tests {
         assert_eq!(out.config.generator, GeneratorKind::Flat);
         assert_eq!(out.config.world_dir, Path::new("base").join("monde2"));
         assert_eq!(out.config.gamemode, GameMode::Creative);
+        assert!(!out.config.force_gamemode);
+        assert!(resolved("force-gamemode=true").config.force_gamemode);
         assert_eq!(out.config.op_permission_level, 4);
         assert_eq!(out.config.bind_address(), "[::1]:25570");
         assert_eq!(out.config.seed, 42);

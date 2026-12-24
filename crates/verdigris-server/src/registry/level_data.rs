@@ -99,6 +99,7 @@ impl PlayerRegistry {
 
     pub(crate) fn save_level(&self) -> io::Result<()> {
         let (time, difficulty) = (self.time_snapshot().0, self.difficulty());
+        let mode = self.default_gamemode();
         let spawn = {
             let spawn = self.level.spawn.lock().unwrap();
             spawn.point.filter(|_| !spawn.foreign)
@@ -111,6 +112,7 @@ impl PlayerRegistry {
                 data.set(SPAWN, Tag::Compound(stored));
             }
             data.set("Time", Tag::Long(time));
+            data.set("GameType", Tag::Int(mode.game_type()));
             let mut chosen = part(data, DIFFICULTY);
             chosen.set("difficulty", Tag::text(difficulty.value.name()));
             chosen.set("locked", Tag::Byte(difficulty.locked.into()));
@@ -121,6 +123,7 @@ impl PlayerRegistry {
 
 #[cfg(test)]
 mod tests {
+    use verdigris_protocol::GameMode;
     use verdigris_protocol::nbtfile::encode_nbt_gzip;
 
     use super::*;
@@ -128,7 +131,7 @@ mod tests {
     use crate::ledger::tests::Folder;
 
     fn registry(folder: &Folder) -> PlayerRegistry {
-        let registry = PlayerRegistry::new("motd", 20);
+        let registry = PlayerRegistry::new("motd", 20).with_gamemode(GameMode::Survival);
         registry.open_level(&folder.0).unwrap();
         registry
     }
@@ -150,7 +153,11 @@ mod tests {
             first.tick_time();
         }
         first.save_level().unwrap();
+        assert_eq!(saved(&folder).get("GameType"), Some(&Tag::Int(0)));
+        first.set_default_gamemode(GameMode::Spectator);
+        first.save_level().unwrap();
         assert_eq!(saved(&folder).get("Time"), Some(&Tag::Long(41)));
+        assert_eq!(saved(&folder).get("GameType"), Some(&Tag::Int(3)));
         assert_eq!(registry(&folder).time_snapshot(), (41, 0, 0));
     }
 
