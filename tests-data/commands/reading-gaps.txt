@@ -1,0 +1,36 @@
+clear @a *[written_book_content~{pages:5}]
+data merge storage a:b {a:"\N{LATIN SMALL LETTER A}"}
+data merge storage a:d {a:"\N{}"}
+data merge storage a:d {a:"\N{latin small letter a}"}
+dialog show @a foo
+dialog show @a {}
+execute if predicate foo
+execute if predicate {}
+execute if predicate {condition:foo}
+give @a stone[compostable={}]
+give @a stone[blocks_attacks={}]
+give @a stone[kinetic_weapon={}]
+give @a stone[piercing_weapon={}]
+give @a stone[custom_data={a:"\N{SNOWMAN}"}]
+give @a stone[instrument={}]
+give @a stone[lock={items:foo}]
+give @a stone[map_decorations={a:{type:foo,x:1,z:1,rotation:1}}]
+give @a stone[debug_stick_state={foo:a}]
+give @a stone[attack_animation={}]
+give @a stone[brewing_fuel={}]
+give @a stone[cooking_fuel={}]
+give @a stone[compostable={layers:0.5}]
+give @a stone[compostable={layers:2}]
+give @a stone[interact_animation={}]
+give @a stone[mob_visibility={}]
+give @a stone[block_transformer={}]
+give @a stone[provides_trim_material={}]
+locate poi foo
+loot give @a loot foo
+particle foo
+particle Foo
+place feature foo
+scoreboard objectives add a foo
+scoreboard objectives add c minecraft.mined:minecraft.foo
+tellraw @a {nbt:"a["}
+test run foo

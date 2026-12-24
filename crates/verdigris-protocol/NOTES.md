@@ -369,3 +369,23 @@
 - `ProfileProperty` (`profile.rs`) : bornes de vanilla, 16 propriétés, nom 64, valeur 32767,
   signature 1024 caractères. `is_sendable` se vérifie à l'entrée, l'écriture ne tronque rien.
 - Vecteurs des tests : NIST SP 800-38A F.3.7, et ceux recoupés avec `Cipher` et `BigInteger` de Java.
+
+## Commandes (`commands/`, `commands.json`)
+
+L'arbre est une donnée : `python -I tools/commands_tree.py <rapports> <captures> crates/verdigris-protocol/data/26.3`
+le fabrique depuis `commands.json` du rapport officiel et les paquets captés à chaque niveau. `full_tree()` le
+charge une fois. `Tree::restricted(&["time", "gamemode", "locate biome"])` garde les branches citées et ce vers
+quoi elles redirigent. `Tree::payload(niveau)` rend le paquet `commands`, octet pour octet celui du jeu pour les
+mêmes racines (`tests-data/commands/tree-*.bin`).
+
+`Tree::read(ligne, niveau)` rend les étapes (`Stage`) ou une faute (`Fault`), dont `lines(ligne)` donne les lignes
+du jeu, position comprise. Une redirection ouvre une nouvelle étape enracinée à sa cible : `tp @s 1 2 3` finit sur
+le noeud `teleport targets location`. Un argument lu est une `Value` typée. Un type sans lecteur donne
+`Value::Opaque`, que l'exécution refuse. Profondeurs de NBT et de sélecteurs bornées dans `snbt.rs`.
+
+`tests-data/commands/reading.json` garde 1 919 lignes et la réponse de lecture du jeu, rejouées côté serveur.
+`reading-gaps.txt` liste celles qui diffèrent encore : le test exige l'égalité exacte des deux ensembles, donc une
+ligne corrigée se retire du fichier.
+
+Complétion : `walk` jusqu'au curseur, `completed` donne le parent, `node_options` les propositions de chaque
+enfant, `merge` le résultat en unités UTF-16. Les noeuds `ask_server` demandent leurs noms au serveur.

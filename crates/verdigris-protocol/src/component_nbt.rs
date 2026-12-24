@@ -23,7 +23,7 @@ const MAX_TEXT: usize = 32767;
 const FILE_DEPTH: usize = 16;
 const MAX_FORM_DEPTH: usize = 64;
 
-enum Form {
+pub(crate) enum Form {
     Unit,
     Bool,
     Number,
@@ -32,6 +32,7 @@ enum Form {
     Float,
     Double,
     Text,
+    Id,
     Nbt,
     Name(&'static str),
     Choice(&'static [&'static str]),
@@ -52,14 +53,18 @@ enum Form {
     Slots,
 }
 
-enum Presence {
+pub(crate) enum Presence {
     Always,
     Optional,
     Omitted(&'static [u8]),
     Written(&'static [u8]),
 }
 
-struct Field(&'static str, &'static Form, Presence);
+pub(crate) struct Field(
+    pub(crate) &'static str,
+    pub(crate) &'static Form,
+    pub(crate) Presence,
+);
 
 use Form::*;
 use Presence::*;
@@ -85,7 +90,7 @@ const COLORS: Form = Choice(&[
 const SOUND: Form = Holder(
     SOUND_EVENT_REGISTRY,
     &[
-        Field("sound_id", &Text, Always),
+        Field("sound_id", &Id, Always),
         Field("range", &Float, Optional),
     ],
 );
@@ -99,18 +104,18 @@ static RESOLVED_PROFILE: [Field; 7] = [
     Field("id", &Uuid, Always),
     Field("name", &Text, Always),
     Field("properties", &PROFILE_PROPERTIES, Omitted(&[0])),
-    Field("texture", &Text, Optional),
-    Field("cape", &Text, Optional),
-    Field("elytra", &Text, Optional),
+    Field("texture", &Id, Optional),
+    Field("cape", &Id, Optional),
+    Field("elytra", &Id, Optional),
     Field("model", &SKIN_MODEL, Optional),
 ];
 static PARTIAL_PROFILE: [Field; 7] = [
     Field("name", &Text, Optional),
     Field("id", &Uuid, Optional),
     Field("properties", &PROFILE_PROPERTIES, Omitted(&[0])),
-    Field("texture", &Text, Optional),
-    Field("cape", &Text, Optional),
-    Field("elytra", &Text, Optional),
+    Field("texture", &Id, Optional),
+    Field("cape", &Id, Optional),
+    Field("elytra", &Id, Optional),
     Field("model", &SKIN_MODEL, Optional),
 ];
 const RAW_TEXT: Form = Record(&[
@@ -200,7 +205,7 @@ static FORMS: [(&str, Form); 107] = [
     ("minimum_attack_charge", Float),
     ("damage_type", Name(DAMAGE_TYPE)),
     ("item_name", Nbt),
-    ("item_model", Text),
+    ("item_model", Id),
     ("lore", List(&Nbt)),
     ("rarity", Choice(&["common", "uncommon", "rare", "epic"])),
     ("enchantments", Levels(ENCHANTMENT)),
@@ -208,7 +213,7 @@ static FORMS: [(&str, Form); 107] = [
         "attribute_modifiers",
         List(&Record(&[
             Field("type", &Name(ATTRIBUTE_REGISTRY), Always),
-            Field("id", &Text, Always),
+            Field("id", &Id, Always),
             Field("amount", &Double, Always),
             Field(
                 "operation",
@@ -301,7 +306,7 @@ static FORMS: [(&str, Form); 107] = [
         "use_cooldown",
         Record(&[
             Field("seconds", &Float, Always),
-            Field("cooldown_group", &Text, Optional),
+            Field("cooldown_group", &Id, Optional),
         ]),
     ),
     (
@@ -354,8 +359,8 @@ static FORMS: [(&str, Form); 107] = [
                 Always,
             ),
             Field("equip_sound", &SOUND, Omitted(&[0x47])),
-            Field("asset_id", &Text, Optional),
-            Field("camera_overlay", &Text, Optional),
+            Field("asset_id", &Id, Optional),
+            Field("camera_overlay", &Id, Optional),
             Field(
                 "allowed_entities",
                 &HolderSet(ENTITY_TYPE_REGISTRY),
@@ -375,7 +380,7 @@ static FORMS: [(&str, Form); 107] = [
         Record(&[Field("items", &HolderSet(ITEM), Always)]),
     ),
     ("glider", Unit),
-    ("tooltip_style", Text),
+    ("tooltip_style", Id),
     (
         "death_protection",
         Record(&[Field("death_effects", &CONSUME_EFFECTS, Omitted(&[0]))]),
@@ -448,7 +453,7 @@ static FORMS: [(&str, Form); 107] = [
             Field(
                 "target",
                 &Record(&[
-                    Field("dimension", &Text, Always),
+                    Field("dimension", &Id, Always),
                     Field("pos", &BlockPos, Always),
                 ]),
                 Optional,
@@ -465,7 +470,7 @@ static FORMS: [(&str, Form); 107] = [
         ]),
     ),
     ("profile", Profile),
-    ("note_block_sound", Text),
+    ("note_block_sound", Id),
     (
         "banner_patterns",
         List(&Record(&[
@@ -474,7 +479,7 @@ static FORMS: [(&str, Form); 107] = [
                 &Holder(
                     BANNER_PATTERN,
                     &[
-                        Field("asset_id", &Text, Always),
+                        Field("asset_id", &Id, Always),
                         Field("translation_key", &Text, Always),
                     ],
                 ),
@@ -602,7 +607,7 @@ static FORMS: [(&str, Form); 107] = [
     ("cushion/color", COLORS),
 ];
 
-fn form_of(ty: i32) -> Option<&'static Form> {
+pub(crate) fn form_of(ty: i32) -> Option<&'static Form> {
     let name = component_name(ty)?.strip_prefix("minecraft:")?;
     FORMS
         .iter()
@@ -653,7 +658,7 @@ fn read(form: &Form, cursor: &mut &[u8], depth: usize) -> Option<Tag> {
         }
         Float => Tag::Float(take_f32(cursor).ok()?),
         Double => Tag::Double(take_f64(cursor).ok()?),
-        Text => Tag::text(&take_string(cursor, MAX_TEXT).ok()?),
+        Text | Id => Tag::text(&take_string(cursor, MAX_TEXT).ok()?),
         Nbt => decode_network_nbt(cursor).ok()?,
         Name(registry) => Tag::text(entry_name(registry, take_var_int(cursor).ok()?)?),
         Choice(names) => Tag::text(names.get(count(cursor)?)?),
@@ -830,7 +835,7 @@ fn write(form: &Form, tag: &Tag, out: &mut Vec<u8>, depth: usize) -> Option<()> 
         Int => out.extend_from_slice(&tag.as_i32()?.to_be_bytes()),
         Float => out.extend_from_slice(&(tag.as_f64()? as f32).to_be_bytes()),
         Double => out.extend_from_slice(&tag.as_f64()?.to_be_bytes()),
-        Text => write_string(&tag.as_text()?, out),
+        Text | Id => write_string(&tag.as_text()?, out),
         Nbt => encode_network_nbt(tag, 1, out).ok()?,
         Name(registry) => write_var_int(entry_id(registry, &tag.as_text()?)?, out),
         Choice(names) => {

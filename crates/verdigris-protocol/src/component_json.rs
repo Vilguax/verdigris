@@ -49,6 +49,9 @@ fn argument_json(arg: &Arg) -> Value {
     match arg {
         Arg::Str(value) => Value::from(value.as_str()),
         Arg::Int(value) => Value::from(*value),
+        Arg::Long(value) => Value::from(*value),
+        Arg::Float(value) => Value::from(*value),
+        Arg::Double(value) => Value::from(*value),
         Arg::Comp(component) => component_json(component),
     }
 }

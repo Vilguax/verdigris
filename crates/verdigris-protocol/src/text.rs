@@ -5,13 +5,16 @@ use crate::component_nbt::component_to_nbt;
 use crate::component_shape::{component_name, component_type_id};
 use crate::components::ItemComponents;
 use crate::nbtfile::{Compound, Tag, decode_network_nbt, encode_network_nbt};
-use crate::primitives::write_i32;
+use crate::primitives::{write_f32, write_f64, write_i32, write_i64};
 
 pub use crate::play::packet_ids::clientbound::SYSTEM_CHAT;
 
 const TAG_END: u8 = 0x00;
 const TAG_BYTE: u8 = 0x01;
 const TAG_INT: u8 = 0x03;
+const TAG_LONG: u8 = 0x04;
+const TAG_FLOAT: u8 = 0x05;
+const TAG_DOUBLE: u8 = 0x06;
 const TAG_STRING: u8 = 0x08;
 const TAG_LIST: u8 = 0x09;
 const TAG_COMPOUND: u8 = 0x0A;
@@ -56,6 +59,9 @@ pub enum Content {
 pub enum Arg {
     Str(String),
     Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
     Comp(Box<Component>),
 }
 
@@ -471,6 +477,9 @@ fn write_uuid_int_array(buf: &mut Vec<u8>, uuid: u128) {
 enum ListItem<'a> {
     Str(&'a str),
     Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
     Comp(&'a Component),
 }
 
@@ -479,6 +488,9 @@ impl ListItem<'_> {
         match self {
             ListItem::Str(_) => TAG_STRING,
             ListItem::Int(_) => TAG_INT,
+            ListItem::Long(_) => TAG_LONG,
+            ListItem::Float(_) => TAG_FLOAT,
+            ListItem::Double(_) => TAG_DOUBLE,
             ListItem::Comp(component) => root_tag_type(component),
         }
     }
@@ -487,6 +499,9 @@ impl ListItem<'_> {
         match self {
             ListItem::Str(value) => write_nbt_network_string(value, buf),
             ListItem::Int(value) => write_i32(*value, buf),
+            ListItem::Long(value) => write_i64(*value, buf),
+            ListItem::Float(value) => write_f32(*value, buf),
+            ListItem::Double(value) => write_f64(*value, buf),
             ListItem::Comp(component) => write_component_payload(buf, component),
         }
     }
@@ -498,6 +513,9 @@ fn write_arg_list(buf: &mut Vec<u8>, args: &[Arg]) {
         .map(|arg| match arg {
             Arg::Str(value) => ListItem::Str(value),
             Arg::Int(value) => ListItem::Int(*value),
+            Arg::Long(value) => ListItem::Long(*value),
+            Arg::Float(value) => ListItem::Float(*value),
+            Arg::Double(value) => ListItem::Double(*value),
             Arg::Comp(component) => ListItem::Comp(component),
         })
         .collect();

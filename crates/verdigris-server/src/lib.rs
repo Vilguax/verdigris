@@ -14,6 +14,7 @@ mod chunk_flow;
 mod chunk_view;
 #[cfg(test)]
 mod combat_cases;
+mod commands;
 mod compression;
 mod condition;
 mod console;

@@ -1,4 +1,9 @@
+mod reading;
+
+use verdigris_protocol::commands::{double_text, float_text};
 use verdigris_protocol::{Arg, Component, Content};
+
+const TABLES: &[&[(&str, &str)]] = &[TEXTS, reading::TEXTS];
 
 const TEXTS: &[(&str, &str)] = &[
     ("argument.entity.notfound.entity", "No entity was found"),
@@ -268,8 +273,15 @@ fn write_component(component: &Component, out: &mut String) {
     }
 }
 
+fn template(key: &str) -> Option<&'static str> {
+    let mut entries = TABLES.iter().copied().flatten();
+    entries
+        .find(|(known, _)| *known == key)
+        .map(|(_, template)| *template)
+}
+
 fn write_translation(key: &str, args: &[Arg], out: &mut String) {
-    if let Some((_, template)) = TEXTS.iter().find(|(known, _)| *known == key) {
+    if let Some(template) = template(key) {
         for (index, part) in template.split("%s").enumerate() {
             if let Some(arg) = index.checked_sub(1).and_then(|index| args.get(index)) {
                 write_arg(arg, out);
@@ -303,6 +315,9 @@ fn write_arg(arg: &Arg, out: &mut String) {
     match arg {
         Arg::Str(value) => out.push_str(value),
         Arg::Int(value) => out.push_str(&value.to_string()),
+        Arg::Long(value) => out.push_str(&value.to_string()),
+        Arg::Float(value) => out.push_str(&float_text(*value)),
+        Arg::Double(value) => out.push_str(&double_text(*value)),
         Arg::Comp(component) => write_component(component, out),
     }
 }
@@ -366,11 +381,9 @@ mod tests {
 
     #[test]
     fn every_key_appears_once() {
-        for (index, (key, _)) in TEXTS.iter().enumerate() {
-            assert!(
-                TEXTS[..index].iter().all(|(other, _)| other != key),
-                "{key}"
-            );
+        let mut seen = std::collections::HashSet::new();
+        for (key, _) in TABLES.iter().copied().flatten() {
+            assert!(seen.insert(key), "{key}");
         }
     }
 }
