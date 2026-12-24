@@ -210,13 +210,14 @@ les identifiants inconnus d'`advancements`.
 ### Administration
 
 - Un nom est cherché parmi les connectés, puis dans `usercache.json`, sinon au service de profils en mode en ligne.
-  Hors ligne, un nom inconnu devient le profil hors ligne du nom **en minuscules**, comme le jeu : `whitelist add Axel`
-  n'autorise pas `Axel` s'il n'est jamais venu. `deop`, `pardon` et `whitelist remove` cherchent d'abord dans leur liste.
+  Hors ligne, un nom inconnu devient le profil hors ligne du nom tel que tapé : `whitelist add Axel` autorise `Axel`
+  avant sa première visite. `deop`, `pardon` et `whitelist remove` cherchent d'abord dans leur liste.
 - `/save-all` attend l'écriture des chunks et de chaque joueur, avec un délai. `/stop` sort de la boucle comme `Ctrl+C` :
   le guichet se ferme, puis tout est écrit. `closing.rs` retient l'arrêt tant qu'un joueur expulsé lit sa raison.
 - Une expulsion part pendant la commande : « a quitté la partie » arrive avant la suite de la ligne.
 - `login_control::refusal` est revu juste avant l'entrée en jeu : un ban posé pendant le chargement compte.
-- Écarts : hors ligne, le jeu demande quand même le nom au service de profils, ici jamais de réseau ; `/deop` ne retire
+- Écarts : hors ligne, le jeu demande quand même le nom au service de profils, ici jamais de réseau, et il met un nom
+  inconnu en minuscules, ce qui rend l'ajout sans effet (`LOWERED_NAMES` dans `replay.rs`) ; `/deop` ne retire
   pas un nom de `VERDIGRIS_OPS`, qui garde son niveau.
 
 ### Tests

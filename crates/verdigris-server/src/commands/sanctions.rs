@@ -58,10 +58,9 @@ fn resolve(registry: &PlayerRegistry, name: &str, lookup: Lookup) -> Result<Prof
         validate_name(name).map_err(|_| unknown())?;
         return accounts.profile(name).map_err(|_| unknown());
     }
-    let name = name.to_lowercase();
     Ok(Profile {
-        uuid: offline_uuid(&name),
-        name,
+        uuid: offline_uuid(name),
+        name: name.to_owned(),
     })
 }
 

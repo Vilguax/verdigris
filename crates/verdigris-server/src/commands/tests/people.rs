@@ -36,7 +36,7 @@ async fn names_resolve_to_connected_then_cached_then_offline_players() {
                 "Nothing changed. The player is already an operator",
             ),
             ("whitelist add ANCIEN", "Added Ancien to the whitelist"),
-            ("whitelist add Absent", "Added absent to the whitelist"),
+            ("whitelist add Absent", "Added Absent to the whitelist"),
             (
                 "whitelist add nom-libre",
                 "Added nom-libre to the whitelist",
@@ -51,13 +51,13 @@ async fn names_resolve_to_connected_then_cached_then_offline_players() {
     assert!(bench.file(OPS_FILE).contains("\"level\": 3"));
     let access = bench.registry.access().unwrap();
     assert!(access.listed(77, false));
-    assert!(access.listed(offline_uuid("absent"), false));
-    assert!(!access.listed(offline_uuid("Absent"), false));
+    assert!(access.listed(offline_uuid("Absent"), false));
+    assert!(!access.listed(offline_uuid("absent"), false));
     bench
         .answers(&[
             (
                 "whitelist remove absent",
-                "Removed absent from the whitelist",
+                "Removed Absent from the whitelist",
             ),
             ("whitelist remove absent", "Player is not whitelisted"),
             (
@@ -194,7 +194,7 @@ async fn other_operators_hear_about_successes_only() {
     let hearers: Vec<&String> = heard.as_object().unwrap().keys().collect();
     assert_eq!(hearers, ["Chef"]);
     bench.say_as("Chef", "whitelist add Absent").await;
-    let success = json!({"translate": "commands.whitelist.add.success", "with": ["absent"]});
+    let success = json!({"translate": "commands.whitelist.add.success", "with": ["Absent"]});
     let news = json!({
         "translate": "chat.type.admin",
         "color": "gray",

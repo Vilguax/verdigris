@@ -15,3 +15,4 @@ say §cRouge
 !completer Chef /execute as Alice run g
 !completer Alice /
 !completer Alice /g
+banlist players

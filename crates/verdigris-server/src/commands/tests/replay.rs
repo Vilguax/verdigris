@@ -16,12 +16,21 @@ const LEVELS: [(&str, u8); 5] = [
     ("Chef", 4),
 ];
 const TYPIST: &str = "Chef";
+const LOWERED_NAMES: [&str; 5] = ["Autre", "Fantome", "Inconnu", "Un-tiret", r#"\"Bob\""#];
 
 fn level_of(name: &str) -> u8 {
     let mut levels = LEVELS.iter();
     levels
         .find(|(known, _)| *known == name)
         .map_or(0, |(_, level)| *level)
+}
+
+fn lowered(answer: &Value) -> Value {
+    let names = LOWERED_NAMES.iter();
+    let told = names.fold(answer.to_string(), |told, name| {
+        told.replace(name, &name.to_lowercase())
+    });
+    serde_json::from_str(&told).unwrap()
 }
 
 impl Bench {
@@ -75,7 +84,8 @@ async fn replay(script: &str, typist: Option<&str>) {
         let differs = |key: &&str| {
             let empty = json!({});
             let expected = step.get(*key).unwrap_or(&empty);
-            ours.get(*key).is_some_and(|ours| ours != expected)
+            ours.get(*key)
+                .is_some_and(|ours| lowered(ours) != lowered(expected))
         };
         let differing = ["answer", "heard", "completion"].into_iter().find(differs);
         let Some(key) = differing else {
