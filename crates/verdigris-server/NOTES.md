@@ -296,6 +296,16 @@ Lues, bornées, sauvées et affichées, mais sans effet faute de mécanisme : `a
   heures du jour, rejoués par `sky.rs`.
 - Manquent : la foudre, la pluie qui éteint le feu, la neige qui s'accumule.
 
+## Heure et `level.dat` (`time.rs`, `registry/heavens.rs`, `registry/level_data.rs`)
+
+- `data/minecraft/world_clocks.dat` garde les deux horloges : total, fraction de tick, vitesse, pause. Les trois
+  derniers sont absents à leur valeur ordinaire. Une vitesse hors de 0,00001 à 1000 redevient 1.
+- `level.dat` garde le temps de jeu (`Time`), qui sert de base aux ticks planifiés : `run_core` le donne à
+  `world.ticks()` avant le premier tick. La difficulté y est écrite pour le jeu ; sa valeur vient de `server.properties`,
+  et son verrou vaut s'il est dans `level.json` ou dans `level.dat`.
+- `level.dat` est créé au premier démarrage du monde. Le générateur et la graine restent dans `level.json` :
+  `world_gen_settings.dat` n'est ni lu ni écrit, le jeu n'ouvre donc pas seul un monde né ici.
+
 ## RCON (`rcon.rs`, `english.rs`)
 
 - `rcon.rs` : lecture tolérante au découpage, longueur acceptée de 10 à 4106 vérifiée avant d'attendre le corps,

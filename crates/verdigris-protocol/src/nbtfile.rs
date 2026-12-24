@@ -167,6 +167,13 @@ impl Tag {
         }
     }
 
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            Tag::Long(v) => Some(*v),
+            other => other.as_i32().map(i64::from),
+        }
+    }
+
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Tag::Byte(v) => Some(f64::from(*v)),

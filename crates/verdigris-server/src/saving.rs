@@ -62,6 +62,8 @@ impl PlayerRegistry {
             ("séquences aléatoires", self.sequences.save()),
             ("règles", self.rules.save()),
             ("météo", self.save_weather()),
+            ("heure", self.save_clocks()),
+            ("niveau", self.save_level()),
         ];
         let failed = saved.into_iter().filter_map(|(what, saved)| {
             let err = saved.err()?;

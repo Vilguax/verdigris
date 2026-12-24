@@ -880,6 +880,8 @@ where
     players.sequences.open(store.base(), world.seed())?;
     players.rules.open(store.base())?;
     players.open_heavens(store.base())?;
+    players.open_level(store.base())?;
+    world.ticks().now = players.time_snapshot().0;
     let mut saver = saving::Saver::new(&world, &store, &players);
     info!(
         recettes = verdigris_protocol::recipe_book().recipes().len(),

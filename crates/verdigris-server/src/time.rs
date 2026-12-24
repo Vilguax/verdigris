@@ -1,4 +1,12 @@
+use std::ops::RangeInclusive;
+
+use verdigris_protocol::nbtfile::{Compound, Tag};
+
 pub const TIME_PERIOD: i64 = 24_000;
+pub(crate) const FILE: &str = "data/minecraft/world_clocks.dat";
+
+const LATEST: i64 = i64::MAX / 2;
+const RATES: RangeInclusive<f32> = 1e-5..=1_000.0;
 
 const MARKERS: [(&str, i64, &str); 4] = [
     ("day", 1_000, "minecraft:day"),
@@ -24,6 +32,11 @@ pub(crate) struct Clock {
     pub(crate) partial: f32,
     pub(crate) rate: f32,
     pub(crate) paused: bool,
+}
+
+pub(crate) fn stored_ticks(tag: Option<&Tag>) -> i64 {
+    let ticks = tag.and_then(Tag::as_i64).unwrap_or(0);
+    ticks.clamp(0, LATEST)
 }
 
 impl Clock {
@@ -60,6 +73,34 @@ impl Clock {
             self.rate
         };
         (id as i32, self.total, self.partial, rate)
+    }
+
+    pub(crate) fn read(stored: &Compound) -> Self {
+        let number = |name| Some(stored.get(name)?.as_f64()? as f32);
+        let partial = number("partial_tick").filter(|part| (0.0..1.0).contains(part));
+        let rate = number("rate").filter(|rate| RATES.contains(rate));
+        Clock {
+            total: stored_ticks(stored.get("total_ticks")),
+            partial: partial.unwrap_or(Self::START.partial),
+            rate: rate.unwrap_or(Self::START.rate),
+            paused: number("paused").is_some_and(|paused| paused != 0.0),
+        }
+    }
+
+    pub(crate) fn write(&self, stored: &mut Compound) {
+        stored.set("total_ticks", Tag::Long(self.total));
+        let (partial, rate) = (self.partial, self.rate);
+        for (name, value, told) in [
+            ("partial_tick", Tag::Float(partial), partial != 0.0),
+            ("rate", Tag::Float(rate), rate != Self::START.rate),
+            ("paused", Tag::Byte(1), self.paused),
+        ] {
+            if told {
+                stored.set(name, value);
+            } else {
+                stored.remove(name);
+            }
+        }
     }
 }
 
@@ -137,6 +178,39 @@ mod tests {
         clock.paused = false;
         assert_eq!(clock.told(OVERWORLD_CLOCK, true), (0, 5, 0.0, 0.7));
         assert_eq!(clock.told(OVERWORLD_CLOCK, false), (0, 5, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_clock_is_stored_like_the_official_one() {
+        let clock = Clock {
+            total: 5_000_000_000,
+            partial: 0.25,
+            rate: 0.5,
+            paused: true,
+        };
+        let mut stored = Compound::new();
+        stored.set("inconnu", Tag::Int(3));
+        clock.write(&mut stored);
+        assert_eq!(stored.get("total_ticks"), Some(&Tag::Long(5_000_000_000)));
+        assert_eq!(stored.get("partial_tick"), Some(&Tag::Float(0.25)));
+        assert_eq!(stored.get("rate"), Some(&Tag::Float(0.5)));
+        assert_eq!(stored.get("paused"), Some(&Tag::Byte(1)));
+        assert_eq!(Clock::read(&stored), clock);
+        Clock::START.write(&mut stored);
+        assert_eq!(
+            stored.len(),
+            2,
+            "le reste est absent tant qu'il ne dit rien"
+        );
+        assert_eq!(Clock::read(&stored), Clock::START);
+
+        stored.set("total_ticks", Tag::Long(i64::MAX));
+        stored.set("partial_tick", Tag::Float(7.0));
+        stored.set("rate", Tag::Float(f32::NAN));
+        let read = Clock::read(&stored);
+        assert_eq!((read.total, read.partial, read.rate), (LATEST, 0.0, 1.0));
+        stored.set("total_ticks", Tag::Long(-1));
+        assert_eq!(Clock::read(&stored).total, 0);
     }
 
     #[test]

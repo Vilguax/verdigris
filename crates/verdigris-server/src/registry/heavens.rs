@@ -1,13 +1,17 @@
 use std::io;
 use std::path::Path;
 
+use verdigris_protocol::nbtfile::Tag;
+
 use super::PlayerRegistry;
 use crate::ledger::Ledger;
 use crate::rules::Rule;
+use crate::time::{self, CLOCKS, Clock};
 use crate::weather::{self, Sign, Sort, Weather};
 
 #[derive(Debug, Default)]
 pub(crate) struct Heavens {
+    clocks: Ledger,
     weather: Ledger,
 }
 
@@ -30,10 +34,31 @@ impl PlayerRegistry {
     }
 
     pub(crate) fn open_heavens(&self, world: &Path) -> io::Result<()> {
-        if let Some(stored) = self.heavens.weather.open(world, weather::FILE)? {
-            self.clock.lock().unwrap().weather = Weather::read(&stored);
+        let weather = self.heavens.weather.open(world, weather::FILE)?;
+        let clocks = self.heavens.clocks.open(world, time::FILE)?;
+        let state = &mut *self.clock.lock().unwrap();
+        if let Some(stored) = weather {
+            state.weather = Weather::read(&stored);
+        }
+        for (name, clock) in CLOCKS.into_iter().zip(&mut state.clocks) {
+            let stored = clocks.as_ref().and_then(|clocks| clocks.get(name));
+            if let Some(stored) = stored.and_then(Tag::as_compound) {
+                *clock = Clock::read(stored);
+            }
         }
         Ok(())
+    }
+
+    pub(crate) fn save_clocks(&self) -> io::Result<()> {
+        let clocks = self.clock.lock().unwrap().clocks;
+        self.heavens.clocks.save(|data| {
+            for (name, clock) in CLOCKS.into_iter().zip(clocks) {
+                let known = data.get(name).and_then(Tag::as_compound).cloned();
+                let mut stored = known.unwrap_or_default();
+                clock.write(&mut stored);
+                data.set(name, Tag::Compound(stored));
+            }
+        })
     }
 
     pub(crate) fn save_weather(&self) -> io::Result<()> {
@@ -94,6 +119,28 @@ mod tests {
         back.open_heavens(&world).unwrap();
         assert_eq!(left(&back), SPELL - 1);
         assert!(back.weather().rains() && back.weather().storms());
+        std::fs::remove_dir_all(&world).unwrap();
+    }
+
+    #[test]
+    fn the_clocks_survive_a_restart_with_their_rate_and_their_pause() {
+        let world = world("horloges");
+        let registry = PlayerRegistry::new("motd", 20);
+        registry.open_heavens(&world).unwrap();
+        registry.with_clock(0, |clock| (clock.total, clock.rate) = (30_000, 0.3));
+        registry.with_clock(1, |clock| (clock.total, clock.paused) = (7, true));
+        registry.tick_time();
+        registry.save_clocks().unwrap();
+
+        let back = PlayerRegistry::new("motd", 20);
+        back.open_heavens(&world).unwrap();
+        let [overworld, the_end] = back.clock.lock().unwrap().clocks;
+        assert_eq!((overworld.total, overworld.partial), (30_000, 0.3));
+        assert_eq!((overworld.rate, overworld.paused), (0.3, false));
+        assert_eq!(
+            (the_end.total, the_end.rate, the_end.paused),
+            (7, 1.0, true)
+        );
         std::fs::remove_dir_all(&world).unwrap();
     }
 }

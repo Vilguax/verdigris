@@ -14,7 +14,7 @@ use verdigris_protocol::nbtfile::{Compound, Tag, decode_nbt_gzip};
 use verdigris_protocol::play::packet_ids::{clientbound as play_cb, serverbound as play_sb};
 use verdigris_protocol::{
     decode_compressed_frame, decode_frame, encode_compressed_frame, encode_frame, network_data,
-    offline_uuid, read_var_int, write_string, write_var_int,
+    offline_uuid, read_var_int, set_time_payload, write_string, write_var_int,
 };
 use verdigris_server::{
     KeepAliveConfig, OPS_FILE, PROPERTIES_FILE, ServerConfig, dashed_uuid, run_configured,
@@ -56,13 +56,21 @@ impl Folder {
         Folder(root)
     }
 
-    fn data(&self, name: &str) -> Compound {
-        let path = self.0.join("world/data/minecraft").join(name);
+    fn read(&self, file: &str, key: &str) -> Compound {
+        let path = self.0.join("world").join(file);
         let mut root = decode_nbt_gzip(&std::fs::read(path).unwrap()).unwrap();
-        match root.remove("data") {
+        match root.remove(key) {
             Some(Tag::Compound(data)) => data,
-            other => panic!("{name} sans données : {other:?}"),
+            other => panic!("{file} sans données : {other:?}"),
         }
+    }
+
+    fn data(&self, name: &str) -> Compound {
+        self.read(&format!("data/minecraft/{name}"), "data")
+    }
+
+    fn level(&self) -> Compound {
+        self.read("level.dat", "Data")
     }
 }
 
@@ -283,6 +291,49 @@ async fn la_meteo_survit_a_un_redemarrage() {
     let server = Server::start(&folder).await;
     let chief = Client::enter(server.addr, CHIEF).await;
     assert_eq!(chief.arrival_weather(), [(1, 0.0), (7, 1.0), (8, 1.0)]);
+    drop(chief);
+    server.close().await;
+}
+
+#[tokio::test]
+async fn l_heure_survit_a_un_redemarrage() {
+    let folder = Folder::new("heure");
+    let server = Server::start(&folder).await;
+    let mut chief = Client::enter(server.addr, CHIEF).await;
+    let changes = [
+        "time pause",
+        "time of minecraft:the_end pause",
+        "time set 13000",
+        "time of minecraft:the_end set 900",
+        "time of minecraft:the_end rate 0.5",
+        "time rate 2.5",
+        "time of minecraft:the_end resume",
+    ];
+    chief.run(&changes, "commands.time.").await;
+    chief.until(play_cb::SET_TIME).await;
+    drop(chief);
+    server.close().await;
+    let clocks = folder.data("world_clocks.dat");
+    let [overworld, the_end] = ["minecraft:overworld", "minecraft:the_end"]
+        .map(|name| clocks.get(name).and_then(Tag::as_compound).unwrap().clone());
+    assert_eq!(overworld.get("total_ticks"), Some(&Tag::Long(13_000)));
+    assert_eq!(overworld.get("rate"), Some(&Tag::Float(2.5)));
+    assert_eq!(overworld.get("paused"), Some(&Tag::Byte(1)));
+    assert_eq!(the_end.get("rate"), Some(&Tag::Float(0.5)));
+    assert_eq!(the_end.get("paused"), None);
+    let passed = the_end.get("total_ticks").and_then(Tag::as_i64).unwrap();
+    let time = folder.level().get("Time").and_then(Tag::as_i64).unwrap();
+    assert!(time >= 20 && passed > 900, "{time} {passed}");
+
+    let server = Server::start(&folder).await;
+    let chief = Client::enter(server.addr, CHIEF).await;
+    let told = chief.arrived_with(play_cb::SET_TIME);
+    let now = i64::from_be_bytes(told[..8].try_into().unwrap());
+    assert!((time..time + 600).contains(&now), "{time} puis {now}");
+    let clock = set_time_payload(now, &[(0, 13_000, 0.0, 0.0)]);
+    assert_eq!(told[9..clock.len()], clock[9..]);
+    let rate = &told[told.len() - 4..];
+    assert_eq!(rate, 0.5f32.to_be_bytes());
     drop(chief);
     server.close().await;
 }
