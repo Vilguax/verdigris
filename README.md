@@ -79,9 +79,11 @@ Les opérateurs durables sont dans `ops.json`, au format vanilla : un joueur pre
 
 Avant d'entrer, un joueur passe les contrôles de vanilla dans le même ordre : `banned-players.json`, liste blanche (`whitelist.json`, opérateurs exemptés), `banned-ips.json`, puis `max-players` (exempté si son entrée d'opérateur porte `bypassesPlayerLimit`). Un pseudo déjà connecté est remplacé par la nouvelle connexion, qui reprend sa position. En mode en ligne ces listes suivent l'UUID vérifié ; avec `online-mode=false` elles protègent un pseudo, pas une identité.
 
-Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla : `/op`, `/deop`, `/ban`, `/ban-ip`, `/pardon`, `/pardon-ip`, `/banlist` et `/whitelist on|off|list|reload|add|remove`. Chaque changement est écrit aussitôt, y compris `white-list` dans `server.properties`, et annoncé aux autres opérateurs connectés. Un joueur jamais venu est accepté : son UUID vient du service de profils en mode en ligne, sinon il est calculé depuis le nom tel que tapé, donc avec ses majuscules.
+Un opérateur de niveau 3 gère ces fichiers en jeu, avec les commandes vanilla : `/op`, `/deop`, `/ban`, `/ban-ip`, `/pardon`, `/pardon-ip`, `/banlist` et `/whitelist on|off|list|reload|add|remove`. Chaque changement est écrit aussitôt, y compris `white-list` dans `server.properties`, et annoncé aux autres opérateurs connectés. Un joueur jamais venu est accepté : son UUID vient du service de profils en mode en ligne, sinon il est calculé depuis le nom en minuscules, comme en vanilla. Hors ligne, un pseudo avec des majuscules doit donc être venu une fois avant d'être ajouté.
 
 `/kick <joueur> [raison]` demande aussi le niveau 3. Au niveau 4 : `/save-all` écrit tout de suite les chunks modifiés et les joueurs connectés, `/save-off` suspend l'écriture périodique des chunks jusqu'à `/save-on` (les joueurs restent sauvegardés, comme en vanilla, et l'arrêt écrit toujours tout), `/stop` prévient les joueurs, sauvegarde et termine le processus avec le code 0.
+
+Le niveau 2 donne `/gamemode`, `/give` (composants d'objet compris), `/tp`, `/kill`, `/xp`, `/time`, `/weather`, `/difficulty` et `/say` ; tout joueur a `/help`, `/list`, `/me` et `/msg`. Les cibles acceptent les sélecteurs de vanilla (`@e[type=cow,distance=..10]`) ; les réponses et la complétion sont celles du jeu.
 
 ### Administration à distance (RCON)
 

@@ -138,73 +138,109 @@ Revenir hors ligne fait le chemin inverse et rouvre l'entrée à n'importe quel 
 - Écarts : l'adresse bannie est comparée entière (vanilla coupe au premier `:` et ne bannit
   pas une IPv6) ; un joueur qui se remplace lui-même n'est pas compté sur un serveur plein.
 
-## Commandes d'administration (`admin.rs`)
+## Commandes (`commands/`)
 
-- `execute` reçoit une `Source` (nom, UUID) et rend chaque ligne par une fermeture : en jeu
-  elle pousse dans la file du joueur. `Line::Announced` part aussi aux autres opérateurs
-  connectés (`chat.type.admin`), `Line::Private` non ; un échec ne s'annonce pas.
-- Les changements de liste passent par `spawn_blocking`. Hors ligne, la session attend la réponse.
-  En ligne, un nom inconnu peut demander 10 s au service de profils : chaque commande part dans une
-  tâche qui attend la précédente (`Session::administration`), l'auteur continue à jouer. Dans les
-  deux cas l'ordre est gardé. Une commande qui a attendu revérifie le niveau de l'auteur.
-- Une cible est cherchée parmi les connectés, puis dans `usercache.json`, sinon c'est l'UUID
-  hors ligne du nom tapé, ou celui du service de profils en mode en ligne. Pour retirer une entrée, la liste elle-même passe en premier.
-- `/ban-ip <joueur>` lit l'adresse gardée dans la case du registre. `login_control::refusal`
-  est revu juste avant l'entrée en jeu : un ban posé pendant le chargement compte.
-- `CoreLink` relie les commandes à la boucle du monde : `SaveChunks` y est traité entre deux
-  ticks, jamais en même temps que l'écriture périodique, et `Stop` en sort comme `Ctrl+C`.
-- `/save-all` attend la réponse de toutes les sessions, donc celle de l'auteur : elle part
-  dans sa propre tâche (`waits_for_sessions`), sinon le joueur s'attendrait lui-même.
-- Écarts : hors ligne vanilla cherche l'UUID officiel d'un nom inconnu, ici jamais de réseau ;
-  `/deop` ne retire pas un nom de `VERDIGRIS_OPS`, qui garde son niveau ; pas de sélecteur
-  (`@a`) hors `/kick`, et les anciennes (`gamemode`, `time`...) ne s'annoncent pas
-  quand un joueur les tape.
+Une ligne tapée par un joueur ou reçue par RCON devient un `Order` posé au guichet (`desk.rs`), une seule tâche
+qui les exécute une par une dans l'ordre d'arrivée. `run.rs` lit la ligne sur l'arbre, trouve l'exécuteur dans
+`table.rs` et l'appelle avec un `Call`. Un seul code sert aux joueurs et à RCON : seule la `Source` change.
 
-## RCON (`rcon.rs`, `console.rs`, `english.rs`)
+### Ajouter une commande
 
-- `rcon.rs` ne connaît que le protocole : lecture tolérante au découpage, longueur acceptée
-  de 10 à 4106 vérifiée avant d'attendre le corps, 32 clients au plus, 30 s pour
-  s'authentifier. Un mauvais mot de passe annule une authentification précédente. La
-  comparaison ne dépend que de la longueur reçue.
-- `console.rs` exécute une ligne sans joueur : les commandes d'administration par
-  `admin::execute`, les autres par des versions qui passent par les files des joueurs.
-  `set_time`, `set_weather`, `help`, `list` et `parse_gift` servent aussi en jeu, comme
-  `death::find_victims` et `difficulty::rule` de leur côté. Une nouvelle
-  commande de jeu doit y avoir sa branche, sinon RCON répond une erreur de syntaxe.
-- `english.rs` rend les clés émises par le serveur. Clé sans entrée : `cle[arg1, arg2]` ; nom
-  d'objet : déduit de l'identifiant (`Tnt` au lieu de `TNT`).
-- À l'arrêt, `RconTask::close` laisse finir la réponse en cours (1 s) : `stop` répond avant
-  la fermeture.
-- Écarts : `say` et `msg` partent en message système et non en chat déguisé ; `~` et `@p` se
-  comptent depuis l'origine du monde ; `ban-ip` accepte une IPv6, que vanilla refuse.
+1. `table.rs` : une ligne `("racine", |call| Box::pin(famille::commande(call)))`. La racine et ses alias (`ALIASES`)
+   entrent dans l'arbre envoyé et accepté. Pour ne livrer qu'une branche, écrire son chemin : `"locate biome"`.
+2. `commands/<famille>.rs` : `pub(super) async fn commande(call: &Call) -> Outcome`.
+3. `english.rs` : le texte anglais de chaque clé neuve, pris dans le jeu corrigé par `deprecated.json`.
+4. `suggest.rs` (`KNOWN`) : les propositions d'un noeud `ask_server`, s'il y en a.
+5. `tests-data/commands/` : ses lignes du banc officiel ; en retirer de `replay-gaps.txt` ce qui répond enfin.
+
+```rust
+("clear targets", |call| Box::pin(players::clear(call))),
+
+pub(super) async fn clear(call: &Call) -> Outcome {
+    let targets = call.players("targets").await?;
+    let mut removed = 0;
+    for being in &targets {
+        let emptied = call.realm.visit(being, |host| {
+            Box::pin(async move {
+                let slots = &mut host.session.player.inventory.slots;
+                slots.iter_mut().filter_map(Option::take).count() as i32
+            })
+        });
+        if let Some(emptied) = emptied {
+            removed += emptied.answer().await.unwrap_or(0);
+        }
+    }
+    if removed == 0 {
+        return Err(Fault::new("clear.failed.multiple"));
+    }
+    call.announce_count("commands.clear.success", &targets, &[Arg::Int(removed)]);
+    Ok(removed)
+}
+```
+
+- `call.route()` est le chemin des noeuds lus, sans les valeurs : `time of clock set time`, `weather rain duration`.
+- `call.given::<T>("nom")` rend un argument absent en `None`, `call.need` échoue. Les types sont dans `taken!`.
+- `entities`, `players`, `entity`, `player`, `myself` résolvent les cibles et portent les messages d'échec du jeu.
+- `Outcome` : l'entier du jeu (`execute store`, `return`), ou une `Fault`. `tell` parle à l'auteur, `announce` aussi
+  aux autres opérateurs, `announce_count` choisit `.single` ou `.multiple`. Rien à écrire pour un échec.
+- `run::perform(&realm, source, ligne)` exécute une ligne depuis une autre commande et rend son résultat, `None` pour
+  un échec. `Source` se clone : changer `pos`, `entity`, `level`, `silent` suffit à changer de point de vue.
+
+### Ce qu'une commande peut attendre
+
+- L'état d'un joueur n'appartient qu'à sa tâche. `realm.visit(being, ...)` y envoie un message exécuté avec `Host`
+  (session, socket) ; `answer()` rend la valeur, ou `None` au bout de 2 s ou si le joueur part. Pour plusieurs
+  joueurs, un seul délai : `reply.wait(jusqu_a)`. Un message non commencé à l'échéance d'`answer` est retiré.
+- `realm.simulate(|simulation| ...)` s'exécute dans la boucle du monde, entre deux ticks.
+- Un disque ou un service lent : `spawn_blocking`. Il retient les commandes suivantes, comme le jeu, pas les joueurs.
+- La tâche d'un joueur n'attend jamais le guichet : dans un `visit`, ne poser ni `Order` ni autre `visit`. Aucun
+  verrou du registre tenu pendant un `await`.
+- Un joueur qui vient de taper une commande retient ses paquets suivants 100 ms au plus (`Queue::holds_back`) : son
+  geste arrive après l'effet de sa commande. Au-delà de 256 commandes en attente il n'est plus lu.
+- Une commande qui panique répond `command.failed` et le guichet continue.
+
+### Sélecteurs et entités
+
+`crowd.rs` réunit joueurs et entités en `Being`. L'ordre d'arrivée (`rank`) départage les distances égales. `@e` et
+`@n` ignorent les joueurs morts, `@a`, `@p`, `@r`, `@s` et un nom les gardent. `nbt=` lit `realm.portray`, qui ne
+montre que ce que Verdigris enregistre. `shift` et `kill` traitent toute entité, créature, objet, orbe, flèche, bloc
+qui tombe et TNT compris. Reste à remplir par les lots suivants : `scores`, `team`, `tag` des joueurs, `predicate` et
+les identifiants inconnus d'`advancements`.
+
+### Administration
+
+- Un nom est cherché parmi les connectés, puis dans `usercache.json`, sinon au service de profils en mode en ligne.
+  Hors ligne, un nom inconnu devient le profil hors ligne du nom **en minuscules**, comme le jeu : `whitelist add Axel`
+  n'autorise pas `Axel` s'il n'est jamais venu. `deop`, `pardon` et `whitelist remove` cherchent d'abord dans leur liste.
+- `/save-all` attend l'écriture des chunks et de chaque joueur, avec un délai. `/stop` sort de la boucle comme `Ctrl+C` :
+  le guichet se ferme, puis tout est écrit. `closing.rs` retient l'arrêt tant qu'un joueur expulsé lit sa raison.
+- Une expulsion part pendant la commande : « a quitté la partie » arrive avant la suite de la ligne.
+- `login_control::refusal` est revu juste avant l'entrée en jeu : un ban posé pendant le chargement compte.
+- Écarts : hors ligne, le jeu demande quand même le nom au service de profils, ici jamais de réseau ; `/deop` ne retire
+  pas un nom de `VERDIGRIS_OPS`, qui garde son niveau.
+
+### Tests
+
+`tests-data/commands/replay-rcon.json` et `replay-player.json` sont les réponses du serveur officiel, rejouées par
+`commands/tests/replay.rs` sans tick ; `replay-gaps.txt` liste les lignes d'autres lots, non comparées.
+`completions.json` garde 156 complétions officielles reçues par un opérateur de niveau 4.
+`results.json` garde les résultats entiers. `Bench` ouvre un registre et de vraies sessions sur une socket locale.
+
+## RCON (`rcon.rs`, `english.rs`)
+
+- `rcon.rs` : lecture tolérante au découpage, longueur acceptée de 10 à 4106 vérifiée avant d'attendre le corps,
+  32 clients au plus, 30 s pour s'authentifier. Un mauvais mot de passe annule une authentification précédente. La
+  comparaison ne dépend que de la longueur reçue. Un `/` de tête est retiré, un seul.
+- La source est nommée `Rcon`, niveau 4, au coin du bloc d'apparition. Sa réponse colle les lignes sans séparateur.
+- `english.rs` rend les clés en anglais, positions `%1$s` et nombres compris. Clé sans entrée : `cle[arg1, arg2]`.
+- À l'arrêt, `RconTask::close` laisse finir la réponse en cours (1 s) : `stop` répond avant la fermeture.
 
 ## Commande /give
 
-- Le surplus d'un don qui ne tient pas dans les 36 cases tombe au sol devant le joueur.
-  En créatif il disparaît, comme sur vanilla.
-- Le plafond de refus est `max_stack_size x 100` (par exemple 1600 pour une perle de
-  l'Ender dont la pile vaut 16). Au-delà, aucun inventaire n'est modifié et aucun
-  paquet d'inventaire n'est émis.
-- Les tailles de pile proviennent uniquement de `item_props.<nom>.max_stack_size`
-  dans `blocks.json`, préchargées une fois. Aucune valeur n'est codée en dur.
-
-## Points INCERTAIN du composant objet
-
-- La couleur de rareté est toujours `white` faute de données de rareté dans
-  `blocks.json`. Un objet épique ou légendaire devrait afficher une autre couleur.
-- Les clés de traduction des objets spéciaux (bannières, potions à effets, têtes)
-  ne sont pas différenciées : seule la distinction bloc (`block.minecraft.*`) vs
-  objet (`item.minecraft.*`) est gérée.
-
-## Numérotation de l'arbre de commandes
-
-- Le noeud `give` et ses trois arguments sont ajoutés en fin de liste de noeuds
-  (append-only), ce qui diverge de la renumérotation BFS stricte de vanilla mais
-  préserve l'invariance octet pour octet des sous-arbres des commandes existantes.
-  La conformité réelle côté client est validée par le scénario d'intégration TCP
-  Alice/Bob qui exécute `/give` avec un flux client complet.
-- Les commandes d'administration suivent la même règle, après `kill` (`add_list_commands`,
-  `add_session_commands`).
+- Chaque pile entre dans l'inventaire et montre un faux objet que tous voient un tick (`ItemEntities::flash`), ou tombe
+  devant le joueur, réservée à lui. En créatif le surplus disparaît, comme dans le jeu.
+- Au-delà de 100 piles, aucun inventaire n'est modifié. La taille de pile est celle de la pile donnée,
+  composants compris ; un objet à la fois usable et empilable est refusé (`ItemInput::check`).
 
 ## Envoi des chunks (`chunk_flow.rs`, `chunk_view.rs`)
 
@@ -619,9 +655,8 @@ pleine sans toucher la case. Le glisser à la molette n'agit lui aussi qu'en Cr�
 
 ### Écart avec `give` et égalité d'objets
 
-`give` range dans `Inventory.slots` et perd silencieusement le surplus ; le moteur de clic jette le
-surplus via `dropped` plutôt que de le perdre, mais les deux partagent le même stockage et les mêmes
-tailles de pile issues de `blocks.json`. Deux piles sont du même objet si leur identifiant et leurs
+`give` range dans `Inventory.slots` et le moteur de clic jette son surplus via `dropped` : les deux
+partagent le même stockage et les mêmes tailles de pile issues de `blocks.json`. Deux piles sont du même objet si leur identifiant et leurs
 composants sont égaux (`ItemSlot::same_kind`). `ItemSlot::with_count` est la seule façon de scinder une
 pile : elle garde les composants. Un objet entamé ne s'empile jamais, et `max_stack_size` ou
 `equippable` portés par la pile l'emportent sur ceux de l'objet. `give`, le clic molette sur un bloc et
@@ -1186,8 +1221,6 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
   accès. Le fichier joueur la garde (`XpLevel`, `XpP`, `XpTotal`) : posée dans le `Slot` juste après
   l'inscription, relue dans le `Slot` à chaque sauvegarde. Une valeur hors bornes est ramenée dans les
   bornes et le fichier d'origine est copié.
-- La console et RCON passent par le même `parse_order`. `query` ne répond qu'à qui l'a demandé, les
-  changements sont annoncés aux opérateurs.
 - Progression en `f32`, dans l'ordre d'opérations de vanilla : les valeurs attendues des tests ont été
   relevées sur le jar 26.3, bit pour bit. Le total est un compteur de points qui déborde comme en Java,
   puis est ramené à 0 : ce n'est pas la somme des niveaux, et `set` n'y touche pas.
