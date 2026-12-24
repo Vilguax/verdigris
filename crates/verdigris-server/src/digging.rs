@@ -17,6 +17,7 @@ use crate::mining_gear::{self, Boosts, Tool};
 use crate::placement::twin_to_break;
 use crate::player::{ActionResult, CREATIVE_REACH, PlayerState, SURVIVAL_REACH, write_tracked};
 use crate::registry::PlayerRegistry;
+use crate::rules::Rule;
 use crate::teleport::seed_rng;
 use crate::tool_wear::{self, cost_of_breaking};
 use crate::transport::ClientStream as TcpStream;
@@ -395,6 +396,10 @@ pub(crate) fn publish(player: &mut PlayerState, registry: &PlayerRegistry, uuid:
         registry.diffuse_block_destruction(uuid, pos, stage, |entity_id| {
             stage_frame(entity_id, pos, stage)
         });
+    }
+    if !registry.rules.allows(Rule::BlockDrops) {
+        player.digging.drops.clear();
+        player.digging.points.clear();
     }
     for (pos, stack) in player.digging.drops.drain(..) {
         registry.items.drop_from_block(pos, stack);
@@ -1046,5 +1051,34 @@ mod tests {
         player.digging.abandon();
         player.digging.abandon();
         assert_eq!(shown(&mut player), [(HERE, 0), (HERE, -1)]);
+    }
+
+    #[test]
+    fn a_dug_block_leaves_loot_and_points_only_with_block_drops() {
+        for allowed in [true, false] {
+            let world = World::flat().unwrap();
+            put(&world, HERE, state("coal_ore"));
+            let registry = PlayerRegistry::with_permissions("", 20, Vec::new(), 0);
+            registry.rules.set(Rule::BlockDrops, allowed.into());
+            let mut player = holding(GameMode::Survival, Some("netherite_pickaxe"));
+            let mut points = 0;
+            for turn in 0..20 {
+                put(&world, HERE, state("coal_ore"));
+                let start = turn * 100;
+                act(&mut player, &world, start, START_DESTROY_BLOCK, HERE);
+                act(&mut player, &world, start + 60, STOP_DESTROY_BLOCK, HERE);
+                assert_eq!(state_at(&world, HERE), 0);
+                points += player
+                    .digging
+                    .points
+                    .iter()
+                    .map(|(_, points)| points)
+                    .sum::<i32>();
+                publish(&mut player, &registry, 1);
+            }
+            assert!(points > 0);
+            assert_eq!(registry.items.stacks().is_empty(), !allowed);
+            assert_eq!(registry.orbs.points(), if allowed { points } else { 0 });
+        }
     }
 }

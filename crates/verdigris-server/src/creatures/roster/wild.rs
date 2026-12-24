@@ -14,6 +14,7 @@ use super::{Creatures, Store};
 use crate::difficulty::Difficulty;
 use crate::presence::distance_squared;
 use crate::registry::PlayerRegistry;
+use crate::rules::Rule;
 use crate::simulation::level::Level;
 use crate::spawn_position;
 use crate::teleport::next_rand;
@@ -54,9 +55,14 @@ static ANIMALS: Category = Category {
 static CATEGORIES: [&Category; 2] = [&MONSTERS, &ANIMALS];
 
 impl Category {
-    fn is_due(&self, time: i64, difficulty: Difficulty) -> bool {
-        let calm = self.nature == Nature::Monster && difficulty == Difficulty::Peaceful;
-        time % self.period == 0 && !calm
+    fn is_due(&self, time: i64, moment: &Moment) -> bool {
+        let allowed = match self.nature {
+            Nature::Animal => moment.rules.allows(Rule::SpawnMobs),
+            Nature::Monster => {
+                moment.rules.spawns_monsters() && moment.difficulty != Difficulty::Peaceful
+            }
+        };
+        time % self.period == 0 && allowed
     }
 
     fn suits(&self, site: &mut Site<'_, '_>, feet: BlockPos, dice: &mut Random) -> bool {
@@ -204,7 +210,7 @@ impl Store {
         inhabit(world, &chunks);
         let mut due = Vec::new();
         let timely = categories.iter().copied();
-        for category in timely.filter(|it| self.wild && it.is_due(time, moment.difficulty)) {
+        for category in timely.filter(|it| self.wild && it.is_due(time, &moment)) {
             let homes = self.homes(category);
             let loaded = homes.iter().filter(|home| crowd.sees(**home)).count();
             if loaded < category.cap * around.len() / LONE_NEIGHBORHOOD {
@@ -584,6 +590,24 @@ mod tests {
             let born = rounds(&registry, &world, 5);
             let monsters = born.iter().any(|it| it.species.nature == Nature::Monster);
             assert_eq!(monsters, some, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn chaque_regle_d_apparition_retient_les_siens() {
+        for (rule, expected) in [
+            (None, [true, true]),
+            (Some(Rule::SpawnMonsters), [true, false]),
+            (Some(Rule::SpawnMobs), [false, false]),
+        ] {
+            let (registry, world) = wild(&[MIDDLE]);
+            registry.set_overworld_time(18_000);
+            if let Some(rule) = rule {
+                registry.rules.set(rule, 0);
+            }
+            let born = rounds(&registry, &world, 20);
+            let of = |nature| born.iter().any(|born| born.species.nature == nature);
+            assert_eq!([Nature::Animal, Nature::Monster].map(of), expected);
         }
     }
 

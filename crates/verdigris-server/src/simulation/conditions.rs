@@ -8,9 +8,10 @@ use super::explosion::{Blast, Target};
 use super::level::Level;
 use super::tnt::Primer;
 use crate::registry::PlayerRegistry;
+use crate::rules::{Rule, RuleSet};
 use crate::weather::Weather;
 
-const FIRE_RANGE: f64 = 128.0;
+const EVERYWHERE: i32 = -1;
 
 const HUMID_BIOMES: [&str; 8] = [
     "minecraft:bamboo_jungle",
@@ -31,6 +32,7 @@ pub(crate) struct Conditions {
     pub(crate) primers: Vec<Primer>,
     pub(crate) blasts: Vec<Blast>,
     pub(crate) targets: Vec<Target>,
+    pub(crate) rules: RuleSet,
 }
 
 impl Conditions {
@@ -48,16 +50,22 @@ impl Conditions {
             primers: std::mem::take(&mut registry.primers.lock().unwrap()),
             blasts: std::mem::take(&mut registry.blasts.lock().unwrap()),
             targets: Vec::new(),
+            rules: registry.rules.all(),
         }
     }
 
     pub(crate) fn fire_spreads_at(&self, pos: BlockPos) -> bool {
+        let radius = self.rules.number(Rule::FireSpreadRadiusAroundPlayer);
+        if radius == EVERYWHERE {
+            return true;
+        }
+        let radius = f64::from(radius);
         let corner = [pos.x, pos.y, pos.z].map(f64::from);
         self.players.iter().any(|player| {
             let apart: f64 = (0..3)
                 .map(|axis| (player[axis] - corner[axis]).powi(2))
                 .sum();
-            apart < FIRE_RANGE * FIRE_RANGE
+            apart < radius * radius
         })
     }
 }

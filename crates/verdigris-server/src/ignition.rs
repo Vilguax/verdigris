@@ -3,22 +3,26 @@ use std::sync::OnceLock;
 use verdigris_protocol::physics_tables::block_has_tag;
 use verdigris_protocol::survival::SOUND_SOURCE_BLOCKS;
 use verdigris_protocol::{
-    AIR_STATE, BlockPos, Direction, GameMode, ItemStack, State, UseItemOn, WORLD_MAX_Y,
-    WORLD_MIN_Y, World, block_of_state, is_air, item_id_of_name, property_of, with_property,
+    AIR_STATE, BlockPos, Component, Direction, GameMode, ItemStack, State, UseItemOn, WORLD_MAX_Y,
+    WORLD_MIN_Y, World, block_of_state, is_air, item_id_of_name, property_of, system_chat_payload,
+    with_property,
 };
 
 use crate::item_slot::{slot_of, stack_of};
 use crate::placement::offset;
 use crate::player::{ActionResult, ItemSlot, PlayerState, index_to_menu_slot, write_tracked};
 use crate::presence::unit;
+use crate::rules::Rule;
 use crate::simulation::fire;
 use crate::simulation::tnt::{self, Primer};
 use crate::sounds::{Noise, middle, play_to_others};
+use crate::survival::send;
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::Attacker;
-use crate::{Framing, Session, SlotWrite, emit_slot_writes};
+use crate::{Framing, Session, SlotWrite, emit_slot_writes, play_cb};
 
 const OFFHAND_CASE: i16 = 45;
+const DUD: &str = "block.minecraft.tnt.disabled";
 const LIT_TAGS: [&str; 3] = [
     "minecraft:campfires",
     "minecraft:candles",
@@ -26,16 +30,19 @@ const LIT_TAGS: [&str; 3] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Lighter {
+pub(crate) enum Lighter {
     Steel,
     Charge,
 }
 
-pub(crate) struct Spark {
-    lighter: Lighter,
-    at: BlockPos,
-    slot: Option<SlotWrite>,
-    primes: bool,
+pub(crate) enum Spark {
+    Lit {
+        lighter: Lighter,
+        at: BlockPos,
+        slot: Option<SlotWrite>,
+        primes: bool,
+    },
+    Dud,
 }
 
 impl Lighter {
@@ -126,7 +133,11 @@ impl PlayerState {
         let clicked = packet.pos;
         let beside = offset(clicked, face);
         let state = i32::from(world.state_at(clicked.x, clicked.y, clicked.z));
-        let primes = tnt::is_tnt(state as u16);
+        let explosive = tnt::is_tnt(state as u16);
+        let primes = explosive && self.rules.allows(Rule::TntExplodes);
+        if explosive && !primes {
+            self.sparks.push(Spark::Dud);
+        }
         let (at, flame) = match lit(state) {
             _ if primes => (clicked, i32::from(AIR_STATE)),
             Some(lit) => (clicked, lit),
@@ -144,7 +155,7 @@ impl PlayerState {
                 stack,
             }
         });
-        self.sparks.push(Spark {
+        self.sparks.push(Spark::Lit {
             lighter,
             at,
             slot,
@@ -168,18 +179,31 @@ pub(crate) async fn publish(
 ) -> bool {
     let mut writes = Vec::new();
     for spark in std::mem::take(&mut session.player.sparks) {
-        if spark.primes {
+        let Spark::Lit {
+            lighter,
+            at,
+            slot,
+            primes,
+        } = spark
+        else {
+            let line = system_chat_payload(&Component::translate(DUD), true);
+            if send(stream, framing, play_cb::SYSTEM_CHAT, &line).await {
+                return true;
+            }
+            continue;
+        };
+        if primes {
             let by = Attacker {
                 entity_id: session.entity_id,
                 is_player: true,
             };
-            let primer = Primer { at: spark.at, by };
+            let primer = Primer { at, by };
             session.registry.primers.lock().unwrap().push(primer);
         } else {
-            let noise = spark.lighter.noise(spark.at, &mut session.rng);
+            let noise = lighter.noise(at, &mut session.rng);
             play_to_others(session, &noise);
         }
-        writes.extend(spark.slot);
+        writes.extend(slot);
     }
     emit_slot_writes(stream, framing, state, &writes).await
 }
@@ -190,6 +214,7 @@ mod tests {
 
     use super::*;
     use crate::player::{Inventory, SPAWN};
+    use crate::rules::RuleSet;
 
     const FLOOR: BlockPos = BlockPos { x: 2, y: -61, z: 0 };
 
@@ -244,7 +269,8 @@ mod tests {
             );
         }
         assert_eq!(alice.sparks.len(), 64);
-        assert!(alice.sparks.iter().all(|spark| spark.slot.is_some()));
+        let spends = |spark: &Spark| matches!(spark, Spark::Lit { slot: Some(_), .. });
+        assert!(alice.sparks.iter().all(spends));
 
         for (mode, left) in [(GameMode::Survival, 2), (GameMode::Creative, 3)] {
             world.set_state(above.x, above.y, above.z, AIR_STATE);
@@ -303,6 +329,29 @@ mod tests {
                 click(&mut alice, &world, pos, 1);
                 assert_eq!(found(&world, pos), sunk, "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn tnt_that_may_not_explode_stays_and_the_steel_lights_its_face() {
+        let above = FLOOR.offset(0, 1, 0);
+        for allowed in [true, false] {
+            let world = World::flat().unwrap();
+            put(&world, FLOOR, "tnt");
+            let mut alice = holding(GameMode::Survival, "flint_and_steel", 1);
+            alice.rules = RuleSet::default().with(Rule::TntExplodes, allowed.into());
+            click(&mut alice, &world, FLOOR, 1);
+            assert_eq!(found(&world, FLOOR) == state("tnt"), !allowed);
+            assert_eq!(found(&world, above) == state("fire"), !allowed);
+            let lit = |spark: &Spark| matches!(spark, Spark::Lit { primes, .. } if *primes);
+            let duds = alice
+                .sparks
+                .iter()
+                .filter(|spark| matches!(spark, Spark::Dud));
+            assert_eq!(duds.count(), usize::from(!allowed));
+            assert_eq!(alice.sparks.iter().any(lit), allowed);
+            let steel = alice.inventory.slots[0].as_ref().unwrap();
+            assert_eq!(steel.components.damage(), 1);
         }
     }
 }

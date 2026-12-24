@@ -374,6 +374,7 @@ mod tests {
                 notes: &mut notes,
                 dice: &mut Random::seeded(0),
                 sequences: &Sequences::default(),
+                yields: true,
             };
             let hit = Hit {
                 by,

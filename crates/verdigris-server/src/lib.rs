@@ -748,7 +748,11 @@ where
 
     let setup = GeneratorSetup::build(kind, seed).map_err(std::io::Error::other)?;
     let metrics = setup.metrics();
-    let generator = setup.into_generator().map_err(std::io::Error::other)?;
+    let rules = Arc::default();
+    let generator = Box::new(creatures::Peopled {
+        generator: setup.into_generator().map_err(std::io::Error::other)?,
+        rules: Arc::clone(&rules),
+    });
     let loader = DiskLoader::new(Arc::clone(&store));
     let world = Arc::new(
         World::with_loader(generator, Box::new(loader))
@@ -775,6 +779,7 @@ where
         .with_op_level(config.op_permission_level)
         .with_distances(config.view_distance, config.simulation_distance)
         .with_natural_spawning()
+        .with_rules(rules)
         .with_access(access)
         .with_player_store(player_store)
         .with_login(LoginPolicy::from_config(&config)?);
@@ -1856,6 +1861,7 @@ async fn enter_play(
         return;
     }
     view.flow.aim(view.center, view.distance, &view.sent);
+    view.flow.explores = chunk_view::explores(registry, player.mode);
     view.flow.grow(world);
 
     let Ok(peer) = stream.peer_addr() else {
@@ -2168,6 +2174,7 @@ async fn run_play(
                 {
                     return;
                 }
+                session.player.rules = session.registry.rules.all();
                 let news = session.player.tick_book(session.world);
                 let chat_index = &mut chat.next_chat_index;
                 if emit_book_frames(stream, framing, *state, &news).await

@@ -26,6 +26,7 @@ use crate::difficulty::Difficulty;
 use crate::enchants::tests::enchanted;
 use crate::guard::{Effects, Gear, Report, Shield};
 use crate::presence::scene::{ids, packets, scene as set_scene};
+use crate::rules::RuleSet;
 use crate::saving::write_out;
 use crate::storage::{ChunkStore, DiskLoader};
 use crate::target::Prey;
@@ -612,6 +613,7 @@ fn endured(
     let rules = Rules {
         mode: GameMode::Survival,
         difficulty: Difficulty::Normal,
+        set: RuleSet::default(),
     };
     let source = DamageSource::environment(ARROW_DAMAGE);
     let reception = receive(

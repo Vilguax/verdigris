@@ -16,6 +16,7 @@ use crate::orb_physics::EYE_HEIGHT;
 use crate::placement::twin_to_break;
 use crate::ray::wall;
 use crate::registry::{ControlMsg, Outbound, PlayerRegistry};
+use crate::rules::{Rule, RuleSet};
 use crate::vitals::{Attacker, DamageSource};
 
 const RAYS: i32 = 16;
@@ -28,10 +29,31 @@ const AUDIENCE: f64 = 64.0;
 const ITEM_EYES: f64 = 0.2125;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Breaks {
+enum Breaks {
     Nothing,
     Whole,
     Worn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Charge {
+    Creature,
+    Tnt,
+}
+
+impl Charge {
+    fn breaks(self, rules: &RuleSet) -> Breaks {
+        let wears = match self {
+            Charge::Creature if !rules.allows(Rule::MobGriefing) => return Breaks::Nothing,
+            Charge::Creature => Rule::MobExplosionDropDecay,
+            Charge::Tnt => Rule::TntExplosionDropDecay,
+        };
+        if rules.allows(wears) {
+            Breaks::Worn
+        } else {
+            Breaks::Whole
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,7 +61,7 @@ pub(crate) struct Blast {
     pub(crate) center: [f64; 3],
     pub(crate) power: f32,
     pub(crate) fire: bool,
-    pub(crate) breaks: Breaks,
+    pub(crate) charge: Charge,
     pub(crate) by: Option<i32>,
     pub(crate) cause: Option<Attacker>,
     pub(crate) beheads: bool,
@@ -140,7 +162,7 @@ impl Blast {
             center,
             power,
             fire: false,
-            breaks: Breaks::Worn,
+            charge: Charge::Creature,
             by: Some(id),
             cause: Some(Attacker {
                 entity_id: id,
@@ -237,7 +259,7 @@ impl Blast {
         })
     }
 
-    fn crumble(&self, level: &mut Level<'_>, cells: &mut [BlockPos]) {
+    fn crumble(&self, level: &mut Level<'_>, cells: &mut [BlockPos], breaks: Breaks) {
         for left in (2..=cells.len()).rev() {
             let other = level.rng.next_int_bounded(left as i32);
             cells.swap(left - 1, other as usize);
@@ -250,7 +272,8 @@ impl Blast {
             }
             let explosive = tnt::is_tnt(state);
             if !explosive {
-                for stack in self.drops(level, pos, state) {
+                let wear = (breaks == Breaks::Worn).then_some(self.power);
+                for stack in Blast::drops(level, pos, state, wear) {
                     pile(&mut heaps, stack, pos);
                 }
             }
@@ -270,13 +293,17 @@ impl Blast {
         }
     }
 
-    fn drops(&self, level: &mut Level<'_>, pos: BlockPos, state: u16) -> Vec<ItemStack> {
+    fn drops(
+        level: &mut Level<'_>,
+        pos: BlockPos,
+        state: u16,
+        wear: Option<f32>,
+    ) -> Vec<ItemStack> {
         let Ok(loot) = block_loot() else {
             return Vec::new();
         };
         let world = level.world();
         let above = |dy| i32::from(world.state_at(pos.x, pos.y + dy, pos.z));
-        let wear = (self.breaks == Breaks::Worn).then_some(self.power);
         let carried = world.pack(pos).map(|entity| entity.components());
         blast_drops(
             loot,
@@ -302,12 +329,14 @@ impl Blast {
 
     pub(crate) fn go_off(&self, level: &mut Level<'_>, near: &[Target]) -> Vec<Hit> {
         let mut cells = self.reach(level);
+        let breaks = self.charge.breaks(&level.conditions.rules);
+        let spares = |who| breaks == Breaks::Nothing && matches!(who, Who::Item(_));
         let (mut hits, mut shoves) = (Vec::new(), Vec::new());
         if self.power >= FAINTEST {
             let conditions = level.conditions;
             let own = self.by.map(Who::Creature);
             let others = conditions.targets.iter().chain(near);
-            for target in others.filter(|target| Some(target.who) != own) {
+            for target in others.filter(|target| Some(target.who) != own && !spares(target.who)) {
                 if let Some(hit) = self.strike(level, target) {
                     match hit.who {
                         Who::Body(_) => shoves.push(hit),
@@ -316,8 +345,8 @@ impl Blast {
                 }
             }
         }
-        if self.breaks != Breaks::Nothing {
-            self.crumble(level, &mut cells);
+        if breaks != Breaks::Nothing {
+            self.crumble(level, &mut cells, breaks);
         }
         if self.fire {
             Blast::set_alight(level, &cells);
@@ -326,7 +355,7 @@ impl Blast {
             center: self.center,
             power: self.power,
             cells: cells.len() as i32,
-            crater: self.breaks != Breaks::Nothing && self.power >= 2.0,
+            crater: breaks != Breaks::Nothing && self.power >= 2.0,
             source: self.source(),
             beheads: self.beheads,
             hits,

@@ -34,7 +34,7 @@ fn rider_of(partner: Option<Partner>) -> Option<Creature> {
     }
 }
 
-fn at_noon() -> Value {
+pub(super) fn at_noon() -> Value {
     json!({
         "kind": "spider", "id": 4, "pos": "0.5 64.0 -1.0272832221535806", "yaw": -90, "on_ground": true,
         "seed": 1_023_263_621_787_i64, "level_seed": 1_003_785_938_260_i64, "burning": 0,

@@ -11,6 +11,7 @@ use verdigris_protocol::{
 };
 
 use super::level::{Level, PLACE, beside};
+use crate::rules::Rule;
 
 const FIZZ_EVENT: i32 = 1501;
 const FAR: i32 = 1000;
@@ -40,7 +41,7 @@ struct Traits {
     delay: i64,
     loss: u8,
     reach: i32,
-    endless: bool,
+    endless: Rule,
 }
 
 fn traits(kind: FluidKind) -> Traits {
@@ -49,13 +50,13 @@ fn traits(kind: FluidKind) -> Traits {
             delay: 5,
             loss: 1,
             reach: 4,
-            endless: true,
+            endless: Rule::WaterSourceConversion,
         },
         FluidKind::Lava => Traits {
             delay: 30,
             loss: 2,
             reach: 2,
-            endless: false,
+            endless: Rule::LavaSourceConversion,
         },
     }
 }
@@ -214,7 +215,7 @@ fn settled(
         strongest = strongest.max(fluid.amount);
     }
     let traits = traits(kind);
-    if sources >= 2 && traits.endless {
+    if sources >= 2 && level.allows(traits.endless) {
         let below = level.state(beside(pos, Direction::Down));
         if is_legacy_solid(i32::from(below)) || is_source_of(below, kind) {
             return Some(FluidState::source(kind));

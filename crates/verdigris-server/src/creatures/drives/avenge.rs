@@ -4,6 +4,7 @@ use crate::creatures::mind::Being;
 use crate::creatures::quarry::Quarry;
 use crate::creatures::terrain::Terrain;
 use crate::creatures::urges::{Drive, TARGET};
+use crate::rules::Rule;
 
 const PATIENCE: i32 = 150;
 const ALERT_RISE: f64 = 10.0;
@@ -58,6 +59,10 @@ impl Drive for Avenge {
         let Some(foe) = &mut being.body.hunt.foe else {
             return false;
         };
+        let shared = being.scene.moment.rules.allows(Rule::UniversalAnger);
+        if shared && matches!(foe, Quarry::Player(_)) {
+            return false;
+        }
         let fair = being.scene.mark(foe).is_some_and(|mark| mark.fair);
         self.foe = fair.then_some(*foe);
         fair

@@ -84,6 +84,7 @@ impl Pair {
                 notes: &mut Vec::new(),
                 dice: &mut Random::seeded(1),
                 sequences: &self.registry.sequences,
+                yields: true,
             };
             assert!(hurt(creature, &Hit::of(GENERIC, amount), &mut toll));
         });

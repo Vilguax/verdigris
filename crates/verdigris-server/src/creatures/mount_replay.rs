@@ -130,6 +130,7 @@ impl Troop {
             notes: &mut Vec::new(),
             dice: &mut life.level,
             sequences: &Sequences::default(),
+            yields: true,
         };
         hurt(victim, &hit, &mut toll);
     }

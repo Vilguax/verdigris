@@ -1,11 +1,14 @@
 use tracing::{error, info};
 
 use verdigris_protocol::{
-    MAX_VIEW_DISTANCE, MIN_VIEW_DISTANCE, chunk_batch_finished_payload, chunk_batch_start_payload,
-    chunk_coord, chunks_to_forget, forget_level_chunk_payload, set_chunk_cache_center_payload,
+    GameMode, MAX_VIEW_DISTANCE, MIN_VIEW_DISTANCE, chunk_batch_finished_payload,
+    chunk_batch_start_payload, chunk_coord, chunks_to_forget, forget_level_chunk_payload,
+    set_chunk_cache_center_payload,
 };
 
 use crate::chunk_flow::{Packet, Place};
+use crate::registry::PlayerRegistry;
+use crate::rules::Rule;
 use crate::transport::ClientStream as TcpStream;
 use crate::{Framing, PlayerView, Session, State, play_cb, trace_packet, write_packet};
 
@@ -132,8 +135,13 @@ async fn renew_view(
     false
 }
 
+pub(crate) fn explores(registry: &PlayerRegistry, mode: GameMode) -> bool {
+    mode != GameMode::Spectator || registry.rules.allows(Rule::SpectatorsGenerateChunks)
+}
+
 pub(crate) fn prepare_chunks(framing: &Framing, session: &mut Session<'_>) {
     let flow = &mut session.view.flow;
+    flow.explores = explores(&session.registry, session.player.mode);
     if let Some(choice) = flow.choose() {
         session.registry.expect_chunks(session.uuid, &choice.places);
         flow.encode(session.world, *framing, choice);
@@ -215,6 +223,19 @@ mod tests {
             (i8::MAX, 12),
         ] {
             assert_eq!(distances.granted(requested), granted, "demande {requested}");
+        }
+    }
+
+    #[test]
+    fn only_a_spectator_stops_exploring_and_only_without_the_rule() {
+        for (allowed, mode, expected) in [
+            (1, GameMode::Spectator, true),
+            (0, GameMode::Spectator, false),
+            (0, GameMode::Creative, true),
+        ] {
+            let rule = Rule::SpectatorsGenerateChunks;
+            let registry = PlayerRegistry::new("", 20).with_rule(rule, allowed);
+            assert_eq!(explores(&registry, mode), expected, "{allowed} {mode:?}");
         }
     }
 }

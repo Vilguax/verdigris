@@ -335,6 +335,7 @@ pub(crate) fn rules(session: &Session<'_>) -> Rules {
     Rules {
         mode: session.player.mode,
         difficulty: session.registry.difficulty().value,
+        set: session.registry.rules.all(),
     }
 }
 
@@ -939,6 +940,7 @@ pub(crate) async fn publish_data(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::RuleSet;
 
     #[test]
     fn attente_seulement_apres_la_mort_ou_la_reapparition() {
@@ -981,6 +983,7 @@ mod tests {
         let rules = Rules {
             mode: GameMode::Survival,
             difficulty: Default::default(),
+            set: RuleSet::default(),
         };
         for (death_time, ticks) in [(5, 15), (22, 1), (32_000, 1)] {
             let mut survival = Survival::resume(&Condition {

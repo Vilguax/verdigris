@@ -289,6 +289,7 @@ mod tests {
                 notes: &mut Vec::new(),
                 dice: &mut Random::seeded(1),
                 sequences: &Sequences::default(),
+                yields: true,
             };
             assert!(hurt(&mut creature, &Hit::of(kind, amount), &mut toll));
             creature.health

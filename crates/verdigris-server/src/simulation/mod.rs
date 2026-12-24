@@ -16,6 +16,8 @@ pub(crate) mod growth;
 pub(crate) mod level;
 pub(crate) mod light;
 mod reactions;
+#[cfg(test)]
+mod rule_tests;
 pub(crate) mod sky;
 #[cfg(test)]
 mod tests;

@@ -19,6 +19,7 @@ use crate::assault::{Assault, Manner};
 use crate::attributes::Attribute;
 use crate::enchants::Enchants;
 use crate::melee::Arms;
+use crate::rules::Rule;
 use crate::target::Prey;
 use crate::vitals::{Attacker, DamageSource};
 
@@ -182,6 +183,7 @@ impl<T: Terrain> Scene<'_, T> {
             notes: &mut notes,
             dice: self.dice,
             sequences: self.sequences,
+            yields: self.moment.rules.allows(Rule::MobDrops),
         };
         let hit = Hit {
             slayer: Some(slayer),

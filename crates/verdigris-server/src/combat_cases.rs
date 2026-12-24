@@ -18,6 +18,7 @@ use crate::enchants::tests::enchanted;
 use crate::guard::{Effects, Gear, Report, Shield};
 use crate::motion::Motion;
 use crate::player::ItemSlot;
+use crate::rules::RuleSet;
 use crate::smash::{REBOUND, Wave};
 use crate::strike::{Attack, Stroke, charge, delay};
 use crate::target::Prey;
@@ -212,6 +213,7 @@ fn rules(difficulty: Difficulty) -> Rules {
     Rules {
         mode: GameMode::Survival,
         difficulty,
+        set: RuleSet::default(),
     }
 }
 

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use verdigris_protocol::nbtfile::Compound;
 use verdigris_protocol::spawns::{SpawnGroup, biome_spawns, highest_spawn_chance};
 use verdigris_protocol::{
@@ -15,12 +17,28 @@ use super::record::write;
 use super::species::{COW, species_of_name};
 use super::terrain::{Ground, is_clear, unlit};
 use crate::item_physics::cell;
+use crate::rules::{GameRules, Rule};
 use crate::simulation::level::Level;
 use crate::simulation::probe;
 
 const TRIES: usize = 4;
 const STRAY: i32 = 5;
 const REGION_DICE: &str = "minecraft:worldgen_region_random";
+
+pub(crate) struct Peopled {
+    pub(crate) generator: Box<dyn ChunkGenerator>,
+    pub(crate) rules: Arc<GameRules>,
+}
+
+impl ChunkGenerator for Peopled {
+    fn generate(&self, x: i32, z: i32) -> ChunkColumn {
+        let mut column = self.generator.generate(x, z);
+        if !self.rules.allows(Rule::SpawnMobs) {
+            column.creatures.clear();
+        }
+        column
+    }
+}
 
 struct Alone(ChunkColumn);
 
@@ -175,8 +193,6 @@ pub(crate) fn populate(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use serde_json::Value;
     use verdigris_worldgen::WorldGenerator;
 
@@ -335,5 +351,18 @@ mod tests {
         let mut known = [&OTHER_PLANTS[..], &OTHER_SPECIES[..]].concat();
         known.sort_unstable();
         assert_eq!((seen, strays), (79, known));
+    }
+
+    #[test]
+    fn un_chunk_neuf_reste_desert_sans_la_regle_des_apparitions() {
+        let mut column = ChunkColumn::empty(0);
+        column.creatures.push(vec![1]);
+        for allowed in [true, false] {
+            let rules = Arc::new(GameRules::default());
+            rules.set(Rule::SpawnMobs, allowed.into());
+            let generator = Box::new(Alone(column.clone()));
+            let peopled = Peopled { generator, rules };
+            assert_eq!(peopled.generate(0, 0).creatures.is_empty(), !allowed);
+        }
     }
 }

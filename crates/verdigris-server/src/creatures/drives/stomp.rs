@@ -7,6 +7,7 @@ use crate::creatures::mind::Being;
 use crate::creatures::terrain::Terrain;
 use crate::creatures::urges::{Drive, JUMP, MOVE};
 use crate::presence::distance_squared;
+use crate::rules::Rule;
 
 const RANGE: i32 = 24;
 const RISES: [i32; 7] = [0, 1, -1, 2, -2, 3, -3];
@@ -120,6 +121,9 @@ impl Drive for Stomp {
     const RESTLESS: bool = true;
 
     fn starts<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) -> bool {
+        if !being.scene.moment.rules.allows(Rule::MobGriefing) {
+            return false;
+        }
         if self.wait > 0 {
             self.wait -= 1;
             return false;

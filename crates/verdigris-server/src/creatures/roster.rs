@@ -612,6 +612,7 @@ mod tests {
     use super::super::gear::{MAIN_HAND, Piece, SADDLE};
     use super::super::health::{Hit, hurt};
     use super::super::outfit::piece;
+    use super::super::quarry::Quarry;
     use super::super::species::SKELETON;
     use super::super::spoils::{Toll, perish};
     use super::super::terrain::unlit;
@@ -620,6 +621,7 @@ mod tests {
     use crate::player::ItemSlot;
     use crate::presence::scene::{ids, packets, scene};
     use crate::registry::Outbound;
+    use crate::rules::Rule;
 
     type Packets = Vec<(i32, Vec<u8>)>;
 
@@ -828,6 +830,7 @@ mod tests {
                 notes: &mut Vec::new(),
                 dice: &mut Random::seeded(1),
                 sequences: &registry.sequences,
+                yields: true,
             };
             assert!(hurt(creature, &Hit::of(damage::GENERIC, 50.0), &mut toll));
             assert_eq!(toll.notes.last(), Some(&Note::Status(3)));
@@ -900,6 +903,7 @@ mod tests {
                 notes: &mut Vec::new(),
                 dice: &mut Random::seeded(1),
                 sequences: &registry.sequences,
+                yields: true,
             };
             hurt(creature, &Hit::of(damage::GENERIC, 50.0), &mut toll);
             let shed = ItemStack::new(saddle, 1);
@@ -1249,6 +1253,34 @@ mod tests {
     }
 
     #[test]
+    fn les_renforts_suivent_les_regles_d_apparition() {
+        for (rule, come) in [
+            (None, true),
+            (Some(Rule::SpawnMobs), false),
+            (Some(Rule::SpawnMonsters), false),
+        ] {
+            let (registry, world, _channels) = scene(1);
+            registry.set_overworld_time(18_000);
+            registry.update_difficulty(|state| {
+                state.value = Difficulty::Hard;
+                true
+            });
+            if let Some(rule) = rule {
+                registry.rules.set(rule, 0);
+            }
+            let pos = [40.5, -60.0, 8.5];
+            registry.spawn_creature("minecraft:zombie", pos).unwrap();
+            for _ in 0..40 {
+                change(&registry, |zombie| {
+                    zombie.hunt.call = Some(Quarry::Player(1));
+                });
+                run(&registry, &world, 1);
+            }
+            assert_eq!(registry.creatures.lock().herd.len() > 1, come, "{rule:?}");
+        }
+    }
+
+    #[test]
     fn deux_vaches_en_amour_donnent_un_petit_visible_et_des_points() {
         let (registry, world, mut channels) = scene(2);
         for x in [4.5, 7.5] {
@@ -1305,6 +1337,7 @@ mod tests {
                 notes: &mut Vec::new(),
                 dice: &mut Random::seeded(1),
                 sequences: &registry.sequences,
+                yields: true,
             };
             perish(creature, &Hit::of(damage::GENERIC, 0.0), &mut toll);
             let orbs = toll.notes.iter().filter_map(|note| match note {

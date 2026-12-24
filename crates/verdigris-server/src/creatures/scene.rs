@@ -10,6 +10,7 @@ use super::terrain::{Obstacle, Terrain};
 use crate::difficulty::Difficulty;
 use crate::item_entity::ItemEntities;
 use crate::presence::distance_squared;
+use crate::rules::Rule;
 use crate::sequences::Sequences;
 use crate::surroundings::Posture;
 
@@ -80,6 +81,7 @@ impl<T: Terrain> Scene<'_, T> {
             notes: self.notes,
             dice: self.dice,
             sequences: self.sequences,
+            yields: self.moment.rules.allows(Rule::MobDrops),
         }
     }
 

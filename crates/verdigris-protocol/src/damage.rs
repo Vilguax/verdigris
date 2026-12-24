@@ -43,6 +43,7 @@ pub const TAG_IS_DROWNING: &str = "minecraft:is_drowning";
 pub const TAG_IS_EXPLOSION: &str = "minecraft:is_explosion";
 pub const TAG_IS_FALL: &str = "minecraft:is_fall";
 pub const TAG_IS_FIRE: &str = "minecraft:is_fire";
+pub const TAG_IS_FREEZING: &str = "minecraft:is_freezing";
 pub const TAG_IS_PROJECTILE: &str = "minecraft:is_projectile";
 pub const TAG_NO_IMPACT: &str = "minecraft:no_impact";
 pub const TAG_NO_KNOCKBACK: &str = "minecraft:no_knockback";

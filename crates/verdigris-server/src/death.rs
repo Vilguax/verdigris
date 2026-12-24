@@ -15,6 +15,7 @@ use crate::experience;
 use crate::feud::{Epitaph, Foe};
 use crate::player::PlayerState;
 use crate::registry::PlayerRegistry;
+use crate::rules::Rule;
 use crate::survival::{self, send, send_and_show, send_to_all};
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::DamageSource;
@@ -135,6 +136,9 @@ pub(crate) fn settle(session: &mut Session<'_>) -> Losses {
     if session.player.mode == GameMode::Spectator {
         return Losses::new();
     }
+    if session.registry.rules.allows(Rule::KeepInventory) {
+        return shut_window(session);
+    }
     experience::spill(session);
     lose_inventory(session)
 }
@@ -152,12 +156,17 @@ pub(crate) async fn die(
     let epitaph = session.player.fighter.feud.epitaph(remains);
     let victim = Foe::player(session.uuid, &session.player.name);
     let weapon = weapon_of(&session.registry, epitaph.killer.as_ref());
-    let message = death_message(&epitaph, &victim, weapon);
+    let told = session.registry.rules.allows(Rule::ShowDeathMessages);
+    let message = if told {
+        death_message(&epitaph, &victim, weapon)
+    } else {
+        Component::text("")
+    };
     info!(player = %session.player.name, degats = source.kind, "mort du joueur");
     let screen = player_combat_kill_payload(entity_id, &message);
     let id = packet_ids::clientbound::PLAYER_COMBAT_KILL;
     if send(stream, framing, id, &screen).await
-        || tell_everyone(stream, framing, session, &message).await
+        || told && tell_everyone(stream, framing, session, &message).await
     {
         return true;
     }
@@ -189,7 +198,7 @@ async fn tell_everyone(
     send_to_all(stream, framing, session, play_cb::SYSTEM_CHAT, &line).await
 }
 
-fn lose_inventory(session: &mut Session<'_>) -> Losses {
+fn shut_window(session: &mut Session<'_>) -> Losses {
     let mut losses = Losses::new();
     if let Some(window_id) = session.player.menu.open.as_ref().map(|open| open.window_id) {
         losses.push(MenuFrame::Close { window_id }.encode());
@@ -197,6 +206,11 @@ fn lose_inventory(session: &mut Session<'_>) -> Losses {
         throw_losses(&session.registry, &session.player, &closing.losses);
         losses.extend(closing.frames.iter().map(CloseFrame::encode));
     }
+    losses
+}
+
+fn lose_inventory(session: &mut Session<'_>) -> Losses {
+    let mut losses = shut_window(session);
     let loot = collect_loot(&mut session.player);
     for &case in &loot.emptied {
         let state_id = session.player.next_container_state_id();
@@ -231,7 +245,9 @@ pub(crate) async fn settle_unfinished(
 ) -> bool {
     let player = &session.player;
     let carries = (1..=45).any(|case| player.window_slot(case) != ItemStack::Empty);
-    if !player.survival.vitals.is_dead() || player.mode == GameMode::Spectator || !carries {
+    let keeps =
+        player.mode == GameMode::Spectator || session.registry.rules.allows(Rule::KeepInventory);
+    if !player.survival.vitals.is_dead() || keeps || !carries {
         return false;
     }
     dig_grave(&mut session.player);
@@ -403,6 +419,33 @@ mod tests {
             assert!(!session.player.survival.vitals.is_dead(), "{cause}");
             assert_estate(&session, cause);
         }
+    }
+
+    #[tokio::test]
+    async fn kept_belongings_survive_death_and_respawn() {
+        let world = Arc::new(World::flat().unwrap());
+        let framing = Framing::Compressed(crate::compression::threshold());
+        let kill = DamageSource::environment(GENERIC_KILL);
+        let (mut stream, _peer) = severed_stream().await;
+        let mut session = equipped_session(&world, [1.5, -60.0, 2.5]);
+        session.registry.rules.set(Rule::KeepInventory, 1);
+        let carried = |session: &Session<'_>| -> Vec<ItemStack> {
+            (0..46)
+                .map(|case| session.player.window_slot(case))
+                .collect()
+        };
+        let before = carried(&session);
+        assert!(survival::hurt(&mut stream, &framing, &mut session, &kill, 4.0).await);
+        assert!(session.player.survival.vitals.is_dead());
+        settle_unfinished(&mut stream, &framing, &mut session).await;
+        let again = CLIENT_COMMAND_PERFORM_RESPAWN;
+        respawn::handle_client_command(&mut stream, &framing, &mut session, again).await;
+        assert!(!session.player.survival.vitals.is_dead());
+        assert_eq!(carried(&session), before);
+        assert_eq!(session.registry.orbs.points(), 0);
+        assert!(session.registry.items.stacks().is_empty());
+        let levels = session.registry.with_experience(1, |xp| xp.level());
+        assert_eq!(levels, Some(4));
     }
 
     #[test]

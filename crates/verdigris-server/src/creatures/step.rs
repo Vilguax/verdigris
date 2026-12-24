@@ -11,6 +11,7 @@ use super::mind::think;
 use super::motion::travel;
 use super::scene::Scene;
 use super::terrain::{Terrain, cells, traits};
+use crate::rules::Rule;
 use crate::vitals::{
     AIR_RECOVERY, DROWNING_AIR, DROWNING_DAMAGE, MAX_AIR, ON_FIRE_DAMAGE, SUFFOCATION_DAMAGE,
     VANISH_TICKS, VOID_DAMAGE, VOID_Y,
@@ -27,7 +28,6 @@ const HEAD_WIDTH: f32 = 0.8;
 const HEAD_HEIGHT: f64 = 1.0e-6;
 const TOUCHING: f64 = 0.01_f32 as f64;
 const SHOVE: f64 = 0.05_f32 as f64;
-const CROWD: usize = 24;
 const CROWD_DAMAGE: f32 = 6.0;
 const FLUTTER: f64 = 0.6;
 const HEART_PERIOD: i32 = 10;
@@ -287,7 +287,8 @@ fn shove_neighbors<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>
         other.is_some_and(|other| other.saddle.mount.is_some())
     };
     let afoot = crowd - neighbors.iter().filter(seated).count();
-    if crowd >= CROWD && creature.dice.bounded(4) == 0 && afoot >= CROWD {
+    let most = scene.moment.rules.number(Rule::MaxEntityCramming) as usize;
+    if most > 0 && crowd >= most && creature.dice.bounded(4) == 0 && afoot >= most {
         suffer(creature, scene, CRAMMING, CROWD_DAMAGE);
     }
     for &slot in &neighbors {

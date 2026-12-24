@@ -5,9 +5,10 @@ use verdigris_protocol::survival::SOUND_SOURCE_BLOCKS;
 use verdigris_protocol::{BlockPos, block_id_of_name, block_of_state};
 
 use super::bodies::{Arrival, Fate, Nature, at_rest, glide, middle_of, slowed, stream};
-use super::explosion::{Blast, Breaks};
+use super::explosion::{Blast, Charge};
 use super::level::{Effect, Level};
 use crate::item_physics::Body;
+use crate::rules::Rule;
 use crate::sounds::Noise;
 use crate::vitals::Attacker;
 
@@ -57,6 +58,9 @@ fn light(
 }
 
 pub(super) fn prime(level: &mut Level<'_>, pos: BlockPos, owner: Option<Attacker>) {
+    if !level.allows(Rule::TntExplodes) {
+        return;
+    }
     light(level, pos, owner, |_| FUSE);
     level.effects.push(Effect::Sound(Noise {
         name: "minecraft:entity.tnt.primed",
@@ -67,6 +71,9 @@ pub(super) fn prime(level: &mut Level<'_>, pos: BlockPos, owner: Option<Attacker
 }
 
 pub(super) fn chain(level: &mut Level<'_>, pos: BlockPos, owner: Option<Attacker>) {
+    if !level.allows(Rule::TntExplodes) {
+        return;
+    }
     light(level, pos, owner, |level| {
         level.rng.next_int_bounded(FUSE / 4) + FUSE / 8
     });
@@ -84,12 +91,15 @@ impl Tnt {
             stream(level, body);
             return Fate::Moving;
         }
+        if !level.allows(Rule::TntExplodes) {
+            return Fate::Gone;
+        }
         let [x, y, z] = body.pos;
         Fate::Blown(Blast {
             center: [x, y + HEART * f64::from(HEIGHT), z],
             power: POWER,
             fire: false,
-            breaks: Breaks::Whole,
+            charge: Charge::Tnt,
             by: Some(id),
             cause: self.owner,
             beheads: false,

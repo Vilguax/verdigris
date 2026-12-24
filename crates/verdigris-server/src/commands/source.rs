@@ -93,7 +93,9 @@ impl Source {
             .with(Arg::Comp(Box::new(line.clone())))
             .color("gray");
         news.style.italic = Some(true);
-        info!(retour = ?plain_text(&news), "commande réussie");
+        if registry.rules.allows(Rule::LogAdminCommands) {
+            info!(retour = ?plain_text(&news), "commande réussie");
+        }
         if !self.announces || !registry.rules.allows(Rule::SendCommandFeedback) {
             return;
         }

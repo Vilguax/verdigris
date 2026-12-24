@@ -6,6 +6,7 @@ use verdigris_protocol::{
 use crate::item_slot::{slot_of, stack_of};
 use crate::menu::{DroppedStack, MenuKind};
 use crate::player::{ItemSlot, PlayerState};
+use crate::rules::Rule;
 
 pub(crate) const RESULT_SLOT: i16 = 0;
 pub(crate) const INVENTORY_SIDE: usize = 2;
@@ -48,9 +49,11 @@ impl PlayerState {
     }
 
     pub(crate) fn recompute_result(&mut self, kind: MenuKind, hint: Option<&'static Recipe>) {
+        let limited = self.rules.allows(Rule::LimitedCrafting);
         let crafted = self
             .crafting_input(kind)
-            .and_then(|(_, input)| craft(&input, hint));
+            .and_then(|(_, input)| craft(&input, hint))
+            .filter(|crafted| !limited || self.book.permits(crafted.recipe));
         let result = crafted.map_or_else(CraftResult::default, |crafted| CraftResult {
             stack: slot_of(crafted.result),
             recipe: Some(&crafted.recipe.id),
@@ -166,6 +169,9 @@ mod tests {
     use super::*;
     use crate::menu::{ClickOutcome, OpenMenu};
     use crate::player::{Inventory, SPAWN};
+    use crate::recipe_book::PlayerBook;
+    use crate::rules::RuleSet;
+    use verdigris_protocol::nbtfile::{Compound, Tag, TagList};
     use verdigris_protocol::{BlockPos, ClickType, ItemComponents, item_id_of_name};
 
     fn id(name: &str) -> i32 {
@@ -499,5 +505,37 @@ mod tests {
         player.container_close();
         assert!(player.menu.results.is_empty());
         assert_eq!(player.menu_get(0), None);
+    }
+
+    #[test]
+    fn limited_crafting_hides_what_the_book_does_not_know() {
+        let recipe = "minecraft:crafting_table";
+        let grid = [("oak_planks", 1); 4];
+        for (limited, known, crafts) in [
+            (false, false, true),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            let mut player = player(GameMode::Survival);
+            player.rules = RuleSet::default().with(Rule::LimitedCrafting, limited.into());
+            if known {
+                let mut stored = Compound::new();
+                let recipes = TagList::texts([recipe]);
+                stored.set("recipes", Tag::List(recipes));
+                player.book = PlayerBook::read(&stored);
+            }
+            fill(&mut player, &grid);
+            let made = player.menu_get(RESULT_SLOT) == pile("crafting_table", 1);
+            assert_eq!(made, crafts, "{limited} {known}");
+        }
+    }
+
+    #[test]
+    fn limited_crafting_lets_unlisted_recipes_through() {
+        let mut player = player(GameMode::Survival);
+        player.rules = RuleSet::default().with(Rule::LimitedCrafting, 1);
+        fill(&mut player, &[("paper", 1), ("gunpowder", 1)]);
+        let made = player.menu_get(RESULT_SLOT);
+        assert_eq!(made.map(|slot| slot.item), Some(id("firework_rocket")));
     }
 }

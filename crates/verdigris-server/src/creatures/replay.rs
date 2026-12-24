@@ -263,6 +263,7 @@ impl<T: Terrain> Life<T> {
             notes: &mut Vec::new(),
             dice: &mut self.level,
             sequences: &self.sequences,
+            yields: true,
         };
         hurt(&mut self.creature, &hit, &mut toll);
     }

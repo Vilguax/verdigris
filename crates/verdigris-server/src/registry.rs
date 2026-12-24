@@ -514,7 +514,7 @@ pub struct PlayerRegistry {
     pub(crate) blasts: Mutex<Vec<Blast>>,
     pub(crate) chores: Chores,
     pub(crate) sequences: Sequences,
-    pub(crate) rules: GameRules,
+    pub(crate) rules: Arc<GameRules>,
     slots: Mutex<HashMap<u128, Slot>>,
     motd: String,
     max_players: i32,
@@ -575,7 +575,7 @@ impl PlayerRegistry {
             blasts: Mutex::default(),
             chores: Chores::default(),
             sequences: Sequences::default(),
-            rules: GameRules::default(),
+            rules: Arc::default(),
             slots: Mutex::new(HashMap::new()),
             motd: motd.to_owned(),
             max_players,
@@ -616,6 +616,11 @@ impl PlayerRegistry {
 
     pub fn with_rule(self, rule: Rule, value: i32) -> Self {
         self.rules.set(rule, value);
+        self
+    }
+
+    pub(crate) fn with_rules(mut self, rules: Arc<GameRules>) -> Self {
+        self.rules = rules;
         self
     }
 
@@ -779,7 +784,9 @@ impl PlayerRegistry {
     pub fn tick_time(&self) -> (i64, bool) {
         let mut clock = self.clock.lock().unwrap();
         clock.game_time = clock.game_time.wrapping_add(1);
-        clock.clocks.iter_mut().for_each(Clock::advance);
+        if self.rules.allows(Rule::AdvanceTime) {
+            clock.clocks.iter_mut().for_each(Clock::advance);
+        }
         let broadcast = clock.game_time % TIME_BROADCAST_INTERVAL == 0;
         (clock.game_time, broadcast)
     }
@@ -793,7 +800,8 @@ impl PlayerRegistry {
     pub(crate) fn clocks_payload(&self) -> Vec<u8> {
         let clock = self.clock.lock().unwrap();
         let clocks = [OVERWORLD_CLOCK, THE_END_CLOCK];
-        let told = clocks.map(|index| clock.clocks[index].told(index));
+        let advances = self.rules.allows(Rule::AdvanceTime);
+        let told = clocks.map(|index| clock.clocks[index].told(index, advances));
         set_time_payload(clock.game_time, &told)
     }
 
@@ -804,7 +812,8 @@ impl PlayerRegistry {
     ) -> (T, Vec<u8>) {
         let mut clock = self.clock.lock().unwrap();
         let done = change(&mut clock.clocks[index]);
-        let told = clock.clocks[index].told(index);
+        let advances = self.rules.allows(Rule::AdvanceTime);
+        let told = clock.clocks[index].told(index, advances);
         (done, set_time_payload(clock.game_time, &[told]))
     }
 

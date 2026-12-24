@@ -45,6 +45,8 @@ mod roster;
 mod route;
 #[cfg(test)]
 mod route_replay;
+#[cfg(test)]
+mod rule_tests;
 mod saddle;
 mod scene;
 mod sight;
@@ -67,7 +69,7 @@ mod wander;
 mod zombie;
 
 pub(crate) use creature::wrap;
-pub(crate) use nursery::populate;
+pub(crate) use nursery::{Peopled, populate};
 pub(crate) use random::Random;
 pub(crate) use record::{is_readable, split};
 pub(crate) use roster::Creatures;

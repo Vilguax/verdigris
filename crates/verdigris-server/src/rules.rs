@@ -149,6 +149,35 @@ impl Rule {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RuleSet([i32; ENTRIES.len()]);
+
+impl Default for RuleSet {
+    fn default() -> Self {
+        RuleSet(std::array::from_fn(|index| ENTRIES[index].start))
+    }
+}
+
+impl RuleSet {
+    pub(crate) fn number(&self, rule: Rule) -> i32 {
+        self.0[rule as usize]
+    }
+
+    pub(crate) fn allows(&self, rule: Rule) -> bool {
+        self.number(rule) != 0
+    }
+
+    pub(crate) fn spawns_monsters(&self) -> bool {
+        self.allows(Rule::SpawnMobs) && self.allows(Rule::SpawnMonsters)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with(mut self, rule: Rule, value: i32) -> Self {
+        self.0[rule as usize] = value;
+        self
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct GameRules {
     values: [AtomicI32; ENTRIES.len()],
@@ -171,6 +200,12 @@ impl GameRules {
 
     pub(crate) fn allows(&self, rule: Rule) -> bool {
         self.number(rule) != 0
+    }
+
+    pub(crate) fn all(&self) -> RuleSet {
+        RuleSet(std::array::from_fn(|index| {
+            self.values[index].load(Ordering::Relaxed)
+        }))
     }
 
     pub(crate) fn set(&self, rule: Rule, value: i32) -> bool {

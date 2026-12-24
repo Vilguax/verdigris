@@ -288,6 +288,7 @@ mod tests {
     use crate::dice::tests::{Draw, Script};
     use crate::difficulty::Difficulty;
     use crate::enchants::tests::enchanted;
+    use crate::rules::RuleSet;
     use crate::vitals::{Rules, Vitals};
     use verdigris_protocol::damage::{FALL, LAVA, damage_type_id};
     use verdigris_protocol::{GameMode, item_id_of_name};
@@ -342,6 +343,7 @@ mod tests {
             let rules = Rules {
                 mode: GameMode::Survival,
                 difficulty: Difficulty::Normal,
+                set: RuleSet::default(),
             };
             let source = DamageSource::environment(kind);
             self.vitals.suffer(&source, amount, rules, &mut gear);

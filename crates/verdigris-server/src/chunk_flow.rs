@@ -56,6 +56,7 @@ pub(crate) struct ChunkFlow {
     quota: f32,
     open: u32,
     answered: bool,
+    pub(crate) explores: bool,
 }
 
 impl ChunkFlow {
@@ -77,6 +78,7 @@ impl ChunkFlow {
             quota: FIRST_PACE,
             open: 0,
             answered: false,
+            explores: true,
         }
     }
 
@@ -99,7 +101,17 @@ impl ChunkFlow {
     }
 
     pub(crate) fn grow(&mut self, world: &Arc<World>) {
+        if !self.explores {
+            let here = |place: &Place| world.is_chunk_loaded(place.0, place.1);
+            let (near, absent): (VecDeque<Place>, VecDeque<Place>) =
+                self.queue.drain(..).partition(here);
+            self.queue = near;
+            self.queue.extend(absent);
+        }
         for &place in self.queue.iter().take(AHEAD) {
+            if !self.explores && !world.is_chunk_loaded(place.0, place.1) {
+                return;
+            }
             if self.started.contains(&place) || self.grown.contains(&place) {
                 continue;
             }
@@ -392,5 +404,30 @@ mod tests {
         bench.flow.aim((0, 0), 2, &places.iter().copied().collect());
         let left = chunks_to_load((0, 0), 2, &places.iter().copied().collect());
         assert_eq!(bench.flow.queue, left);
+    }
+
+    #[tokio::test]
+    async fn a_watcher_who_may_not_explore_only_gets_what_is_there() {
+        let mut bench = Bench::aimed((0, 0), 3);
+        let known = [(2, 1), (-1, 0)];
+        for (x, z) in known {
+            bench.world.chunk(x, z);
+        }
+        bench.flow.explores = false;
+        while bench.flow.grown.len() < known.len() {
+            bench.flow.grow(&bench.world);
+            let news = timeout(PATIENCE, bench.flow.news()).await.unwrap();
+            assert!(matches!(news.unwrap(), News::Grown));
+        }
+        bench.flow.grow(&bench.world);
+        assert_eq!(bench.world.loaded_len(), known.len());
+        let mut received = bench.batch().await;
+        received.sort();
+        assert_eq!(received, [(-1, 0), (2, 1)]);
+        bench.flow.explores = true;
+        bench.flow.grow(&bench.world);
+        let news = timeout(PATIENCE, bench.flow.news()).await.unwrap();
+        assert!(matches!(news.unwrap(), News::Grown));
+        assert!(bench.world.loaded_len() > known.len());
     }
 }

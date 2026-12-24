@@ -27,6 +27,7 @@ use super::sky::Sky;
 use super::ticking::TickingSections;
 use super::{fire, reactions};
 use crate::loot::{blast_drops, block_loot};
+use crate::rules::Rule;
 use crate::sounds::Noise;
 
 pub(crate) const NEIGHBORS: u16 = 1;
@@ -175,6 +176,10 @@ impl<'a> Level<'a> {
 
     pub(crate) fn world(&self) -> &'a World {
         self.world
+    }
+
+    pub(crate) fn allows(&self, rule: Rule) -> bool {
+        self.conditions.rules.allows(rule)
     }
 
     fn chunk(&mut self, at: (i32, i32)) -> Option<&SharedChunk> {
@@ -511,6 +516,9 @@ impl<'a> Level<'a> {
     }
 
     pub(crate) fn pop_item(&mut self, pos: BlockPos, stack: ItemStack) {
+        if !self.allows(Rule::BlockDrops) {
+            return;
+        }
         let mut around =
             |corner: i32| f64::from(corner) + 0.5 + (self.rng.next_double() * 0.5 - 0.25);
         let at = [around(pos.x), around(pos.y) - 0.125, around(pos.z)];

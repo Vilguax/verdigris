@@ -53,8 +53,12 @@ impl Clock {
         self.total = self.total.saturating_add(ticks).max(0);
     }
 
-    pub(crate) fn told(&self, id: usize) -> (i32, i64, f32, f32) {
-        let rate = if self.paused { 0.0 } else { self.rate };
+    pub(crate) fn told(&self, id: usize, advances: bool) -> (i32, i64, f32, f32) {
+        let rate = if self.paused || !advances {
+            0.0
+        } else {
+            self.rate
+        };
         (id as i32, self.total, self.partial, rate)
     }
 }
@@ -129,7 +133,10 @@ mod tests {
         assert_eq!((clock.total, clock.partial), (5, 0.0));
         clock.paused = true;
         clock.advance();
-        assert_eq!(clock.told(OVERWORLD_CLOCK), (0, 5, 0.0, 0.0));
+        assert_eq!(clock.told(OVERWORLD_CLOCK, true), (0, 5, 0.0, 0.0));
+        clock.paused = false;
+        assert_eq!(clock.told(OVERWORLD_CLOCK, true), (0, 5, 0.0, 0.7));
+        assert_eq!(clock.told(OVERWORLD_CLOCK, false), (0, 5, 0.0, 0.0));
     }
 
     #[test]

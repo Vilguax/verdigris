@@ -141,6 +141,11 @@ impl PlayerBook {
             .then(|| &recipe_book().recipes()[index])
     }
 
+    pub(crate) fn permits(&self, recipe: &Recipe) -> bool {
+        let index = recipe_book().index_of(&recipe.id);
+        recipe.displays.is_empty() || index.is_some_and(|index| self.known.contains(&index))
+    }
+
     pub(crate) fn see(&mut self, display: i32) {
         if let Some(index) = recipe_book().index_of_display(display) {
             self.highlight.remove(&index);

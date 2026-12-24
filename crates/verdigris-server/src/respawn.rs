@@ -14,6 +14,7 @@ use verdigris_protocol::{
 
 use crate::commands::tree;
 use crate::mining_gear::Boosts;
+use crate::rules::Rule;
 use crate::survival::send;
 use crate::transport::ClientStream as TcpStream;
 use crate::vitals::MAX_HEALTH;
@@ -74,6 +75,8 @@ async fn respawn(stream: &mut TcpStream, framing: &Framing, session: &mut Sessio
 }
 
 fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {
+    let keeps = session.player.mode == GameMode::Spectator
+        || session.registry.rules.allows(Rule::KeepInventory);
     session.player.survival.renew();
     session.player.fighter.renew();
     let player = &mut session.player;
@@ -83,7 +86,7 @@ fn renew(session: &mut Session<'_>, spawn: [f64; 3]) -> i32 {
     player.pitch = 0.0;
     player.sneaking = false;
     player.flying = (player.mode.abilities_flags() & 0x02) != 0;
-    if player.mode != GameMode::Spectator {
+    if !keeps {
         death::discard_inventory(player);
         player.inventory.selected = 0;
         sync_equipment(session);

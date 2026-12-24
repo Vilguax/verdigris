@@ -7,6 +7,7 @@ use crate::creatures::mind::Being;
 use crate::creatures::terrain::Terrain;
 use crate::creatures::urges::{Drive, LOOK, MOVE};
 use crate::presence::distance_squared;
+use crate::rules::Rule;
 
 const REACH: f64 = 8.0;
 const LONGEST: i32 = 60;
@@ -94,10 +95,12 @@ fn breed<T: Terrain>(being: &mut Being<'_, '_, T>, kin: &mut Kin) {
         scene.herd.put_back(kin.slot, partner);
     }
     scene.notes.push(Note::Status(ENTITY_EVENT_LOVE_HEARTS));
-    scene.notes.push(Note::Orb {
-        at: body.pos,
-        value: body.dice.bounded(MOST_POINTS) + 1,
-        lane: None,
-    });
+    if scene.moment.rules.allows(Rule::MobDrops) {
+        scene.notes.push(Note::Orb {
+            at: body.pos,
+            value: body.dice.bounded(MOST_POINTS) + 1,
+            lane: None,
+        });
+    }
     scene.herd.add(newborn);
 }

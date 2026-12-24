@@ -24,6 +24,7 @@ use crate::placement::{PlaceContext, Placement, SmallPositions, offset, resolve_
 use crate::portal;
 use crate::raycast::{cast_ray, look_direction};
 use crate::recipe_book::PlayerBook;
+use crate::rules::RuleSet;
 use crate::survival::Survival;
 use crate::tending::{Deed, rooted};
 
@@ -465,6 +466,7 @@ pub struct PlayerState {
     pub(crate) survival: Survival,
     pub book: PlayerBook,
     pub(crate) fighter: Fighter,
+    pub(crate) rules: RuleSet,
     pub(crate) sparks: Vec<Spark>,
     pub(crate) deed: Option<Deed>,
     pub(crate) save: Option<PlayerSave>,
@@ -496,6 +498,7 @@ impl PlayerState {
             survival: Survival::new(),
             book: PlayerBook::default(),
             fighter: Fighter::new(),
+            rules: RuleSet::default(),
             sparks: Vec::new(),
             deed: None,
             save: None,
@@ -1040,6 +1043,7 @@ impl PlayerState {
             survival: Survival::new(),
             book: PlayerBook::default(),
             fighter: Fighter::new(),
+            rules: RuleSet::default(),
             sparks: Vec::new(),
             deed: None,
             save: None,

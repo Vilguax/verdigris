@@ -60,6 +60,9 @@ impl<T: Terrain> Scene<'_, T> {
         let Some(quarry) = creature.hunt.call.take() else {
             return;
         };
+        if !self.moment.rules.spawns_monsters() {
+            return;
+        }
         let here = creature.feet();
         for _ in 0..TRIES {
             let at = here.map(|side| {

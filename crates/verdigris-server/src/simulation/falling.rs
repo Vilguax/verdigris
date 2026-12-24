@@ -16,6 +16,7 @@ use super::bodies::{Arrival, Fate, Nature, at_rest, glide, middle_of, slowed};
 use super::level::{Crush, Effect, Level, PLACE, beside};
 use crate::item_physics::{Body, cell};
 use crate::presence::unit;
+use crate::rules::Rule;
 
 const FALL_DELAY: i64 = 2;
 const EGG_DELAY: i64 = 5;
@@ -293,7 +294,7 @@ impl FallingBlock {
 
     fn let_go(&self, level: &mut Level<'_>, at: [f64; 3]) -> Fate {
         let stack = self.item();
-        if stack != ItemStack::Empty {
+        if stack != ItemStack::Empty && level.allows(Rule::EntityDrops) {
             level.effects.push(Effect::Drop { at, stack });
         }
         Fate::Gone

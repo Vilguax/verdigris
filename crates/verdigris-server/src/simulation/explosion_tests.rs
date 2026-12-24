@@ -6,13 +6,14 @@ use verdigris_protocol::{
 use verdigris_worldgen::lcg::Lcg;
 
 use super::Simulation;
-use super::explosion::{Blast, Breaks, Shock, Target, Who, exposure};
+use super::explosion::{Blast, Charge, Shock, Target, Who, exposure};
 use super::level::Effect;
 use super::tests::{Scene, state};
 use super::tnt::{self, Primer};
 use crate::creatures::stage::point;
 use crate::presence::scene::scene;
 use crate::ray::tests::{RAYS, terrain};
+use crate::rules::{Rule, RuleSet};
 use crate::sequences::sequence;
 use crate::surroundings::{Posture, Stance};
 use crate::vitals::Attacker;
@@ -23,19 +24,19 @@ fn block(x: i32, y: i32, z: i32) -> BlockPos {
     BlockPos { x, y, z }
 }
 
-fn blast(power: f32, breaks: Breaks) -> Blast {
+pub(super) fn blast(power: f32, charge: Charge) -> Blast {
     Blast {
         center: CENTER,
         power,
         fire: false,
-        breaks,
+        charge,
         by: None,
         cause: None,
         beheads: false,
     }
 }
 
-fn slab(seed: i64) -> Scene {
+pub(super) fn slab(seed: i64) -> Scene {
     let mut scene = Scene::new();
     let stone = state("stone");
     for x in -6..=22 {
@@ -87,10 +88,10 @@ fn the_reference_sequence_draws_the_official_numbers() {
 fn a_crater_matches_the_official_server_draw_for_draw() {
     let whole = [7.557868704683974, 63.500935278645336, 7.675706545441895];
     let worn = [9.557868704683974, 63.500935278645336, 8.675706545441896];
-    for (breaks, count, at) in [(Breaks::Whole, 9, whole), (Breaks::Worn, 3, worn)] {
+    for (charge, count, at) in [(Charge::Tnt, 9, whole), (Charge::Creature, 3, worn)] {
         let mut scene = slab(1);
         let effects = scene.act(|level| {
-            blast(4.0, breaks).go_off(level, &[]);
+            blast(4.0, charge).go_off(level, &[]);
         });
         assert_eq!(shock(&effects).cells, 596);
         assert_eq!(drops(&effects), [(cobblestone(count), at)]);
@@ -109,7 +110,7 @@ fn a_burning_blast_lights_the_official_number_of_cells() {
     let mut scene = slab(2);
     let fiery = Blast {
         fire: true,
-        ..blast(4.0, Breaks::Whole)
+        ..blast(4.0, Charge::Tnt)
     };
     let effects = scene.act(|level| {
         fiery.go_off(level, &[]);
@@ -169,8 +170,9 @@ fn a_blast_hurts_by_distance_and_sight() {
     let open = [14.5, 64.0, 8.5];
     let far = [17.5, 64.0, 8.5];
     scene.conditions.targets = vec![player(1, hidden), player(2, open), player(3, far)];
+    scene.conditions.rules = RuleSet::default().with(Rule::MobGriefing, 0);
     let effects = scene.act(|level| {
-        blast(4.0, Breaks::Nothing).go_off(level, &[]);
+        blast(4.0, Charge::Creature).go_off(level, &[]);
     });
     let hits = &shock(&effects).hits;
     assert_eq!(hits.len(), 2, "le troisieme est hors de portee");
@@ -282,7 +284,7 @@ fn neighboring_tnt_chains_with_a_short_fuse_and_never_drops() {
         scene.build(pos, state("tnt"));
     }
     let effects = scene.act(|level| {
-        blast(4.0, Breaks::Whole).go_off(level, &[]);
+        blast(4.0, Charge::Tnt).go_off(level, &[]);
     });
     assert!(
         !effects
@@ -325,7 +327,7 @@ fn a_full_chest_spills_what_it_holds() {
         );
     }
     let effects = scene.act(|level| {
-        blast(4.0, Breaks::Whole).go_off(level, &[]);
+        blast(4.0, Charge::Tnt).go_off(level, &[]);
     });
     assert_eq!(scene.state(chest), AIR_STATE);
     let spilled: Vec<ItemStack> = effects
@@ -353,7 +355,7 @@ fn a_blown_up_shulker_box_keeps_what_it_holds() {
     let held = scene.world.block_entity(place).unwrap().components();
     assert!(!held.is_empty());
     let effects = scene.act(|level| {
-        blast(4.0, Breaks::Worn).go_off(level, &[]);
+        blast(4.0, Charge::Creature).go_off(level, &[]);
     });
     assert_eq!(scene.state(place), AIR_STATE);
     let item = block_item_of_state(i32::from(shulker)).unwrap();
@@ -374,7 +376,7 @@ fn a_door_loses_both_halves_and_drops_once() {
     scene.build(block(10, 64, 8), half("lower"));
     scene.build(block(10, 65, 8), half("upper"));
     let effects = scene.act(|level| {
-        blast(4.0, Breaks::Whole).go_off(level, &[]);
+        blast(4.0, Charge::Tnt).go_off(level, &[]);
     });
     assert_eq!(scene.state(block(10, 64, 8)), AIR_STATE);
     assert_eq!(scene.state(block(10, 65, 8)), AIR_STATE);
@@ -391,7 +393,7 @@ fn a_blast_against_the_floor_of_the_world_and_unloaded_chunks_is_harmless() {
     for center in [[5.5, -62.5, 5.5], [47.9, -60.0, 5.5], [5.5, 319.5, 5.5]] {
         let edge = Blast {
             center,
-            ..blast(4.0, Breaks::Whole)
+            ..blast(4.0, Charge::Tnt)
         };
         let effects = scene.act(|level| {
             edge.go_off(level, &[]);

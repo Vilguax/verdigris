@@ -5,6 +5,7 @@ use super::{Creatures, Store, hand_over};
 use crate::arrows::{Ruling, SCORCH_TICKS, Strike};
 use crate::attributes::Attribute;
 use crate::registry::PlayerRegistry;
+use crate::rules::Rule;
 use crate::target::Prey;
 use crate::vitals::DamageSource;
 
@@ -73,6 +74,7 @@ impl Creatures {
             notes: &mut store.notes,
             dice: &mut store.dice,
             sequences: &registry.sequences,
+            yields: registry.rules.allows(Rule::MobDrops),
         };
         if !hurt(victim, &hit, &mut toll) {
             victim.burning = calm;

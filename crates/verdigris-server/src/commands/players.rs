@@ -16,6 +16,7 @@ use super::text::boxed;
 use super::visit::{Host, PATIENCE};
 use crate::experience::Experience;
 use crate::registry::{GamemodeDecision, Outbound, PlayerRegistry};
+use crate::rules::Rule;
 use crate::survival::{Noise, play_sound_to_all, random_unit};
 use crate::{State, emit_observer_actions, emit_slot_updates, gamemode_list_frame, sync_equipment};
 
@@ -73,6 +74,7 @@ impl Call {
 pub(super) async fn gamemode(call: &Call) -> Outcome {
     let mode: GameMode = call.need("gamemode")?;
     let shown = Component::translate(format!("gameMode.{}", mode.name()));
+    let tells = call.realm.registry.rules.allows(Rule::SendCommandFeedback);
     let mut changed = 0;
     for being in call.targets_or_myself("target", Wanted::Players).await? {
         let Some(news) = switch_gamemode(&call.realm.registry, being.uuid, mode) else {
@@ -81,7 +83,7 @@ pub(super) async fn gamemode(call: &Call) -> Outcome {
         changed += 1;
         let own = call.source.entity == Some(being.uuid);
         let told = Component::translate("gameMode.changed").with(boxed(shown.clone()));
-        let told = (!own).then_some(told);
+        let told = (!own && tells).then_some(told);
         call.realm.visit(&being, move |host| {
             Box::pin(async move { don(host, mode, &news, told).await })
         });

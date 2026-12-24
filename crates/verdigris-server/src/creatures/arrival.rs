@@ -16,6 +16,7 @@ use super::zombie::{is_halloween, rise};
 use crate::attributes::{Attribute, Modifier};
 use crate::difficulty::Difficulty;
 use crate::registry::PlayerRegistry;
+use crate::rules::RuleSet;
 use crate::simulation::sky::Sky;
 use crate::teleport::next_rand;
 use crate::weather::Weather;
@@ -34,6 +35,7 @@ pub(crate) struct Moment {
     festive: bool,
     pub(crate) sky: Sky,
     pub(crate) gloom: u8,
+    pub(crate) rules: RuleSet,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,6 +59,7 @@ impl Moment {
             } else {
                 sky.darkness
             },
+            rules: registry.rules.all(),
         }
     }
 
@@ -191,6 +194,7 @@ pub(crate) mod tests {
                 festive: false,
                 sky,
                 gloom: sky.darkness,
+                rules: RuleSet::default(),
             }
         }
     }

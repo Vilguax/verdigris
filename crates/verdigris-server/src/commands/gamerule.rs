@@ -20,6 +20,9 @@ fn publish(registry: &PlayerRegistry, rule: Rule, value: i32) {
         broadcast_to_all(registry, play_cb::GAME_EVENT, &payload);
     };
     match rule {
+        Rule::AdvanceTime => {
+            broadcast_to_all(registry, play_cb::SET_TIME, &registry.clocks_payload());
+        }
         Rule::ImmediateRespawn => announced(DEATH_SCREEN_SKIPPED),
         Rule::LimitedCrafting => announced(CRAFTING_LIMITED),
         Rule::ReducedDebugInfo => {

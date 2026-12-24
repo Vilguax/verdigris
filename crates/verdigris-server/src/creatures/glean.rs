@@ -10,6 +10,7 @@ use super::terrain::Terrain;
 use crate::attributes::{Attribute, Attributes};
 use crate::enchants::{Enchant, Enchants};
 use crate::player::ItemSlot;
+use crate::rules::Rule;
 
 const REACH: [f64; 3] = [1.0, 0.0, 1.0];
 const SPARED: f32 = 0.1;
@@ -56,7 +57,7 @@ impl Creature {
     }
 
     pub(crate) fn glean<T: Terrain>(&mut self, scene: &mut Scene<'_, T>) {
-        if !self.marks.loots {
+        if !self.marks.loots || !scene.moment.rules.allows(Rule::MobGriefing) {
             return;
         }
         let area = self.bounds().inflate(REACH);

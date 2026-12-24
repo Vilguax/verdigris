@@ -16,6 +16,7 @@ use super::terrain::{
 use crate::fall::{Landing, breaks_fall};
 use crate::item_physics::{SNOW_CATCH, cell};
 use crate::raycast::cast_ray;
+use crate::rules::Rule;
 
 const GRAVITY: f64 = 0.08;
 const AIR_DRAG: f32 = 0.98;
@@ -463,7 +464,8 @@ fn measure_fall<T: Terrain>(
 fn trample<T: Terrain>(creature: &mut Creature, scene: &mut Scene<'_, T>, height: f64) {
     let build = creature.build();
     let heavy = build.width * build.width * build.height > TRAMPLER;
-    if f64::from(scene.dice.float()) >= height - TRAMPLE_FALL || !heavy {
+    let slight = f64::from(scene.dice.float()) >= height - TRAMPLE_FALL;
+    if slight || !heavy || !scene.moment.rules.allows(Rule::MobGriefing) {
         return;
     }
     let Some(dirt) = verdigris_protocol::default_state_of_name("minecraft:dirt") else {

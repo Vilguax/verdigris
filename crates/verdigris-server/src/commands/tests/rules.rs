@@ -1,4 +1,8 @@
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+
 use verdigris_protocol::play::packet_ids::clientbound as play_cb;
+use verdigris_protocol::survival::packet_ids::clientbound as survival_cb;
 
 use super::bench::{Bench, Heard};
 use crate::rules::Rule;
@@ -92,4 +96,95 @@ async fn feedback_off_silences_success_but_not_failure() {
         bench.ask("gamerule pvp").await,
         "Game rule pvp is currently set to true"
     );
+}
+
+#[tokio::test]
+async fn a_changed_mode_is_told_to_the_player_only_with_feedback() {
+    let mut bench = Bench::open(&[]).await;
+    bench.enter("Alice").await;
+    for (feedback, mode, lines) in [(true, "creative", 1), (false, "survival", 0)] {
+        let rule = format!("gamerule send_command_feedback {feedback}");
+        bench.ask(&rule).await;
+        bench.received("Alice").await;
+        bench.ask(&format!("gamemode {mode} Alice")).await;
+        assert_eq!(bench.heard("Alice").await.len(), lines, "{mode}");
+    }
+}
+
+#[tokio::test]
+async fn a_death_is_told_to_everyone_only_with_the_rule() {
+    let mut bench = Bench::open(&[]).await;
+    bench.enter("Alice").await;
+    bench.enter("Bob").await;
+    for told in [true, false] {
+        bench
+            .ask(&format!("gamerule show_death_messages {told}"))
+            .await;
+        bench.heard_by_all().await;
+        bench.ask("kill Alice").await;
+        let screens = bench.received("Alice").await;
+        let screen = screens
+            .iter()
+            .find(|(id, _)| *id == survival_cb::PLAYER_COMBAT_KILL);
+        let empty = screen.unwrap().1.ends_with(&[8, 0, 0]);
+        assert_eq!(empty, !told);
+        assert_eq!(bench.heard("Bob").await.len(), usize::from(told));
+        bench.revive("Alice").await;
+    }
+}
+
+#[tokio::test]
+async fn time_stands_still_and_is_told_to_everyone() {
+    let mut bench = Bench::open(&[]).await;
+    bench.enter("Alice").await;
+    let clocks = |bench: &Bench| {
+        bench.registry.tick_time();
+        bench.registry.time_snapshot().1
+    };
+    let start = clocks(&bench);
+    assert_eq!(clocks(&bench), start + 1);
+    for (value, step) in [(false, 0), (true, 1)] {
+        bench.ask(&format!("gamerule advance_time {value}")).await;
+        let told = sent(play_cb::SET_TIME, &bench.registry.clocks_payload());
+        assert_eq!(bench.received("Alice").await, [told]);
+        let before = bench.registry.time_snapshot().1;
+        assert_eq!(clocks(&bench), before + step);
+    }
+}
+
+#[derive(Clone, Default)]
+struct Journal(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Journal {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn commands_reach_the_journal_only_with_the_rule() {
+    let journal = Journal::default();
+    let writer = journal.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let bench = Bench::open(&[]).await;
+    bench.ask("gamerule max_command_forks 40").await;
+    tracing::callsite::rebuild_interest_cache();
+    let written = |mark: &str| {
+        let bytes = journal.0.lock().unwrap();
+        String::from_utf8_lossy(&bytes).contains(mark)
+    };
+    bench.ask("gamerule max_command_forks 41").await;
+    assert!(written("max_command_forks is now set to 41"));
+    bench.ask("gamerule log_admin_commands false").await;
+    bench.ask("gamerule max_entity_cramming 42").await;
+    assert!(!written("max_entity_cramming"));
 }

@@ -8,6 +8,7 @@ use super::{Creatures, hand_over};
 use crate::assault::Assault;
 use crate::melee::Arms;
 use crate::registry::PlayerRegistry;
+use crate::rules::Rule;
 use crate::smash::Wave;
 use crate::target::{Prey, Target};
 
@@ -67,6 +68,7 @@ impl Creatures {
             notes: &mut store.notes,
             dice: &mut store.dice,
             sequences: &registry.sequences,
+            yields: registry.rules.allows(Rule::MobDrops),
         };
         let verdict = withstand(victim, &hit, assault, &mut toll);
         let at = victim.pos;
@@ -164,6 +166,7 @@ mod tests {
                 notes: &mut store.notes,
                 dice: &mut store.dice,
                 sequences: &registry.sequences,
+                yields: true,
             };
             let victim = store.herd.get_mut(0).unwrap();
             assert_eq!(victim.flinch, (10 - ticks as i32).max(0));

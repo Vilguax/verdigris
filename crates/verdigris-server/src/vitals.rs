@@ -1,12 +1,14 @@
 use verdigris_protocol::damage::{
     self, DamageType, Scaling, TAG_BYPASSES_COOLDOWN, TAG_BYPASSES_INVULNERABILITY,
-    TAG_IS_PROJECTILE, damage_type, has_damage_tag,
+    TAG_IS_DROWNING, TAG_IS_FALL, TAG_IS_FIRE, TAG_IS_FREEZING, TAG_IS_PROJECTILE, damage_type,
+    has_damage_tag,
 };
 use verdigris_protocol::{GameMode, WORLD_MIN_Y};
 
 use crate::condition::Condition;
 use crate::difficulty::Difficulty;
 use crate::guard::Guard;
+use crate::rules::{Rule, RuleSet};
 
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_FOOD: i32 = 20;
@@ -88,11 +90,23 @@ impl DamageSource {
 pub struct Rules {
     pub mode: GameMode,
     pub difficulty: Difficulty,
+    pub(crate) set: RuleSet,
 }
 
 impl Rules {
     pub fn invulnerable(&self) -> bool {
         matches!(self.mode, GameMode::Creative | GameMode::Spectator)
+    }
+
+    fn spares(&self, kind: i32) -> bool {
+        let perils = [
+            (Rule::DrowningDamage, TAG_IS_DROWNING),
+            (Rule::FallDamage, TAG_IS_FALL),
+            (Rule::FireDamage, TAG_IS_FIRE),
+            (Rule::FreezeDamage, TAG_IS_FREEZING),
+        ];
+        let mut perils = perils.into_iter();
+        perils.any(|(rule, tag)| !self.set.allows(rule) && has_damage_tag(kind, tag))
     }
 }
 
@@ -295,7 +309,7 @@ impl Vitals {
         guard: &mut dyn Guard,
     ) -> Option<Blow> {
         let kind = damage_type(source.kind)?;
-        if self.is_loading() || self.is_dead() {
+        if self.is_loading() || self.is_dead() || rules.spares(kind.id) {
             return None;
         }
         if rules.invulnerable() && !has_damage_tag(kind.id, TAG_BYPASSES_INVULNERABILITY) {
@@ -409,7 +423,8 @@ impl Vitals {
             return;
         }
         self.age = self.age.wrapping_add(1);
-        if rules.difficulty == Difficulty::Peaceful {
+        let heals = rules.set.allows(Rule::NaturalHealthRegeneration);
+        if rules.difficulty == Difficulty::Peaceful && heals {
             self.recover_in_peace();
         }
         self.digest(rules, guard, events);
@@ -498,13 +513,14 @@ impl Vitals {
                 self.food = (self.food - 1).max(0);
             }
         }
-        if self.is_wounded() && self.food >= MAX_FOOD && self.saturation > 0.0 {
+        let heals = self.is_wounded() && rules.set.allows(Rule::NaturalHealthRegeneration);
+        if heals && self.food >= MAX_FOOD && self.saturation > 0.0 {
             if self.timer_reaches(FAST_REGENERATION_TICKS) {
                 let spent = self.saturation.min(SLOW_REGENERATION_COST);
                 self.heal(spent / SLOW_REGENERATION_COST);
                 self.tire(spent);
             }
-        } else if self.is_wounded() && self.food >= SLOW_REGENERATION_FOOD {
+        } else if heals && self.food >= SLOW_REGENERATION_FOOD {
             if self.timer_reaches(SLOW_REGENERATION_TICKS) {
                 self.heal(1.0);
                 self.tire(SLOW_REGENERATION_COST);
@@ -569,7 +585,7 @@ impl Vitals {
 pub(crate) mod tests {
     use super::*;
     use verdigris_protocol::damage::{
-        CAMPFIRE, DROWN, FALL, GENERIC_KILL, HOT_FLOOR, IN_FIRE, IN_WALL, LAVA, ON_FIRE,
+        CAMPFIRE, DROWN, FALL, FREEZE, GENERIC_KILL, HOT_FLOOR, IN_FIRE, IN_WALL, LAVA, ON_FIRE,
         OUT_OF_WORLD, STARVE,
     };
 
@@ -625,6 +641,7 @@ pub(crate) mod tests {
         Rules {
             mode,
             difficulty: Difficulty::Normal,
+            set: RuleSet::default(),
         }
     }
 
@@ -648,8 +665,8 @@ pub(crate) mod tests {
 
     fn in_difficulty(difficulty: Difficulty) -> Rules {
         Rules {
-            mode: GameMode::Survival,
             difficulty,
+            ..survival()
         }
     }
 
@@ -875,11 +892,7 @@ pub(crate) mod tests {
             (Difficulty::Peaceful, DamageSource::environment(FALL), 14.0),
         ] {
             let mut vitals = loaded();
-            let rules = Rules {
-                mode: GameMode::Survival,
-                difficulty,
-            };
-            vitals.hurt(&source, 6.0, rules);
+            vitals.hurt(&source, 6.0, in_difficulty(difficulty));
             assert_eq!(vitals.health(), expected);
         }
     }
@@ -1292,5 +1305,59 @@ pub(crate) mod tests {
         hurt(&mut vitals, FALL, 1.0, survival());
         assert_eq!(vitals.take_gauges().map(|sent| sent.health), Some(19.0));
         assert_eq!(vitals.take_gauges(), None);
+    }
+
+    fn without(rule: Rule) -> Rules {
+        Rules {
+            set: RuleSet::default().with(rule, 0),
+            ..survival()
+        }
+    }
+
+    #[test]
+    fn une_regle_de_degats_coupee_n_epargne_que_son_genre() {
+        let kinds = [
+            (Rule::DrowningDamage, DROWN),
+            (Rule::FallDamage, FALL),
+            (Rule::FireDamage, LAVA),
+            (Rule::FreezeDamage, FREEZE),
+        ];
+        for (rule, _) in kinds {
+            for (other, kind) in kinds {
+                let mut vitals = loaded();
+                assert!(hurt(&mut vitals, kind, 3.0, survival()).is_some());
+                let mut vitals = loaded();
+                let struck = hurt(&mut vitals, kind, 3.0, without(rule)).is_some();
+                assert_eq!(struck, rule != other, "{rule:?} {kind}");
+                assert_eq!(vitals.health == MAX_HEALTH, !struck);
+            }
+        }
+    }
+
+    #[test]
+    fn sans_la_regle_des_soins_rien_ne_remonte_meme_en_paisible() {
+        for (difficulty, food, saturation) in [
+            (Difficulty::Normal, 20, 5.0),
+            (Difficulty::Normal, 18, 0.0),
+            (Difficulty::Peaceful, 10, 0.0),
+        ] {
+            for heals in [true, false] {
+                let mut vitals = Vitals {
+                    health: 5.0,
+                    saturation,
+                    ..hungry(food)
+                };
+                let set = RuleSet::default().with(Rule::NaturalHealthRegeneration, heals.into());
+                let rules = Rules {
+                    set,
+                    ..in_difficulty(difficulty)
+                };
+                pass(&mut vitals, 80, rules);
+                assert_eq!(vitals.health > 5.0, heals, "{difficulty:?} {food}");
+                if !heals {
+                    assert_eq!((vitals.food, vitals.exhaustion), (food, 0.0));
+                }
+            }
+        }
     }
 }

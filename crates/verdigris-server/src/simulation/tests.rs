@@ -27,7 +27,7 @@ pub(super) fn state(name: &str) -> u16 {
     default_state_of_name(&format!("minecraft:{name}")).unwrap() as u16
 }
 
-fn source(kind: FluidKind) -> u16 {
+pub(super) fn source(kind: FluidKind) -> u16 {
     FluidState::source(kind).block_state()
 }
 

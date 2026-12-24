@@ -8,6 +8,7 @@ use super::scene::Scene;
 use super::terrain::{EPSILON, Terrain, Touch, axis_order, cells, traits};
 use crate::current::rise;
 use crate::passage::{Element, MOST_STEPS, Pending, SHRINK, is_drenched, walk};
+use crate::rules::Rule;
 use crate::simulation::BREAK_EVENT;
 use crate::surroundings::is_hot_floor;
 use crate::vitals::{CONTACT_FIRE_TICKS, HOT_FLOOR_DAMAGE, LAVA_DAMAGE, LAVA_FIRE_TICKS};
@@ -96,7 +97,8 @@ impl<T: Terrain> Scene<'_, T> {
 
 pub(crate) fn crush_egg<T: Terrain>(scene: &mut Scene<'_, T>, at: [i32; 3], odds: i32) {
     let state = scene.state(at);
-    if !is_egg(state) || scene.dice.bounded(odds) != 0 {
+    let allowed = scene.moment.rules.allows(Rule::MobGriefing);
+    if !is_egg(state) || !allowed || scene.dice.bounded(odds) != 0 {
         return;
     }
     scene.crack_egg(at);
@@ -171,7 +173,9 @@ fn apply<T: Terrain>(creature: &mut Creature, element: Element, scene: &mut Scen
                 });
             }
         }
-        Element::Melt(at) if creature.burning > 0 => {
+        Element::Melt(at)
+            if creature.burning > 0 && scene.moment.rules.allows(Rule::MobGriefing) =>
+        {
             scene.notes.push(Note::Event {
                 kind: BREAK_EVENT,
                 at,

@@ -242,6 +242,44 @@ avec un avertissement, une règle inconnue est gardée telle quelle.
 `respawn_radius` part à 0 (10 dans le jeu). Au-delà de 16 384, `random_tick_speed` est lu et affiché mais ne compte
 que pour 16 384 : le jeu, à 2147483647, ne répond plus.
 
+Un tick lit une copie des 58 valeurs (`RuleSet`), prise une fois : `Conditions.rules` pour la simulation,
+`Moment.rules` pour les créatures, `PlayerState.rules` et `vitals::Rules.set` pour un joueur. Une règle nouvelle se lit
+là, et se teste avec `RuleSet::default().with(règle, valeur)`.
+
+| Règle | Où elle agit |
+|---|---|
+| `advance_time` | `tick_time`, vitesse 0 dans `set_time` |
+| `block_drops` | minage, blocs qui cèdent, porte cassée par un zombie |
+| `drowning_damage`, `fall_damage`, `fire_damage` | `vitals::Rules::spares`, joueurs seulement |
+| `entity_drops` | blocs qui tombent |
+| `fire_spread_radius_around_player` | `Conditions::fire_spreads_at` |
+| `immediate_respawn`, `reduced_debug_info` | paquets, à la connexion et au changement |
+| `keep_inventory` | `death::settle`, `respawn::renew` |
+| `lava_source_conversion`, `water_source_conversion` | `fluids::settled` |
+| `limited_crafting` | paquets, case résultat vide si la recette est inconnue |
+| `log_admin_commands`, `send_command_feedback` | `Source::announce`, `Call`, `gamemode` |
+| `max_entity_cramming` | `step::shove_neighbors` |
+| `mob_drops` | butin, équipement, têtes et points d'une créature, points d'une naissance |
+| `mob_explosion_drop_decay`, `tnt_explosion_drop_decay` | `Charge::breaks` |
+| `mob_griefing` | creepers (blocs et objets au sol), portes, herbe broutée, œufs, terre labourée, neige poudreuse, ramassage |
+| `natural_health_regeneration` | `Vitals::digest`, soins et faim en paisible |
+| `pvp` | coups et flèches entre joueurs |
+| `random_tick_speed` | `simulation/ticking.rs` |
+| `show_death_messages` | écran vide, rien dans le chat |
+| `spawn_mobs`, `spawn_monsters` | naissances, renforts ; la première aussi à la création d'un chunk (`Peopled`) |
+| `spectators_generate_chunks` | `ChunkFlow.explores` : seuls les chunks déjà chargés partent |
+| `tnt_explodes` | mèche, chaîne, briquet (message, feu à côté) |
+| `universal_anger` | `drives/avenge.rs` : un joueur agresseur est ignoré |
+
+Lues, bornées, sauvées et affichées, mais sans effet faute de mécanisme : `advance_weather`,
+`allow_entering_nether_using_portals`, `block_explosion_drop_decay`, `command_block_output`, `command_blocks_work`,
+`elytra_movement_check`, `ender_pearls_vanish_on_death`, `forgive_dead_players`, `freeze_damage` (branchée, mais un joueur
+ne gèle pas), `global_sound_events`, `locator_bar`, `max_block_modifications`, `max_command_forks`,
+`max_command_sequence_length`, `max_snow_accumulation_height`, `player_movement_check`,
+`players_nether_portal_creative_delay`, `players_nether_portal_default_delay`, `players_sleeping_percentage`,
+`projectiles_can_break_blocks`, `raids`, `respawn_radius`, `show_advancement_messages`, `spawn_patrols`, `spawn_phantoms`,
+`spawn_wandering_traders`, `spawn_wardens`, `spawner_blocks_work`, `spread_vines`.
+
 ## RCON (`rcon.rs`, `english.rs`)
 
 - `rcon.rs` : lecture tolérante au découpage, longueur acceptée de 10 à 4106 vérifiée avant d'attendre le corps,
@@ -543,8 +581,8 @@ protocole. Le générateur `flat` reste inchangé.
   identiques au serveur officiel (`tests-data/fluids.json`, `tools/oracle_fluids.py`).
 - Feu (`fire.rs`) : `flame_at` donne l'état du feu pour une case, `holds` dit s'il y tient. Chaque
   pose d'un feu tire son délai (30 à 39 ticks) dans `rng`, l'ordre des tirages est celui de vanilla.
-  Le changement d'âge n'est pas envoyé aux clients. Il faut un joueur non spectateur à moins de
-  128 blocs, distance mesurée depuis le coin de la case (hypothèse). Pas de portail du Nether.
+  Le changement d'âge n'est pas envoyé aux clients. Il faut un joueur non spectateur dans le rayon de la
+  règle (128 blocs), distance mesurée depuis le coin de la case (hypothèse). Pas de portail du Nether.
 - `conditions.rs` relève une fois par tick ce que la simulation lit dans le registre : joueurs,
   pluie, difficulté. `rains_at` demande un ciel ouvert depuis le début du tick : un toit retiré
   pendant le tick ne laisse passer la pluie qu'au suivant (`Level::unveiled`).
@@ -568,9 +606,8 @@ protocole. Le générateur `flat` reste inchangé.
 - TNT (`tnt.rs`) : `tnt::prime` pose une entité à mèche de 80 ticks. Une session n'y touche pas : elle
   dépose un `Primer` dans `registry.primers`, lu au tick suivant. Prise dans une explosion : mèche de
   10 à 29 ticks, sans son ni objet. Brûlée : 80 ticks.
-- Écarts : pas de redstone, de `unstable=true`, de projectile en feu ni de règles de jeu sur la TNT et
-  les explosions ; un seul générateur de butin au lieu d'un par table. Le recul d'un joueur ignore
-  `explosion_knockback_resistance`.
+- Écarts : pas de redstone, de `unstable=true` ni de projectile en feu ; un seul générateur de butin au lieu
+  d'un par table. Le recul d'un joueur ignore `explosion_knockback_resistance`.
 - Coût en release : 1 à 2 ms pour une TNT, 11 ms au pire tick pour un tas de 64, 107 ms au pire (7 ms
   en moyenne) pour un tas de 1000, qui fait donc perdre quelques ticks.
 - Manquent : la sauvegarde des corps en l'air et de la TNT allumée (perdus à l'arrêt), l'épaisseur des
@@ -1078,8 +1115,7 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 - `Target` (`target.rs`) décrit ce qui se frappe, joueur ou créature (`Prey`). `deliver` envoie le coup à la
   tâche du joueur, ou l'applique aussitôt à la créature (`Creatures::assault`) ; les deux répondent par le
   même `Outcome`, donc la suite (balayage, masse, usure, épuisement, sons) n'est écrite qu'une fois.
-- `PlayerRegistry::with_pvp` attend la règle de jeu `minecraft:pvp`, vraie par défaut. Elle ne protège que
-  les joueurs.
+- La règle `pvp` ne protège que les joueurs.
 - Écarts : deux positions sans `client_tick_end` ne déconnectent pas ; la vitesse d'un joueur blessé
   par son environnement n'est pas envoyée.
 
@@ -1276,7 +1312,8 @@ la table reste ; le numéro de fenêtre avance quand même, comme dans vanilla.
 
 - `experience::spill`, appelé par `death::settle`, lâche 7 points par niveau, 100 au plus, aux pieds du
   mort. La barre reste affichée jusqu'à la réapparition, où `lose` la remet à zéro.
-- Un spectateur tué ne lâche rien et garde ses niveaux. Relevé sur le jar 26.3, comme les points.
+- Un spectateur tué, ou tout joueur avec `keep_inventory`, ne lâche rien et garde ses niveaux. Relevé sur le
+  jar 26.3, comme les points.
 
 ### Expérience des blocs (`digging.rs`)
 
@@ -1359,7 +1396,7 @@ tests.
 - Preuves : 34 vies du jar, 4 802 ticks au bit près (`creature-frost.json`, `tools/SenseProbe.java` avec
   `gel`), une poule morte de froid comprise.
 - Écarts : un joueur ne gèle pas ; une flèche en feu ne fond pas la neige ; des bottes de cuir ne portent pas
-  sur la neige ; `mob_griefing` attend les règles de jeu.
+  sur la neige.
 
 ### Gestes d'un joueur (`touch.rs`, `roster/gestures.rs`, `care.rs`)
 
@@ -1411,7 +1448,7 @@ tests.
 - Mesuré en release parmi 1 000 animaux : 1,2 µs par blessure, 8,2 µs par mort, 1,1 µs pour chercher les
   cibles d'un balayage (`cout_d_un_coup`, comme `cout_d_un_tick`).
 - Écarts : `DeathLootTable` est gardé mais pas lu ; aucune statistique n'existe dans Verdigris, donc ni
-  coup ni mort n'est compté ; `mob_drops` attend les règles de jeu.
+  coup ni mort n'est compté.
 
 ### Explosions sur les créatures (`roster/blasted.rs`)
 
@@ -1429,7 +1466,8 @@ tests.
 - `tests-data/creature-blasts.json` : 14 explosions relevées sur le jeu, rejouées par `blasted_replay.rs`.
   42 voisins (santé exacte), 35 tas d'objets et l'état de l'aléa du niveau après chacune. Treize cratères
   sur 14 sont identiques ; dans le dernier, vanilla fait tomber un tapis privé d'appui, pas Verdigris.
-- Écarts : `mob_griefing`, `mob_explosion_drop_decay` et `mob_drops` n'existent pas encore.
+- `Charge` dit d'où vient l'explosion et donc quelle règle use le butin. Sans `mob_griefing`, un creeper n'abîme ni
+  les blocs ni les objets au sol ; une TNT les abîme toujours.
 
 ### Cible et poursuite (`quarry.rs`, `drives/`)
 
@@ -1490,7 +1528,6 @@ tests.
 - Preuves : 16 cas de la fiche et ceux d'une sonde de 50 situations (`zombie-pickups.json`).
 - Un squelette préfère l'arc à toute autre arme et refuse toutes les lances (`Habits::prefers`, `shuns`) :
   trois autres cas de la fiche (`skeleton-pickups.json`).
-- Écart : `mob_griefing` attend les règles de jeu.
 
 ### Porte, œuf et lance (`drives/batter.rs`, `stomp.rs`, `lance.rs`)
 
@@ -1676,8 +1713,7 @@ tests.
 - Naturelle (`roster/wild.rs`) : `CATEGORIES` donne plafond, période, portée, nature et liste du biome des
   monstres (70, chaque tick) puis des animaux (10, tous les 400 ticks). `habitat.rs` porte la place et les
   deux règles, `is_pasture` et `is_dark`. Activée par `with_natural_spawning`, que seul `run_configured`
-  appelle. 26.3 n'a pas de clé `spawn-animals` ; les règles `spawn_mobs` et `spawn_monsters` attendent
-  les règles de jeu.
+  appelle. 26.3 n'a pas de clé `spawn-animals`.
 - Le plafond global ne se lit qu'au début du tick, la part de chaque joueur à chaque naissance : une nuit
   qui commence donne donc de 70 à 81 zombies d'un coup, comme sur le jar.
 - `is_dark` : ciel plein au-dessus d'un tirage sur 32, refus ; un bloc éclaire la case, refus ; lumière du

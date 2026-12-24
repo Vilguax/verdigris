@@ -7,6 +7,7 @@ use super::renown::title;
 use super::{Creatures, hand_over};
 use crate::commands::{Being, Nature, Place};
 use crate::registry::PlayerRegistry;
+use crate::rules::Rule;
 
 const TAGS: &str = "Tags";
 
@@ -83,6 +84,7 @@ impl Creatures {
             notes: &mut store.notes,
             dice: &mut store.dice,
             sequences: &registry.sequences,
+            yields: registry.rules.allows(Rule::MobDrops),
         };
         hurt(victim, &Hit::of(GENERIC_KILL, f32::MAX), &mut toll);
         let at = victim.pos;

@@ -10,6 +10,7 @@ use crate::creatures::terrain::Terrain;
 use crate::creatures::urges::Drive;
 use crate::difficulty::Difficulty;
 use crate::presence::distance_squared;
+use crate::rules::Rule;
 use crate::simulation::BREAK_EVENT;
 
 const DOORS: &str = "minecraft:mob_interactable_doors";
@@ -68,7 +69,8 @@ fn smash<T: Terrain>(being: &mut Being<'_, '_, T>, at: [i32; 3]) {
             at: other,
             data: left,
         });
-        if let Some(item) = item_id_of_name(&state_to_block(left).name).filter(|_| upper) {
+        let falls = upper && scene.moment.rules.allows(Rule::BlockDrops);
+        if let Some(item) = item_id_of_name(&state_to_block(left).name).filter(|_| falls) {
             let spread = |side| f64::from(side) + 0.5 + (scene.dice.double() - 0.5) * DROP_SPREAD;
             let [x, y, z] = other.map(spread);
             scene.notes.push(Note::Drop {
@@ -88,7 +90,8 @@ impl Drive for Batter {
 
     fn starts<T: Terrain>(&mut self, being: &mut Being<'_, '_, T>) -> bool {
         let able = being.body.fiend.breaks_doors && being.body.difficulty == Difficulty::Hard;
-        if !able || !being.body.bumped {
+        let allowed = being.scene.moment.rules.allows(Rule::MobGriefing);
+        if !able || !allowed || !being.body.bumped {
             return false;
         }
         let door = door_ahead(being).filter(|&at| !is_open(being.scene.state(at)));

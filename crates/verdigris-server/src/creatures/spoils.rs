@@ -19,6 +19,7 @@ pub(crate) struct Toll<'a> {
     pub(crate) notes: &'a mut Vec<Note>,
     pub(crate) dice: &'a mut Random,
     pub(crate) sequences: &'a Sequences,
+    pub(crate) yields: bool,
 }
 
 impl Toll<'_> {
@@ -44,7 +45,8 @@ impl Creature {
 
 pub(crate) fn perish(creature: &mut Creature, hit: &Hit<'_>, toll: &mut Toll<'_>) {
     let weapon = hit.weapon;
-    if creature.species.nature == Nature::Monster || !creature.is_young() {
+    let leaves = toll.yields;
+    if leaves && (creature.species.nature == Nature::Monster || !creature.is_young()) {
         let slain = Slain {
             burning: creature.burning > 0,
             wool: creature.marks.coat.wool,
@@ -186,6 +188,7 @@ mod tests {
                     notes: &mut notes,
                     dice: &mut level,
                     sequences: &sequences,
+                    yields: true,
                 };
                 assert!(hurt(&mut victim, &hit, &mut toll));
                 let mut left = Vec::new();

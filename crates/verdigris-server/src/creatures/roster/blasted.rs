@@ -8,6 +8,7 @@ use super::super::spoils::Toll;
 use super::{Creatures, Store, hand_over};
 use crate::attributes::Attribute;
 use crate::registry::PlayerRegistry;
+use crate::rules::Rule;
 use crate::simulation::explosion::{Blast, Shock, Target, Who};
 use crate::target::Prey;
 
@@ -63,7 +64,8 @@ impl Creatures {
         });
         let now = registry.time_snapshot().0;
         let difficulty = registry.difficulty().value;
-        let mut beheads = shock.beheads;
+        let yields = registry.rules.allows(Rule::MobDrops);
+        let mut beheads = shock.beheads && yields;
         let mut guard = self.lock();
         let store = &mut *guard;
         for blow in &shock.hits {
@@ -90,6 +92,7 @@ impl Creatures {
                 notes: &mut store.notes,
                 dice: &mut store.dice,
                 sequences: &registry.sequences,
+                yields,
             };
             let slain = hurt(victim, &hit, &mut toll) && !victim.is_alive();
             if slain
@@ -238,8 +241,9 @@ mod tests {
 
     #[test]
     fn la_tete_vient_du_coup_mortel_seulement() {
-        let heads = |amounts: &[f32]| {
+        let heads = |amounts: &[f32], drops: i32| {
             let (registry, _world, id) = zombie(|_| {});
+            registry.rules.set(Rule::MobDrops, drops);
             for amount in amounts {
                 let mut shock = shock(id, *amount);
                 shock.beheads = true;
@@ -250,9 +254,10 @@ mod tests {
             stacks.iter().filter(|stack| **stack == head).count()
         };
         assert_eq!(
-            [heads(&[1.0]), heads(&[50.0]), heads(&[50.0, 60.0])],
+            [heads(&[1.0], 1), heads(&[50.0], 1), heads(&[50.0, 60.0], 1)],
             [0, 1, 1]
         );
+        assert_eq!(heads(&[50.0], 0), 0);
     }
 
     #[test]
